@@ -2255,6 +2255,7 @@ fun TaskDiff.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("task") to CborValue.CText(this.task))
     csilEntries.add(CborValue.CText("files") to CborValue.CArray((this.files).map { csilE -> csilE.toCborValue() }))
     csilEntries.add(CborValue.CText("patch") to CborValue.CText(this.patch))
+    this.partial?.let { csilV -> csilEntries.add(CborValue.CText("partial") to CborValue.CBool(csilV)) }
     csilEntries.add(CborValue.CText("truncated") to CborValue.CBool(this.truncated))
     return CborValue.CMap(csilEntries)
 }
@@ -2268,7 +2269,8 @@ fun taskDiffFromCborValue(cbor: CborValue): TaskDiff {
     val patch = CsilCbor.asText(CsilCbor.require(cbor, "patch"))
     val files = CsilCbor.asArray(CsilCbor.require(cbor, "files")).map { csilE -> fileChangeFromCborValue(csilE) }
     val truncated = CsilCbor.asBoolean(CsilCbor.require(cbor, "truncated"))
-    return TaskDiff(task = task, patch = patch, files = files, truncated = truncated)
+    val partial = CsilCbor.mapGet(cbor, "partial")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return TaskDiff(task = task, patch = patch, files = files, truncated = truncated, partial = partial)
 }
 
 /** Decode CSIL CBOR bytes into a TaskDiff. */

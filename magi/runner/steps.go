@@ -374,6 +374,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		if out.Error != "" {
 			outputs["apprentice.error"] = tail(out.Error, 2000)
 		}
+		r.keepWork(ctx, a, st, outputs)
 		return Result{Outcome: "blocked", Outputs: outputs}, nil
 	case "retry":
 		return Result{Outcome: "retry", Outputs: outputs}, nil
@@ -506,6 +507,65 @@ func (r *Runner) changed(ctx context.Context, a magiapi.RunnerAssignment) bool {
 	return err == nil && res.ExitCode == 0 && strings.TrimSpace(string(res.Stdout)) != ""
 }
 
+// keepWork stores the change of the work directory as a patch when the task
+// stops before its checks pass. The branch of the task gets only a checked
+// change, so without this patch a person who decides on the task cannot see
+// what the work did, and an eval run that stopped has nothing to grade. It is
+// a help: a failure here does not change the outcome of the step.
+func (r *Runner) keepWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, out map[string]string) {
+	env, base := a.Vars["environment"], a.Vars["base_commit"]
+	if env == "" || base == "" {
+		return
+	}
+	file := r.Boxes.Work(env) + "/work.patch"
+	// The index is as before after the script. The file list is the output.
+	res, err := r.exec(ctx, env, a.Vars["workdir"], fmt.Sprintf(`git add -A 2>/dev/null
+git diff --cached --no-color %[1]s | head -c %[3]d > %[2]s
+git diff --cached --numstat %[1]s | head -n 2000
+git reset -q`, shellQuote(base), shellQuote(file), workPatchBytes), 120000)
+	if err != nil || res.ExitCode != 0 {
+		r.Log.Warn("keep work", "run", a.Run, "err", err, "output", tail(string(res.Stdout)+string(res.Stderr), 500))
+		return
+	}
+	body, err := r.readFile(ctx, env, file, workPatchBytes)
+	if err != nil {
+		r.Log.Warn("keep work", "run", a.Run, "err", err)
+		return
+	}
+	out["work.patch"], out["work.patch.files"] = "", ""
+	if len(body) == 0 {
+		return
+	}
+	art, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "text/x-diff", Body: body,
+		Labels: map[string]string{"kind": "work-patch"}})
+	if err != nil {
+		r.Log.Warn("keep work", "run", a.Run, "err", err)
+		return
+	}
+	files, _ := json.Marshal(numstat(string(res.Stdout)))
+	out["work.patch"], out["work.patch.files"] = art.Digest, string(files)
+}
+
+// workPatchBytes is the most of a patch that keepWork stores.
+const workPatchBytes = 4 << 20
+
+// numstat reads the output of git diff --numstat: the added lines, the
+// removed lines, and the path of each file. A binary file has "-" for the
+// counts; it counts as 0.
+func numstat(output string) []magiapi.FileChange {
+	files := []magiapi.FileChange{}
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 || f[2] == "" {
+			continue
+		}
+		adds, _ := strconv.ParseUint(f[0], 10, 64)
+		dels, _ := strconv.ParseUint(f[1], 10, 64)
+		files = append(files, magiapi.FileChange{Path: f[2], Additions: adds, Deletions: dels})
+	}
+	return files
+}
+
 // roundComment is the comment of a person for the next work round: after a
 // blocked round, the comment of the "blocked" decision (resume); otherwise
 // the review comment (revise). The apprentice worker has the same rule
@@ -553,12 +613,14 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 			// round of the same model has a small chance: the backup step of
 			// Magi starts a round with the backup model, or a person decides.
 			out["apprentice.blocked"] = "true"
+			r.keepWork(ctx, a, st, out)
 			return Result{Outcome: "guard-stop", Outputs: out}, nil
 		}
 		if attempts >= maxCheckAttempts {
 			// The backup step of Magi starts a round with the backup model,
 			// or it stops the task and tells the person.
 			out["task.result"] = "gave-up"
+			r.keepWork(ctx, a, st, out)
 			return Result{Outcome: "give-up", Outputs: out}, nil
 		}
 		r.post(ctx, st, fmt.Sprintf("The checks failed (attempt %d of %d, %s). I sent the output back to the apprentice.", attempts, maxCheckAttempts, exitText(res)))
@@ -608,6 +670,8 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	files, _ := json.Marshal(diff.Files)
 	out["head_commit"] = lastLine(string(res.Stdout))
 	out["patch"], out["patch.files"] = patch.Digest, string(files)
+	// The checked change replaces the patch of a round that stopped.
+	out["work.patch"], out["work.patch.files"] = "", ""
 	out["check_output"], out["check.attempts"] = "", "0"
 	hint := ""
 	if len(r.Cfg.Checker.Command) > 0 {

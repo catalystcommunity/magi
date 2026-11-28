@@ -161,11 +161,14 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
     commands `magi diff` and `magi output` use.
     """
     run = task.id if task else ""
-    diff, files, check_output = "", [], None
+    diff, files, check_output, partial = "", [], None, False
     if task:
         try:
             d = call(client, "get_task_diff", T.GetTaskDiffRequest(id=run))
             diff, files = d.patch, [f.path for f in d.files]
+            # The run stopped before its checks passed: the diff is the
+            # state of its work directory, and the probes grade that state.
+            partial = bool(getattr(d, "partial", False))
         except RpcError as e:
             log("diff of %s: %s" % (run, e))
         try:
@@ -187,6 +190,7 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
         "minutes": round((time.monotonic() - started) / 60, 1),
         "files": sorted(set(files) | set(case.get("changed", []))),
         "diff_files": sorted(files),
+        "diff_partial": partial,
     }
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "result.json"), "w") as f:

@@ -733,7 +733,8 @@ data class TaskDiff(
     val task: String,
     val patch: String,
     val files: List<FileChange>,
-    val truncated: Boolean
+    val truncated: Boolean,
+    val partial: Boolean? = null
 )
 
 /** GetTaskDiffRequest record. */

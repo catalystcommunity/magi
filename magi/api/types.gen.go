@@ -568,6 +568,7 @@ type TaskDiff struct {
 	Patch     string       `json:"patch" yaml:"patch"`
 	Files     []FileChange `json:"files" yaml:"files"`
 	Truncated bool         `json:"truncated" yaml:"truncated"`
+	Partial   *bool        `json:"partial,omitempty" yaml:"partial,omitempty"`
 }
 
 // GetTaskDiffRequest represents a structured data type

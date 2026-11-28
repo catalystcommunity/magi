@@ -154,24 +154,21 @@ func (m *Service) GetTaskDiff(ctx context.Context, req magiapi.GetTaskDiffReques
 }
 
 // taskDiff reads the change of run: the patch that a runner uploaded, or the
-// diff of its branch against its base.
+// diff of its branch against its base. A run that stopped before its checks
+// passed has the patch of its work directory; the result then is partial.
 func (s *System) taskDiff(ctx context.Context, run workflowapi.Run) (magiapi.TaskDiff, error) {
+	if digest := run.Vars["work.patch"]; digest != "" {
+		// The newest state: a later checked change removes this value.
+		out, err := s.storedPatch(ctx, run.Id, digest, run.Vars["work.patch.files"])
+		out.Partial = ptr(true)
+		return out, err
+	}
 	branch, base := run.Vars["branch"], run.Vars["base_commit"]
 	if branch == "" || base == "" || run.Vars["head_commit"] == "" {
-		return magiapi.TaskDiff{}, rpc.Conflict("the task has no checked change yet")
+		return magiapi.TaskDiff{}, errNoCheckedChange
 	}
 	if digest := run.Vars["patch"]; digest != "" {
-		// A runner uploaded the patch and its file list.
-		got, err := s.Artifacts.Get(s.AsService(ctx), artifactsapi.GetRequest{Digest: digest})
-		if err != nil {
-			return magiapi.TaskDiff{}, err
-		}
-		out := magiapi.TaskDiff{Task: run.Id, Patch: string(got.Body), Files: []magiapi.FileChange{}}
-		if len(out.Patch) > 1<<20 {
-			out.Patch, out.Truncated = out.Patch[:1<<20], true
-		}
-		json.Unmarshal([]byte(run.Vars["patch.files"]), &out.Files)
-		return out, nil
+		return s.storedPatch(ctx, run.Id, digest, run.Vars["patch.files"])
 	}
 	d, err := s.Source.Diff(s.AsService(ctx), sourceapi.DiffRequest{Repo: run.Vars["repo"], Base: base, Head: branch, MaxBytes: ptr(uint64(1 << 20))})
 	if err != nil {
@@ -181,6 +178,33 @@ func (s *System) taskDiff(ctx context.Context, run workflowapi.Run) (magiapi.Tas
 	for _, f := range d.Files {
 		out.Files = append(out.Files, magiapi.FileChange{Path: f.Path, Additions: f.Additions, Deletions: f.Deletions})
 	}
+	return out, nil
+}
+
+var errNoCheckedChange = rpc.Conflict("the task has no checked change yet")
+
+// checkedChange gives a change only when it passed the checks. A persona
+// reads a change to review it or to report it. Work that stopped before its
+// checks passed is not such a change, so a persona gets the same error as
+// for a task with no change.
+func checkedChange(d magiapi.TaskDiff, err error) (magiapi.TaskDiff, error) {
+	if err == nil && d.Partial != nil && *d.Partial {
+		return magiapi.TaskDiff{}, errNoCheckedChange
+	}
+	return d, err
+}
+
+// storedPatch reads a patch that a runner uploaded, with its file list.
+func (s *System) storedPatch(ctx context.Context, task, digest, files string) (magiapi.TaskDiff, error) {
+	got, err := s.Artifacts.Get(s.AsService(ctx), artifactsapi.GetRequest{Digest: digest})
+	if err != nil {
+		return magiapi.TaskDiff{}, err
+	}
+	out := magiapi.TaskDiff{Task: task, Patch: string(got.Body), Files: []magiapi.FileChange{}}
+	if len(out.Patch) > 1<<20 {
+		out.Patch, out.Truncated = out.Patch[:1<<20], true
+	}
+	json.Unmarshal([]byte(files), &out.Files)
 	return out, nil
 }
 

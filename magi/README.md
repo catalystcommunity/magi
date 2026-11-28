@@ -98,6 +98,14 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   `resume` starts another work round with the comment, `check` runs the
   checks on the work as it is, and `reject` ends the task. The work stays in
   the environment.
+- A task that stops before its checks pass keeps the change of its work
+  directory as a patch (the outputs `work.patch` and `work.patch.files`).
+  The runner stores it when the work ends blocked, and when the check ends
+  with a guard stop or with three failures. `get-task-diff` gives this
+  patch with `partial` true, so that the person who decides can see what
+  the work did: `magi diff RUN`, and "Show the change" in the web app and
+  the Android app. A later checked change replaces it. A persona does not
+  get it: the tool `task_diff` gives a checked change only.
 - `review` waits for `decide` from the run owner. A message is not a
   decision.
 - `release` builds `magi-server` in the environment, pushes an image, and

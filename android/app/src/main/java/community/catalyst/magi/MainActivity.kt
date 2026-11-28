@@ -1182,7 +1182,8 @@ class MainActivity : Activity() {
             val d = client().magi.getTaskDiff(GetTaskDiffRequest(id = id))
             runOnUiThread {
                 val text = TextView(this).apply {
-                    text = d.patch.ifEmpty { "No change." } + if (d.truncated) "\n[truncated]" else ""
+                    text = (if (d.partial == true) "The task stopped before its checks passed. This is the state of its work directory.\n\n" else "") +
+                        d.patch.ifEmpty { "No change." } + if (d.truncated) "\n[truncated]" else ""
                     typeface = Typeface.MONOSPACE
                     textSize = 11f
                     setTextIsSelectable(true)

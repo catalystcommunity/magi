@@ -662,6 +662,9 @@ func (c *cli) run(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
+		if d.Partial != nil && *d.Partial {
+			fmt.Fprintln(os.Stderr, "(the task stopped before its checks passed; this is the state of its work directory)")
+		}
 		for _, f := range d.Files {
 			fmt.Printf("%5d+ %5d-  %s\n", f.Additions, f.Deletions, f.Path)
 		}

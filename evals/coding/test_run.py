@@ -330,6 +330,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(r["check"], {"outcome": "pass", "attempts": 1, "step_outcome": "pass"})
         self.assertEqual(r["apprentice"], {"status": "finished", "steps": 42, "tool_calls": 87, "cost": 2.647})
         self.assertEqual(r["minutes"], 0.0)
+        self.assertFalse(r["diff_partial"])
         self.assertIn("f", r["files"])
         self.assertIn("primitives/apprentice/README.md", r["files"])  # the changed files of the case
         with open(os.path.join(d, "diff.patch")) as f:
@@ -398,6 +399,33 @@ class TestMain(unittest.TestCase):
 
     def test_cases_runs_one_long_case(self):
         self.assertEqual(self.started("long1"), ["long1"])
+
+    def test_a_run_that_stopped_keeps_its_partial_diff(self):
+        """A run that stopped before its checks passed has the change of
+        its work directory, and the result says that the diff is partial."""
+        class C:
+            def start_task(self, req):
+                return task("running", [], "work")
+
+            def get_task(self, req):
+                return task("waiting", [step("work", "done", WORK_NOTES, outcome="blocked"), step("blocked", "waiting")], "blocked")
+
+            def get_task_diff(self, req):
+                return T.TaskDiff(task=req.id, patch="--- a/g\n+++ b/g\n", truncated=False, partial=True,
+                                  files=[T.FileChange(path="g", additions=3, deletions=0)])
+
+            def get_task_output(self, req):
+                raise RpcError(404, "task run_1 has no check.output yet")
+
+        self.run_main(C())
+        d = os.path.join(self.out, "cand", "pr2")
+        with open(os.path.join(d, "result.json")) as f:
+            r = json.load(f)
+        self.assertEqual(r["step"], "blocked")
+        self.assertTrue(r["diff_partial"])
+        self.assertEqual(r["diff_files"], ["g"])
+        with open(os.path.join(d, "diff.patch")) as f:
+            self.assertEqual(f.read(), "--- a/g\n+++ b/g\n")
 
     def test_time_limit_writes_a_result(self):
         """A case that does not end in time still gets a result file."""

@@ -2295,6 +2295,7 @@ export function toTaskDiffCborValue(v: TaskDiff): CborValue {
   csilMap.set("task", v.task);
   csilMap.set("files", v.files.map((csilE): CborValue => toFileChangeCborValue(csilE)));
   csilMap.set("patch", v.patch);
+  if (v.partial !== undefined) csilMap.set("partial", v.partial);
   csilMap.set("truncated", v.truncated);
   return csilMap;
 }
@@ -2305,6 +2306,7 @@ export function fromTaskDiffCborValue(value: CborValue): TaskDiff {
     patch: asString(requireKey(value, "patch")),
     files: asArray(requireKey(value, "files")).map((csilE) => fromFileChangeCborValue(csilE)),
     truncated: asBool(requireKey(value, "truncated")),
+    partial: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "partial")),
   };
 }
 

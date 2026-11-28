@@ -322,6 +322,9 @@ func TestGetTaskDiff(t *testing.T) {
 	if rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "run_1") {
 		t.Fatalf("a person who does not own the task: %v", err)
 	}
+	if d.Partial != nil {
+		t.Fatalf("a checked change is not partial: %+v", d)
+	}
 	// A run with no head_commit has no checked change.
 	noChange := adminRun()
 	delete(noChange.Vars, "head_commit")
@@ -329,5 +332,37 @@ func TestGetTaskDiff(t *testing.T) {
 	_, err = mc.GetTaskDiff(as("user:a@example.local"), magiapi.GetTaskDiffRequest{Id: "run_1"})
 	if rpc.CodeOf(err) != 409 || !strings.Contains(err.Error(), "no checked change") {
 		t.Fatalf("no checked change: %v", err)
+	}
+}
+
+// A task that stopped before its checks passed has the patch of its work
+// directory. It is the newest state, also when an earlier round has a
+// checked change, and the result says that it is partial.
+func TestGetTaskDiffOfWorkThatStopped(t *testing.T) {
+	fa := &fakeArtifacts{body: map[string][]byte{}}
+	work := putArtifact(t, fa, "text/x-diff", "--- a/b.go\n+++ b/b.go\n")
+	stopped := adminRun()
+	delete(stopped.Vars, "head_commit")
+	stopped.Vars["work.patch"], stopped.Vars["work.patch.files"] = work, `[{"path": "b.go", "additions": 4, "deletions": 0}]`
+	revised := adminRun()
+	revised.Vars["patch"] = putArtifact(t, fa, "text/x-diff", "--- a/a.go\n+++ b/a.go\n")
+	revised.Vars["work.patch"], revised.Vars["work.patch.files"] = work, `[{"path": "b.go", "additions": 4, "deletions": 0}]`
+	for name, run := range map[string]workflowapi.Run{"no checked change": stopped, "a checked change of an earlier round": revised} {
+		_, mc, as := adminRunsEnv(t, fa, []workflowapi.Run{run})
+		d, err := mc.GetTaskDiff(as("user:a@example.local"), magiapi.GetTaskDiffRequest{Id: "run_1"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if d.Partial == nil || !*d.Partial || d.Patch != "--- a/b.go\n+++ b/b.go\n" || len(d.Files) != 1 || d.Files[0].Path != "b.go" || d.Files[0].Additions != 4 {
+			t.Fatalf("%s: %+v", name, d)
+		}
+		// A persona does not get it: the tool task_diff gives a checked change only.
+		if _, err := checkedChange(d, nil); rpc.CodeOf(err) != 409 || !strings.Contains(err.Error(), "no checked change") {
+			t.Fatalf("%s: a persona got the work that stopped: %v", name, err)
+		}
+	}
+	checked := magiapi.TaskDiff{Task: "run_1", Patch: "p"}
+	if d, err := checkedChange(checked, nil); err != nil || d.Patch != "p" {
+		t.Fatalf("a checked change: %+v, %v", d, err)
 	}
 }

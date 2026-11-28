@@ -71,12 +71,14 @@ export function TaskView(props: { id: string }) {
   const [t, setT] = createSignal<Task | null>(null);
   const [error, setError] = createSignal("");
   const [patch, setPatch] = createSignal<string | null>(null);
+  const [partial, setPartial] = createSignal(false);
   const load = () => magi.getTask({ id: props.id }).then(setT, (e) => setError(errText(e)));
   load();
   let comment: HTMLTextAreaElement | undefined;
   const decide = (outcome: string) => magi.decide({ task: props.id, outcome, comment: comment?.value || undefined }).then(load, fail("Could not save the decision"));
   const showChange = () => magi.getTaskDiff({ id: props.id }).then((d) => {
     setPatch(d.patch);
+    setPartial(d.partial === true);
     requestAnimationFrame(() => document.querySelector(".diff")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, fail("Could not read the change"));
   // For a risky step the server tells the risk first, and the person must agree.
@@ -113,6 +115,7 @@ export function TaskView(props: { id: string }) {
         {() => task().status === "running" || task().status === "waiting" ? <button class="danger" onClick={stop}>Stop the task</button> : ""}
       </div>
       <Show when={() => patch() !== null}>
+        {() => partial() ? <p class="quiet">The task stopped before its checks passed. This is the state of its work directory.</p> : ""}
         <pre class="diff">{() => patch()!.split("\n").map((l) =>
           <span class={l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}>{l + "\n"}</span>)}</pre>
       </Show>

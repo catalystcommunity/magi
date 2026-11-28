@@ -2349,6 +2349,7 @@ class TaskDiff:
     patch: str
     files: List[FileChange]
     truncated: bool
+    partial: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2360,12 +2361,14 @@ class TaskDiff:
             result['files'] = [item0.to_dict() for item0 in self.files]
         if hasattr(self, 'truncated') and self.truncated is not None:
             result['truncated'] = self.truncated
+        if hasattr(self, 'partial') and self.partial is not None:
+            result['partial'] = self.partial
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'TaskDiff':
         """Create instance from dictionary."""
-        return cls(task=data.get('task'), patch=data.get('patch'), files=(None if data.get('files') is None else [FileChange.from_dict(item0) for item0 in data['files']]), truncated=data.get('truncated'))
+        return cls(task=data.get('task'), patch=data.get('patch'), files=(None if data.get('files') is None else [FileChange.from_dict(item0) for item0 in data['files']]), truncated=data.get('truncated'), partial=data.get('partial'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

@@ -720,11 +720,17 @@ export interface FileChange {
   deletions: number;
 }
 
+/**
+ * The change of a task. partial is true when the change did not pass the
+ * checks: the task stopped, and the patch is the state of its work
+ * directory at that time.
+ */
 export interface TaskDiff {
   task: string;
   patch: string;
   files: FileChange[];
   truncated: boolean;
+  partial?: boolean;
 }
 
 export interface GetTaskDiffRequest {

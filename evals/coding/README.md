@@ -267,7 +267,10 @@ Each case writes `results/<label>/<id>/`: `result.json` (the run, the
 status, the step of the end, the check outcome with the attempts, the
 apprentice steps, tool calls, and cost, the minutes, and the files that
 the diff touches together with the `changed` files of the case),
-`diff.patch`, and `check.output.txt`. The script prints one line for each
+`diff.patch`, and `check.output.txt`. A run that stopped before its checks
+passed has the change of its work directory as `diff.patch`, and
+`result.json` has `diff_partial` true: the probes grade the work that the
+run did until it stopped. The script prints one line for each
 case at the end. Keep the results in the repository, as the other evals
 do.
 

@@ -5834,10 +5834,13 @@ func csilEncTaskDiff(csilV TaskDiff, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	csilEntries = append(csilEntries, cborEntry{cborText("task"), cborText(csilV.Task)})
 	csilEntries = append(csilEntries, cborEntry{cborText("files"), csilE.val(cborEncArray(csilV.Files, func(csilElem FileChange) (cborValue, error) { return csilEncFileChange(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("patch"), cborText(csilV.Patch)})
+	if csilV.Partial != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("partial"), cborBool((*csilV.Partial))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("truncated"), cborBool(csilV.Truncated)})
 	return csilE.result(csilEntries)
 }
@@ -5888,6 +5891,13 @@ func csilDecTaskDiff(csilRoot cborValue) (TaskDiff, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Truncated = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "partial"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Partial = &csilVal
 	}
 	return csilOut, nil
 }

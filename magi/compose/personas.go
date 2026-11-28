@@ -318,7 +318,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if err != nil {
 			return "error: " + err.Error(), nil, true
 		}
-		d, err := (&Service{S: s}).GetTaskDiff(s.AsService(ctx), magiapi.GetTaskDiffRequest{Id: run.Id})
+		d, err := checkedChange((&Service{S: s}).GetTaskDiff(s.AsService(ctx), magiapi.GetTaskDiffRequest{Id: run.Id}))
 		if err != nil {
 			return "error: " + err.Error(), nil, true
 		}

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,13 +39,59 @@ func TestCheckAfterLoopStop(t *testing.T) {
 	if hasReport(fake, "Task blocked") {
 		t.Fatalf("the runner told the person; the backup step does that: %q", fake.posts)
 	}
+	// The task stops with no checked change: the patch of the work directory
+	// is kept for the person and for the grade of an eval run.
+	if p := string(fake.artifacts[res.Outputs["work.patch"]]); !strings.Contains(p, "+hello there") ||
+		res.Outputs["work.patch.files"] != `[{"path":"greeting.txt","additions":1,"deletions":1}]` {
+		t.Fatalf("the patch of the work that stopped: %q, files %q", p, res.Outputs["work.patch.files"])
+	}
 	res, _, _ = checkWithVars(t, `{"verdict": "approve", "findings": []}`, map[string]string{"check_command": "false"})
-	if res.Outcome != "fail-checks" {
+	if _, kept := res.Outputs["work.patch"]; res.Outcome != "fail-checks" || kept {
 		t.Fatalf("a failed check after a finish: %+v", res)
 	}
-	res, _, _ = checkWithVars(t, `{"verdict": "approve", "findings": []}`, map[string]string{"apprentice.guard_stop": "true"})
-	if res.Outcome != "pass" {
+	// A checked change replaces the patch of an earlier round that stopped.
+	res, _, _ = checkWithVars(t, `{"verdict": "approve", "findings": []}`, map[string]string{"apprentice.guard_stop": "true", "work.patch": "sha256:old"})
+	if v, ok := res.Outputs["work.patch"]; res.Outcome != "pass" || !ok || v != "" || res.Outputs["patch"] == "" {
 		t.Fatalf("a passed check after a loop stop: %+v", res)
+	}
+}
+
+// keepWork stores the work directory as a patch against the base: files
+// that git does not track yet are in it, and the index is as before.
+func TestKeepWork(t *testing.T) {
+	up, base, _ := evalUpstream(t)
+	r, vars, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello", "base": base[:7]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars}
+	st := magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}
+	// No change: no patch, and an old value is removed.
+	out := map[string]string{}
+	r.keepWork(ctx, a, st, out)
+	if v, ok := out["work.patch"]; !ok || v != "" {
+		t.Fatalf("no change: %v", out)
+	}
+	if err := r.writeFile(ctx, "run_1", vars["workdir"]+"/new.txt", []byte("one\ntwo\n")); err != nil {
+		t.Fatal(err)
+	}
+	r.keepWork(ctx, a, st, out)
+	if p := string(fake.artifacts[out["work.patch"]]); !strings.Contains(p, "+++ b/new.txt") || !strings.Contains(p, "+two") ||
+		out["work.patch.files"] != `[{"path":"new.txt","additions":2,"deletions":0}]` {
+		t.Fatalf("patch = %q, files = %q", p, out["work.patch.files"])
+	}
+	res, err := r.exec(ctx, "run_1", vars["workdir"], "git status --porcelain", 60000)
+	if err != nil || strings.TrimSpace(string(res.Stdout)) != "?? new.txt" {
+		t.Fatalf("the index after the patch: %q, %v", res.Stdout, err)
+	}
+}
+
+func TestNumstat(t *testing.T) {
+	got := numstat("3\t1\ta.go\n-\t-\timage.png\n0\t7\tdocs/a b.md\n\nnot a line\n")
+	want := []magiapi.FileChange{{Path: "a.go", Additions: 3, Deletions: 1}, {Path: "image.png"}, {Path: "docs/a b.md", Deletions: 7}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("numstat = %+v", got)
 	}
 }
 
@@ -70,6 +117,9 @@ func TestCheckGivesUpWithNoNotice(t *testing.T) {
 	}
 	if hasReport(fake, "Task stopped") || hasReport(fake, "I stopped the task") {
 		t.Fatalf("the runner told the person; the backup step does that: %q", fake.posts)
+	}
+	if p := string(fake.artifacts[res.Outputs["work.patch"]]); !strings.Contains(p, "+hello there") {
+		t.Fatalf("the patch of the work that stopped: %q", p)
 	}
 }
 

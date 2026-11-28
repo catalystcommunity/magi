@@ -2700,6 +2700,9 @@ def _encode_task_diff_value(v: "TaskDiff") -> Dict[Any, Any]:
     csil_m["task"] = v.task
     csil_m["files"] = [_encode_file_change_value(csil_e) for csil_e in v.files]
     csil_m["patch"] = v.patch
+    csil_x = v.partial
+    if csil_x is not None:
+        csil_m["partial"] = csil_x
     csil_m["truncated"] = v.truncated
     return csil_m
 
@@ -2710,6 +2713,7 @@ def _decode_task_diff_value(tree: Any) -> "TaskDiff":
         patch=_csil_expect_text(tree["patch"]),
         files=[_decode_file_change_value(csil_e) for csil_e in _csil_expect_array(tree["files"])],
         truncated=_csil_expect_bool(tree["truncated"]),
+        partial=(None if tree.get("partial") is None else _csil_expect_bool(tree["partial"])),
     )
 
 
