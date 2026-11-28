@@ -38,6 +38,27 @@ def run(script, exec_=None, limits=None, task=None):
 
 
 class GuardsTest(unittest.TestCase):
+    def test_compactions_with_no_change_get_one_note(self):
+        g = Guards()
+        self.assertIsNone(g.compaction())
+        note = g.compaction()
+        self.assertIn("one file at a time", note.note)
+        self.assertIsNone(note.stop)
+        self.assertIsNone(g.compaction())  # one note until the next change
+        g.tool("edit_file", json.dumps({"path": "a"}), "edited a", True)
+        self.assertIsNone(g.compaction())
+        self.assertIsNotNone(g.compaction())
+
+    def test_a_failed_edit_does_not_end_the_count_of_compactions(self):
+        g = Guards()
+        g.compaction()
+        g.tool("edit_file", json.dumps({"path": "a"}), "error: old_string not found", False)
+        self.assertIsNotNone(g.compaction())
+
+    def test_a_question_gets_no_note_about_compactions(self):
+        g = Guards(edits=False)
+        self.assertEqual([g.compaction() for _ in range(4)], [None] * 4)
+
     def test_the_same_call_and_result_note_at_3_stop_at_5(self):
         g = Guards()
         got = [g.tool("bash", bash("grep -rn x ."), "exit_code: 0\nsame", True) for _ in range(5)]

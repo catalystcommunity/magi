@@ -95,11 +95,26 @@ finishes with `apprentice.check_passed` = `false`.
   The head and the tail stay; the middle is removed.
 - The harness estimates the prompt size. It calibrates the estimate with the
   token counts that the server returns. When the estimate is more than
-  `MAGI_APPRENTICE_CONTEXT_TOKENS`, the harness replaces old tool results and old
-  large tool arguments with short notes. The arguments of `finish` calls stay
-  whole. A `finish` summary that is a compaction stub is rejected. If this is
-  not sufficient, it removes the oldest turns. The system prompt and the task
-  always stay.
+  `MAGI_APPRENTICE_CONTEXT_TOKENS`, the harness compacts the context. The
+  system prompt and the task always stay.
+- A compaction ends at 50 % of `MAGI_APPRENTICE_CONTEXT_TOKENS`, not at the
+  limit. A context that stays near the limit is compacted again after one or
+  two results, and the model then reads the same files again. In two runs
+  of 2026-11-28 with a 64K engine, the context had 7 compactions in 12
+  minutes, and no file changed in 120 steps.
+- A compaction removes content in this sequence, and it stops at the target:
+  1. A result that a later call with the same arguments gave again.
+  2. Old tool results and old large tool arguments, the oldest first. A short
+     note replaces each one. The newest results stay whole, so the model
+     keeps the files that it read last. The arguments of `finish` calls stay
+     whole. A `finish` summary that is a compaction stub is rejected.
+  3. The oldest turns. One note replaces them. It names the files that
+     these turns read and the files that they changed, and it tells the
+     model not to read all files again.
+- When the context has two compactions and no file changed between them, the
+  model gets a note: work on one file at a time, and make the first change
+  now. The transcript records it as `guard` with the rule `compactions with
+  no edit`. The next change of a file starts the count again.
 - Before each model call, the harness calls a steering hook. The hook returns
   operator notes. The default hook returns no notes, because the workflow
   service cannot send messages to a worker yet.
@@ -187,6 +202,7 @@ the model does not change its approach. The transcript records each rule as
 | The same error lines from different commands (numbers and `/tmp` paths removed) | at 3 | at 5, status `loop` |
 | No `edit_file` or `write_file` | after 40 steps (25 in a round with a review comment) | after 120 steps (75), status `no_progress` |
 | An environment error in a failed tool result (for example `Connection reset by peer`, `no space left on device`) | once for each kind: do not fix the environment, report it | none |
+| Compactions of the context with no `edit_file` or `write_file` between them | at 2: work on one file at a time | none; the rule for steps with no change ends the run |
 
 The end of a run by a rule makes one more model call without tools, for the
 summary, as at a limit.

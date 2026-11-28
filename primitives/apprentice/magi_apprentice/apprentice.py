@@ -9,7 +9,7 @@ from typing import Callable
 
 from . import diffgate, testgate
 from .config import Limits
-from .guards import Guards
+from .guards import EDIT_TOOLS, Guards
 from .supervisor import Supervisor
 from .model import Model, ModelError, Reply
 from .tools import TOOL_SPECS, Tools, as_text, format_exec, truncate
@@ -339,6 +339,19 @@ def add_start_context(task: Task, tools: Tools, transcript: Transcript) -> Task:
     return task
 
 
+# A compaction ends at this share of the budget, not at the budget. A context
+# that stays near the budget is compacted again after one or two results, and
+# the model then reads the same files again. In two runs of 2026-11-28 with a
+# 64K engine, the context had 7 compactions in 12 minutes, and no file changed
+# in 120 steps.
+COMPACT_TARGET = 0.5
+# The paths in the note about removed steps.
+NOTE_PATHS = 30
+REMOVED = "[Earlier steps were removed to save context."
+REMOVED_END = (" The work directory has the current state. Do not read all files again: read the "
+               "part that you need for the next change, and make that change.]")
+
+
 class Context:
     """The message list, with a token estimate and compaction."""
 
@@ -349,9 +362,12 @@ class Context:
         self.budget = budget
         self.tools_chars = len(json.dumps(TOOL_SPECS))
         self.ratio = 1 / 3.2  # tokens per char; calibrated from server usage
+        # The files of the steps that a compaction removed, for the note.
+        self.removed_reads: dict[str, None] = {}
+        self.removed_changes: dict[str, None] = {}
 
     def chars(self) -> int:
-        return self.tools_chars + sum(len(json.dumps(m, ensure_ascii=False)) for m in self.messages)
+        return self.tools_chars + sum(_size(m) for m in self.messages)
 
     def tokens(self) -> int:
         return int(self.chars() * self.ratio)
@@ -360,36 +376,59 @@ class Context:
         if prompt_tokens > 0 and chars > 0:
             self.ratio = max(1 / 6, min(1 / 2, prompt_tokens / chars))
 
-    def compact(self, budget: int | None = None) -> int:
-        """Shrink old content until the estimate fits. Returns chars removed."""
-        budget = budget or self.budget
-        before = self.chars()
+    def compact(self, target: int | None = None) -> int:
+        """Shrink old content until the estimate is at the target: a share of
+        the budget, or a smaller target of the caller. Returns chars removed.
+
+        The oldest content goes first, and the newest results stay whole, so
+        the model keeps the files that it read last. The sequence: results
+        that a later call gave again; old results and arguments, the oldest
+        first; then whole old steps, with a note that names their files."""
+        goal = int(self.budget * COMPACT_TARGET)
+        target = min(target, goal) if target else goal
+        before = total = self.chars()
+        limit = int(target / self.ratio)  # the target in chars
+
+        def shrink(msgs: list[dict], how) -> None:
+            nonlocal total
+            for m in msgs:
+                if total <= limit:
+                    return
+                size = _size(m)
+                how(m)
+                total += _size(m) - size
+
+        shrink(self._repeated(), _stub)
         for keep in (8, 4, 2):
-            if self.tokens() <= budget:
-                break
-            self._shrink(keep)
-        while self.tokens() > budget and self._drop_oldest_group():
+            shrink(self.messages[self.PROTECTED:max(self.PROTECTED, len(self.messages) - keep)], _shrink)
+        while self.tokens() > target and self._drop_oldest_group():
             pass
+        if self.tokens() > self.budget:
+            # The newest results alone are above the budget.
+            for m in self.messages[self.PROTECTED:]:
+                if m["role"] == "tool" and len(m.get("content", "")) > 3000:
+                    m["content"] = truncate(m["content"], 3000)
         return before - self.chars()
 
-    def _shrink(self, keep_tail: int) -> None:
-        end = max(self.PROTECTED, len(self.messages) - keep_tail)
-        for m in self.messages[self.PROTECTED:end]:
-            if m["role"] == "tool" and len(m.get("content", "")) > 300 and not m.get("_compacted"):
-                m["content"] = (f"[compacted: earlier result of {m.get('_name', 'tool')}, "
-                                f"{len(m['content'])} chars. Run the tool again if you need it.]")
-                m["_compacted"] = True
-            elif m["role"] == "assistant":
-                for c in m.get("tool_calls") or []:
-                    # A finish summary is the report of the task. The model
-                    # reuses it for its next finish call, so it must stay whole.
-                    if c["function"]["name"] != "finish":
-                        c["function"]["arguments"] = _shrink_args(c["function"]["arguments"])
-                if len(m.get("content") or "") > 2000:
-                    m["content"] = truncate(m["content"], 1000)
-        for m in self.messages[end:]:
-            if m["role"] == "tool" and len(m.get("content", "")) > 3000:
-                m["content"] = truncate(m["content"], 3000)
+    def _calls(self) -> dict[str, tuple[str, str]]:
+        """The name and the arguments of each tool call, by its id."""
+        return {c["id"]: (c["function"]["name"], c["function"]["arguments"])
+                for m in self.messages if m["role"] == "assistant" for c in m.get("tool_calls") or []}
+
+    def _repeated(self) -> list[dict]:
+        """The results that a later call with the same arguments gave again.
+        The later result is the current one, so the earlier one goes first."""
+        calls, newest, out = self._calls(), set(), []
+        for m in reversed(self.messages[self.PROTECTED:]):
+            if m["role"] != "tool" or m.get("_compacted"):
+                continue
+            key = calls.get(m.get("tool_call_id"))
+            if key is None or key[0] in ("finish", *EDIT_TOOLS):
+                continue
+            if key in newest:
+                out.append(m)
+            newest.add(key)
+        return out[::-1]
 
     def _drop_oldest_group(self) -> bool:
         """Drop the oldest assistant turn with its tool results."""
@@ -401,17 +440,71 @@ class Context:
         j = i + 1
         while j < len(self.messages) and self.messages[j]["role"] == "tool":
             j += 1
+        self._remember(self.messages[i:j])
         del self.messages[i:j]
         if not self.messages[self.PROTECTED].get("_note"):
-            self.messages.insert(self.PROTECTED, {
-                "role": "user", "_note": True,
-                "content": "[Earlier steps were removed to save context. Inspect the files to "
-                           "see the current state.]"})
+            self.messages.insert(self.PROTECTED, {"role": "user", "_note": True, "content": ""})
+        self.messages[self.PROTECTED]["content"] = self._removed_note()
         return True
+
+    def _remember(self, group: list[dict]) -> None:
+        """Keep the paths that the removed steps read and changed."""
+        failed = {m.get("tool_call_id") for m in group if m["role"] == "tool" and m.get("_ok") is False}
+        for m in group:
+            for c in (m.get("tool_calls") or []) if m["role"] == "assistant" else []:
+                name = c["function"]["name"]
+                if name not in ("read_file", *EDIT_TOOLS) or c["id"] in failed:
+                    continue
+                try:
+                    path = json.loads(c["function"]["arguments"]).get("path")
+                except (ValueError, AttributeError):
+                    continue
+                if not isinstance(path, str) or not path or len(path) > 200:
+                    continue
+                paths = self.removed_reads if name == "read_file" else self.removed_changes
+                paths.pop(path, None)  # the last use is the last in the list
+                paths[path] = None
+
+    def _removed_note(self) -> str:
+        note = REMOVED
+        for label, paths in ((" In those steps you read: ", self.removed_reads),
+                             (" You changed: ", self.removed_changes)):
+            if paths:
+                names = list(paths)[-NOTE_PATHS:]
+                more = f" and {len(paths) - len(names)} more" if len(paths) > len(names) else ""
+                note += label + ", ".join(names) + more + "."
+        return note + REMOVED_END
 
     def wire(self) -> list[dict]:
         """Messages without internal keys."""
         return [{k: v for k, v in m.items() if not k.startswith("_")} for m in self.messages]
+
+
+def _size(m: dict) -> int:
+    return len(json.dumps(m, ensure_ascii=False))
+
+
+def _stub(m: dict) -> None:
+    """Replace a tool result with a line that names what it was."""
+    if len(m.get("content", "")) > 300 and not m.get("_compacted"):
+        m["content"] = (f"[compacted: earlier result of {m.get('_name', 'tool')}, "
+                        f"{len(m['content'])} chars. Run the tool again if you need it.]")
+        m["_compacted"] = True
+
+
+def _shrink(m: dict) -> None:
+    """Shrink one old message: a tool result, or the arguments and the text
+    of an assistant turn."""
+    if m["role"] == "tool":
+        _stub(m)
+    elif m["role"] == "assistant":
+        for c in m.get("tool_calls") or []:
+            # A finish summary is the report of the task. The model reuses it
+            # for its next finish call, so it must stay whole.
+            if c["function"]["name"] != "finish":
+                c["function"]["arguments"] = _shrink_args(c["function"]["arguments"])
+        if len(m.get("content") or "") > 2000:
+            m["content"] = truncate(m["content"], 1000)
 
 
 def _shrink_args(arguments: str) -> str:
@@ -559,6 +652,9 @@ class Apprentice:
                 removed = ctx.compact()
                 tr.record("compaction", removed_chars=removed, est_tokens=ctx.tokens())
                 sent = min(sent, len(ctx.messages))
+                if (g := guards.compaction()) is not None:
+                    tr.record("guard", rule=g.reason, note=g.note, stop=g.stop)
+                    ctx.messages.append({"role": "user", "content": g.note})
 
             res.steps += 1
             msgs = ctx.wire()
@@ -655,7 +751,7 @@ class Apprentice:
                         self._note(f"step {res.steps}, {res.tool_calls} tool calls: "
                                    + "; ".join(recent[-lim.progress_every:]))
                 ctx.messages.append({"role": "tool", "tool_call_id": call.id, "_name": call.name,
-                                     "content": content})
+                                     "_ok": ok, "content": content})
             if finished is not None:
                 return done("finished", finished.strip() or "(no summary)")
             if stop is not None and stop.stop:

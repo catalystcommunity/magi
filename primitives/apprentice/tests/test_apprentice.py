@@ -770,10 +770,10 @@ class CompactionTest(unittest.TestCase):
                 {"id": f"c{i}", "type": "function",
                  "function": {"name": "write_file", "arguments": json.dumps({"path": "p", "content": "x" * 3000})}}]})
             msgs.append({"role": "tool", "tool_call_id": f"c{i}", "_name": "write_file", "content": "y" * 4000})
-        ctx = Context(msgs, budget=6000)
+        ctx = Context(msgs, budget=12000)
         before = ctx.tokens()
         ctx.compact()
-        self.assertLess(ctx.tokens(), 6000)
+        self.assertLessEqual(ctx.tokens(), 6000)
         self.assertLess(ctx.tokens(), before)
         self.assertEqual(ctx.messages[1]["content"], "task")
         wire = ctx.wire()
@@ -813,6 +813,87 @@ class CompactionTest(unittest.TestCase):
         ctx.compact()
         self.assertLessEqual(ctx.tokens(), 3000)
         self.assertTrue(ctx.messages[2]["_note"])
+
+    @staticmethod
+    def _steps(calls):
+        """Messages of one tool call for each (name, arguments, result)."""
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+        for i, (name, args, result) in enumerate(calls):
+            msgs.append({"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
+            msgs.append({"role": "tool", "tool_call_id": f"c{i}", "_name": name, "_ok": not result.startswith("error"),
+                         "content": result})
+        return msgs
+
+    def test_compaction_ends_below_the_budget(self):
+        # A context that is at the budget after a compaction is compacted
+        # again after one result. The compaction ends at half of the budget.
+        ctx = Context(self._steps([("read_file", {"path": f"f{i}"}, "x" * 6000) for i in range(40)]), budget=40000)
+        self.assertGreater(ctx.tokens(), 40000)
+        ctx.compact()
+        self.assertLessEqual(ctx.tokens(), 20000)
+        self.assertGreater(ctx.tokens(), 15000)  # not more than the target needs
+
+    def test_compaction_removes_the_oldest_results_first(self):
+        ctx = Context(self._steps([("read_file", {"path": f"f{i}"}, "x" * 6000) for i in range(40)]), budget=40000)
+        ctx.compact()
+        results = [m for m in ctx.messages if m["role"] == "tool"]
+        whole = [len(m["content"]) == 6000 for m in results]
+        self.assertFalse(whole[0])
+        self.assertTrue(all(whole[-6:]), "the newest results stay whole")
+        # One border between the compacted results and the whole results.
+        self.assertEqual(whole, sorted(whole))
+
+    def test_compaction_removes_a_repeated_result_first(self):
+        calls = [("read_file", {"path": "old"}, "o" * 6000), ("read_file", {"path": "twice"}, "t" * 6000)]
+        calls += [("read_file", {"path": f"f{i}"}, "x" * 6000) for i in range(6)]
+        calls += [("read_file", {"path": "twice"}, "t" * 6000)]
+        ctx = Context(self._steps(calls), budget=200000)
+        # The target needs one result less.
+        ctx.compact(target=ctx.tokens() - 1000)
+        results = [m["content"] for m in ctx.messages if m["role"] == "tool"]
+        self.assertEqual(len(results[0]), 6000, "the oldest result stays: a repeated one went first")
+        self.assertIn("compacted", results[1])
+        self.assertEqual(len(results[-1]), 6000)
+
+    def test_compaction_keeps_the_result_after_an_edit(self):
+        # An edit gives the same short result each time; it is not a repeat.
+        calls = [("edit_file", {"path": "a", "old_string": "x", "new_string": "y"}, "edited a: 1 replacement(s)" + " " * 400)] * 3
+        ctx = Context(self._steps(calls), budget=100000)
+        self.assertEqual(ctx._repeated(), [])
+
+    def test_note_names_the_files_of_removed_steps(self):
+        calls = [("read_file", {"path": "docs/a.md"}, "x" * 3000),
+                 ("edit_file", {"path": "src/b.go", "old_string": "x", "new_string": "y"}, "edited src/b.go: 1 replacement(s)"),
+                 ("edit_file", {"path": "src/c.go", "old_string": "x", "new_string": "y"}, "error: old_string not found"),
+                 ("write_file", {"path": "src/d.go", "content": "z" * 900}, "wrote src/d.go")]
+        calls += [("bash", {"command": f"echo {i}"}, "x" * 3000) for i in range(30)]
+        ctx = Context(self._steps(calls), budget=4000)
+        ctx.compact()
+        note = ctx.messages[2]
+        self.assertTrue(note["_note"])
+        self.assertIn("you read: docs/a.md.", note["content"])
+        self.assertIn("You changed: src/b.go, src/d.go.", note["content"])
+        self.assertNotIn("src/c.go", note["content"])  # the edit failed
+        self.assertEqual(sum(1 for m in ctx.messages if m.get("_note")), 1)
+
+    def test_a_note_after_compactions_with_no_change(self):
+        big = "z" * 9000
+        replies = [reply(call("bash", command=f"cat f{i}")) for i in range(12)] + [reply(call("finish", summary="s"))]
+        a, model, _, tr = apprentice(replies, files=None,
+                                     limits=Limits(context_tokens=6000, tool_output_chars=9000, self_review=False))
+
+        class Exec(MemExecution):
+            def exec(self, req):
+                r = super().exec(req)
+                r.stdout = big.encode()
+                return r
+        a.tools.ws.client = Exec()
+        a.run(Task("t"))
+        self.assertGreaterEqual(len(records(tr, "compaction")), 2)
+        notes = [g for g in records(tr, "guard") if g["rule"] == "compactions with no edit"]
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(any("one file at a time" in m["content"] for r in model.requests for m in r if m["role"] == "user"))
 
     def test_apprentice_compacts_when_over_budget(self):
         big = "z" * 20000

@@ -36,6 +36,10 @@ NO_EDIT_STOP = 3
 # published run had 3 cuts by step 17 and then finished, so the limit is 6.
 THINKING_CUTS_STOP = 6
 
+# Compactions with no change to a file between them: the model reads, the
+# context fills, and the compaction removes what it read. A note at this count.
+COMPACTIONS_NO_EDIT = 2
+
 EDIT_TOOLS = {"edit_file", "write_file"}
 
 REPEAT = ("You ran {what} {n} times, and it gave the same result each time. Do not run it "
@@ -45,6 +49,10 @@ ERROR = ("The same error came {n} times from different commands:\n{line}\nDo not
          "the error and what you tried.")
 NO_EDIT = ("You changed no file in {n} steps. Write your plan as a short list of files and "
            "changes, and make the first change now. If you cannot, call finish and say why.")
+READ_AGAIN = ("The context was compacted {n} times, and you changed no file between. The files of "
+              "this task do not all fit in the context at one time. Work on one file at a time: "
+              "read the part that you need, make the change, then go to the next file. Make the "
+              "first change now.")
 ENVIRONMENT = ("This error comes from the environment, not from the code: {line}\nDo not try to "
                "fix the environment (no installs, no downloads, no changes outside the "
                "repository). Continue with the work that does not need it, and name the error in "
@@ -162,6 +170,8 @@ class Guards:
         self.steps_since_edit = 0
         self.noted_no_edit = False
         self.thinking_cuts = 0
+        self.compactions_since_edit = 0
+        self.noted_compaction = False
 
     def step(self) -> Action | None:
         """Count one model call. A run with no change to a file gets a note at
@@ -177,6 +187,19 @@ class Guards:
             return Action(note=NO_EDIT.format(n=n), reason="no edit")
         return None
 
+    def compaction(self) -> Action | None:
+        """Count one compaction of the context. A run that has compactions
+        and no change to a file between them gets a note, one time until
+        its next change."""
+        if not self.edits:
+            return None
+        self.compactions_since_edit += 1
+        n = self.compactions_since_edit
+        if n >= COMPACTIONS_NO_EDIT and not self.noted_compaction:
+            self.noted_compaction = True
+            return Action(note=READ_AGAIN.format(n=n), reason="compactions with no edit")
+        return None
+
     def thinking_cut(self) -> Action | None:
         self.thinking_cuts += 1
         if self.thinking_cuts >= THINKING_CUTS_STOP:
@@ -187,6 +210,7 @@ class Guards:
         """Look at one tool result. Returns the first rule that fires."""
         if name in EDIT_TOOLS and ok:
             self.steps_since_edit, self.noted_no_edit = 0, False
+            self.compactions_since_edit, self.noted_compaction = 0, False
         key = _call_key(name, arguments)
         result = _digest(content)
         self.calls.append((key, result))
