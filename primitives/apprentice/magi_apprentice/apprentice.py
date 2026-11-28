@@ -348,8 +348,8 @@ COMPACT_TARGET = 0.5
 # The paths in the note about removed steps.
 NOTE_PATHS = 30
 REMOVED = "[Earlier steps were removed to save context."
-REMOVED_END = (" The work directory has the current state. Do not read all files again: read the "
-               "part that you need for the next change, and make that change.]")
+REMOVED_END = (" The work directory has the current state. Do not read all files again: read only "
+               "the part that you need for the next step.]")
 
 
 class Context:
@@ -698,8 +698,8 @@ class Apprentice:
                     # A long context makes the long thinking more likely, so it
                     # is compacted earlier than the normal threshold.
                     if ctx.tokens() > lim.context_tokens * THINK_CUT_COMPACT_RATIO:
-                        # The target is the 60% level, so the context really
-                        # shrinks while it is still under the normal threshold.
+                        # A compaction ends below the 60% level, so the context
+                        # really shrinks while it is under the normal threshold.
                         removed = ctx.compact(int(lim.context_tokens * THINK_CUT_COMPACT_RATIO))
                         tr.record("compaction", removed_chars=removed, est_tokens=ctx.tokens(),
                                   reason="thinking cut")

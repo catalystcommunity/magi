@@ -110,7 +110,7 @@ finishes with `apprentice.check_passed` = `false`.
      whole. A `finish` summary that is a compaction stub is rejected.
   3. The oldest turns. One note replaces them. It names the files that
      these turns read and the files that they changed, and it tells the
-     model not to read all files again.
+     model to read only the part that it needs for the next step.
 - When the context has two compactions and no file changed between them, the
   model gets a note: work on one file at a time, and make the first change
   now. The transcript records it as `guard` with the rule `compactions with
