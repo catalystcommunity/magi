@@ -280,5 +280,53 @@ Findings:
 Decision: Qwen3.6-35B-A3B stays the coding model and the model of the
 engineering persona: a persona turn in 2 seconds against 8 seconds. The
 Qwen3.8 27B GSQ model is the backup model of a code change, with a work
-round of 7200 seconds. The long cases of the coding eval
-(`evals/coding/README.md`) measure what its larger context window gives.
+round of 7200 seconds. The next section has the measurement of a larger
+context window on the long cases, and it changes the context and the work
+round of the backup model.
+
+## Context window on the long cases (2026-11-27 to 2026-11-29)
+
+The three long cases of the coding eval (`evals/coding/README.md`, "Long
+cases"), two rounds for each setup, on the same RTX 3090. Each cell has
+the result of round one and of round two: the probes that pass, or the
+status of the apprentice when the task stopped. A task that stopped has
+the score 0.
+
+| Setup | `long1` (18 probes) | `long2` (21 probes) | `long3` (29 probes) | Minutes for each task |
+| --- | --- | --- | --- | --- |
+| Qwen3.6-35B-A3B, 64k | 18, 16 | `loop`, `stalled` | `stalled`, `loop` | 38 to 81 |
+| Qwen3.6-35B-A3B, 128k | 18, 18 | 21, 21 | `loop`, `loop` | 68 to 178 |
+| Qwen3.8 27B GSQ, 64k | 18, 18 | `no_progress`, `no_progress` | `no_progress`, 29 | 29 to 127 |
+| Qwen3.8 27B GSQ, 128k | 18, 18 | 21, 21 | 29, 28 | 89 to 332 |
+
+`verdict.py`, 64k as the baseline and 128k as the candidate:
+
+| Model | Scores at 64k | Scores at 128k | Verdict |
+| --- | --- | --- | --- |
+| Qwen3.6-35B-A3B | 1.00 and 0.89 | 2.00 and 2.00 | pass, +1.06 |
+| Qwen3.8 27B GSQ | 1.00 and 2.00 | 3.00 and 2.97 | pass, +1.48 |
+
+Findings:
+
+- A change of the size of `long1` (15 files) passes at 64k with both
+  models.
+- `long2` fails at 64k in 4 of 4 runs and passes at 128k in 4 of 4 runs.
+  The change is in two modules (`primitives/inference/host` and
+  `magi/compose`).
+- Qwen3.6-35B-A3B does not finish `long3` at 64k or at 128k: the loop
+  guard or the stall guard stops it in 4 of 4 runs. The GSQ model at
+  128k finishes each long case in both rounds.
+- At 128k, the GSQ model needs 1.5 to 5.5 hours for a long case. The
+  35B model at 128k uses 23.9 GB of the 24 GB. For `long1`, it needs 72
+  minutes at 128k and 62 minutes at 64k.
+- The compaction of that time caused a part of the failures at 64k. It
+  kept 30000 to 44000 tokens, so a model read two or three files and the
+  next compaction came. The GSQ model had 6 and 7 compactions before it
+  stopped with no change to a file. These rounds ran before the change
+  of the compaction (`primitives/apprentice/README.md`, "Context
+  management"), so the numbers at 64k are a lower limit for 64k now.
+
+Decision: the backup model of a code change is the Qwen3.8 27B GSQ model
+with a context of 128k and a work round of 14400 seconds. The usual model
+stays at 64k until the long cases at 64k are measured again with the new
+compaction.

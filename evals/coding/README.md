@@ -390,6 +390,8 @@ case adds no checks to that case.
 
 Then run `dbcheck.py`, `probe.py`, and `verdict.py` on the result
 directories, as for the short cases. They read the cases of each set.
+`docs/models.md` ("Context window on the long cases") has the results of
+two models at 64k and at 128k.
 Notes about the probes of the long cases:
 
 - `python3 -I evals/coding/probe.py DIR --approved --only long1,long2`
