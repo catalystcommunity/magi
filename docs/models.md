@@ -327,6 +327,46 @@ Findings:
   management"), so the numbers at 64k are a lower limit for 64k now.
 
 Decision: the backup model of a code change is the Qwen3.8 27B GSQ model
-with a context of 128k and a work round of 14400 seconds. The usual model
-stays at 64k until the long cases at 64k are measured again with the new
-compaction.
+with a context of 128k and a work round of 14400 seconds.
+
+### 64k again, with the new compaction (2026-11-29 to 2026-11-30)
+
+Two more rounds at 64k, after the change of the compaction. A task that
+stops now keeps the patch of its work, so the probes grade it: such a
+cell has the probes that pass and the status.
+
+| Setup | `long1` (18 probes) | `long2` (21 probes) | `long3` (29 probes) | Minutes for each task |
+| --- | --- | --- | --- | --- |
+| Qwen3.6-35B-A3B, 64k | 17, 18 | 21, 1 (`loop`) | 18 (`stalled`), cancelled | 31 to 81 |
+| Qwen3.8 27B GSQ, 64k | 18, 18 | 21, 21 | 29, 3 (`loop`) | 53 to 252 |
+
+| | Tasks that pass at 64k before | Tasks that pass at 64k after | `verdict.py` |
+| --- | --- | --- | --- |
+| Qwen3.6-35B-A3B, long cases | 2 of 6 | 3 of 6 | no change: 1.00 and 0.89 against 2.57 and 1.05 |
+| Qwen3.8 27B GSQ, long cases | 3 of 6 | 5 of 6 | pass: 1.00 and 2.00 against 3.00 and 2.10 |
+| Qwen3.6-35B-A3B, short cases `pr2`, `pr3`, `pr7` | 5 of 6, 54 of 66 probes | 6 of 6, 66 of 66 probes | no change: 2.00 and 2.82 against 3.00 and 3.00 |
+
+Findings:
+
+- Each compaction now ends at about 29900 tokens. Before, it ended at
+  17000 to 56000 tokens.
+- `long2` at 64k passes in 3 of 4 runs. Before, it passed in 0 of 4.
+- The scores of the long cases have a part from the kept patch: before, a
+  task that stopped had the score 0. The count of the tasks that pass does
+  not have this part.
+- The short cases did not become worse.
+- Qwen3.6-35B-A3B does not finish `long3` in 6 of 6 runs, at 64k and at
+  128k. A larger window does not help it there. That task is work for the
+  backup model.
+- The stall check of the server cancelled one run: the model ran one
+  test command more than 30 times with different results. A cancelled
+  task loses its work and gets no backup round. The apprentice now ends
+  such a run itself, one status line earlier
+  (`primitives/apprentice/README.md`, "Run guards").
+
+Decision: the usual model stays at 64k. The backup model takes the tasks
+that it does not finish, and at 128k the usual model fills the 24 GB of
+the GPU. The runs do not show that 128k is better for it than 64k with
+the new compaction: `long2` passes in 1 of 2 runs against 2 of 2, and
+that is too few runs. The backup model stays at 128k: it finished each
+long case there, and at 64k it stopped in 1 of 6 runs.

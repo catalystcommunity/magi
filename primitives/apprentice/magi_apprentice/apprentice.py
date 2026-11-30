@@ -747,9 +747,15 @@ class Apprentice:
                         stop = stop or g
                     recent.append(_describe(call.name, call.arguments, ok))
                     seen.append(recent[-1] + " -> " + " ".join(content.split())[:200])
-                    if self.on_progress and res.tool_calls % lim.progress_every == 0:
-                        self._note(f"step {res.steps}, {res.tool_calls} tool calls: "
-                                   + "; ".join(recent[-lim.progress_every:]))
+                    if lim.progress_every > 0 and res.tool_calls % lim.progress_every == 0:
+                        actions = "; ".join(recent[-lim.progress_every:])
+                        if self.on_progress:
+                            self._note(f"step {res.steps}, {res.tool_calls} tool calls: " + actions)
+                        if not r.finished and (g := guards.status(actions, lim.progress_every)) is not None:
+                            tr.record("guard", rule=g.reason, note=g.note, stop=g.stop)
+                            if g.note:
+                                notes.append(g.note)
+                            stop = stop or g
                 ctx.messages.append({"role": "tool", "tool_call_id": call.id, "_name": call.name,
                                      "_ok": ok, "content": content})
             if finished is not None:

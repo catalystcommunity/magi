@@ -55,6 +55,27 @@ class GuardsTest(unittest.TestCase):
         g.tool("edit_file", json.dumps({"path": "a"}), "error: old_string not found", False)
         self.assertIsNotNone(g.compaction())
 
+    def test_status_lines_with_the_same_actions(self):
+        g = Guards()
+        line = "bash go test -race; bash go test -race"
+        self.assertIsNone(g.status(line, 5))
+        self.assertIsNone(g.status(line, 5))
+        note = g.status(line, 5)
+        self.assertEqual((note.reason, note.stop), ("same actions", None))
+        self.assertIn("Your last 15 tool calls were the same kind of call:\nbash go test -race\n", note.note)
+        self.assertIsNone(g.status(line, 5))  # one note
+        end = g.status(line, 5)
+        self.assertEqual((end.stop, end.reason), ("loop", "the last 25 tool calls were the same kind of call"))
+
+    def test_a_different_status_line_starts_the_count_again(self):
+        g = Guards()
+        for _ in range(4):
+            g.status("bash go test", 5)
+        self.assertIsNone(g.status("edit_file a.go; bash go test", 5))
+        self.assertIsNone(g.status("bash go test", 5))
+        self.assertIsNone(g.status("bash go test", 5))
+        self.assertEqual(g.status("bash go test", 5).reason, "same actions")
+
     def test_a_question_gets_no_note_about_compactions(self):
         g = Guards(edits=False)
         self.assertEqual([g.compaction() for _ in range(4)], [None] * 4)
@@ -134,6 +155,21 @@ class GuardsInTheLoopTest(unittest.TestCase):
                          [("repeat", None), ("the same command ran 5 times with the same result", "loop")])
         # The note is in the request after the third result.
         self.assertIn("You ran the same command 3 times", model.requests[3][-1]["content"])
+
+    def test_one_kind_of_command_with_different_results_ends_the_run_with_loop(self):
+        # The command is the same in the first 80 characters, and each result
+        # differs: the rule for the same call does not see it.
+        class Counting(MemExecution):
+            def exec(self, req):
+                self.execs.append(req)
+                return _res(0, f"ok {len(self.execs)}".encode(), b"")
+        prefix = "cd /work/repo/primitives/inference && GOWORK=off go test -count=1 -race -timeout 60s -run "
+        script = [reply(call("bash", command=prefix + f"Test{i}")) for i in range(40)]
+        r, model, guards = run(script, exec_=Counting())
+        self.assertEqual((r.status, r.steps), ("loop", 25))
+        self.assertEqual([(g["rule"], g["stop"]) for g in guards],
+                         [("same actions", None), ("the last 25 tool calls were the same kind of call", "loop")])
+        self.assertIn("Your last 15 tool calls were the same kind of call", model.requests[15][-1]["content"])
 
     def test_an_environment_error_note_reaches_the_model(self):
         ex = FailingExec("error: download of config.json failed (Connection reset by peer)")

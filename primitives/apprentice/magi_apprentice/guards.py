@@ -40,6 +40,14 @@ THINKING_CUTS_STOP = 6
 # context fills, and the compaction removes what it read. A note at this count.
 COMPACTIONS_NO_EDIT = 2
 
+# Status lines with the same actions: the model runs one kind of call again
+# and again, and the results differ, so the rule for the same call does not
+# see it. The stall check of the server (magi/compose/stall.go) cancels a
+# task at 6 such lines, and a cancelled task loses its work and gets no
+# backup round. This rule ends the run one line before that.
+STATUS_NOTE = 3
+STATUS_STOP = 5
+
 EDIT_TOOLS = {"edit_file", "write_file"}
 
 REPEAT = ("You ran {what} {n} times, and it gave the same result each time. Do not run it "
@@ -53,6 +61,9 @@ READ_AGAIN = ("The context was compacted {n} times, and you changed no file betw
               "this task do not all fit in the context at one time. Work on one file at a time: "
               "read the part that you need, make the change, then go to the next file. Make the "
               "first change now.")
+SAME_ACTIONS = ("Your last {n} tool calls were the same kind of call:\n{what}\nMore runs of it do not "
+                "change the result. Read the output of the last run and find the cause in the code. "
+                "Then change the code, or call finish and report what blocks you.")
 ENVIRONMENT = ("This error comes from the environment, not from the code: {line}\nDo not try to "
                "fix the environment (no installs, no downloads, no changes outside the "
                "repository). Continue with the work that does not need it, and name the error in "
@@ -172,6 +183,9 @@ class Guards:
         self.thinking_cuts = 0
         self.compactions_since_edit = 0
         self.noted_compaction = False
+        self.last_actions = ""
+        self.same_status = 0
+        self.noted_status = False
 
     def step(self) -> Action | None:
         """Count one model call. A run with no change to a file gets a note at
@@ -198,6 +212,22 @@ class Guards:
         if n >= COMPACTIONS_NO_EDIT and not self.noted_compaction:
             self.noted_compaction = True
             return Action(note=READ_AGAIN.format(n=n), reason="compactions with no edit")
+        return None
+
+    def status(self, actions: str, calls: int) -> Action | None:
+        """Look at one status line: the actions of the last calls tool calls.
+        Lines with the same actions, one after the other, get a note at
+        STATUS_NOTE and end the run at STATUS_STOP."""
+        if actions != self.last_actions:
+            self.last_actions, self.same_status, self.noted_status = actions, 0, False
+        self.same_status += 1
+        n = self.same_status
+        if n >= STATUS_STOP:
+            return Action(stop="loop", reason=f"the last {n * calls} tool calls were the same kind of call")
+        if n >= STATUS_NOTE and not self.noted_status:
+            self.noted_status = True
+            what = actions.split("; ")[-1]
+            return Action(note=SAME_ACTIONS.format(n=n * calls, what=what), reason="same actions")
         return None
 
     def thinking_cut(self) -> Action | None:

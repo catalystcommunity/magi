@@ -203,9 +203,17 @@ the model does not change its approach. The transcript records each rule as
 | No `edit_file` or `write_file` | after 40 steps (25 in a round with a review comment) | after 120 steps (75), status `no_progress` |
 | An environment error in a failed tool result (for example `Connection reset by peer`, `no space left on device`) | once for each kind: do not fix the environment, report it | none |
 | Compactions of the context with no `edit_file` or `write_file` between them | at 2: work on one file at a time | none; the rule for steps with no change ends the run |
+| Status lines with the same actions, one after the other. A status line has the last 5 tool calls | at 3 lines (15 calls) | at 5 lines (25 calls), status `loop` |
 
 The end of a run by a rule makes one more model call without tools, for the
 summary, as at a limit.
+
+The rule for status lines finds a model that runs one kind of command again
+and again with different results, for example a test that fails only in
+some runs. The stall check of the server cancels a task at 6 such lines.
+A cancelled task loses its work, and it gets no backup round. This rule
+ends the run one line before that, so the work stays and the task goes on
+as after each `loop`.
 
 ## Diff rules
 
