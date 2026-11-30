@@ -80,9 +80,11 @@ func (s *System) backupModel(ctx context.Context, a workflowapi.Assignment, gave
 	case a.Vars["backup.model"] != "":
 		// One backup round for each run.
 		return ""
-	case a.Vars["model"] != "" || a.Vars["base"] != "":
-		// An operator named the model of the run, or the run measures a
-		// model (an eval run): a different model is a different run.
+	case a.Vars["model"] != "":
+		// An operator named the model of the run: a different model is a
+		// different run. An eval run that measures a model names it. A run
+		// with a start commit and no named model measures the routes of
+		// the catalog, and the backup model is a part of them.
 		return ""
 	case !gaveUp && a.Vars["apprentice.guard_stop"] != "true" && !backupStatuses[a.Vars["apprentice.status"]]:
 		return ""

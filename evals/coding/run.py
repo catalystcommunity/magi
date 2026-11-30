@@ -1,6 +1,6 @@
 """Run the cases of the coding eval through the code-change workflow of Magi.
 
-  python3 evals/coding/run.py --url URL --token-file F --model JSON --label L
+  python3 evals/coding/run.py --url URL --token-file F (--model JSON | --routes) --label L
       [--cases pr2,pr5 | --set long] [--max-minutes 240]
       [--out evals/coding/results]
 
@@ -9,7 +9,9 @@ have no "set" field in cases.jsonl. --set runs the cases of one set.
 
 Each case starts one task: kind code-change, repo magi, the title of the
 case, the instructions of cases/<id>.md, the base of the case, and the
-model of the candidate. The script polls the task until it waits for a
+model of the candidate. With --routes, the task names no model: the routes
+of the model catalog select the model of the work, and the task can get a
+round with the backup model. The script polls the task until it waits for a
 decision or ends, then writes result.json and the diff of the task. It
 never decides: a person grades the run and rejects it.
 """
@@ -90,6 +92,20 @@ def work_totals(task):
             if m.group(4):
                 out["cost"] = round((out["cost"] or 0) + float(m.group(4)), 3)
     return out
+
+
+BACKUP_NOTE = re.compile(r"A work round with the backup model (\S+) starts\.")
+
+
+def backup_model(task):
+    """The backup model that did a work round of the task, or None."""
+    for st in task.steps:
+        if st.step != "backup":
+            continue
+        for note in st.notes:
+            if m := BACKUP_NOTE.search(note):
+                return m.group(1)
+    return None
 
 
 def check_view(task):
@@ -191,6 +207,7 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
         "files": sorted(set(files) | set(case.get("changed", []))),
         "diff_files": sorted(files),
         "diff_partial": partial,
+        "backup_model": backup_model(task) if task else None,
     }
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "result.json"), "w") as f:
@@ -236,8 +253,10 @@ def main(argv=None, client=None, sleep=time.sleep):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--url", required=True)
     ap.add_argument("--token-file", required=True)
-    ap.add_argument("--model", required=True,
+    ap.add_argument("--model", default="",
                     help='the model field of StartTask, for example \'{"name": "qwen3.6-35b-a3b-studiodt"}\'')
+    ap.add_argument("--routes", action="store_true",
+                    help="name no model: the routes of the catalog select it, and a backup round is possible")
     ap.add_argument("--label", required=True, help="names the candidate in the output path")
     ap.add_argument("--cases", default="", help="comma-separated case ids; the default is the short cases")
     ap.add_argument("--set", default="", help='run the cases of this set, for example "long"')
@@ -246,8 +265,10 @@ def main(argv=None, client=None, sleep=time.sleep):
     ap.add_argument("--checks-dir", default="",
                     help="a directory with <id>.md files of acceptance checks, added at the end of the instructions")
     args = ap.parse_args(argv)
-    model = json.loads(args.model)
-    if not isinstance(model, dict) or not model.get("name"):
+    if bool(args.model) == args.routes:
+        raise SystemExit("use --model or --routes, not the two and not none")
+    model = {"routes": True} if args.routes else json.loads(args.model)
+    if not args.routes and (not isinstance(model, dict) or not model.get("name")):
         raise SystemExit('--model must be a JSON object with a "name" field')
     cases = pick_cases(load_cases(os.path.join(here, "cases.jsonl")), args.cases, args.set)
     if client is None:
@@ -262,7 +283,7 @@ def main(argv=None, client=None, sleep=time.sleep):
         started = time.monotonic()
         task = call(client, "start_task", T.StartTaskRequest(
             kind="code-change", instructions=instructions, title=case["title"], repo="magi",
-            model=args.model, base=case["base"]))
+            model=args.model or None, base=case["base"]))
         log("%s: %s started" % (case["id"], task.id))
         try:
             task, timed_out = poll(client, task.id, args.max_minutes, sleep=sleep)

@@ -90,8 +90,7 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   the backup model (`docs/models.md`, "Backup model"). With no backup
   model, or after the backup round, the task stops (three failed checks) or
   waits in `blocked`. Code decides this; the step makes no model call. A
-  run with a model that an operator named, and an eval run, get no backup
-  round.
+  run with a model that an operator named gets no backup round.
 - `blocked` waits for `decide` from the run owner when the apprentice stopped
   without a result (a guard stop, a model endpoint that is down, or no money
   or quota left at the provider), or when the environment broke the check.

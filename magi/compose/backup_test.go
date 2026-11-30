@@ -180,21 +180,30 @@ func TestBackupRoundAfterAFailedCheckOfAGuardStop(t *testing.T) {
 	}
 }
 
-// An operator named the model of the run, or the run measures a model (an
-// eval run with a base): no different model does its work.
-func TestNoBackupRoundForANamedModelOrAnEvalRun(t *testing.T) {
+// An operator named the model of the run: no different model does its
+// work. An eval run that measures a model names it.
+func TestNoBackupRoundForANamedModel(t *testing.T) {
 	sys, w := backupEnv(t, "careful")
-	for _, more := range []map[string]string{{"model": `{"name":"usual"}`}, {"base": "1a2b3c4"}} {
-		vars := map[string]string{}
-		for k, v := range gaveUp {
-			vars[k] = v
-		}
-		for k, v := range more {
-			vars[k] = v
-		}
-		if res, _ := backupStep(t, sys, w, vars); res.Outcome != "give-up" {
-			t.Fatalf("%v: result = %+v", more, res)
-		}
+	vars := map[string]string{"model": `{"name":"usual"}`, "base": "1a2b3c4"}
+	for k, v := range gaveUp {
+		vars[k] = v
+	}
+	if res, _ := backupStep(t, sys, w, vars); res.Outcome != "give-up" {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// A run with a start commit and no named model measures the routes of the
+// catalog: the backup model is a part of them.
+func TestBackupRoundForARunWithAStartCommit(t *testing.T) {
+	sys, w := backupEnv(t, "careful")
+	vars := map[string]string{"base": "1a2b3c4"}
+	for k, v := range gaveUp {
+		vars[k] = v
+	}
+	res, _ := backupStep(t, sys, w, vars)
+	if res.Outcome != "work" || res.Outputs["backup.model"] != "careful" {
+		t.Fatalf("result = %+v", res)
 	}
 }
 

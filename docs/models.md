@@ -136,7 +136,8 @@ workflow starts one work round with the backup model (`magi/README.md`,
 - Each run gets one backup round. After it, the task stops or waits for a
   person, as with no backup model.
 - A run with a model that an operator named gets no backup round. An eval
-  run gets none.
+  run that measures a model names it, so it gets none. An eval run with
+  `--routes` names no model: it can get the backup round.
 - A gone endpoint or gone money is no cause for a backup round: the chain
   of the work task has the next endpoint.
 

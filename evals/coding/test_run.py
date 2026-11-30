@@ -254,11 +254,49 @@ class TestMain(unittest.TestCase):
         self.out = os.path.join(self.dir.name, "results")
         self.addCleanup(self.dir.cleanup)
 
-    def run_main(self, client, cases="pr2", minutes="1", extra=()):
-        argv = ["--url", "http://example.local", "--token-file", "/dev/null", "--model",
-                '{"name": "m1", "context_tokens": 60000}', "--label", "cand", "--cases", cases,
-                "--max-minutes", minutes, "--out", self.out, *extra]
+    def run_main(self, client, cases="pr2", minutes="1", extra=(),
+                 model=("--model", '{"name": "m1", "context_tokens": 60000}')):
+        argv = ["--url", "http://example.local", "--token-file", "/dev/null", *model, "--label", "cand",
+                "--cases", cases, "--max-minutes", minutes, "--out", self.out, *extra]
         R.main(argv, client, sleep=lambda s: None)
+
+    def test_routes_names_no_model_and_the_result_has_the_backup_model(self):
+        class C:
+            started = []
+
+            def start_task(self, req):
+                self.started.append(req)
+                return task("running", [], "prepare")
+
+            def get_task(self, req):
+                return task("waiting", [
+                    step("work", "done", WORK_NOTES),
+                    step("check", "done", ["Running ./tools/check.sh"], outcome="guard-stop"),
+                    step("backup", "done", ["A work round with the backup model careful-1 starts."], outcome="work"),
+                    step("work", "done", WORK_NOTES),
+                    step("check", "done", ["Checks passed."], outcome="pass"),
+                    step("review", "waiting"),
+                ], "review")
+
+            def get_task_diff(self, req):
+                return T.TaskDiff(task=req.id, patch="", truncated=False, files=[])
+
+            def get_task_output(self, req):
+                raise RpcError(404, "no output")
+
+        c = C()
+        self.run_main(c, model=("--routes",))
+        self.assertIsNone(c.started[0].model)
+        self.assertEqual(c.started[0].base, "c347c04a923a3ad3c435265bcd3345d5572fb552")
+        with open(os.path.join(self.out, "cand", "pr2", "result.json")) as f:
+            r = json.load(f)
+        self.assertEqual((r["model"], r["backup_model"]), ({"routes": True}, "careful-1"))
+
+    def test_model_and_routes_together_stop_and_none_stops(self):
+        for model in (("--routes", "--model", '{"name": "m1"}'), ()):
+            with self.assertRaises(SystemExit) as e:
+                self.run_main(object(), model=model)
+            self.assertIn("--model or --routes", str(e.exception))
 
     def test_checks_dir_adds_the_checks_to_the_started_task(self):
         checks = os.path.join(self.dir.name, "checks")
@@ -331,6 +369,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(r["apprentice"], {"status": "finished", "steps": 42, "tool_calls": 87, "cost": 2.647})
         self.assertEqual(r["minutes"], 0.0)
         self.assertFalse(r["diff_partial"])
+        self.assertIsNone(r["backup_model"])
         self.assertIn("f", r["files"])
         self.assertIn("primitives/apprentice/README.md", r["files"])  # the changed files of the case
         with open(os.path.join(d, "diff.patch")) as f:

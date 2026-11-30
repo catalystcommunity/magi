@@ -236,7 +236,12 @@ python3 evals/coding/run.py --url URL --token-file F \
 ```
 
 `--model` is the JSON object of the `model` field of `StartTask`
-(`docs/models.md`). `--label` names the candidate in the output path.
+(`docs/models.md`). `--routes` replaces `--model`: the task names no
+model. Then the routes of the model catalog select the model of the work,
+and the task can get one round with the backup model (`docs/models.md`,
+"Backup model"). Use it to measure the installation as it is, not one
+model. `result.json` then has `backup_model`: the backup model that did a
+work round, or null. `--label` names the candidate in the output path.
 With no more options, the script runs the short cases: the cases that
 have no `set`. `--cases pr2,pr5` runs the cases that it names, of each
 set. `--set long` runs the cases of one set ("Long cases"). Use `--cases`
