@@ -371,3 +371,23 @@ the GPU. The runs do not show that 128k is better for it than 64k with
 the new compaction: `long2` passes in 1 of 2 runs against 2 of 2, and
 that is too few runs. The backup model stays at 128k: it finished each
 long case there, and at 64k it stopped in 1 of 6 runs.
+
+### The usual model, then the backup model (2026-11-30)
+
+One run of `long3` with `--routes`: the task names no model, so the routes
+of the catalog select the models, as for a task of a person.
+
+| Round | Model | Result |
+| --- | --- | --- |
+| Work 1 | Qwen3.6-35B-A3B, 64k | `step_limit` after 150 model calls; the check failed |
+| Work 2 | Qwen3.6-35B-A3B, 64k | `loop` after 53 model calls; the check failed |
+| Work 3 | Qwen3.6-35B-A3B, 64k | `loop` after 121 model calls; the check ended with `guard-stop` |
+| Backup | Qwen3.8 27B GSQ, 128k | `finished` after 106 model calls; the check passed at its first attempt |
+
+The task passed 28 of 29 probes and took 208 minutes. The backup model
+started from the work of the usual model and from the output of the last
+failed check. The checker and the model review passed its change.
+
+This is one run. It shows that the hand-over works on a task that the
+usual model does not finish. It does not show how frequently the backup
+model finishes such a task.
