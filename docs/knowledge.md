@@ -236,6 +236,15 @@ same message, at the same time:
   `deployed-at`, `test-deployment-at`, `version`, and more). The model can
   make a new one in the same style.
 - The value of `is-a` is also the summary of a thing that has none.
+- Code decides if the other side of a fact is a thing or a text. A model
+  puts a name in the value as often as in the object, and a fact with a
+  text links nothing: "What uses Corndogs?" needs the facts that point to
+  the thing Corndogs. A name of 5 words or fewer is a thing. The other
+  side of `is-a`, `version`, `port`, `started-on`, and `formerly-named` is
+  a text, and so is a number or a date.
+- Each thing has the kind `thing`. A model gives one name the kind
+  `project` in one message and `system` in the next, and the store keeps
+  a second thing for a second kind.
 - A thing has one `version` and one `port`: a new statement replaces the
   old value. A thing has more than one `uses` and `deployed-at`.
 
@@ -269,7 +278,18 @@ expected facts (the subject and a word of the object or value must agree):
 | Thing notes | qwen3.6-35b-a3b, no thinking | 114 of 126 | 2.7 |
 | Thing notes | qwen3.6-35b-a3b, thinking | 117 of 126 | 17.1 |
 
-The better result is from the prompt, not from a larger model. Of the 400
+The better result is from the prompt, not from a larger model.
+
+The same 21 messages as a conversation with the engineering persona in a
+development installation, each time with a new person, and then the facts
+of the graph against the 126 expected facts:
+
+| | Facts in the graph | Fact lines | Lines of more than 22 words |
+| --- | --- | --- | --- |
+| Before the thing notes | 54 of 126 | 42 | 13 |
+| With the thing notes | 116 of 126 | 196 | 0 |
+
+Of the 400
 messages of the note taker test set (`evals/notetaker`), 49 start the
 reading and none has 3 or more items, so that set gets the same items as
 before.

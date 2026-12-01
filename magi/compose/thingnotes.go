@@ -150,6 +150,13 @@ func thingInput(text string, before []conversationapi.Utterance) string {
 // version is 0.8.2".
 var thingUpdates = map[string]bool{"version": true, "port": true}
 
+// thingText are relations whose other side is a text, not a thing.
+var thingText = map[string]bool{"is-a": true, "version": true, "port": true, "started-on": true, "formerly-named": true}
+
+// numberFirst matches a text that starts with a number, a version, or a
+// date: it is a value.
+var numberFirst = regexp.MustCompile(`(?i)^(v?\d|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d)`)
+
 // thingSingle are the other relations with one value. A second value is
 // not recorded: the first stays until the person changes it.
 var thingSingle = map[string]bool{"is-a": true, "started-on": true, "formerly-named": true, "origin": true}
@@ -199,14 +206,35 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		if isSelf(it.Subject) || slicesContainsFold(selfLabels, it.Subject) {
 			continue
 		}
-		if it.Object != "" {
-			it.Value = ""
+		// Code decides if the other side of the fact is a thing or a text:
+		// a model puts a name in the value as often as in the object, and a
+		// fact with a text links nothing ("What uses Corndogs?" needs the
+		// facts that point to the thing Corndogs). A short text is a name,
+		// except after a relation that takes a text (is-a, version, port)
+		// and except a number or a date.
+		other := it.Object
+		if other == "" {
+			other = it.Value
 		}
+		switch {
+		case thingText[it.Relation] || numberFirst.MatchString(other):
+			it.Object, it.Value = "", other
+		case len(strings.Fields(other)) > 5:
+			// A sentence where a name must be: it links nothing.
+			continue
+		default:
+			it.Object, it.Value = other, ""
+		}
+		// One thing for one name: the kind of a model differs from message
+		// to message ("project", then "system"), and the store keeps a
+		// second thing for a second kind. The kind "thing" agrees with each
+		// kind that is there.
+		it.SubjectKind, it.ObjectKind = "", ""
 		if !strings.Contains(folded, foldText(it.Subject)) || !inWords(folded, it.Object+it.Value) {
 			continue
 		}
-		// A name has a few words. A sentence as the object links nothing.
-		if len(strings.Fields(it.Object)) > 6 || len(strings.Fields(it.Value)) > 14 {
+		// What a thing is has a few words, not a paragraph.
+		if len(strings.Fields(it.Value)) > 14 {
 			continue
 		}
 		if strings.EqualFold(it.Subject, it.Object) {

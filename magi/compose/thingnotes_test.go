@@ -77,6 +77,26 @@ func TestGuardThingNotes(t *testing.T) {
 	if strings.Join(got, "; ") != want {
 		t.Fatalf("kept:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
 	}
+	// The other side of a fact is a thing when it is a short name, also when
+	// the model gave it as the value, and a text after is-a, for a number,
+	// and for a date. The kinds of the model go: one thing for one name.
+	shaped := guardThingNotes([]noteItem{
+		{Subject: "Reactorcide", SubjectKind: "system", Relation: "uses", Value: "Corndogs"},
+		{Subject: "Corndogs", SubjectKind: "project", Relation: "written-in", Object: "Go", ObjectKind: "thing"},
+		{Subject: "Corndogs", Relation: "is-a", Object: "task-state service"},
+		{Subject: "Corndogs", Relation: "listens-on", Object: "5080"},
+		{Subject: "Corndogs", Relation: "current-release", Object: "0.8.1"},
+	}, projectMessage)
+	var sides []string
+	for _, it := range shaped {
+		if it.SubjectKind != "" || it.ObjectKind != "" {
+			t.Fatalf("kind stays: %+v", it)
+		}
+		sides = append(sides, it.Relation+" object="+it.Object+" value="+it.Value)
+	}
+	if got, want := strings.Join(sides, "; "), "uses object=Corndogs value=; written-in object=Go value=; is-a object= value=task-state service; listens-on object= value=5080; current-release object= value=0.8.1"; got != want {
+		t.Fatalf("object or value:\n%s\nwant:\n%s", got, want)
+	}
 	// One version, one port, one is-a: no second value. More than one use.
 	also := map[string]bool{}
 	for _, it := range out {
