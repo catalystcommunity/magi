@@ -215,7 +215,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	transcript := filepath.Join(dir, "transcript.jsonl")
 	args := []string{"-m", "magi_apprentice", "run", "--environment", a.Vars["environment"], "--workdir", a.Vars["workdir"],
 		"--instructions", "@" + instr, "--transcript", transcript, "--no-upload"}
-	flags := map[string]string{"--check-command": a.Vars["check_command"], "--check-output": a.Vars["check_output"],
+	flags := map[string]string{"--check-command": firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]), "--check-output": a.Vars["check_output"],
 		"--title": a.Vars["title"], "--review-comment": roundComment(a.Vars), "--lessons": a.Vars["lessons"], "--model": a.Vars["model"]}
 	if ask {
 		// No check, no review round, no lessons of code reviews.
@@ -617,7 +617,7 @@ func roundComment(vars map[string]string) string {
 
 func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	env, workdir, branch, name := a.Vars["environment"], a.Vars["workdir"], a.Vars["branch"], a.Vars["repo"]
-	command := firstNonEmpty(a.Vars["check_command"], "./tools/check.sh")
+	command := firstNonEmpty(r.Cfg.Repos[name].CheckCommand, a.Vars["check_command"], "./tools/check.sh")
 	r.note(ctx, st, "Running "+command)
 	res, err := r.exec(ctx, env, workdir, command+" 2>&1", 30*60000)
 	if err != nil {
