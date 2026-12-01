@@ -327,3 +327,34 @@ func TestQueueChild(t *testing.T) {
 		t.Errorf("only = %+v", got)
 	}
 }
+
+// A plan that is cut or empty gets more tokens two times. Then the queue
+// stops at the task and waits for the person; the run does not fail.
+func TestTaskQueuePlanThatIsCut(t *testing.T) {
+	answers := []string{`{"action":"change","repo":"magi","title":"Wider`, ``}
+	m := &planModel{}
+	m.reply = func(n int, _ []model.Message) (model.Message, error) {
+		if n <= len(answers) {
+			return model.Message{Role: "assistant", Content: answers[n-1]}, nil
+		}
+		return plan("change", "magi", "Wider cards", ""), nil
+	}
+	sys, _, _, _, q := queueEnv(t, m, queueItem{ID: "t1", Title: "Wider cards"})
+	queueStep(t, sys, q, "next")
+	if o := queueStep(t, sys, q, "start"); o != "started" || m.calls != 3 {
+		t.Fatalf("start: %s after %d model calls, %v", o, m.calls, q.Vars)
+	}
+
+	m = &planModel{}
+	m.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: `{"action":`}, nil
+	}
+	sys, w, _, _, q := queueEnv(t, m, queueItem{ID: "t1", Title: "Wider cards"})
+	queueStep(t, sys, q, "next")
+	if o := queueStep(t, sys, q, "start"); o != "failed" || m.calls != 3 || !strings.Contains(q.Vars["queue.why"], "the model gave no plan for the task") {
+		t.Fatalf("start with no plan: %s after %d model calls, %v", o, m.calls, q.Vars)
+	}
+	if last := w.replies()[len(w.replies())-1]; !strings.Contains(last, `stopped at the task "Wider cards"`) {
+		t.Fatalf("notice = %q", last)
+	}
+}
