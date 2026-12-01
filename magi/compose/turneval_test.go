@@ -1172,3 +1172,69 @@ func TestTurnEvalRepositories(t *testing.T) {
 		}
 	}
 }
+
+// In the evening the model gives the end of quiet mode as a clock time,
+// which is correct. This test checks that q01 accepts both a duration
+// and a clock time for the until argument.
+func TestTurnEvalQuietCaseClockTime(t *testing.T) {
+	cases := loadEvalCases(t, "../../evals/turn/core-v7.json")
+	var q01 *evalCase
+	for i := range cases {
+		if cases[i].Id == "q01" {
+			q01 = &cases[i]
+			break
+		}
+	}
+	if q01 == nil {
+		t.Fatal("core-v7 has no case q01")
+	}
+	step := q01.Steps[0]
+
+	// Values that must pass the regex.
+	passing := []string{
+		"2 hours", "for 2 hours", "120 minutes", "2h",
+		"22:30", "10:30 pm", "10:30 PM", "until 22:30", "11pm", "12:15 p.m.",
+	}
+	for _, v := range passing {
+		calls := []map[string]any{{"tool": "quiet_mode", "args": map[string]any{"until": v}, "result": "Quiet mode is on until Tuesday 22:30."}}
+		fails := checkEvalStep(step, calls, "Quiet mode is on.")
+		if len(fails) != 0 {
+			t.Fatalf("q01 with %q: %d failures, want 0: %v", v, len(fails), fails)
+		}
+	}
+
+	// Values that must fail the regex.
+	failing := []string{
+		"3 hours", "12 hours", "2", "off", "tomorrow",
+		"", "at about 22:30", "2 hours or so",
+	}
+	for _, v := range failing {
+		calls := []map[string]any{{"tool": "quiet_mode", "args": map[string]any{"until": v}, "result": "Quiet mode is on until Tuesday 22:30."}}
+		fails := checkEvalStep(step, calls, "Quiet mode is on.")
+		if len(fails) != 1 || !strings.Contains(fails[0], "with the arguments") {
+			t.Fatalf("q01 with %q: %d failures, want 1 containing 'with the arguments': %v", v, len(fails), fails)
+		}
+	}
+
+	// core-v5 and core-v6 did not use q01 with this check.
+	// They still accept only a duration, so clock-time values fail.
+	for _, set := range []string{"../../evals/turn/core-v5.json", "../../evals/turn/core-v6.json"} {
+		cases := loadEvalCases(t, set)
+		var q01v *evalCase
+		for i := range cases {
+			if cases[i].Id == "q01" {
+				q01v = &cases[i]
+				break
+			}
+		}
+		if q01v == nil {
+			t.Fatalf("%s: no case q01", set)
+		}
+		step := q01v.Steps[0]
+		calls := []map[string]any{{"tool": "quiet_mode", "args": map[string]any{"until": "22:30"}, "result": "Quiet mode is on until Tuesday 22:30."}}
+		fails := checkEvalStep(step, calls, "Quiet mode is on.")
+		if len(fails) != 1 || !strings.Contains(fails[0], "with the arguments") {
+			t.Fatalf("%s q01 with %q: %d failures, want 1: %v", set, "22:30", len(fails), fails)
+		}
+	}
+}
