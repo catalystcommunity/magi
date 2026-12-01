@@ -265,7 +265,7 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 			s.Log.Warn("thing notes", "run", a.Run, "err", t.err)
 		}
 		log.Calls = append(log.Calls, entry)
-		items = mergeThingNotes(items, things)
+		items = mergeThingNotes(items, things, utt.Text)
 	}
 	var done []string
 	// The note taker writes only knowledge, whatever the model gave.

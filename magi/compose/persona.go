@@ -588,6 +588,12 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		}
 		return describeKnowledge(items, records, time.Now()), nil
 	case "remember":
+		// A sentence as the object makes a thing with that sentence as its
+		// name, which no other fact finds. A model gave "semver-tags uses
+		// <two sentences>" for a message about a tool.
+		if len(strings.Fields(args["object"])) > longObject || len(strings.Fields(args["value"])) > longValue {
+			return "Not recorded: the object is the name of one thing (a few words), and a value is short. Give one fact for each thing that the sentence names. For what the subject is, use the relation is-a with a few words, or the summary.", nil
+		}
 		c, note, err := s.remember(ctx, a.Owner, displayName(a), fact{subject: args["subject"], subjectKind: args["subject_kind"], relation: args["relation"],
 			object: args["object"], objectKind: args["object_kind"], value: args["value"], summary: args["summary"], also: args["also"] == "true"}, false, &utt.Id)
 		if err != nil {

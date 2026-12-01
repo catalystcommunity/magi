@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/catalystcommunity/magi/magi/model"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 )
 
 const projectMessage = "Corndogs is our task-state service. It is a Go server with a CLI, and it speaks RPC on port 5080. Reactorcide and TallyOwl use Corndogs. The current version is 0.8.1."
@@ -61,6 +62,7 @@ func TestGuardThingNotes(t *testing.T) {
 		{Subject: "Kubernetes", Relation: "runs", Object: "Corndogs"},                                                  // a subject that the message does not name
 		{Subject: "Corndogs", Relation: "written-in", Object: "Haskell"},                                               // an object that the message does not name
 		{Subject: "Corndogs", Relation: "uses", Object: "Corndogs"},                                                    // itself
+		{Subject: "Corndogs", Relation: "uses", Object: "not Reactorcide"},                                             // what is not the case
 		{Subject: "Corndogs", Relation: "described-as", Object: "Go server with a CLI and it speaks RPC on port 5080"}, // a sentence
 	}
 	out := guardThingNotes(in, projectMessage, "Tod")
@@ -103,7 +105,7 @@ func TestMergeThingNotes(t *testing.T) {
 		{Op: "update", Id: "clm_1", Subject: "me", Relation: "dentist", Value: "Dr. Chen"},
 	}
 	few := []noteItem{{Op: "remember", Subject: "Corndogs", Relation: "port", Value: "5080", thing: true}}
-	if got := mergeThingNotes(personal, few); len(got) != len(personal) {
+	if got := mergeThingNotes(personal, few, projectMessage); len(got) != len(personal) {
 		t.Fatalf("a message with one thing item changed the items of the note taker: %+v", got)
 	}
 	things := guardThingNotes([]noteItem{
@@ -111,12 +113,41 @@ func TestMergeThingNotes(t *testing.T) {
 		{Subject: "Reactorcide", Relation: "uses", Object: "Corndogs"},
 		{Subject: "TallyOwl", Relation: "uses", Object: "Corndogs"},
 	}, projectMessage)
-	var got []string
-	for _, it := range mergeThingNotes(personal, things) {
-		got = append(got, it.Op+" "+it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+	merged := func(text string) string {
+		var got []string
+		for _, it := range mergeThingNotes(personal, things, text) {
+			got = append(got, it.Op+" "+it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+		}
+		return strings.Join(got, "; ")
 	}
-	want := "remember me works-at Juniper Labs; update me dentist Dr. Chen; remember Corndogs is-a task-state service; remember Reactorcide uses Corndogs; remember TallyOwl uses Corndogs"
-	if strings.Join(got, "; ") != want {
-		t.Fatalf("merged:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
+	// The message only tells facts: an update of the note taker is a guess
+	// (it changed a fact of the notes with a near name).
+	want := "remember me works-at Juniper Labs; remember Corndogs is-a task-state service; remember Reactorcide uses Corndogs; remember TallyOwl uses Corndogs"
+	if got := merged(projectMessage); got != want {
+		t.Fatalf("merged:\n%s\nwant:\n%s", got, want)
+	}
+	// Words of a change: the update of the note taker stays.
+	want = "remember me works-at Juniper Labs; update me dentist Dr. Chen; remember Corndogs is-a task-state service; remember Reactorcide uses Corndogs; remember TallyOwl uses Corndogs"
+	if got := merged(projectMessage + " We switched dentists, by the way."); got != want {
+		t.Fatalf("merged with a change:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The tool remember refuses a sentence as the object or a long text as
+// the value, and tells the model what to give. No record is made.
+func TestRememberRefusesASentenceAsTheObject(t *testing.T) {
+	sys, _, _ := eventEnv(t, nil)
+	ctx := sys.AsService(context.Background())
+	a := taskStep(sys, "run_r1", 0)
+	said := conversationapi.Utterance{Id: "utt_1", Stream: "str_1", Author: turnOwner, AuthorKind: "human"}
+	gate := &toolTurn{a: a, as: conversationLens{person: turnOwner, persona: Engineering}, utt: said, ts: &turnState{effects: map[string]effect{}}, tools: []string{"remember"}}
+	out := sys.toolGate(ctx, gate, "remember", map[string]string{"subject": "semver-tags", "relation": "uses",
+		"object": "semver-tags is a Go CLI that creates semantic version Git tags from conventional commits"})
+	if !strings.HasPrefix(out.Out, "Not recorded: the object is the name of one thing") || out.Ref != nil {
+		t.Fatalf("a sentence as the object: %q, ref %v", out.Out, out.Ref)
+	}
+	out = sys.toolGate(ctx, gate, "remember", map[string]string{"subject": "Corndogs", "relation": "description", "value": strings.Repeat("word ", longValue+1)})
+	if !strings.HasPrefix(out.Out, "Not recorded:") {
+		t.Fatalf("a long value: %q", out.Out)
 	}
 }

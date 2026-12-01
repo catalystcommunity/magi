@@ -87,6 +87,13 @@ func (s *System) entityFor(ctx context.Context, owner, ownerName, name, kind str
 	return s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: name, ActFor: &owner, Utterance: utt})
 }
 
+// longObject and longValue are the most words of the object and of the
+// value of a fact that a model records with the tool remember.
+const (
+	longObject = 8
+	longValue  = 30
+)
+
 // manyValues are relations that a subject has more than one of: a second
 // child is not a change of the first (notetaker v2 benchmark, multi-fact).
 var manyValues = regexp.MustCompile(`^(child|children|kid|kids|son|daughter|sibling|sister|brother|pet|dog|cat|friend|coworker|colleague|neighbor|cousin|aunt|uncle|grandchild|niece|nephew|allergy|allergic-to|allergies|member-of|hobby|speaks|language|plays|team-member|direct-report|report)$`)

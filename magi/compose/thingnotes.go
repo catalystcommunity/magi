@@ -154,6 +154,13 @@ var thingUpdates = map[string]bool{"version": true, "port": true}
 // not recorded: the first stays until the person changes it.
 var thingSingle = map[string]bool{"is-a": true, "started-on": true, "formerly-named": true, "origin": true}
 
+// notObject matches an object or a value that says what is not the case.
+var notObject = regexp.MustCompile(`(?i)^(not|no|never|none)\b`)
+
+// thingChange matches the words of a change or a correction that the note
+// taker needs before Magi applies its change to a message about things.
+var thingChange = regexp.MustCompile(`(?i)\b(switched|moved|changed|instead|anymore|any more|no longer|not anymore|stopped|renamed|replaced|removed|forget|there is no)\b`)
+
 func foldText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
@@ -205,6 +212,10 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		if strings.EqualFold(it.Subject, it.Object) {
 			continue
 		}
+		// "X uses not Reactorcide": a thing that is not there is no object.
+		if notObject.MatchString(it.Object + it.Value) {
+			continue
+		}
 		key := foldText(it.Subject) + "|" + it.Relation + "|" + foldText(it.Object+it.Value)
 		if seen[key] {
 			continue
@@ -219,20 +230,28 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 // mergeThingNotes gives the items to apply for one message. With fewer
 // than thingDense thing items, they are the items of the note taker. Else
 // the message is about things: the thing items replace the new facts of
-// the note taker, except a short fact of the person. The changes of the
-// note taker (update, fix, end, retract, event) stay in each case.
-func mergeThingNotes(personal, things []noteItem) []noteItem {
+// the note taker, except a short fact of the person. An event of the note
+// taker stays. Its changes (update, fix, end, retract) stay only when the
+// message has words of a change or a correction: for a message that only
+// tells facts, the note taker gave an update of a fact of the notes with a
+// near name ("Longhouse deployed-at longhouse.example.com" became the host
+// of a different system that the message named).
+func mergeThingNotes(personal, things []noteItem, text string) []noteItem {
 	if len(things) < thingDense {
 		return personal
 	}
+	changes := thingChange.MatchString(text) || fixWords.MatchString(text)
 	named := map[string]bool{}
 	for _, t := range things {
 		named[foldText(t.Subject)] = true
 	}
 	var out []noteItem
 	for _, p := range personal {
-		if p.Op != "remember" {
+		if p.Op == "event" || (p.Op != "remember" && changes) {
 			out = append(out, p)
+			continue
+		}
+		if p.Op != "remember" {
 			continue
 		}
 		other := foldText(p.Object + " " + p.Value)

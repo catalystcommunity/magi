@@ -244,9 +244,18 @@ or more words that look like names. It uses the items only when 3 or more
 stay after the checks: complete, about a thing that the message names, in
 the words of the person, with a name or a short value as the object. Then
 the items replace the new facts of the note taker, except a short fact of
-the person. The changes of the note taker (`update`, `fix`, `end`,
-`retract`, events) stay. A message with fewer items keeps the items of the
-note taker with no change.
+the person. An event of the note taker stays. Its changes (`update`,
+`fix`, `end`, `retract`) stay only when the message has words of a change
+or a correction ("switched", "moved", "no longer", "correction"). For a
+message that only tells facts, the note taker gave an update of a fact
+with a near name: the host of one system became the host of a different
+system that the message named. A message with fewer items keeps the items
+of the note taker with no change.
+
+The checks also drop an item that says what is not the case ("uses not
+Reactorcide"). The tool `remember` refuses an object of more than 8 words
+and a value of more than 30 words, for each model that calls it: a
+sentence as the object makes a thing that no other fact finds.
 
 The model is the default of the task `thing-notes` in the catalog
 (`docs/models.md`). `MAGI_THING_NOTES=false` turns the reading off.
