@@ -185,6 +185,10 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   `curl -fsS -o /dev/null --max-time 20 https://proxy.golang.org/`. When it
   fails, the round does not start (outcome `environment`), and the task
   waits in step `blocked` with the output in `apprentice.error`.
+- `check_command` on a repository in `repos` replaces the global
+  `MAGI_CHECK_COMMAND` (default `./tools/check.sh`) for that repository.
+  The check step and the apprentice work step use it instead of the global
+  value. An empty or missing field keeps the check command of the run.
 - The apprentice runs from the runner release (not from a checkout that a
   task can change). Its tools use the sandbox through an execution API on
   loopback. Its model calls go to `/runner/v1/chat/completions` on Magi,

@@ -46,6 +46,10 @@ type Repo struct {
 	// in place of a push to the default branch. The change lands when a
 	// person merges it.
 	PullRequests bool `json:"pull_requests"`
+	// CheckCommand replaces the global check_command for this repository.
+	// The check step and the apprentice work step use it instead of the
+	// global value.
+	CheckCommand string `json:"check_command"`
 }
 
 // Config is the runner configuration file.
