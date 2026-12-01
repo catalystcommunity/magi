@@ -363,8 +363,22 @@ func (c *cli) run(cmd string, args []string) error {
 			if r.Busy {
 				state = "busy"
 			}
-			fmt.Printf("%-16s %-14s %s/%s  %s  seen %s  repos %s  publishes %s\n", r.Name, r.Version, r.Os, r.Arch, state,
-				time.UnixMilli(int64(r.SeenMs)).Format("15:04:05"), strings.Join(r.Repos, ","), strings.Join(r.Publishes, ","))
+			// Build the gates field: one entry per repo name, matched by Name.
+			var gates []string
+			for _, name := range r.Repos {
+				gate := "-"
+				for _, f := range r.RepoFacts {
+					if f.Name == name {
+						if v := deref(f.Gate); v != "" {
+							gate = v
+						}
+						break
+					}
+				}
+				gates = append(gates, name+"="+gate)
+			}
+			fmt.Printf("%-16s %-14s %s/%s  %s  seen %s  repos %s  publishes %s  gates %s\n", r.Name, r.Version, r.Os, r.Arch, state,
+				time.UnixMilli(int64(r.SeenMs)).Format("15:04:05"), strings.Join(r.Repos, ","), strings.Join(r.Publishes, ","), strings.Join(gates, ","))
 			if e := deref(r.UpdateError); e != "" {
 				fmt.Printf("%-16s %s\n", "", e)
 			}
