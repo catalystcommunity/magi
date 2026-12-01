@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,21 +60,31 @@ func TestPRBody(t *testing.T) {
 	}
 }
 
-// The hello tells the facts of the repositories that have some.
+// The hello tells the facts of the repositories: what the configuration
+// says of each, and its gate.
 func TestRepoFactsOfTheHello(t *testing.T) {
 	got := repoFacts(map[string]Repo{
 		"magi":    {Upstream: "git@github.com:o/magi.git"},
-		"widgets": {Description: "The widgets shop.", TitlePattern: `^(feat|fix): `, TitleRule: "A conventional commit subject."},
-		"docs":    {Description: "The handbook."},
+		"widgets": {Description: "The widgets shop.", TitlePattern: `^(feat|fix): `, TitleRule: "A conventional commit subject.", PullRequests: true, Checks: []string{"CI"}, Gate: GateCI},
+		"docs":    {Description: "The handbook.", PullRequests: true},
 	})
-	if len(got) != 2 || got[0].Name != "docs" || got[1].Name != "widgets" {
+	if len(got) != 3 || got[0].Name != "docs" || got[1].Name != "magi" || got[2].Name != "widgets" {
 		t.Fatalf("%+v", got)
 	}
 	if *got[0].Description != "The handbook." || got[0].TitlePattern != nil || got[0].TitleRule != nil {
 		t.Fatalf("docs = %+v", got[0])
 	}
-	if *got[1].TitlePattern != `^(feat|fix): ` || *got[1].TitleRule != "A conventional commit subject." {
-		t.Fatalf("widgets = %+v", got[1])
+	if *got[2].TitlePattern != `^(feat|fix): ` || *got[2].TitleRule != "A conventional commit subject." {
+		t.Fatalf("widgets = %+v", got[2])
+	}
+	// The gate: a review on GitHub with pull requests, a person in Magi
+	// without, and what the configuration says.
+	for i, want := range []string{"review review,task", "task task", "ci ci,review,task"} {
+		g := slices.Clone(got[i].Gates)
+		slices.Sort(g)
+		if have := *got[i].Gate + " " + strings.Join(g, ","); have != want {
+			t.Errorf("%s: gate %q, want %q", got[i].Name, have, want)
+		}
 	}
 }
 

@@ -2167,6 +2167,7 @@ export function fromTaskCbor(bytes: Uint8Array): Task {
 export function toStartTaskRequestCborValue(v: StartTaskRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.base !== undefined) csilMap.set("base", v.base);
+  if (v.gate !== undefined) csilMap.set("gate", v.gate);
   csilMap.set("kind", v.kind);
   if (v.repo !== undefined) csilMap.set("repo", v.repo);
   if (v.model !== undefined) csilMap.set("model", v.model);
@@ -2185,6 +2186,7 @@ export function fromStartTaskRequestCborValue(value: CborValue): StartTaskReques
     runner: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "runner")),
     model: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "model")),
     base: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "base")),
+    gate: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "gate")),
   };
 }
 
@@ -3170,7 +3172,9 @@ export function fromSpeakResponseCbor(bytes: Uint8Array): SpeakResponse {
 
 export function toRepoFactsCborValue(v: RepoFacts): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.gate !== undefined) csilMap.set("gate", v.gate);
   csilMap.set("name", v.name);
+  if (v.gates !== undefined) csilMap.set("gates", v.gates);
   if (v.titleRule !== undefined) csilMap.set("title_rule", v.titleRule);
   if (v.description !== undefined) csilMap.set("description", v.description);
   if (v.titlePattern !== undefined) csilMap.set("title_pattern", v.titlePattern);
@@ -3183,6 +3187,8 @@ export function fromRepoFactsCborValue(value: CborValue): RepoFacts {
     description: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "description")),
     titlePattern: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "title_pattern")),
     titleRule: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "title_rule")),
+    gate: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "gate")),
+    gates: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "gates")),
   };
 }
 

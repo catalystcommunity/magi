@@ -83,8 +83,30 @@ func (r *Runner) proposePR(ctx context.Context, a magiapi.RunnerAssignment, st m
 			url = strings.TrimSpace(url[i+1:])
 		}
 	}
-	r.report(ctx, st, "normal", "Pull request", fmt.Sprintf("The release stayed healthy, so I opened a pull request: %s", url))
-	return Result{Outcome: "proposed", Outputs: map[string]string{"pr.url": url, "pr.branch": branch, "publish.commit": commit, "task.result": "proposed"}}, nil
+	text, outcome := proposal(a.Vars, url)
+	r.report(ctx, st, "normal", "Pull request", text)
+	return Result{Outcome: outcome, Outputs: map[string]string{"pr.url": url, "pr.branch": branch, "publish.commit": commit, "task.result": "proposed"}}, nil
+}
+
+// proposal gives the notice for the pull request at url and the outcome
+// of publish. vars are the vars before this publish: with a pull request
+// in them, a review on GitHub sent the change back, and this push is the
+// new change. With the gate "review" the task waits for a person on
+// GitHub ("awaits-review"); else Magi merges when the checks are green.
+func proposal(vars map[string]string, url string) (text, outcome string) {
+	gate := vars["gate"]
+	switch {
+	case vars["pr.url"] != "":
+		text = fmt.Sprintf("I updated the pull request with the changes that the review asked for: %s %s", url, gateText(gate))
+	case gate == GateCI || gate == GateReview:
+		text = fmt.Sprintf("I opened a pull request: %s %s", url, gateText(gate))
+	default:
+		text = fmt.Sprintf("The release stayed healthy, so I opened a pull request: %s", url)
+	}
+	if gate == GateReview {
+		return text, "awaits-review"
+	}
+	return text, "proposed"
 }
 
 // prCheck reads the state of the pull request.
@@ -99,9 +121,32 @@ func (r *Runner) prCheck(ctx context.Context, a magiapi.RunnerAssignment, st mag
 	}
 	switch res.Outcome {
 	case "merged":
-		r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+url)
+		// pr-merge told the person already when Magi merged it.
+		if a.Vars["pr.merged"] == "" {
+			r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+url)
+		}
 	case "closed":
 		r.report(ctx, st, "normal", "Closed", "The pull request was closed without a merge: "+url)
+	case "open":
+		if a.Vars["gate"] != GateReview {
+			break
+		}
+		fb, err := r.prFeedback(ctx, url, a.Vars["pr.feedback_at"], time.Now())
+		if err != nil {
+			// The task looks again in 2 minutes: an error of GitHub must not
+			// end a task that waits for a person.
+			r.note(ctx, st, "I could not read the reviews of the pull request: "+tail(err.Error(), 300))
+			return res, nil
+		}
+		switch fb.State {
+		case "approved":
+			r.report(ctx, st, "low", "Approved", fmt.Sprintf("%s approved the pull request %s. I merge it when its checks are green.", fb.By, url))
+			return Result{Outcome: "approved", Outputs: map[string]string{"pr.approved_by": fb.By}}, nil
+		case "revise":
+			r.report(ctx, st, "normal", "Changes requested", fmt.Sprintf("%s asked for changes on the pull request %s. I sent the review to the apprentice.", fb.By, url))
+			return Result{Outcome: "revise", Outputs: map[string]string{"review.comment": fb.Comment, "pr.feedback_at": fb.At,
+				"apprentice.blocked": "", "task.result": ""}}, nil
+		}
 	}
 	return res, nil
 }
@@ -161,7 +206,7 @@ func (r *Runner) prMerge(ctx context.Context, a magiapi.RunnerAssignment, st mag
 	case "merged":
 		// A person merged it while Magi waited.
 		r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+a.Vars["pr.url"])
-		return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": ci.Sha}}, nil
+		return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": ci.Sha, "pr.merged": "person"}}, nil
 	case "failed":
 		return r.prChecksFailed(ctx, a, st, ci.Detail), nil
 	case "pending":
@@ -204,7 +249,7 @@ func (r *Runner) prMerge(ctx context.Context, a magiapi.RunnerAssignment, st mag
 		return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg, "pr.ci_waits": "0"}}, nil
 	}
 	r.report(ctx, st, "normal", "Merged", "I merged the pull request: "+a.Vars["pr.url"])
-	return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": v.Sha}}, nil
+	return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": v.Sha, "pr.merged": "magi"}}, nil
 }
 
 func (r *Runner) prChecksFailed(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, detail string) Result {
@@ -430,12 +475,25 @@ func prTitle(vars map[string]string) string {
 
 func prBody(vars map[string]string, run, commit string) string {
 	var b strings.Builder
-	b.WriteString("A change by a Magi apprentice. A person reviewed it in Magi, it passed the checks, and its release stayed healthy.\n\n")
+	switch vars["gate"] {
+	case GateCI:
+		b.WriteString("A change by a Magi apprentice. It passed the checks of its task. Magi merges it when the checks of this pull request are green. No person reviews it.\n\n")
+	case GateReview:
+		b.WriteString("A change by a Magi apprentice. It passed the checks of its task. It waits for a review.\n\n" +
+			"- To accept it, merge it or approve it. After an approval, Magi merges it when the checks are green.\n" +
+			"- To ask for changes, write a review or a comment. Magi sends it to the apprentice and updates this pull request.\n" +
+			"- To reject it, close it.\n\n")
+	default:
+		b.WriteString("A change by a Magi apprentice. A person reviewed it in Magi, it passed the checks, and its release stayed healthy.\n\n")
+	}
 	if v := strings.TrimSpace(vars["instructions"]); v != "" {
 		fmt.Fprintf(&b, "## Instructions\n\n%s\n\n", v)
 	}
 	if v := strings.TrimSpace(vars["apprentice.summary"]); v != "" {
 		fmt.Fprintf(&b, "## Summary of the apprentice\n\n%s\n\n", v)
+	}
+	if v := strings.TrimSpace(vars["gate.findings"]); v != "" && vars["gate"] != GateTask && vars["gate"] != "" {
+		fmt.Fprintf(&b, "## Checker\n\n%s\n\n", v)
 	}
 	fmt.Fprintf(&b, "Magi task: `%s`. Commit: `%.12s`.\n", run, commit)
 	return b.String()

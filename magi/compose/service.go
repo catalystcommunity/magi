@@ -68,7 +68,7 @@ func (m *Service) StartTask(ctx context.Context, req magiapi.StartTaskRequest) (
 	}
 	// A person starts this task directly: no persona, and so no tools.
 	from := origin{dispatch: m.S.newDispatch(caller.Subject, "", "", "").encode()}
-	run, err := m.S.startCodeChange(m.S.AsService(ctx), caller.Subject, from, title, req.Instructions, deref(req.Repo), deref(req.Runner), model, base)
+	run, err := m.S.startCodeChange(m.S.AsService(ctx), caller.Subject, from, title, req.Instructions, deref(req.Repo), deref(req.Runner), model, base, deref(req.Gate))
 	if err != nil {
 		return magiapi.Task{}, err
 	}
@@ -86,8 +86,10 @@ type origin struct{ stream, utterance, persona, key, dispatch string }
 // the service token. The run reports to the stream of from. model is the
 // model var of the run: a JSON object for the apprentice, or empty. base is
 // the commit of the default branch where the change starts, or empty: with a
-// base the run is an eval run, which ends at review.
-func (s *System) startCodeChange(ctx context.Context, owner string, from origin, title, instructions, repo, runner, model, base string) (workflowapi.Run, error) {
+// base the run is an eval run, which ends at review. gate is what approves
+// the change ("task", "ci", "review"), or empty for the gate of the
+// repository.
+func (s *System) startCodeChange(ctx context.Context, owner string, from origin, title, instructions, repo, runner, model, base, gate string) (workflowapi.Run, error) {
 	if strings.TrimSpace(instructions) == "" {
 		return workflowapi.Run{}, rpc.Invalid("instructions are required")
 	}
@@ -104,6 +106,11 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 	if err := s.titleRule(repo, title); err != nil {
 		return workflowapi.Run{}, err
 	}
+	// The gate of the change: what the caller asks for, or the rule of the
+	// repository on the runner that publishes it.
+	if gate, err = s.taskGate(publisher, repo, gate); err != nil {
+		return workflowapi.Run{}, err
+	}
 	// A task does not stop for the lessons: an error of the knowledge service
 	// gives no text.
 	lessons := s.lessonsFor(ctx, repo, title, instructions)
@@ -117,6 +124,9 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 	}
 	if base != "" {
 		vars["base"] = base
+	}
+	if gate != "" {
+		vars["gate"] = gate
 	}
 	if lessons != "" {
 		vars["lessons"] = lessons

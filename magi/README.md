@@ -221,13 +221,46 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   without Git credentials (a Raspberry Pi, a laptop) can do the work.
 - With `"pull_requests": true` on the repository of the publishing runner,
   `publish` pushes the merge to the branch `magi/<task>` of the GitHub
-  upstream and opens a pull request with the `gh` command of that machine
-  (outcome `proposed`). The person approved the change at the review
-  step, so `pr-merge` merges the pull request with no second question,
-  when the checks of the pull request are green. `pr-merge` tries a merge
-  commit first, then a rebase, then a squash, because a repository can
-  permit only some of these. When that merge fails (a conflict, a review
-  rule of the repository, no token), the task waits in `pr-wait`.
+  upstream and opens a pull request with the `gh` command of that machine.
+  `pr-merge` merges the pull request when its checks are green. It tries a
+  merge commit first, then a rebase, then a squash, because a repository
+  can permit only some of these. When that merge fails (a conflict, a
+  review rule of the repository, no token), the task waits in `pr-wait`.
+- `"gate"` on the repository of the publishing runner tells what approves
+  a change of the repository before it is on the default branch
+  (`docs/decisions/0018-gate.md`):
+
+  | Gate | What approves the change | Needs |
+  | --- | --- | --- |
+  | `task` | A person, at the review step of the task in Magi. Then Magi merges, releases, and publishes. | Nothing. The default with no pull requests. |
+  | `review` | A person, on the pull request on GitHub. | `pull_requests`. The default with pull requests. |
+  | `ci` | The checks of the pull request. No person reviews it. | `pull_requests` and `checks`. |
+
+  - The runner tells the gate and the gates that the repository permits
+    in its hello. Magi writes the gate of a task into the var `gate` at
+    its start. The start can ask for a different gate that the repository
+    permits (`gate` of `start-task`, `approval` of `start_code_change`).
+    A persona can make the checks the only gate only when the newest
+    message of the person says so.
+  - With `ci` or `review` the check step has the outcome `gated`: the
+    task has no review step, and the change goes to a pull request. The
+    pull request tells its reader the gate and the findings of the
+    checker.
+  - With `ci`, the checker of the runner must approve the change. When it
+    does not, or when it fails, the gate of the task changes to `review`.
+  - With `review`, the task waits in `pr-wait`, and `pr-check` reads the
+    reviews and the comments each 2 minutes. Only an owner, a member, or a
+    collaborator of the repository counts. A merge accepts the change. An
+    approving review of the head commit accepts it also, and Magi merges
+    when the checks are green. A review that asks for changes, a review
+    with comments, or a comment goes to the apprentice as the review
+    comment of a new work round, and `publish` updates the pull request.
+    A close rejects the change. The account that opened a pull request
+    cannot approve it on GitHub: its owner accepts with a merge.
+  - A change with the gate `ci` or `review` releases after the merge of
+    its pull request (step `pr-release`), not before: nothing approved it
+    before.
+  - An eval run always ends at the review step of the task.
 - Before the merge, `pr-merge` reads the commit statuses and the check
   runs of the head commit of the pull request, with the GitHub token of
   the task. A repository with no checks is green.
@@ -245,9 +278,9 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     notice "Checks not done", and the task waits in `pr-wait`.
   - When Magi cannot read the checks, it asks for the merge. A refusal of
     GitHub for a required status check is `pending` or `checks-failed`.
-- Each 10 minutes
+- Each 2 minutes
   `pr-check` reads the pull request on the same runner: merged goes to
-  `rollout`, closed goes to `cleanup`, open waits again. The owner can
+  `pr-release` and `rollout`, closed goes to `cleanup`, open waits again. The owner can
   decide `pr-wait` with `merge` (Magi tries again), `merged` (Magi checks
   it), or `closed`. A new push to the branch replaces it only when no one
   else pushed to it.

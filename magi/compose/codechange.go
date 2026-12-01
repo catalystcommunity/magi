@@ -35,7 +35,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	task := func(id, queue string, next map[string]string, attempts uint64) workflowapi.Step {
 		if runners {
 			switch id {
-			case "release", "rollout", "backup":
+			case "release", "pr-release", "rollout", "backup":
 			case "publish", "pr-check", "deploy":
 				queue = "runner.${publisher}." + id
 			default:
@@ -52,7 +52,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	}
 	return workflowapi.Definition{
 		Name:        CodeChange,
-		Description: ptr("An apprentice changes a repository in an environment. Checks run, a person reviews, and Magi merges."),
+		Description: ptr("An apprentice changes a repository in an environment. Checks run, the gate of the repository approves the change (a person, or the checks of a pull request), and Magi merges."),
 		Start:       "prepare",
 		Steps: []workflowapi.Step{
 			task("prepare", "magi.prepare", map[string]string{"done": "work"}, 2),
@@ -75,7 +75,11 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 				Outcomes: []string{"resume", "check", "reject"}, Next: map[string]string{"resume": "work", "check": "check", "reject": "cleanup"}},
 			// "guard-stop": the work round ended in a loop or a stall, and the
 			// checks failed on the change that it left.
-			task("check", "magi.check", map[string]string{"pass": "review", "fail-checks": "work", "give-up": "backup", "guard-stop": "backup", "blocked": "blocked"}, 2),
+			// "gated": the gate of the change is not the review step of the
+			// task (the var "gate": "ci" or "review"). The change goes to a
+			// pull request with no decision of a person here, and the checks
+			// or a review of that pull request approve it.
+			task("check", "magi.check", map[string]string{"pass": "review", "gated": "merge", "fail-checks": "work", "give-up": "backup", "guard-stop": "backup", "blocked": "blocked"}, 2),
 			{Id: "review", Kind: "human", Prompt: ptr("Read the change and the check results. Approve to merge, revise to send it back to the apprentice with a comment, or reject."),
 				Outcomes: []string{"approve", "revise", "reject"}, Next: map[string]string{"approve": "merge", "revise": "work", "reject": "cleanup"}},
 			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "cleanup", "build-failed": "cleanup"}, 2),
@@ -83,10 +87,11 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// Only a change that released and stayed healthy (or that has
 			// no release) goes to the upstream.
 			// A runner with pull_requests opens a pull request instead
-			// ("proposed"). The person approved the change at the review
-			// step, so Magi merges the pull request at once. The task waits
-			// (pr-wait) only when that merge fails.
-			task("publish", "magi.publish", map[string]string{"done": "rollout", "skipped": "cleanup", "rejected": "cleanup", "proposed": "pr-merge"}, 3),
+			// ("proposed"). A person approved the change at the review step,
+			// or its gate is the checks: Magi merges the pull request when
+			// the checks are green. "awaits-review": the gate is a review on
+			// GitHub, so the task waits for it (pr-wait).
+			task("publish", "magi.publish", map[string]string{"done": "rollout", "skipped": "cleanup", "rejected": "cleanup", "proposed": "pr-merge", "awaits-review": "pr-wait"}, 3),
 			// Runners update to a published change that built new packages.
 			task("rollout", "magi.rollout", map[string]string{"done": afterRollout, "skipped": afterRollout, "fail": afterRollout}, 3),
 			// The CI of a repository can deploy a merged change (Repo.Deploy
@@ -98,13 +103,22 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(2 * 60 * 1000)), TimeoutOutcome: ptr("check"),
 				Next: map[string]string{"check": "deploy", "stop": "cleanup"}},
 			task("cleanup", "magi.cleanup", map[string]string{}, 3),
-			// The pull request waits on GitHub. Each 10 minutes the
+			// The pull request waits on GitHub. Each 2 minutes the
 			// publishing runner checks it. The owner can also say that it
 			// was merged or closed.
-			{Id: "pr-wait", Kind: "human", Prompt: ptr("The pull request (pr.url) waits for review. Magi checks it every 10 minutes. merge: Magi merges it on GitHub."),
-				Outcomes: []string{"check", "merged", "closed", "merge"}, WaitMs: ptr(uint64(10 * 60 * 1000)), TimeoutOutcome: ptr("check"),
+			{Id: "pr-wait", Kind: "human", Prompt: ptr("The pull request (pr.url) waits for a person on GitHub. Magi looks at it every 2 minutes. No decision is necessary here: merge or approve the pull request on GitHub to accept it, write a review or a comment there to ask for changes, close it to reject it. merge: Magi merges it on GitHub."),
+				Outcomes: []string{"check", "merged", "closed", "merge"}, WaitMs: ptr(uint64(2 * 60 * 1000)), TimeoutOutcome: ptr("check"),
 				Next: map[string]string{"check": "pr-check", "merged": "pr-check", "closed": "cleanup", "merge": "pr-merge"}},
-			task("pr-check", "magi.pr-check", map[string]string{"merged": "rollout", "closed": "cleanup", "open": "pr-wait"}, 3),
+			// With the gate "review", pr-check also reads the reviews of the
+			// pull request. "approved": a person approved it, and Magi merges
+			// it when the checks are green. "revise": a person asked for
+			// changes; the review goes to the apprentice (review.comment).
+			task("pr-check", "magi.pr-check", map[string]string{"merged": "pr-release", "closed": "cleanup", "open": "pr-wait",
+				"approved": "pr-merge", "revise": "work"}, 3),
+			// A change with a gate other than "task" releases after the
+			// merge of its pull request: nothing approved it before. For the
+			// gate "task" the release step ran already, and this step skips.
+			task("pr-release", "magi.release", map[string]string{"done": "rollout", "skipped": "rollout", "build-failed": "cleanup", "rolled-back": "cleanup", "fail": "cleanup"}, 3),
 			// pr-merge runs in the sandbox of the task: the request goes
 			// through the egress proxy, which puts in the GitHub token only
 			// for a task of the engineering persona (GH_TOKEN placeholder).

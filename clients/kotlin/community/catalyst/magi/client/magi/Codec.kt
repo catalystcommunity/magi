@@ -2132,6 +2132,7 @@ fun taskFromCbor(bytes: ByteArray): Task = taskFromCborValue(CsilCbor.decode(byt
 fun StartTaskRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     this.base?.let { csilV -> csilEntries.add(CborValue.CText("base") to CborValue.CText(csilV)) }
+    this.gate?.let { csilV -> csilEntries.add(CborValue.CText("gate") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("kind") to CborValue.CText(this.kind))
     this.repo?.let { csilV -> csilEntries.add(CborValue.CText("repo") to CborValue.CText(csilV)) }
     this.model?.let { csilV -> csilEntries.add(CborValue.CText("model") to CborValue.CText(csilV)) }
@@ -2153,7 +2154,8 @@ fun startTaskRequestFromCborValue(cbor: CborValue): StartTaskRequest {
     val runner = CsilCbor.mapGet(cbor, "runner")?.let { csilV -> CsilCbor.asText(csilV) }
     val model = CsilCbor.mapGet(cbor, "model")?.let { csilV -> CsilCbor.asText(csilV) }
     val base = CsilCbor.mapGet(cbor, "base")?.let { csilV -> CsilCbor.asText(csilV) }
-    return StartTaskRequest(kind = kind, instructions = instructions, title = title, repo = repo, runner = runner, model = model, base = base)
+    val gate = CsilCbor.mapGet(cbor, "gate")?.let { csilV -> CsilCbor.asText(csilV) }
+    return StartTaskRequest(kind = kind, instructions = instructions, title = title, repo = repo, runner = runner, model = model, base = base, gate = gate)
 }
 
 /** Decode CSIL CBOR bytes into a StartTaskRequest. */
@@ -3095,7 +3097,9 @@ fun speakResponseFromCbor(bytes: ByteArray): SpeakResponse = speakResponseFromCb
 /** The CBOR value tree for a RepoFacts (deep, canonical key order). */
 fun RepoFacts.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.gate?.let { csilV -> csilEntries.add(CborValue.CText("gate") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    this.gates?.let { csilV -> csilEntries.add(CborValue.CText("gates") to CborValue.CArray((csilV).map { csilE -> CborValue.CText(csilE) })) }
     this.titleRule?.let { csilV -> csilEntries.add(CborValue.CText("title_rule") to CborValue.CText(csilV)) }
     this.description?.let { csilV -> csilEntries.add(CborValue.CText("description") to CborValue.CText(csilV)) }
     this.titlePattern?.let { csilV -> csilEntries.add(CborValue.CText("title_pattern") to CborValue.CText(csilV)) }
@@ -3111,7 +3115,9 @@ fun repoFactsFromCborValue(cbor: CborValue): RepoFacts {
     val description = CsilCbor.mapGet(cbor, "description")?.let { csilV -> CsilCbor.asText(csilV) }
     val titlePattern = CsilCbor.mapGet(cbor, "title_pattern")?.let { csilV -> CsilCbor.asText(csilV) }
     val titleRule = CsilCbor.mapGet(cbor, "title_rule")?.let { csilV -> CsilCbor.asText(csilV) }
-    return RepoFacts(name = name, description = description, titlePattern = titlePattern, titleRule = titleRule)
+    val gate = CsilCbor.mapGet(cbor, "gate")?.let { csilV -> CsilCbor.asText(csilV) }
+    val gates = CsilCbor.mapGet(cbor, "gates")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> CsilCbor.asText(csilE) } }
+    return RepoFacts(name = name, description = description, titlePattern = titlePattern, titleRule = titleRule, gate = gate, gates = gates)
 }
 
 /** Decode CSIL CBOR bytes into a RepoFacts. */

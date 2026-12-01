@@ -2542,6 +2542,9 @@ def _encode_start_task_request_value(v: "StartTaskRequest") -> Dict[Any, Any]:
     csil_x = v.base
     if csil_x is not None:
         csil_m["base"] = csil_x
+    csil_x = v.gate
+    if csil_x is not None:
+        csil_m["gate"] = csil_x
     csil_m["kind"] = v.kind
     csil_x = v.repo
     if csil_x is not None:
@@ -2568,6 +2571,7 @@ def _decode_start_task_request_value(tree: Any) -> "StartTaskRequest":
         runner=(None if tree.get("runner") is None else _csil_expect_text(tree["runner"])),
         model=(None if tree.get("model") is None else _csil_expect_text(tree["model"])),
         base=(None if tree.get("base") is None else _csil_expect_text(tree["base"])),
+        gate=(None if tree.get("gate") is None else _csil_expect_text(tree["gate"])),
     )
 
 
@@ -3768,7 +3772,13 @@ SpeakResponse.from_cbor = staticmethod(_speak_response_from_cbor)
 
 def _encode_repo_facts_value(v: "RepoFacts") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.gate
+    if csil_x is not None:
+        csil_m["gate"] = csil_x
     csil_m["name"] = v.name
+    csil_x = v.gates
+    if csil_x is not None:
+        csil_m["gates"] = csil_x
     csil_x = v.title_rule
     if csil_x is not None:
         csil_m["title_rule"] = csil_x
@@ -3787,6 +3797,8 @@ def _decode_repo_facts_value(tree: Any) -> "RepoFacts":
         description=(None if tree.get("description") is None else _csil_expect_text(tree["description"])),
         title_pattern=(None if tree.get("title_pattern") is None else _csil_expect_text(tree["title_pattern"])),
         title_rule=(None if tree.get("title_rule") is None else _csil_expect_text(tree["title_rule"])),
+        gate=(None if tree.get("gate") is None else _csil_expect_text(tree["gate"])),
+        gates=(None if tree.get("gates") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["gates"])]),
     )
 
 

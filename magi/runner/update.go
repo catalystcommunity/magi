@@ -415,20 +415,18 @@ func Supervise(ctx context.Context, cfgPath string, cfg Config, log *slog.Logger
 }
 
 // repoFacts gives what the configuration tells about the repositories,
-// for the hello: only the repositories that have a fact.
+// for the hello.
 func repoFacts(repos map[string]Repo) []magiapi.RepoFacts {
 	var out []magiapi.RepoFacts
 	for name, r := range repos {
-		if r.Description == "" && r.TitlePattern == "" && r.TitleRule == "" {
-			continue
-		}
 		opt := func(v string) *string {
 			if v == "" {
 				return nil
 			}
 			return &v
 		}
-		f := magiapi.RepoFacts{Name: name, Description: opt(r.Description), TitlePattern: opt(r.TitlePattern), TitleRule: opt(r.TitleRule)}
+		f := magiapi.RepoFacts{Name: name, Description: opt(r.Description), TitlePattern: opt(r.TitlePattern), TitleRule: opt(r.TitleRule),
+			Gate: opt(r.gate()), Gates: r.gates()}
 		out = append(out, f)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

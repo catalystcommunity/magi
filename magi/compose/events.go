@@ -91,6 +91,22 @@ var eventTitles = map[string]string{
 	"Not deployed":     "is merged, but Magi did not see its deployment",
 }
 
+// toldEvents are the events whose report tells the person the full result,
+// with no decision to make. The turn of such an event is for a next step
+// that the person asked for before ("then update the page"). When the turn
+// does nothing, its reply says the report again, so Magi does not send it.
+var toldEvents = map[string]bool{"Deployed": true}
+
+// acted is true when a call of the turn did work that changes something.
+func acted(calls []map[string]any) bool {
+	for _, c := range calls {
+		if rule, ok := toolRules[fmt.Sprint(c["tool"])]; ok && rule.effect && c["refused"] != true && toolDone(fmt.Sprint(c["result"])) {
+			return true
+		}
+	}
+	return false
+}
+
 // eventRuns lists the event runs of owner.
 func (s *System) eventRuns(ctx context.Context, owner string) ([]workflowapi.Run, error) {
 	var out []workflowapi.Run

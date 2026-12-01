@@ -29,6 +29,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0015](0015-health.md) | Magi keeps itself healthy: the platform, code rules, then a model | accepted |
 | [0016](0016-placement.md) | Magi places the models on the hosts | accepted |
 | [0017](0017-paging.md) | A page, quiet mode, and hours for each urgency | accepted |
+| [0018](0018-gate.md) | The gate of a change is a rule of its repository | accepted |
 
 ## Who decides
 
@@ -55,6 +56,7 @@ content. A person decides what cannot be undone.
 | Does a device use too much battery? | Code computes the use from the reports of the device. A persona gets the numbers | `magi/compose/devicehealth.go` |
 | Who gets the details of the installation (parts, incident messages, log lines)? | Code: an admin. Other people get a summary | `describeSystem` in `magi/compose/lookup.go` |
 | Can a task environment connect to a new host? | Code for known software sources and for private names; the review model for a host that it knows with high confidence; a person for the rest | record 0014 |
+| What approves a change of an apprentice for the default branch? | The operator: the gate of the repository (the checks of the pull request, a review on the forge, or a review in Magi). A person can ask for a different gate for one task. Code refuses a call of a persona that takes the review away when the person did not say so | record 0018 |
 | Does a notice interrupt the person now, or does it wait? | Code: the urgency that the sender gave it, and the quiet mode and hours of the person. The operator gives a watch its urgency | record 0017 |
 | Is a part of the installation that is not ready restarted? | Code: the rules of the watch. Then the model, one more time, in the limits of code | record 0015 |
 | Is a release rolled back because a part broke after it? | The model selects it; code permits it only for the newest release of that part in the last 2 hours | record 0015 |

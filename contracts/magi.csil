@@ -440,6 +440,9 @@ StartTaskRequest = {
   ;;; hex characters): an eval run, which ends at review and never
   ;;; merges. Only an operator can set it.
   ? base: text,
+  ;;; What approves this change: "task", "ci", or "review" (RepoFacts).
+  ;;; The default is the gate of the repository.
+  ? gate: text,
 }
 GetTaskRequest = { id: text }
 ListTasksRequest = { ? status: text, ? limit: uint }
@@ -606,12 +609,17 @@ SpeakResponse = { spoken: text, audio: bytes, media_type: text }
 ;;; chooses the repository of a task. description says what the repository
 ;;; is. title_pattern is a regular expression that the title of a task in
 ;;; the repository must match (the title is the subject of its commits),
-;;; and title_rule says that rule in words.
+;;; and title_rule says that rule in words. gate tells what approves a
+;;; change of the repository: "task" (a person, in Magi), "ci" (the checks
+;;; of the pull request, and no person), or "review" (a person, on the
+;;; pull request). gates are the gates that a task can ask for.
 RepoFacts = {
   name: text,
   ? description: text,
   ? title_pattern: text,
   ? title_rule: text,
+  ? gate: text,
+  ? gates: [* text],
 }
 
 ;;; A runner that said hello to Magi. version is the runner release it

@@ -710,8 +710,11 @@ func describeTask(run workflowapi.Run) string {
 	if out := run.Vars["check.summary"]; out != "" {
 		fmt.Fprintf(&b, "Checks: %s\n", clip(out, 500))
 	}
+	if g := taskGateWords(run.Vars["gate"]); g != "" {
+		fmt.Fprintf(&b, "Approval of the change: %s.\n", g)
+	}
 	if u := run.Vars["pr.url"]; u != "" {
-		state := "waits for review on GitHub; Magi checks it every 10 minutes"
+		state := "waits for a person on GitHub (a merge or an approval accepts it, a review or a comment asks for changes, a close rejects it); Magi looks at it every 2 minutes"
 		switch run.Vars["task.result"] {
 		case "published":
 			state = "merged"

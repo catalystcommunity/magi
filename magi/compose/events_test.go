@@ -311,6 +311,49 @@ func TestEventTurn(t *testing.T) {
 	}
 }
 
+// The report "Deployed" tells the person all of it. The event turn is for
+// a next step that the person asked for before. A turn that does nothing
+// sends no second notice with the same news; a turn that acts tells what
+// it did.
+func TestEventTurnAfterADeployment(t *testing.T) {
+	for _, acts := range []bool{false, true} {
+		m := &scriptModel{}
+		m.reply = func(n int, _ []model.Message) (model.Message, error) {
+			switch {
+			case n == 1:
+				return toolCall("task_status", `{"task":"run_e1"}`), nil
+			case n == 2 && acts:
+				return toolCall("send_notice", `{"title":"Shop page","text":"The wider cards are live. I start the next change now."}`), nil
+			}
+			return model.Message{Role: "assistant", Content: "The change is merged and deployed."}, nil
+		}
+		sys, w, wf := eventEnv(t, m)
+		w.notices = &[]string{}
+		ctx := sys.AsService(context.Background())
+		a := taskStep(sys, "run_e1", 0)
+		if _, err := wf.Start(ctx, workflowapi.StartRequest{Definition: CodeChange, Owner: ptr(turnOwner), Vars: a.Vars}); err != nil {
+			t.Fatal(err)
+		}
+		before := len(w.replies())
+		sys.report(ctx, a, "normal", "Deployed", "x")
+		ev := wf.events()[0]
+		if gate(t, sys, ev) != "go" {
+			t.Fatal("gate")
+		}
+		res, err := sys.personaTurn(ctx, workflowapi.Assignment{Run: ev.Id, Step: "reply", Attempt: 1, Owner: ev.Owner, Vars: ev.Vars}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := false
+		for _, r := range w.replies()[before:] {
+			said = said || strings.Contains(r, "The change is merged and deployed.")
+		}
+		if said != acts || (res.Outputs["reply.kept"] != "") == acts {
+			t.Fatalf("acts %v: reply sent %v, outputs %v, replies %q", acts, said, res.Outputs, w.replies()[before:])
+		}
+	}
+}
+
 func (f *eventWorkflow) Decide(_ context.Context, r workflowapi.DecideRequest) (workflowapi.Run, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()

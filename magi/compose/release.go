@@ -44,6 +44,13 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	if rc.Registry == "" || s.Release == nil {
 		return Result{Outcome: "skipped"}, nil
 	}
+	// A person approved a change with the gate "task" before the release
+	// step. A change with another gate (the checks or a review of its pull
+	// request) releases only after the merge of the pull request, at the
+	// step pr-release.
+	if !releasesAt(a.Step, a.Vars["gate"]) {
+		return Result{Outcome: "skipped"}, nil
+	}
 	reason := "run:" + a.Run
 	if rel, ok := s.findRelease(ctx, reason); ok {
 		note("Resuming release " + rel.Id)
@@ -93,6 +100,13 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	}
 	s.post(ctx, a, fmt.Sprintf("I built the merged change and started release %s. If the new version fails its health check, the controller rolls it back.", rel.Id))
 	return s.waitRelease(ctx, a, rel.Id, note)
+}
+
+// releasesAt tells if a change with the gate releases at the step: at
+// "release" for the gate "task" (and for a run with no gate), and at
+// "pr-release" for the other gates.
+func releasesAt(step, gate string) bool {
+	return (gate == "ci" || gate == "review") == (step == "pr-release")
 }
 
 // BuildScript builds magi-server for the cluster (linux/amd64) into

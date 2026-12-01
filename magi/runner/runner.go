@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,13 @@ type Repo struct {
 	// A check that reports "pending" or a failure counts also when it is
 	// not in the list.
 	Checks []string `json:"checks"`
+	// Gate tells what approves a change of this repository (gate.go):
+	// "task" (a person approves it in Magi before it leaves the task), "ci"
+	// (the checks of the pull request, and no person), or "review" (a
+	// person reviews the pull request on GitHub). "" is "review" with
+	// PullRequests, and "task" without. A person can ask for a different
+	// gate for one task.
+	Gate string `json:"gate"`
 	// Deploy tells how a merged change gets to its users. With it, the
 	// task waits after the merge and tells the person when the change is
 	// deployed (deploy.go). Without it, the task ends at the merge.
@@ -264,6 +272,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 		if _, err := regexp.Compile(r.TitlePattern); err != nil {
 			return Config{}, fmt.Errorf("repository %s: title_pattern: %w", name, err)
+		}
+		if r.Gate != "" && !slices.Contains(r.gates(), r.Gate) {
+			return Config{}, fmt.Errorf("repository %s: gate %q is not possible: %s", name, r.Gate, gateNeeds(r.Gate))
 		}
 	}
 	return c, nil

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,69 @@ func TestRepoContext(t *testing.T) {
 	want := "- magi\n- widgets: The widgets shop: a Go API and a web app. Rule for the title of a task: A conventional commit subject, for example \"fix: remove the gap\".\n"
 	if c := two.repoContext(); c != want {
 		t.Fatalf("context = %q", c)
+	}
+}
+
+// The gate of a task is the rule of its repository on the runner that
+// publishes it, or what the task asks for when the repository permits it.
+func TestGateOfATask(t *testing.T) {
+	shop := widgetsFacts()
+	shop.Gate, shop.Gates = ptr("review"), []string{"task", "review", "ci"}
+	s := factsSystem("pi",
+		// This runner does work in the repository and knows nothing of its
+		// pull requests.
+		magiapi.RunnerInfo{Name: "pi", Repos: []string{"magi", "widgets"}, RepoFacts: []magiapi.RepoFacts{{Name: "widgets", Gate: ptr("task"), Gates: []string{"task"}}}},
+		magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi", "widgets"},
+			RepoFacts: []magiapi.RepoFacts{shop, {Name: "magi", Gate: ptr("task"), Gates: []string{"task", "review"}}}})
+	for _, c := range []struct{ repo, asked, want, err string }{
+		{"widgets", "", "review", ""},
+		{"widgets", "ci", "ci", ""},
+		{"widgets", "task", "task", ""},
+		{"magi", "", "task", ""},
+		{"magi", "review", "review", ""},
+		{"magi", "ci", "", "the repository magi does not permit the approval \"ci\" (it permits task, review)"},
+		{"widgets", "sometimes", "", "is not known"},
+	} {
+		got, err := s.taskGate("studio", c.repo, c.asked)
+		if got != c.want || (err == nil) != (c.err == "") || (err != nil && !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%s %q: %q, %v", c.repo, c.asked, got, err)
+		}
+	}
+	// With no runner that tells a gate, the task ends at its review step.
+	if got, err := s.taskGate("", "magi", ""); got != "" || err != nil {
+		t.Errorf("no publisher: %q, %v", got, err)
+	}
+	// The persona reads the gate of the runner that publishes.
+	if g := s.repoGate("widgets"); g != "review" {
+		t.Errorf("gate of widgets = %q", g)
+	}
+	if c := s.repoContext(); !strings.Contains(c, "Approval: a person reviews the pull request of a change on GitHub.") ||
+		!strings.Contains(c, "- magi Approval: a person approves a change in Magi, at the review step of the task.") {
+		t.Errorf("context = %q", c)
+	}
+	// A gate that Magi does not know is not kept.
+	kept := keepRepoFacts([]magiapi.RepoFacts{{Name: "widgets", Gate: ptr("vote"), Gates: []string{"vote", "ci"}}}, []string{"widgets"})
+	if kept[0].Gate != nil || !slices.Equal(kept[0].Gates, []string{"ci"}) {
+		t.Errorf("kept = %+v", kept[0])
+	}
+}
+
+// Only the words of the person make the checks the only gate of a change.
+func TestSaysChecksApprove(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Fix the footer of the shop, PR that through CI and tell me when it's deployed.": true,
+		"Fix the typo and merge it when the tests pass.":                                 true,
+		"Fix the typo. No review needed.":                                                true,
+		"Fix the typo, I don't need to review this one.":                                 true,
+		"Fix the typo and auto-merge it.":                                                true,
+		"Fix the typo without my approval.":                                              true,
+		"Fix the typo in the footer of the shop.":                                        false,
+		"Please make the product cards a little wider.":                                  false,
+		"Review the cart code and fix what you find.":                                    false,
+	} {
+		if got := saysChecksApprove(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
 	}
 }
 

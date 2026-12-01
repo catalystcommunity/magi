@@ -533,6 +533,7 @@ type StartTaskRequest struct {
 	Runner       *string `json:"runner,omitempty" yaml:"runner,omitempty"`
 	Model        *string `json:"model,omitempty" yaml:"model,omitempty"`
 	Base         *string `json:"base,omitempty" yaml:"base,omitempty"`
+	Gate         *string `json:"gate,omitempty" yaml:"gate,omitempty"`
 }
 
 // GetTaskRequest represents a structured data type
@@ -828,10 +829,12 @@ type SpeakResponse struct {
 
 // RepoFacts represents a structured data type
 type RepoFacts struct {
-	Name         string  `json:"name" yaml:"name"`
-	Description  *string `json:"description,omitempty" yaml:"description,omitempty"`
-	TitlePattern *string `json:"title_pattern,omitempty" yaml:"title_pattern,omitempty"`
-	TitleRule    *string `json:"title_rule,omitempty" yaml:"title_rule,omitempty"`
+	Name         string   `json:"name" yaml:"name"`
+	Description  *string  `json:"description,omitempty" yaml:"description,omitempty"`
+	TitlePattern *string  `json:"title_pattern,omitempty" yaml:"title_pattern,omitempty"`
+	TitleRule    *string  `json:"title_rule,omitempty" yaml:"title_rule,omitempty"`
+	Gate         *string  `json:"gate,omitempty" yaml:"gate,omitempty"`
+	Gates        []string `json:"gates,omitempty" yaml:"gates,omitempty"`
 }
 
 // RunnerInfo represents a structured data type

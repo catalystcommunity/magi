@@ -123,6 +123,41 @@ func TestPullRequestMergesAfterApproval(t *testing.T) {
 	}
 }
 
+// A change with the gate "ci" or "review" has no review step in the task:
+// it goes from the checks to a pull request. With "review" the task waits
+// for a person on GitHub: an approval lets Magi merge, and a review sends
+// the change back to the apprentice. Such a change releases after the
+// merge of its pull request.
+func TestGatesOfACodeChange(t *testing.T) {
+	steps := map[string]workflowapi.Step{}
+	for _, st := range codeChangeDefinition(true).Steps {
+		steps[st.Id] = st
+	}
+	if c := steps["check"]; c.Next["pass"] != "review" || c.Next["gated"] != "merge" {
+		t.Fatalf("check = %v", c.Next)
+	}
+	if p := steps["publish"]; p.Next["proposed"] != "pr-merge" || p.Next["awaits-review"] != "pr-wait" {
+		t.Fatalf("publish = %v", p.Next)
+	}
+	if w := steps["pr-wait"]; w.Next["check"] != "pr-check" || deref(w.WaitMs) != 2*60*1000 || deref(w.TimeoutOutcome) != "check" {
+		t.Fatalf("pr-wait = %+v", w)
+	}
+	if c := steps["pr-check"]; !maps.Equal(c.Next, map[string]string{"merged": "pr-release", "closed": "cleanup", "open": "pr-wait", "approved": "pr-merge", "revise": "work"}) {
+		t.Fatalf("pr-check = %v", c.Next)
+	}
+	r := steps["pr-release"]
+	if deref(r.Queue) != "magi.release" || r.Next["done"] != "rollout" || r.Next["skipped"] != "rollout" || r.Next["rolled-back"] != "cleanup" {
+		t.Fatalf("pr-release = %+v", r)
+	}
+	// One of the two release steps releases a change, by its gate.
+	for gate, step := range map[string]string{"": "release", "task": "release", "ci": "pr-release", "review": "pr-release"} {
+		other := map[string]string{"release": "pr-release", "pr-release": "release"}[step]
+		if !releasesAt(step, gate) || releasesAt(other, gate) {
+			t.Errorf("gate %q: release %v, pr-release %v", gate, releasesAt("release", gate), releasesAt("pr-release", gate))
+		}
+	}
+}
+
 // Magi merges a pull request only with green checks: while a check runs,
 // the task waits one minute and the merge step looks again. Failed checks
 // and checks that do not finish leave the pull request to the person.

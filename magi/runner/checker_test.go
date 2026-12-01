@@ -134,6 +134,13 @@ func checkWithChecker(t *testing.T, result string, rounds string) (Result, strin
 
 func checkWithVars(t *testing.T, result string, more map[string]string) (Result, string, *fakeMagi) {
 	t.Helper()
+	return checkWith(t, result, more, nil)
+}
+
+// checkWith runs the check step with a fake checker. edit changes the
+// runner before the step. The value "-" of a var removes the var.
+func checkWith(t *testing.T, result string, more map[string]string, edit func(*Runner)) (Result, string, *fakeMagi) {
+	t.Helper()
 	up, base, _ := evalUpstream(t)
 	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello", "base": base[:7]})
 	if err != nil {
@@ -152,7 +159,12 @@ func checkWithVars(t *testing.T, result string, more map[string]string) (Result,
 		vars[k] = v
 	}
 	for k, v := range more {
-		vars[k] = v
+		if vars[k] = v; v == "-" {
+			delete(vars, k)
+		}
+	}
+	if edit != nil {
+		edit(r)
 	}
 	a := magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars}
 	res, err := r.check(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})

@@ -46,11 +46,12 @@ func personaTools() []model.Tool {
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return append(knowledgeTools(obj, str), []model.Tool{
-		{Name: "start_code_change", Description: "Start a task in which an apprentice changes a repository. A person reviews it before it is merged.", Parameters: obj(map[string]any{
+		{Name: "start_code_change", Description: "Start a task in which an apprentice changes a repository. Each repository has a rule for what approves a change before it is merged: a person, or the checks of its pull request.", Parameters: obj(map[string]any{
 			"title":        str("Short title of the change."),
 			"instructions": str("Complete instructions for the apprentice: what to change, where, and how to verify it."),
 			"repo":         str("Repository name. Default: magi."),
 			"runner":       str("Name of the runner (machine) to do the work on, only when the person names one. Default: Magi chooses."),
+			"approval":     map[string]any{"type": "string", "enum": gateNames, "description": "Only when the person says in this message what approves this change. 'ci': the checks of the pull request, and no person reviews it (\"merge it when CI is green\", \"no review needed\"). 'review': a person reviews the pull request on GitHub (\"I want to review this one\"). 'task': a person approves it in Magi before a pull request opens. Omit it when the person does not say: the rule of the repository then holds."},
 		}, "title", "instructions")},
 		{Name: "search_conversation", Description: "Search earlier conversation with this person (and what others shared with you) by words.", Parameters: obj(map[string]any{
 			"text": str("Words to match."),
@@ -517,6 +518,12 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			s.Log.Warn("annotate", "err", err)
 		}
 	}
+	if isEvent && toldEvents[a.Vars["event.report"]] && !acted(log.Calls) {
+		// The report of the task told the person all of it, and the turn
+		// did nothing more: a second notice with the same news is noise.
+		return Result{Outcome: "done", Outputs: map[string]string{
+			"reply.tools": fmt.Sprint(len(log.Calls)), "reply.model": served, "reply.model_ms": fmt.Sprint(ms), "reply.kept": "the report told the person"}}, nil
+	}
 	refs = capRecordRefs(refs, 60) // the conversation service takes at most 100 refs
 	links := []conversationapi.NewLink{{Target: conversationapi.Ref{Kind: "utterance", Ref: uttID}, Kind: "reply-to"}}
 	for _, r := range refs {
@@ -645,11 +652,23 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			return "error: " + err.Error(), nil
 		}
 		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d}
-		run, err := s.startCodeChange(ctx, a.Owner, from, args["title"], args["instructions"], args["repo"], args["runner"], "", "")
+		// The rule of the repository says what approves a change. Only the
+		// person can take the review of a person away for one change: code
+		// looks for it in the words of the person, not in the call.
+		repo, gate := firstNonEmpty(args["repo"], s.Cfg.Repo), args["approval"]
+		if gate == "ci" && s.repoGate(repo) != "ci" && !(utt.AuthorKind == "human" && saysChecksApprove(utt.Text)) {
+			return refusal("the task did not start.", "Only the person can say that the checks alone approve a change, and the newest message of the person does not say it.",
+				"Start the task again with no approval argument: the rule of the repository then holds."), nil
+		}
+		run, err := s.startCodeChange(ctx, a.Owner, from, args["title"], args["instructions"], args["repo"], args["runner"], "", "", gate)
 		if err != nil {
 			return "error: " + err.Error(), nil
 		}
-		return fmt.Sprintf("Task %s started.", run.Id), &conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: ptr(args["title"])}
+		started := fmt.Sprintf("Task %s started.", run.Id)
+		if g := taskGateWords(firstNonEmpty(gate, s.repoGate(repo))); g != "" {
+			started += " Approval of the change: " + g + "."
+		}
+		return started, &conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: ptr(args["title"])}
 	case "cancel_task":
 		run, err := s.ownTask(ctx, a.Owner, args["task"])
 		if err != nil {

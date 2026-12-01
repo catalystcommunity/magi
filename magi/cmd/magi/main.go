@@ -66,7 +66,7 @@ var usage = `usage: magi [--server URL] <command> [args]
                              (exit the shell to end it)
   decide ID OUTCOME [-m TEXT]   approve, revise, or reject a waiting task
   cancel ID [-m TEXT] [-yes]  stop a task; asks first when the step is risky
-  start [-repo R] [-title T] [-runner N] [-model M] [-base C] INSTRUCTIONS
+  start [-repo R] [-title T] [-runner N] [-model M] [-base C] [-gate G] INSTRUCTIONS
                              start a code change directly; -model is a JSON
                              object for the apprentice, for example
                              {"name": "glm-5.3-coder"} (an operator);
@@ -719,9 +719,10 @@ func (c *cli) run(cmd string, args []string) error {
 		repo, title, runner, model := fs.String("repo", "", "repository"), fs.String("title", "", "title"), fs.String("runner", "", "runner"),
 			fs.String("model", "", `model of the change: {"name": <catalog model name>} and optional max_tokens, max_steps, context_tokens, temperature (an operator)`)
 		base := fs.String("base", "", "commit of the default branch where the change starts: an eval run, which ends at review and never merges (an operator)")
+		gate := fs.String("gate", "", "what approves the change: task (you, in Magi), review (a person, on the pull request), or ci (the checks of the pull request); default: the rule of the repository")
 		fs.Parse(args)
 		t, err := c.magi.StartTask(c.ctx, magiapi.StartTaskRequest{Kind: "code-change", Instructions: strings.Join(fs.Args(), " "),
-			Repo: optional(*repo), Title: optional(*title), Runner: optional(*runner), Model: optional(*model), Base: optional(*base)})
+			Repo: optional(*repo), Title: optional(*title), Runner: optional(*runner), Model: optional(*model), Base: optional(*base), Gate: optional(*gate)})
 		if err != nil {
 			return err
 		}

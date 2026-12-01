@@ -195,6 +195,11 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		return Result{Outcome: "environment", Outputs: map[string]string{"apprentice.status": "preflight", "apprentice.blocked": "true",
 			"apprentice.error": why, "apprentice.summary": "The environment check failed before the work started."}}, nil
 	}
+	if !ask {
+		if err := r.onTaskBranch(ctx, a); err != nil {
+			return Result{}, err
+		}
+	}
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "apprentice-")
 	if err != nil {
 		return Result{}, err
@@ -425,6 +430,25 @@ var statusLine = regexp.MustCompile(`^step (\d+), (\d+) tool calls: `)
 var environmentPatterns = regexp.MustCompile(`(?i)connection reset by peer|connection refused|could not resolve host|` +
 	`temporary failure in name resolution|no such host|CONNECT tunnel failed|unable to update registry|download of \S+ failed|` +
 	`no space left on device|virtiofsd did not start|read-only file system`)
+
+// onTaskBranch checks the branch of the task out when the merge step ran
+// before. A review of the pull request can send the change back after the
+// merge step, which left the candidate of the merge checked out. The work
+// goes on on the branch of the task: the check step commits there.
+func (r *Runner) onTaskBranch(ctx context.Context, a magiapi.RunnerAssignment) error {
+	b := a.Vars["branch"]
+	if a.Vars["merge.commit"] == "" || b == "" {
+		return nil
+	}
+	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], "git checkout -q "+shellQuote(b)+" 2>&1", 60000)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("checkout of %s for the new work round: %s", b, tail(string(res.Stdout), 500))
+	}
+	return nil
+}
 
 // environmentLine is the first line of output with an environment error, or "".
 // apprenticeEnv is the environment of a magi_apprentice command: the
@@ -740,10 +764,31 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			hint = "\n\nThe checker still finds these defects after one round of corrections:\n" + must + edge
 		}
 	}
+	// reviewed: a reader other than the apprentice found no defect, or the
+	// runner has no such reader.
+	reviewed := len(r.Cfg.Checker.Command) == 0 || out["checker.verdict"] == "approve"
 	if r.reviewModel(a.Vars) != "" {
 		r.note(ctx, st, "Checks passed. The model review started.")
 		verdict, sum := r.modelReview(ctx, a)
 		out["review.model_verdict"], hint = verdict, "\n\n"+sum
+		reviewed = verdict == "approve"
+	}
+	gate, why := gateOf(a.Vars), ""
+	if gate == GateCI && !reviewed {
+		// The checks of the pull request do not read the change. When the
+		// checker did not approve it, a person reads it.
+		gate, why = GateReview, "The checker did not approve the change, so the checks are not the only gate: a person reviews the pull request."
+	}
+	out["gate"] = gate
+	if gate != GateTask {
+		// The findings go into the pull request, for the person who reads it.
+		out["gate.findings"] = cut(strings.TrimSpace(hint), 6000)
+		if why != "" {
+			why = " " + why
+		}
+		r.note(ctx, st, "Checks passed. The change goes to a pull request (gate: "+gate+").")
+		r.report(ctx, st, "low", "Checks passed", fmt.Sprintf("The checks passed for %q. I open a pull request for the change.%s%s", a.Vars["title"], why, hint))
+		return Result{Outcome: "gated", Outputs: out}, nil
 	}
 	r.note(ctx, st, "Checks passed. Waiting for review.")
 	review := fmt.Sprintf("The checks passed. The change on %s is ready for your review: approve, revise with a comment, or reject.", branch)

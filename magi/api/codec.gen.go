@@ -5483,9 +5483,12 @@ func csilEncStartTaskRequest(csilV StartTaskRequest, csilDepth int) (cborValue, 
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 8)
 	if csilV.Base != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("base"), cborText((*csilV.Base))})
+	}
+	if csilV.Gate != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("gate"), cborText((*csilV.Gate))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	if csilV.Repo != nil {
@@ -5563,6 +5566,13 @@ func csilDecStartTaskRequest(csilRoot cborValue) (StartTaskRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Base = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "gate"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Gate = &csilVal
 	}
 	return csilOut, nil
 }
@@ -8297,8 +8307,15 @@ func csilEncRepoFacts(csilV RepoFacts, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 6)
+	if csilV.Gate != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("gate"), cborText((*csilV.Gate))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	if csilV.Gates != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("gates"), csilE.val(cborEncArray(csilV.Gates, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
 	if csilV.TitleRule != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("title_rule"), cborText((*csilV.TitleRule))})
 	}
@@ -8308,7 +8325,7 @@ func csilEncRepoFacts(csilV RepoFacts, csilDepth int) (cborValue, error) {
 	if csilV.TitlePattern != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("title_pattern"), cborText((*csilV.TitlePattern))})
 	}
-	return csilEntries, nil
+	return csilE.result(csilEntries)
 }
 
 // csilDecRepoFacts reconstructs a RepoFacts from a decoded CBOR value tree.
@@ -8345,6 +8362,20 @@ func csilDecRepoFacts(csilRoot cborValue) (RepoFacts, error) {
 			return csilOut, csilErr
 		}
 		csilOut.TitleRule = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "gate"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Gate = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "gates"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Gates = csilVal
 	}
 	return csilOut, nil
 }

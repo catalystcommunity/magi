@@ -2170,6 +2170,7 @@ class StartTaskRequest:
     runner: Optional[str] = None
     model: Optional[str] = None
     base: Optional[str] = None
+    gate: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2187,12 +2188,14 @@ class StartTaskRequest:
             result['model'] = self.model
         if hasattr(self, 'base') and self.base is not None:
             result['base'] = self.base
+        if hasattr(self, 'gate') and self.gate is not None:
+            result['gate'] = self.gate
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'StartTaskRequest':
         """Create instance from dictionary."""
-        return cls(kind=data.get('kind'), instructions=data.get('instructions'), title=data.get('title'), repo=data.get('repo'), runner=data.get('runner'), model=data.get('model'), base=data.get('base'))
+        return cls(kind=data.get('kind'), instructions=data.get('instructions'), title=data.get('title'), repo=data.get('repo'), runner=data.get('runner'), model=data.get('model'), base=data.get('base'), gate=data.get('gate'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -3455,6 +3458,8 @@ class RepoFacts:
     description: Optional[str] = None
     title_pattern: Optional[str] = None
     title_rule: Optional[str] = None
+    gate: Optional[str] = None
+    gates: Optional[List[str]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3466,12 +3471,16 @@ class RepoFacts:
             result['title_pattern'] = self.title_pattern
         if hasattr(self, 'title_rule') and self.title_rule is not None:
             result['title_rule'] = self.title_rule
+        if hasattr(self, 'gate') and self.gate is not None:
+            result['gate'] = self.gate
+        if hasattr(self, 'gates') and self.gates is not None:
+            result['gates'] = self.gates
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RepoFacts':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), description=data.get('description'), title_pattern=data.get('title_pattern'), title_rule=data.get('title_rule'))
+        return cls(name=data.get('name'), description=data.get('description'), title_pattern=data.get('title_pattern'), title_rule=data.get('title_rule'), gate=data.get('gate'), gates=data.get('gates'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

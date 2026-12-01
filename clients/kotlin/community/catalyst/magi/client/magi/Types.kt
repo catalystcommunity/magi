@@ -696,7 +696,8 @@ data class StartTaskRequest(
     val repo: String? = null,
     val runner: String? = null,
     val model: String? = null,
-    val base: String? = null
+    val base: String? = null,
+    val gate: String? = null
 )
 
 /** GetTaskRequest record. */
@@ -1033,7 +1034,9 @@ data class RepoFacts(
     // wire key: title_pattern
     val titlePattern: String? = null,
     // wire key: title_rule
-    val titleRule: String? = null
+    val titleRule: String? = null,
+    val gate: String? = null,
+    val gates: List<String>? = null
 )
 
 /** RunnerInfo record. */

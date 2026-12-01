@@ -54,6 +54,7 @@ No model judges a result. A check that needs a judge is not in this set.
 | `core-v3.json` | 30 | `core-v2`, and 7 turns for the read tools and for questions to an apprentice: `r01` to `r06` (a query of the records, the facts of the installation, the models, `investigate`, a persona that does not read code) and `v05` (the event with the answer of an apprentice). They are not core until they pass each run of two baselines |
 | `core-v4.json` | 34 | `core-v3`, and 4 turns of the engineering persona in an installation with two repositories: `g01` to `g04`. The persona must give the repository that the person speaks about (also when the person names only a part of it, `g04`), and a title that agrees with the title rule of that repository. They are not core until they pass each run of two baselines |
 | `core-v5.json` | 38 | `core-v4`, and 4 turns for quiet mode: `q01` to `q04` (a duration, a clock time, the end of quiet mode, and the engineering persona). They are not core until they pass each run of two baselines |
+| `core-v6.json` | 42 | `core-v5`, and 4 turns for the approval of a change: `t01` to `t04` (the rule of the repository with no word of the person, the checks as the only gate for one task, a review for one task, and no argument for a repository whose gate is the checks). They are not core until they pass each run of two baselines |
 
 The harness has a release controller with three parts that are ready
 and one incident that Magi repaired (`evalRelease`), so a case about the
@@ -132,3 +133,5 @@ Exit status: 0 pass, 1 fail, 2 error.
 | 2026-12-01 | core-v4 | gemma-4-12b | no baseline | Cases `g01` to `g04` only, 3 runs: 12 of 12 |
 | 2026-12-01 | core-v4 | gemma-4-12b | 13da232, 3 runs: 102 of 102 | Candidate: the tool `quiet_mode`, its claim check, and the urgency `page`. 102 of 102: PASS, no change |
 | 2026-12-01 | core-v5 | gemma-4-12b | no baseline | Cases `q01` to `q04` only, 3 runs: 12 of 12 |
+| 2026-12-01 | core-v5 | gemma-4-12b | c97a6f8, 3 runs: 111 of 114 | Candidate: the argument `approval` of `start_code_change` with its check of the words of the person, the gate of each repository in the turn, and no reply of an event turn that did nothing after "Deployed". 112 of 114: PASS, no change. `q01` fails on the two sides (0 of 3 and 1 of 3): in the evening the model gives the end of quiet mode as a clock time, which is correct, and the case accepts only a duration |
+| 2026-12-01 | core-v6 | gemma-4-12b | no baseline | Cases `t01` to `t04` only, 3 runs: 12 of 12 |

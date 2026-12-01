@@ -85,6 +85,10 @@ func keepRepoFacts(facts []magiapi.RepoFacts, repos []string) []magiapi.RepoFact
 			continue
 		}
 		f.Description, f.TitleRule = cut(f.Description), cut(f.TitleRule)
+		if f.Gate != nil && !slices.Contains(gateNames, *f.Gate) {
+			f.Gate = nil
+		}
+		f.Gates = slices.DeleteFunc(slices.Clone(f.Gates), func(g string) bool { return !slices.Contains(gateNames, g) })
 		if f.TitlePattern != nil {
 			if _, err := regexp.Compile(*f.TitlePattern); err != nil || len(*f.TitlePattern) > repoFactsMax {
 				f.TitlePattern = nil
@@ -96,18 +100,27 @@ func keepRepoFacts(facts []magiapi.RepoFacts, repos []string) []magiapi.RepoFact
 }
 
 // repos gives the repositories of the connected runners, by name, each
-// with the facts of the first runner that tells some.
+// with the facts of the first runner that tells some. A runner that
+// publishes the repository is first.
 func (f *fleet) repos() []magiapi.RepoFacts {
 	byName := map[string]magiapi.RepoFacts{}
-	for _, r := range f.connected() {
-		for _, name := range r.Repos {
-			if _, ok := byName[name]; !ok {
-				byName[name] = magiapi.RepoFacts{Name: name}
+	connected := f.connected()
+	// The runner that publishes a repository knows its pull requests and
+	// its checks, and thus its gate: its facts come first.
+	for _, publishes := range []bool{true, false} {
+		for _, r := range connected {
+			for _, name := range r.Repos {
+				if _, ok := byName[name]; !ok && !publishes {
+					byName[name] = magiapi.RepoFacts{Name: name}
+				}
 			}
-		}
-		for _, facts := range r.RepoFacts {
-			if have := byName[facts.Name]; have.Description == nil && have.TitlePattern == nil && have.TitleRule == nil {
-				byName[facts.Name] = facts
+			for _, facts := range r.RepoFacts {
+				if slices.Contains(r.Publishes, facts.Name) != publishes {
+					continue
+				}
+				if have, ok := byName[facts.Name]; !ok || (have.Description == nil && have.TitlePattern == nil && have.TitleRule == nil && have.Gate == nil) {
+					byName[facts.Name] = facts
+				}
 			}
 		}
 	}
@@ -155,6 +168,82 @@ func (s *System) titleRule(repo, title string) error {
 	return nil
 }
 
+// gateNames are the gates of a change (runner/gate.go).
+var gateNames = []string{"task", "ci", "review"}
+
+// gateWords tells a gate in words, for a persona and a person.
+func gateWords(gate string) string {
+	switch gate {
+	case "ci":
+		return "the checks of its pull request approve a change, and no person reviews it"
+	case "review":
+		return "a person reviews the pull request of a change on GitHub"
+	case "task":
+		return "a person approves a change in Magi, at the review step of the task"
+	}
+	return ""
+}
+
+// checksApprove matches the words of a person that make the checks the
+// only gate of a change: the checks or the CI by name, a merge with a
+// condition, or no review.
+var checksApprove = regexp.MustCompile(`(?i)\b(ci|checks?|pipeline|auto-?merge)\b|\bmerge\b[^.!?\n]{0,30}\b(yourself|when|once|after|as soon as|if)\b|(\b(no|without|skip|not need)|n't need)\b[^.!?\n]{0,40}\b(review\w*|approv\w*)\b`)
+
+// saysChecksApprove is true when the message of the person can ask for a
+// change that no person reviews.
+func saysChecksApprove(text string) bool { return checksApprove.MatchString(text) }
+
+// taskGateWords tells the gate of one task in words.
+func taskGateWords(gate string) string {
+	switch gate {
+	case "ci":
+		return "the checks of its pull request approve it, and no person reviews it"
+	case "review":
+		return "a person reviews its pull request on GitHub"
+	case "task":
+		return "a person approves it in Magi, at the review step of the task"
+	}
+	return ""
+}
+
+// taskGate gives the gate of a task in repo that the runner publisher
+// publishes: the gate that the task asks for, when the repository permits
+// it, or the gate of the repository for "". The pull requests and the
+// checks of a repository are in the configuration of the runner that
+// publishes it, so its facts decide. "" means that no runner tells a gate:
+// the task then ends at its review step.
+func (s *System) taskGate(publisher, repo, asked string) (string, error) {
+	if asked != "" && !slices.Contains(gateNames, asked) {
+		return "", rpc.Invalid("the task did not start: the approval %q is not known. Use one of %s, or none for the rule of the repository", asked, strings.Join(gateNames, ", "))
+	}
+	facts := magiapi.RepoFacts{}
+	if info, ok := s.fleet.get(publisher); ok {
+		for _, f := range info.RepoFacts {
+			if f.Name == repo {
+				facts = f
+			}
+		}
+	}
+	switch {
+	case asked == "":
+		return deref(facts.Gate), nil
+	case asked == "task" || slices.Contains(facts.Gates, asked):
+		return asked, nil
+	}
+	return "", rpc.Invalid("the task did not start: the repository %s does not permit the approval %q (it permits %s). Start the task again with no approval, or with one that the repository permits",
+		repo, asked, strings.Join(append([]string{"task"}, slices.DeleteFunc(slices.Clone(facts.Gates), func(g string) bool { return g == "task" })...), ", "))
+}
+
+// repoGate gives the gate of a repository, "" when no runner tells it.
+func (s *System) repoGate(repo string) string {
+	for _, f := range s.fleet.repos() {
+		if f.Name == repo {
+			return deref(f.Gate)
+		}
+	}
+	return ""
+}
+
 // repoContext gives the repositories for a persona turn, when the
 // installation has more than one: with one repository there is nothing to
 // choose. Each line has the name and what the runner tells about it.
@@ -171,6 +260,9 @@ func (s *System) repoContext() string {
 		}
 		if t := deref(r.TitleRule); t != "" {
 			fmt.Fprintf(&b, " Rule for the title of a task: %s", t)
+		}
+		if g := gateWords(deref(r.Gate)); g != "" {
+			fmt.Fprintf(&b, " Approval: %s.", g)
 		}
 		b.WriteString("\n")
 	}

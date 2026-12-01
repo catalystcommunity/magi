@@ -696,6 +696,11 @@ export interface StartTaskRequest {
    * merges. Only an operator can set it.
    */
   base?: string;
+  /**
+   * What approves this change: "task", "ci", or "review" (RepoFacts).
+   * The default is the gate of the repository.
+   */
+  gate?: string;
 }
 
 export interface GetTaskRequest {
@@ -1031,13 +1036,18 @@ export interface SpeakResponse {
  * chooses the repository of a task. description says what the repository
  * is. title_pattern is a regular expression that the title of a task in
  * the repository must match (the title is the subject of its commits),
- * and title_rule says that rule in words.
+ * and title_rule says that rule in words. gate tells what approves a
+ * change of the repository: "task" (a person, in Magi), "ci" (the checks
+ * of the pull request, and no person), or "review" (a person, on the
+ * pull request). gates are the gates that a task can ask for.
  */
 export interface RepoFacts {
   name: string;
   description?: string;
   titlePattern?: string;
   titleRule?: string;
+  gate?: string;
+  gates?: string[];
 }
 
 /**
