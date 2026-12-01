@@ -315,6 +315,9 @@ type System struct {
 	// stallSeen is when the stall check first saw each step with a worker.
 	stallMu   sync.Mutex
 	stallSeen map[string]time.Time
+	// noteRetries has the utterances that the note taker reads again in
+	// the background (notetaker.go), so that one message has one retry.
+	noteRetries sync.Map
 	// stallStop has the steps that the stall check asked a runner to end,
 	// by the id of the run.
 	stallStop map[string]stallStop

@@ -200,9 +200,11 @@ func noteInput(text, notes string, before []conversationapi.Utterance, when time
 
 // applyNotes runs the note taker for the newest utterance and applies its
 // items. It adds each call to the turn log (by "note-taker") and returns a
-// line for each item that succeeded.
+// line for each item that succeeded. missed is true when a model of the
+// note taker did not answer: facts of the message are possibly not
+// recorded, and the caller must not let the person think that they are.
 func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as conversationLens, utt conversationapi.Utterance,
-	notes string, hist []conversationapi.Utterance, effects map[string]effect, log *turnLog, refs *[]conversationapi.Ref) []string {
+	notes string, hist []conversationapi.Utterance, effects map[string]effect, log *turnLog, refs *[]conversationapi.Ref) (done []string, missed bool) {
 	var before []conversationapi.Utterance
 	for i := len(hist) - 1; i >= 0 && len(before) < 2; i-- {
 		if hist[i].Id != utt.Id {
@@ -238,7 +240,7 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 		log.Gate = &g
 		if g.Skip {
 			stop()
-			return nil
+			return nil, false
 		}
 	}
 	r := <-ch
@@ -246,6 +248,7 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 	call := modelCall{Served: served, Ms: time.Since(start).Milliseconds()}
 	if err != nil {
 		call.Error = err.Error()
+		missed = true
 		s.Log.Warn("note taker", "run", a.Run, "err", err)
 	}
 	log.Notes = &call
@@ -262,12 +265,14 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 			"result": fmt.Sprintf("%d items from the model, %d kept, used: %v", len(t.items), len(things), len(things) >= thingDense)}
 		if t.err != nil {
 			entry["error"] = t.err.Error()
+			missed = true
 			s.Log.Warn("thing notes", "run", a.Run, "err", t.err)
 		}
 		log.Calls = append(log.Calls, entry)
 		items = mergeThingNotes(items, things, utt.Text)
 	}
-	var done []string
+	// A turn that was stopped is not a model that did not answer.
+	missed = missed && ctx.Err() == nil
 	// The note taker writes only knowledge, whatever the model gave.
 	gate := &toolTurn{a: a, as: as, utt: utt, ts: &turnState{effects: effects}, tools: []string{"remember", "change_knowledge"}, by: "note-taker"}
 	for _, it := range items {
@@ -310,7 +315,60 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 			done = append(done, out+recordOf(notes, it.Id))
 		}
 	}
-	return done
+	return done, missed
+}
+
+// notesMissed is what the persona learns when the note taker could not
+// read the newest message. Without it, a persona answers "I have the
+// details" for a message of which Magi recorded nothing.
+const notesMissed = "Magi could not read the newest message for facts to keep: a model did not answer. " +
+	"Facts of the message are possibly not recorded. Do not tell the person that Magi recorded them or has them. " +
+	"When the message tells facts to keep, tell the person that Magi did not record them now and that Magi tries again in some minutes."
+
+// noteRetryWaits are the waits before each new reading of a message that
+// the note taker could not read. A model host that gives its GPU to the
+// work of its machine comes back after approximately one minute. They are
+// a variable for the tests.
+var noteRetryWaits = []time.Duration{90 * time.Second, 5 * time.Minute, 15 * time.Minute}
+
+// retryNotes reads a message again that the note taker could not read, in
+// the background and after the turn. The reading stops when Magi stops:
+// the person then got the words of notesMissed and no more. When no
+// reading succeeds, the person gets a notice.
+func (s *System) retryNotes(a workflowapi.Assignment, as conversationLens, utt conversationapi.Utterance) {
+	if _, busy := s.noteRetries.LoadOrStore(utt.Id, true); busy {
+		return
+	}
+	go func() {
+		defer s.noteRetries.Delete(utt.Id)
+		ctx := s.AsService(context.Background())
+		for _, wait := range noteRetryWaits {
+			time.Sleep(wait)
+			var log turnLog
+			var refs []conversationapi.Ref
+			kc := s.knowledgeContext(ctx, a.Owner, utt.Text)
+			// No "conversation before": the person said more after this
+			// message, and those words are not before it.
+			done, missed := s.applyNotes(ctx, a, as, utt, kc, nil, s.effectsOf(ctx, utt.Id), &log, &refs)
+			if body, err := json.Marshal(log); err == nil {
+				s.Conversation.Annotate(ctx, conversationapi.AnnotateRequest{Utterance: utt.Id, Kind: "interpretation", Body: string(body)})
+			}
+			if !missed {
+				s.Log.Info("note taker: a later reading of the message succeeded", "utterance", utt.Id, "recorded", len(done))
+				return
+			}
+		}
+		text := utt.Text
+		if r := []rune(text); len(r) > 80 {
+			text = string(r[:80]) + "..."
+		}
+		at := time.UnixMilli(int64(utt.CreatedMs)).In(s.zone()).Format("15:04")
+		if _, err := s.sendNotice(ctx, noticeReq{owner: a.Owner, persona: as.persona, stream: a.Vars["stream"], system: true, urgency: "low",
+			title: "Facts not recorded", key: "notes-missed:" + utt.Id,
+			text: fmt.Sprintf("Magi could not record the facts of your message of %s (%q): the note models did not answer. Send the message again.", at, text)}); err != nil {
+			s.Log.Warn("note taker: notice of a message that was not read", "utterance", utt.Id, "err", err)
+		}
+	}()
 }
 
 // recordOf gives " (the record: ...)" with the line of the notes that has

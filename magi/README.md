@@ -916,6 +916,11 @@ Then Magi finds the matching records again, so that the persona model gets
 the records after the changes. Thus a fact is recorded also when the
 persona model does not call a tool.
 
+When a note model does not answer, the persona model learns that the
+facts are possibly not recorded, and Magi reads the message again in the
+background. When no reading gets an answer, the person gets a notice
+(`docs/knowledge.md`, "Note taker").
+
 An earlier answer of the persona can be wrong after a change of the
 records. Each persona reply keeps the records that it got (the records of
 the prompt and the `recall` results) as attachments of kind

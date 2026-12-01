@@ -174,6 +174,24 @@ separate step, the note taker:
    rules and the conflict rule of `remember` apply.
 4. The persona model gets a list of what Magi did, and writes the reply.
 
+A model of the note taker can be away: a model host gives its GPU to the
+work of its machine for a minute, and the task has no second endpoint that
+answers. Then Magi does these steps:
+
+1. The persona model gets a line that says that Magi did not read the
+   message, and that the facts are possibly not recorded. The persona
+   tells the person. It does not say "I have the details".
+2. Magi reads the message again in the background, after 90 seconds, after
+   5 more minutes, and after 15 more minutes. A reading that gets an answer
+   stops the sequence. An operation that an earlier reading applied is not
+   applied again.
+3. When no reading gets an answer, the person gets a low notice that names
+   the message and asks the person to send it again.
+
+The readings in the background stop when Magi restarts. Give the note
+tasks a second endpoint in the model catalog (`docs/models.md`), so that
+this case is rare.
+
 ### Note gate
 
 The note taker uses the large model, and most messages have no fact

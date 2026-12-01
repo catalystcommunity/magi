@@ -276,9 +276,13 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	// facts do not depend on a tool call of the persona model. It reads the
 	// records before its changes; the persona gets them after the changes.
 	var done []string
+	missed := false
 	if s.Cfg.NoteTaker && !isEvent && slices.Contains(prof.tools, "remember") {
-		if done = s.applyNotes(ctx, a, as, utt, kc, hist.Utterances, effects, &log, &refs); len(done) > 0 && kc != "" {
+		if done, missed = s.applyNotes(ctx, a, as, utt, kc, hist.Utterances, effects, &log, &refs); len(done) > 0 && kc != "" {
 			kc = s.knowledgeContext(ctx, a.Owner, utt.Text)
+		}
+		if missed {
+			s.retryNotes(a, as, utt)
 		}
 	}
 	ph.mark("notes")
@@ -322,6 +326,10 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	if len(done) > 0 {
 		last := msgs[len(msgs)-1]
 		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: "Magi already did this for the newest message. Do not do it again. You can tell the person what was recorded or changed:\n- " + neutralize(strings.Join(done, "\n- "))}, last)
+	}
+	if missed {
+		last := msgs[len(msgs)-1]
+		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: notesMissed}, last)
 	}
 	var reply string
 	tools, ts := prof.toolList(), &turnState{hist: hist.Utterances, pages: map[string]bool{}, effects: effects, readTask: answered}
