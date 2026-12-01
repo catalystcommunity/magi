@@ -12,10 +12,13 @@ package compose
 //     token comes back, so only one replica refreshes, under a lease.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	csilrpc "github.com/catalystcommunity/csilgen/transports/go"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -193,7 +196,9 @@ type lhSession struct {
 
 const lhSystem = "longhouse"
 
-func (l *Longhouse) public() lh.Transport { return l.transport("") }
+// public is the transport for the calls that need no session: the start
+// of a CLI login, its exchange, and a refresh.
+func (l *Longhouse) public() lh.Transport { return l.http(nil) }
 
 func (l *Longhouse) http(tokens cal.TokenSource) lh.Transport {
 	return &lhTransport{tokens: tokens, HTTP: l.HTTP, URL: l.URL}
@@ -278,10 +283,9 @@ func (t staticToken) Token(context.Context) (string, error) { return string(t), 
 func (t staticToken) Invalidate(string)                     {}
 
 // lhGone is true when Longhouse answers that the session does not exist
-// (401). The Longhouse client gives an error of the transport back as it
-// is, and the transport is that of the calendar client: the error is its
-// ClientError. An error arm that the client itself decodes is the second
-// form.
+// (401). lhTransport gives an error of Longhouse as a *cal.ClientError,
+// and the Longhouse client gives it back as it is. An error arm that the
+// client decodes itself is the second form.
 func lhGone(err error) bool {
 	var ce *cal.ClientError
 	if errors.As(err, &ce) {
@@ -291,27 +295,111 @@ func lhGone(err error) bool {
 	return errors.As(err, &app) && app.Value.Code == 401
 }
 
-// lhTransport wraps a catalystcal HTTPTransport for the Longhouse client.
-// The new Longhouse client uses its own Transport interface with Call and
-// CallReply methods.
+// lhTransport carries the calls of the Longhouse client over HTTP, in the
+// CSIL-RPC envelope. It gives the client the variant of each reply, which
+// the client needs to tell the answer from a declared error. Errors have
+// the form of the calendar transport, so one check serves the two
+// systems: a ServiceError of Longhouse and a status of the transport are a
+// *cal.ClientError with an HTTP code. When Longhouse refuses the bearer,
+// the transport drops it and tries one more time with a new one.
 type lhTransport struct {
 	tokens cal.TokenSource
 	HTTP   *http.Client
 	URL    string
 }
 
+// lhMaxReply limits the answer of Longhouse that Magi reads.
+const lhMaxReply = 16 << 20
+
 func (t *lhTransport) Call(ctx context.Context, service, op string, req []byte) ([]byte, error) {
-	ht := cal.NewHTTPTransport(t.URL, t.tokens)
-	ht.HTTP = t.HTTP
-	return ht.Call(ctx, service, op, req)
+	r, err := t.CallReply(ctx, service, op, req)
+	return r.Payload, err
 }
 
 func (t *lhTransport) CallReply(ctx context.Context, service, op string, req []byte) (lh.WireReply, error) {
-	b, err := t.Call(ctx, service, op, req)
-	if err != nil {
-		return lh.WireReply{}, err
+	out, token, err := t.call(ctx, service, op, req)
+	if err != nil && token != "" && cal.Unauthenticated(err) {
+		t.tokens.Invalidate(token)
+		out, _, err = t.call(ctx, service, op, req)
 	}
-	return lh.WireReply{Payload: b}, nil
+	return out, err
+}
+
+func (t *lhTransport) call(ctx context.Context, service, op string, req []byte) (lh.WireReply, string, error) {
+	var token string
+	if t.tokens != nil {
+		var err error
+		if token, err = t.tokens.Token(ctx); err != nil {
+			return lh.WireReply{}, "", err
+		}
+	}
+	fail := func(err error) (lh.WireReply, string, error) {
+		return lh.WireReply{}, token, &cal.ClientError{Err: err}
+	}
+	frame, err := csilrpc.NewRpcRequest(service, op, req).Encode()
+	if err != nil {
+		return fail(err)
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(t.URL, "/")+cal.RPCPath, bytes.NewReader(frame))
+	if err != nil {
+		return fail(err)
+	}
+	hreq.Header.Set("Content-Type", "application/cbor")
+	hreq.Header.Set("Accept", "application/cbor")
+	if token != "" {
+		hreq.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := t.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := client.Do(hreq)
+	if err != nil {
+		return fail(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, lhMaxReply))
+	if err != nil {
+		return fail(err)
+	}
+	r, err := csilrpc.DecodeRpcResponse(body)
+	if err != nil {
+		return fail(fmt.Errorf("HTTP %d: no CSIL-RPC envelope: %w", resp.StatusCode, err))
+	}
+	if !r.Status.IsOk() {
+		msg := r.Status.Name()
+		if r.Error != nil {
+			msg = *r.Error
+		}
+		return lh.WireReply{}, token, &cal.ClientError{Code: lhStatusCode(r.Status), Message: msg}
+	}
+	if r.Variant != nil && *r.Variant == "ServiceError" {
+		se, err := lh.DecodeServiceError(r.Payload)
+		if err != nil {
+			return fail(fmt.Errorf("decode ServiceError: %w", err))
+		}
+		return lh.WireReply{}, token, &cal.ClientError{Code: int64(se.Code), Message: se.Message}
+	}
+	return lh.WireReply{Variant: r.Variant, Payload: r.Payload}, token, nil
+}
+
+// lhStatusCode gives the HTTP code of a status of the transport.
+func lhStatusCode(s csilrpc.Status) int64 {
+	switch s.Code() {
+	case csilrpc.StatusMalformedEnvelope.Code():
+		return http.StatusBadRequest
+	case csilrpc.StatusUnknownServiceOrOp.Code():
+		return http.StatusNotFound
+	case csilrpc.StatusUnauthenticated.Code():
+		return http.StatusUnauthorized
+	case csilrpc.StatusForbidden.Code():
+		return http.StatusForbidden
+	case csilrpc.StatusUnavailable.Code():
+		return http.StatusServiceUnavailable
+	case csilrpc.StatusDeadlineExceeded.Code():
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusInternalServerError
 }
 
 // lhTokens is the bearer source of one person.

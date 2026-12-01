@@ -1,8 +1,12 @@
 package compose
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	csilrpc "github.com/catalystcommunity/csilgen/transports/go"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -170,5 +174,86 @@ func TestLonghouseSessionGone(t *testing.T) {
 		if got := lhGone(c.err); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// The start of a Longhouse connection needs no session of the person: the
+// call goes to Longhouse with no bearer, and it does not ask the identity
+// service for a credential.
+func TestLonghouseConnectNeedsNoSession(t *testing.T) {
+	var paths, auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths, auth = append(paths, r.URL.Path), append(auth, r.Header.Get("Authorization"))
+		http.Error(w, "no", http.StatusTeapot)
+	}))
+	defer srv.Close()
+	// No System: a look for a credential would stop the test.
+	l := &Longhouse{URL: srv.URL, HTTP: srv.Client()}
+	_, err := l.connect(context.Background(), "user:a@example.local")
+	var nc errNotConnected
+	if err == nil || errors.As(err, &nc) || len(paths) != 1 || auth[0] != "" {
+		t.Fatalf("err = %v, requests %v, bearer %q", err, paths, auth)
+	}
+}
+
+type countTokens struct {
+	n       int
+	dropped []string
+}
+
+func (c *countTokens) Token(context.Context) (string, error) {
+	c.n++
+	return fmt.Sprintf("tok%d", c.n), nil
+}
+func (c *countTokens) Invalidate(t string) { c.dropped = append(c.dropped, t) }
+
+// The transport gives the client the variant of a reply. A ServiceError
+// and a status of the transport are errors with an HTTP code. A bearer
+// that Longhouse refuses is dropped, and the call runs one more time.
+func TestLonghouseTransport(t *testing.T) {
+	var bearers []string
+	down := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bearers = append(bearers, r.Header.Get("Authorization"))
+		resp := csilrpc.NewRpcResponseOk("EmptyResponse", []byte{0xa0})
+		switch {
+		case r.URL.Path != "/api/csil/v1/rpc":
+			http.NotFound(w, r)
+			return
+		case down:
+			resp = csilrpc.NewRpcResponseTransportError(csilrpc.StatusUnavailable, "the database is away")
+		case r.Header.Get("Authorization") == "Bearer tok1":
+			se, err := lh.EncodeServiceError(lh.ServiceError{Code: 401, Message: "the token is expired"})
+			if err != nil {
+				t.Error(err)
+			}
+			resp = csilrpc.NewRpcResponseOk("ServiceError", se)
+		}
+		b, err := resp.Encode()
+		if err != nil {
+			t.Error(err)
+		}
+		w.Write(b)
+	}))
+	defer srv.Close()
+	toks := &countTokens{}
+	tr := &lhTransport{tokens: toks, HTTP: srv.Client(), URL: srv.URL + "/"}
+	reply, err := tr.CallReply(context.Background(), "AuthService", "logout", []byte{0xa0})
+	if err != nil || reply.Variant == nil || *reply.Variant != "EmptyResponse" || len(reply.Payload) != 1 {
+		t.Fatalf("reply = %+v, %v", reply, err)
+	}
+	if !slices.Equal(bearers, []string{"Bearer tok1", "Bearer tok2"}) || !slices.Equal(toks.dropped, []string{"tok1"}) {
+		t.Fatalf("bearers %v, dropped %v", bearers, toks.dropped)
+	}
+	down = true
+	_, err = tr.Call(context.Background(), "AuthService", "logout", []byte{0xa0})
+	var ce *cal.ClientError
+	if !errors.As(err, &ce) || ce.Code != http.StatusServiceUnavailable || ce.Message != "the database is away" || lhGone(err) {
+		t.Fatalf("err = %v", err)
+	}
+	// A call with no bearer source sends none.
+	down, bearers = false, nil
+	if _, err := (&lhTransport{HTTP: srv.Client(), URL: srv.URL}).Call(context.Background(), "AuthService", "begin-cli-login", []byte{0xa0}); err != nil || bearers[0] != "" {
+		t.Fatalf("public call: %v, bearers %v", err, bearers)
 	}
 }
