@@ -43,8 +43,10 @@ import community.catalyst.magi.client.magi.DecideEgressReviewRequest
 import community.catalyst.magi.client.magi.DecideRequest
 import community.catalyst.magi.client.magi.EgressReview
 import community.catalyst.magi.client.magi.GetAccessRequest
+import community.catalyst.magi.client.magi.GetAttentionRequest
 import community.catalyst.magi.client.magi.GetAudioRequest
 import community.catalyst.magi.client.magi.GetTaskDiffRequest
+import community.catalyst.magi.client.magi.PutAttentionRequest
 import community.catalyst.magi.client.magi.AnswerReviewRequest
 import community.catalyst.magi.client.magi.ListEgressReviewsRequest
 import community.catalyst.magi.client.magi.ListLinksRequest
@@ -174,6 +176,7 @@ class MainActivity : Activity() {
             // The microphone as the person left it.
             Talk.resume()
             background(null) { Attention.hello(this, client()) }
+            background(null) { val a = client().magi.getAttention(GetAttentionRequest()); runOnUiThread { attention = a } }
         }
     }
 
@@ -416,6 +419,22 @@ class MainActivity : Activity() {
         // phone it sounds also in "total silence".
         m.menu.add(if (Attention.pagesPassDnd(this)) "Pages pass Do Not Disturb" else "Let pages pass Do Not Disturb")
             .setOnMenuItemClickListener { Attention.askDndAccess(this); true }
+        // Quiet mode holds all notices, also a page. The night rest holds
+        // all but a page until the morning. Magi keeps both settings.
+        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val quiet = m.menu.addSubMenu(Quiet.label(attention, now, zone))
+        for ((label, minutes) in Quiet.choices) {
+            quiet.add(label).setOnMenuItemClickListener { setAttention(PutAttentionRequest(quietUntilMs = (System.currentTimeMillis() + minutes * 60_000).toULong()), "Quiet for $label. No notice comes, also no page."); true }
+        }
+        quiet.add("Until 07:00").setOnMenuItemClickListener { setAttention(PutAttentionRequest(quietUntilMs = Quiet.morning(System.currentTimeMillis(), zone).toULong()), "Quiet until 07:00. No notice comes, also no page."); true }
+        quiet.add("Off").setOnMenuItemClickListener { setAttention(PutAttentionRequest(quietUntilMs = 0u), "Quiet mode is off."); true }
+        m.menu.add("Night rest: only a page from ${Quiet.DAY_END} to ${Quiet.DAY_START}").apply { isCheckable = true; isChecked = Quiet.rests(attention) }
+            .setOnMenuItemClickListener {
+                if (Quiet.rests(attention)) setAttention(PutAttentionRequest(hours = emptyList()), "Notices come at all hours.")
+                else setAttention(PutAttentionRequest(zone = zone.id, hours = Quiet.night), "From ${Quiet.DAY_END} to ${Quiet.DAY_START} only a page comes. The other notices wait for the morning.")
+                true
+            }
         val theme = m.menu.addSubMenu("Theme")
         for ((label, value) in listOf("Dark" to "dark", "Light" to "light", "As the phone" to "system")) {
             theme.add(label).apply { isCheckable = true; isChecked = settings.theme == value }
@@ -427,6 +446,20 @@ class MainActivity : Activity() {
         m.menu.add("About").setOnMenuItemClickListener { about(); true }
         m.menu.add("Sign out").setOnMenuItemClickListener { signOut(""); true }
         m.show()
+    }
+
+    /** The attention settings of the person as Magi has them; null before the first answer. */
+    private var attention: community.catalyst.magi.client.magi.Attention? = null
+
+    /** Changes the attention settings on Magi and tells the person the result. */
+    private fun setAttention(req: PutAttentionRequest, done: String) {
+        work.execute {
+            val result = runCatching { client().magi.putAttention(req) }
+            runOnUiThread {
+                result.onSuccess { attention = it }
+                Toast.makeText(this, result.fold({ done }, { e -> "The change failed: ${e.message ?: e}" }), Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** Asks Magi for a newer build now. A build that is ready gives the question to install it. */

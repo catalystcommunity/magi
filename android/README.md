@@ -34,7 +34,7 @@ like the web and command-line clients.
 | Network | Admins only: requests of tasks that the egress proxy blocked for review. Each decision (allow the host, allow the path, block, or dismiss) is a rule for the next such requests. |
 | Tasks | Status of tasks, the diff, and the decisions of a waiting task (for example approve or reject) |
 | Admin | Admins only: the runs of all people with their steps, data, diff, and outputs; the conversations of all people, with the turn log of a reply; your knowledge graph; the runners. Magi checks the role for each call. |
-| Menu | Speak replies, the wake word, "Your voice" (the voice setup), the assistant app, the voice of the persona (admins), the theme, "Check for updates" (asks Magi for a newer build now), "About" (the version, the time of the build, the server, and your identity), and the sign out. |
+| Menu | Speak replies, the wake word, "Your voice" (the voice setup), the assistant app, "Let pages pass Do Not Disturb", quiet mode (1, 2, or 8 hours, until 07:00, or off: no notice comes, also no page), the night rest (from 22:00 to 07:00 only a page comes), the voice of the persona (admins), the theme, "Check for updates" (asks Magi for a newer build now), "About" (the version, the time of the build, the server, and your identity), and the sign out. |
 
 ## Voice
 
