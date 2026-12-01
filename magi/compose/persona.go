@@ -359,6 +359,19 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			note(text)
 		}
 	}
+	// The messages that the turn starts with. The model can name a task
+	// that they name. A task id that is in no message and in no tool
+	// result of the turn is made up (madeUpTask).
+	given := len(msgs)
+	claim := func(reply string) string {
+		if tool := falseClaim(reply, log.Calls, prof.tools); tool != "" {
+			return tool
+		}
+		if slices.Contains(prof.tools, "start_code_change") && madeUpTask(reply, msgs, given) != "" {
+			return "start_code_change"
+		}
+		return ""
+	}
 	for round := 0; round < 8; round++ {
 		ph.mark("tools")
 		if round == 0 {
@@ -401,7 +414,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			// A reply that says that the persona did something (started a
 			// task, sent a notice) when it did not call the tool: one
 			// correction, then the reply as it is.
-			if tool := falseClaim(reply, log.Calls, prof.tools); tool != "" && !corrected && !personSaid(utt.Text, tool) {
+			if tool := claim(reply); tool != "" && !corrected && !personSaid(utt.Text, tool) {
 				corrected = true
 				msgs = append(msgs, model.Message{Role: "user", Content: fmt.Sprintf("(Magi check) Your reply says that you did something "+
 					"that needs the tool %q, but you did not call it with success in this turn. If the person asked for it, call %q now. "+
@@ -486,7 +499,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		reply = decidedReply(d, res.Out)
 	}
 	// The claim is still there after the correction: say what is true.
-	if tool := falseClaim(reply, log.Calls, prof.tools); tool != "" && corrected && !personSaid(utt.Text, tool) {
+	if tool := claim(reply); tool != "" && corrected && !personSaid(utt.Text, tool) {
 		reply += "\n\n(Magi check: " + claimNote[tool] + " Ask again, please.)"
 	}
 	if emptyPromise(reply) && corrected && !investigating(log.Calls) {
@@ -703,8 +716,11 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			// gave up also "succeeded" as a run.
 			t := task(r)
 			kind := ""
-			if r.Definition == Investigation {
+			switch r.Definition {
+			case Investigation:
 				kind = " (a question, no change)"
+			case TaskQueue:
+				kind = fmt.Sprintf(" (a queue of Longhouse tasks, %s done)", firstNonEmpty(r.Vars["queue.done"], "0"))
 			}
 			fmt.Fprintf(&b, "- %s %q%s: %s", r.Id, r.Vars["title"], kind, t.Status)
 			if !finished(r.Status) {

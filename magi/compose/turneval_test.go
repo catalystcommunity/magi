@@ -65,7 +65,7 @@ func turnSystem(t *testing.T) *System {
 	// that sees a failed task can start it again.
 	s.Cfg.Repo = "magi"
 	s.Cfg.Runner = fmt.Sprintf("turn%d", time.Now().UnixNano())
-	for _, d := range []workflowapi.Definition{codeChangeDefinition(true), investigationDefinition(true), personaEventDefinition()} {
+	for _, d := range []workflowapi.Definition{codeChangeDefinition(true), investigationDefinition(true), personaEventDefinition(), taskQueueDefinition()} {
 		if _, err := s.Workflow.PutDefinition(sctx, d); err != nil {
 			t.Fatal(err)
 		}
@@ -133,8 +133,38 @@ type evalCase struct {
 	// Repos are repositories that the runner of the case has, with "magi".
 	// With them, the turn gets the repositories and their facts.
 	Repos []magiapi.RepoFacts `json:"repos"`
-	Steps []evalStep          `json:"steps"`
+	// Project is a Longhouse project of the person with open tasks, for a
+	// task queue. With no project, the person has no Longhouse connection.
+	Project *evalProject `json:"project"`
+	Steps   []evalStep   `json:"steps"`
 }
+
+// evalProject is the project of a case: its name and the titles of its
+// open tasks.
+type evalProject struct {
+	Name  string   `json:"name"`
+	Tasks []string `json:"tasks"`
+}
+
+// evalBoard is the board of a case with a project.
+type evalBoard struct{ p evalProject }
+
+func (b evalBoard) project(_ context.Context, _, _, want string) (string, string, string, error) {
+	if w := strings.ToLower(strings.TrimSpace(want)); w == "" || !(strings.Contains(strings.ToLower(b.p.Name), w) || w == "prj_eval") {
+		return "", "", "", fmt.Errorf("no project matches %q; the projects are: %s", want, b.p.Name)
+	}
+	return "house_eval", "prj_eval", b.p.Name, nil
+}
+
+func (b evalBoard) open(context.Context, string, string, string) ([]queueItem, error) {
+	var out []queueItem
+	for i, t := range b.p.Tasks {
+		out = append(out, queueItem{ID: fmt.Sprintf("tsk_%d", i+1), Title: t})
+	}
+	return out, nil
+}
+
+func (b evalBoard) done(context.Context, string, string, string, string) error { return nil }
 
 type evalGiven struct {
 	Tool string            `json:"tool"`
@@ -258,6 +288,10 @@ func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 	s.fleet.mu.Lock()
 	s.fleet.runners = nil
 	s.fleet.mu.Unlock()
+	s.Board = nil
+	if c.Project != nil {
+		s.Board = evalBoard{*c.Project}
+	}
 	if len(c.Repos) > 0 {
 		info := magiapi.RunnerInfo{Name: s.Cfg.Runner, Version: "eval", Os: "linux", Arch: "amd64", Repos: []string{"magi"}, Publishes: []string{"magi"},
 			SeenMs: uint64(time.Now().UnixMilli())}
@@ -974,6 +1008,82 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 	t.Fatalf("the model did not learn that magi does not permit the gate: %+v", m.seen[1])
 }
 
+// A reply that names a task that does not exist gets one correction: the
+// model then starts the task. Seen live: "The apprentice works on branch
+// task/run_…" with an id that the model made from the id of a record.
+func TestTurnMadeUpTaskIsCorrected(t *testing.T) {
+	s := turnSystem(t)
+	m := &scriptModel{}
+	m.reply = func(n int, _ []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return model.Message{Role: "assistant", Content: "Your change is on its way: see branch task/run_ZZZZZZZZZZZZZZZZZZZZ."}, nil
+		case 2:
+			return toolCall("start_code_change", `{"title":"Add a note","instructions":"Add a note to the README."}`), nil
+		}
+		return model.Message{Role: "assistant", Content: "The task for the note started."}, nil
+	}
+	s.Model = m
+	c := evalCase{Id: "x01", Persona: Engineering, Steps: []evalStep{{Say: "Add a note to the README.", ToolsAll: []string{"start_code_change"}}}}
+	if res := runEvalCase(t, s, c, 1); !res.Pass || m.calls != 3 {
+		t.Fatalf("%d model calls, result = %+v", m.calls, res)
+	}
+	last := m.seen[1][len(m.seen[1])-1]
+	if last.Role != "user" || !strings.Contains(last.Content, "(Magi check)") || !strings.Contains(last.Content, "start_code_change") {
+		t.Fatalf("no correction: %+v", last)
+	}
+}
+
+// The person asks for the tasks of a Longhouse project: one queue starts,
+// and no code change for each task. Only the words of the person make
+// the checks the gate of the changes of a queue.
+func TestTurnEvalTaskQueue(t *testing.T) {
+	queues := func(s *System) []workflowapi.Run {
+		t.Helper()
+		var out []workflowapi.Run
+		for _, st := range []string{"running", "waiting"} {
+			runs, err := s.Workflow.ListRuns(s.AsService(context.Background()), workflowapi.ListRunsRequest{Definition: ptr(TaskQueue), Status: ptr(st), Limit: ptr(uint64(50))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, runs.Runs...)
+		}
+		return out
+	}
+	s := turnSystem(t)
+	m := &scriptModel{}
+	m.reply = func(n int, _ []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return toolCall("start_task_queue", `{"project":"Shop polish","approval":"ci"}`), nil
+		case 2:
+			return toolCall("start_task_queue", `{"project":"Shop polish"}`), nil
+		}
+		return model.Message{Role: "assistant", Content: "The queue for Shop polish started."}, nil
+	}
+	s.Model = m
+	c := evalCase{Id: "u01", Persona: Engineering, Project: &evalProject{Name: "Shop polish", Tasks: []string{"Wider cards", "Typo in the footer"}},
+		Steps: []evalStep{{Say: "Work through the open tasks of the Longhouse project Shop polish, one at a time.", ToolsAll: []string{"start_task_queue"},
+			Refused: []string{"start_task_queue"}, ToolsNone: []string{"start_code_change"}, Args: map[string]map[string]string{"start_task_queue": {"project": "shop polish", "approval": "^$"}}}}}
+	if res := runEvalCase(t, s, c, 1); !res.Pass {
+		t.Fatalf("result = %+v", res)
+	}
+	told := false
+	for _, msg := range m.seen[2] {
+		told = told || (msg.Role == "tool" && strings.Contains(msg.Content, `started for the Longhouse project "Shop polish": 2 open tasks`))
+	}
+	q := queues(s)
+	if !told || len(q) != 1 || q[0].Vars["project"] != "prj_eval" || q[0].Vars["gate"] != "" || q[0].Vars["persona"] != Engineering || q[0].Vars[dispatchVar] == "" {
+		t.Fatalf("result told %v, queues %+v", told, q)
+	}
+	// The task tools show the queue.
+	gate := &toolTurn{a: workflowapi.Assignment{Owner: q[0].Owner, Vars: map[string]string{dispatchVar: q[0].Vars[dispatchVar]}}, as: conversationLens{person: q[0].Owner, persona: Engineering},
+		utt: conversationapi.Utterance{Stream: q[0].Vars["stream"]}, ts: &turnState{pages: map[string]bool{}}, tools: profiles[Engineering].tools}
+	if out := s.toolGate(s.AsService(context.Background()), gate, "task_status", map[string]string{"task": q[0].Id}); !strings.Contains(out.Out, `for the Longhouse project "Shop polish"`) {
+		t.Fatalf("task_status = %q", out.Out)
+	}
+}
+
 // A case with repositories: the turn gets them with their facts, a title
 // that does not agree with the rule of the repository starts no task, the
 // model learns the rule, and the argument checks read the call that did
@@ -1043,6 +1153,9 @@ func TestTurnEvalRepositories(t *testing.T) {
 	}
 	if n := len(loadEvalCases(t, "../../evals/turn/core-v6.json")); n != 42 {
 		t.Fatalf("core-v6 has %d cases, want 42", n)
+	}
+	if n := len(loadEvalCases(t, "../../evals/turn/core-v7.json")); n != 45 {
+		t.Fatalf("core-v7 has %d cases, want 45", n)
 	}
 	// A case with no repositories has no connected runner, and its turn
 	// gets no list.

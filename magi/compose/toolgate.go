@@ -36,7 +36,7 @@ var toolRules = map[string]toolRule{
 	"recall": readRule, "query_knowledge": readRule, "search_conversation": readRule, "remember": writeRule, "change_knowledge": writeRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      writeRule,
-	"start_code_change": writeRule, "investigate": writeRule, "decide_task": writeRule, "cancel_task": writeRule,
+	"start_code_change": writeRule, "investigate": writeRule, "decide_task": writeRule, "cancel_task": writeRule, "start_task_queue": writeRule,
 	"magi_system": readRule,
 	"list_tasks":  readRule, "task_status": readRule, "task_diff": readRule, "terminal_link": readRule, "list_runners": readRule, "list_models": readRule,
 	"send_notice": writeRule, "list_devices": readRule, "quiet_mode": writeRule,

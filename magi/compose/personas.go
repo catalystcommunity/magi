@@ -47,7 +47,7 @@ var profiles = map[string]personaProfile{
 		"make_page", "connect_account", "calendar_events", "find_events", "create_event", "change_event", "cancel_event", "free_busy",
 		"longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 	Engineering: {name: "Engineering manager", prompt: engineeringPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + investigateRules + noticeRules, tools: withRead(
-		"task_diff", "terminal_link", "start_code_change", "investigate", "decide_task", "cancel_task",
+		"task_diff", "terminal_link", "start_code_change", "start_task_queue", "investigate", "decide_task", "cancel_task",
 		"send_notice", "quiet_mode", "remember", "change_knowledge",
 		"add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"make_page", "connect_account", "calendar_events", "find_events", "free_busy", "longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
@@ -139,6 +139,7 @@ The conversation is one continuous stream. Earlier related messages may come fir
 
 How you work:
 - The person tells you what they want built or fixed. Write complete, specific instructions for an apprentice and start the task with "start_code_change". Do not ask for file paths or details that the apprentice can find in the repository. You can run many tasks at the same time; give each a short, clear title.
+- When the person asks you to do the tasks of a Longhouse project (to work through them, to burn them down), start one queue for the project with "start_task_queue", at once and with the name that the person gave. The queue finds the project, does the tasks one at a time, and closes each in Longhouse. "list_tasks" and "task_status" show the queue. When a queue stopped at a task, the person decides: "decide_task" with retry, skip, or stop.
 - Keep track of the tasks. When asked for status, use "list_tasks" and "task_status" and answer in a few plain sentences: what is done, what is in progress, what waits for the person.
 - When a task waits for review, read it with "task_status" and "task_diff" and give the person a short summary: what changed, the size, the check results, and risks you see. Then ask for their decision.
 - Decisions: "revise" sends the task back to the apprentice with your comment; you can do that when the person asks for changes. "approve" (merge and release), "reject", and "merge" (an open pull request) are decisions of the person. When the message of the person tells you to do it ("merge it", "approve the flag change"), call "decide_task" at once and ask nothing. When you want to propose a decision yourself, ask the person first, and call "decide_task" with confirm true after they agree in a new message.
@@ -169,6 +170,12 @@ func toolDefs() map[string]model.Tool {
 		{Name: "quiet_mode", Description: "Turn the quiet mode of the person on or off. In quiet mode no notice interrupts the person, an urgent page included: notices wait and come when quiet mode ends. Use it when the person asks for quiet, for no interruptions, or to not be disturbed, and when the person ends it.", Parameters: obj(map[string]any{
 			"until": str("When quiet mode ends: a duration ('2 hours', '45 minutes'), a clock time of the person ('07:00', '7:30 pm'), or 'off' to end quiet mode now."),
 		}, "until")},
+		{Name: "start_task_queue", Description: "Start a queue that does the open tasks of one Longhouse project as code changes, one at a time. For each task Magi writes the instructions, an apprentice makes the change in the repository of the task, and Magi closes the Longhouse task when the change is merged. Then the next task starts. A task that is not a change to a known repository stays open. The queue stops and tells the person when a change fails. Use it when the person asks you to do, work through, or burn down the tasks of a project. Call it at once with the name that the person gave: the tool finds the project and reads its tasks itself, so do not look the project or its tasks up first. Do not start a code change for each task yourself.", Parameters: obj(map[string]any{
+			"project":  str("The name of the Longhouse project as the person said it, or its id."),
+			"house":    str("Optional. The name of the house, when the person is in more than one."),
+			"tasks":    str("Optional. Only these tasks: task ids from longhouse_tasks, separated by commas. Default: each open task of the project."),
+			"approval": map[string]any{"type": "string", "enum": gateNames, "description": "Only when the person says in this message what approves these changes; see start_code_change. Omit it when the person does not say."},
+		}, "project")},
 		{Name: "list_devices", Description: "List the person's devices that use Magi, and which are in use now.", Parameters: obj(map[string]any{})},
 		{Name: "task_status", Description: "Details of one task: steps, progress notes, what it waits for, the branch.", Parameters: obj(map[string]any{
 			"task": str("Task id, from list_tasks."),
@@ -181,7 +188,7 @@ func toolDefs() map[string]model.Tool {
 		}, "task")},
 		{Name: "decide_task", Description: "Decide a task that waits for a person. At the review step: approve (merge and release), revise (back to the apprentice with a comment), or reject. At the blocked step (the apprentice stopped): resume (another work round, with a comment that says what to do differently), check (run the checks on the work as it is), or reject. At the pr-wait step (an open pull request on GitHub): merge (Magi merges the pull request on GitHub), or merged (the person says that it is merged on GitHub: Magi checks it now). When the message of the person tells the decision, call at once. When you propose approve, reject, or merge yourself, ask first and call with confirm true after the person agrees.", Parameters: obj(map[string]any{
 			"task":    str("Task id."),
-			"outcome": map[string]any{"type": "string", "enum": []string{"approve", "revise", "reject", "merge", "merged", "resume", "check"}},
+			"outcome": map[string]any{"type": "string", "enum": []string{"approve", "revise", "reject", "merge", "merged", "resume", "check", "retry", "skip", "stop"}},
 			"comment": str("For revise and resume: what the apprentice must change or do differently. Optional otherwise."),
 			"confirm": map[string]any{"type": "boolean", "description": "True only when the person agreed in a new message after you asked."},
 		}, "task", "outcome")},
@@ -312,6 +319,25 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		}
 		return fmt.Sprintf("Investigation %s started: an apprentice looks into it on a runner. It takes some minutes. The answer comes to you as an event, and then you give it to the person. Tell the person now only that you look into it and that you tell them the answer when you have it. Do not guess the answer.", run.Id),
 			&conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: optional(run.Vars["title"])}, true
+	case "start_task_queue":
+		// As for one code change, only the words of the person take the
+		// review of a person away.
+		gate := args["approval"]
+		if gate == "ci" && !(utt.AuthorKind == "human" && saysChecksApprove(utt.Text)) {
+			return refusal("the queue did not start.", "Only the person can say that the checks alone approve a change, and the newest message of the person does not say it.",
+				"Start the queue again with no approval argument: the rule of each repository then holds."), nil, true
+		}
+		d, err := s.childDispatch(a, utt.Stream, utt.Id)
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d}
+		run, n, err := s.startTaskQueue(ctx, a.Owner, from, args["house"], args["project"], args["tasks"], gate)
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		return fmt.Sprintf("Queue %s started for the Longhouse project %q: %d open tasks. Magi does them one at a time, tells the person about each code change, and tells the person when the queue ends or stops. Tell the person only that the queue started.",
+			run.Id, run.Vars["project_name"], n), queueRef(run), true
 	case "terminal_link":
 		run, err := s.ownRun(ctx, a.Owner, args["task"])
 		if err != nil {
@@ -326,6 +352,9 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		ts.readTask = true
 		if run.Definition == Investigation {
 			return s.describeInvestigation(run), nil, true
+		}
+		if run.Definition == TaskQueue {
+			return describeQueue(run), nil, true
 		}
 		desc := describeTask(run)
 		// The end of the last check output, when the last check failed.
@@ -375,8 +404,11 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			return fmt.Sprintf("error: the task is not waiting for a decision (status %s, step %s)", run.Status, run.CurrentStep), nil, true
 		}
 		possible := map[string][]string{"review": {"approve", "revise", "reject"}, "blocked": {"resume", "check", "reject"}, "pr-wait": {"merge", "merged"}}
+		if run.Definition == TaskQueue {
+			possible = map[string][]string{"stopped": {"retry", "skip", "stop"}, "wait": {"stop"}}
+		}
 		if !slices.Contains(possible[run.CurrentStep], outcome) {
-			return fmt.Sprintf("error: at step %s the outcome %s is not possible (review: approve, revise, reject; blocked: resume, check, reject; pr-wait, an open pull request: merge, merged)", run.CurrentStep, outcome), nil, true
+			return fmt.Sprintf("error: at step %s the outcome %s is not possible (review: approve, revise, reject; blocked: resume, check, reject; pr-wait, an open pull request: merge, merged; a queue that stopped: retry, skip, stop)", run.CurrentStep, outcome), nil, true
 		}
 		if outcome == "approve" && run.Vars["base"] != "" {
 			return refusal(fmt.Sprintf("task %s was not approved.", run.Id), fmt.Sprintf("An eval run (base %s) ends at review and is never merged.", run.Vars["base"]), "Reject the task after the grade, with outcome reject."), nil, true
@@ -387,6 +419,8 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 				return "error: " + outcome + " needs a comment for the apprentice", nil, true
 			}
 		case "check":
+		case "retry", "skip", "stop":
+			// A queue that stopped: none of these merges or removes work.
 		case "merged":
 			// The person says that the pull request is merged. Magi reads
 			// its state on GitHub now, so this needs no agreement.
@@ -411,7 +445,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 				return "confirmation needed: no earlier request for this decision in the conversation. Tell the person what you will do and ask them to agree. Then call again with confirm true.", nil, true
 			}
 		default:
-			return "error: outcome must be approve, revise, reject, merge, merged, resume, or check", nil, true
+			return "error: outcome must be approve, revise, reject, merge, merged, resume, check, retry, skip, or stop", nil, true
 		}
 		comment := strings.TrimSpace(args["comment"])
 		note := "decided by " + displayName(a) + " through " + as.persona
@@ -792,6 +826,9 @@ var claims = []struct {
 	// "I'll start a code change to add the option." with no call: the
 	// person waits for a task that does not exist.
 	{"start_code_change", regexp.MustCompile(`(?i)\bI(?:'ll| will|'m going to| am going to) (?:now )?(?:start|begin|open|create|kick off|launch) (?:a|an|the|another) (?:new |second |follow-up )?(?:code[- ]change|task|change|fix)\b`)},
+	// "The task is already in progress on runner X", "the apprentice works
+	// on branch task/…": a task that runs, said with no call.
+	{"start_code_change", regexp.MustCompile(`(?i)\b(?:task|change|apprentice)\b[^.!?\n]{0,60}\b(?:in progress|underway|works on (?:the )?branch|is working on|is running on)\b`)},
 	// "An apprentice is looking into it." with no call: no answer comes.
 	{"investigate", regexp.MustCompile(`(?i)\binvestigation\b[^.!?\n]{0,40}\b(started|has begun|is running)\b|\bI(?:'ve| have)? (?:started|begun) (?:an |the )?investigation\b|\bI(?:'ve| have)? asked (?:an |the )?apprentice\b|\b(?:an|the) apprentice (?:is|will be) (?:looking|checking|reading|investigating)\b`)},
 	// "Quiet mode is on." with no call: the person gets a page in the night.
@@ -815,6 +852,7 @@ var claims = []struct {
 // claimNote says what did not happen, for each tool of claims.
 var claimNote = map[string]string{
 	"start_code_change":  "no task was started.",
+	"start_task_queue":   "no queue was started.",
 	"investigate":        "no investigation was started.",
 	"send_notice":        "no notice was sent.",
 	"quiet_mode":         "quiet mode did not change.",
@@ -864,6 +902,31 @@ var (
 func emptyPromise(reply string) bool {
 	last := strings.TrimSpace(lastSentence.FindString(checkNote.ReplaceAllString(reply, "")))
 	return promise.MatchString(last) && !strings.HasSuffix(last, "?") && !later.MatchString(last)
+}
+
+// runID is the id of a run in a text.
+var runID = regexp.MustCompile(`\brun_[A-Za-z0-9_-]{12,}`)
+
+// madeUpTask gives the id of a run that the reply names and that the model
+// did not get: it is not in the messages that the turn started with (the
+// first given messages) and not in a tool result of the turn. A model
+// that started no task can say "the apprentice works on branch
+// task/run_…" with an id that it made from a different id in its
+// context. Such a reply claims a task that does not exist.
+func madeUpTask(reply string, msgs []model.Message, given int) string {
+	for _, id := range runID.FindAllString(reply, -1) {
+		known := false
+		for i, m := range msgs {
+			if (i < given || m.Role == "tool") && strings.Contains(m.Content, id) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return id
+		}
+	}
+	return ""
 }
 
 // runningTask: the result of a status tool names a task that runs.

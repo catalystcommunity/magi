@@ -315,8 +315,10 @@ type System struct {
 	Identity *identityapi.IdentityClient
 	// Calendar and Longhouse act for people in those applications
 	// (connect.go); nil turns their tools off.
-	Calendar   *Calendar
-	Longhouse  *Longhouse
+	Calendar  *Calendar
+	Longhouse *Longhouse
+	// Board is the list of tasks of a task queue: Longhouse when nil.
+	Board      queueBoard
 	ReleaseCfg ReleaseConfig
 	fleet      fleet
 	// Terminals holds the terminal sessions that wait for a runner

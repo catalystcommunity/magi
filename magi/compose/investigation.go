@@ -80,7 +80,7 @@ var changeRequest = regexp.MustCompile(`(?i)^\s*(?:(?:hey|hi|ok|okay)[, ]+)?(?:[
 func asksChange(text string) bool { return changeRequest.MatchString(text) }
 
 // taskKinds are the workflows that the task tools of a persona show.
-var taskKinds = []string{CodeChange, Investigation}
+var taskKinds = []string{CodeChange, Investigation, TaskQueue}
 
 // startInvestigation starts an investigation run owned by owner. ctx must
 // carry the service token. The answer goes to the stream of from.

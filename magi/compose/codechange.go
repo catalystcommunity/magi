@@ -138,7 +138,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 // InstallDefinitions writes the workflow definitions that Magi uses.
 func (s *System) InstallDefinitions(ctx context.Context) error {
 	ctx = s.AsService(ctx)
-	for _, d := range []workflowapi.Definition{codeChangeDefinition(s.Cfg.Runner != ""), investigationDefinition(s.Cfg.Runner != ""), personaTurnDefinition(), personaEventDefinition(), todoDefinition()} {
+	for _, d := range []workflowapi.Definition{codeChangeDefinition(s.Cfg.Runner != ""), investigationDefinition(s.Cfg.Runner != ""), personaTurnDefinition(), personaEventDefinition(), todoDefinition(), taskQueueDefinition()} {
 		if _, err := s.Workflow.PutDefinition(ctx, d); err != nil {
 			return fmt.Errorf("put definition %s: %w", d.Name, err)
 		}
@@ -173,6 +173,10 @@ func (s *System) RunWorkers(ctx context.Context) {
 	go s.Work(ctx, "magi.todo.remind", s.todoRemind)
 	go s.Work(ctx, "magi.todo.overdue", s.todoOverdue)
 	go s.Work(ctx, "magi.todo.finish", s.todoFinish)
+	go s.Work(ctx, "magi.queue.next", s.queueNext)
+	go s.Work(ctx, "magi.queue.start", s.queueStart)
+	go s.Work(ctx, "magi.queue.look", s.queueLook)
+	go s.Work(ctx, "magi.queue.finish", s.queueFinish)
 	if s.Identity != nil {
 		go s.grantReminders(ctx)
 	}
@@ -458,8 +462,11 @@ func (s *System) cancelTask(ctx context.Context, run workflowapi.Run, by, reason
 		msg += ": " + reason
 	}
 	kept := ". I removed its environment. The branch stays for reference."
-	if run.Definition == Investigation {
+	switch run.Definition {
+	case Investigation:
 		kept = ". I removed its environment. There is no answer."
+	case TaskQueue:
+		kept = ". A code change that it started goes on. The other tasks stay open in Longhouse."
 	}
 	s.report(ctx, workflowapi.Assignment{Run: run.Id, Owner: run.Owner, Vars: run.Vars}, "low", "Task stopped", msg+kept)
 	s.Log.Info("task cancelled", "run", run.Id, "by", by, "step", step)

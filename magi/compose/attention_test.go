@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"github.com/catalystcommunity/magi/magi/model"
 	"io"
 	"log/slog"
 	"strings"
@@ -204,6 +205,11 @@ func TestFalseClaim(t *testing.T) {
 		{"The apprentice is in the work step now — it claimed the work and is getting started.",
 			[]map[string]any{{"tool": "task_status", "result": `Task run_1 "Add a note": running, step work.`}}, ""},
 		{"The work has started.", []map[string]any{{"tool": "task_status", "result": `Task run_1 "Add a note": succeeded.`}}, "start_code_change"},
+		// A task that runs, said with no call (seen live: the id came from the
+		// id of a record in the context).
+		{"The task is already in progress on runner studio. The apprentice works on branch task/run_8V3kKc7lkuex_Q6e82VN.", nil, "start_code_change"},
+		{"The apprentice works on branch task/run_1 now.", started, ""},
+		{"The task is in progress: the apprentice is in the work step.", []map[string]any{{"tool": "list_tasks", "result": `- run_1 "Add a note": running at step work`}}, ""},
 		{"I've sent the summary to your phone.", nil, "send_notice"},
 		{"Three tasks are running and one waits for review.", nil, ""},
 		{"I approved it.", nil, "decide_task"},
@@ -254,6 +260,31 @@ func TestAskedInReply(t *testing.T) {
 	mid := conversationapi.Utterance{Id: "u3", AuthorKind: "human", Text: "hmm"}
 	if askedInReply([]conversationapi.Utterance{ask, mid, yes}, yes, run, "reject") {
 		t.Fatal("not the reply just before")
+	}
+}
+
+// A reply that names a task with an id that the model did not get claims
+// a task that does not exist.
+func TestMadeUpTask(t *testing.T) {
+	msgs := []model.Message{
+		{Role: "system", Content: "You are the engineering manager."},
+		{Role: "assistant", Content: "I started work on \"Add a note\". The apprentice works on branch task/run_AAAAAAAAAAAAAAAAAAAA."},
+		{Role: "user", Content: "Port the client. Recorded [clm_8V3kKc7lkuex_Q6e82VN] Magi uses the client."},
+		// This turn: a tool result, and a first reply of the model.
+		{Role: "tool", Content: "Task run_BBBBBBBBBBBBBBBBBBBB started."},
+		{Role: "assistant", Content: "The apprentice works on branch task/run_CCCCCCCCCCCCCCCCCCCC."},
+	}
+	for reply, want := range map[string]string{
+		"The apprentice works on branch task/run_8V3kKc7lkuex_Q6e82VN.":          "run_8V3kKc7lkuex_Q6e82VN",
+		"The earlier task run_AAAAAAAAAAAAAAAAAAAA is merged.":                   "",
+		"Task run_BBBBBBBBBBBBBBBBBBBB started.":                                 "",
+		"As I said, the branch is task/run_CCCCCCCCCCCCCCCCCCCC.":                "run_CCCCCCCCCCCCCCCCCCCC",
+		"Two tasks: run_BBBBBBBBBBBBBBBBBBBB and run_DDDDDDDDDDDDDDDDDDDD.":      "run_DDDDDDDDDDDDDDDDDDDD",
+		"I looked at the runner and the run of the checks. Nothing is in doubt.": "",
+	} {
+		if got := madeUpTask(reply, msgs, 3); got != want {
+			t.Errorf("%q: %q, want %q", reply, got, want)
+		}
 	}
 }
 

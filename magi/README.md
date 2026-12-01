@@ -153,6 +153,29 @@ On a runner, the step of the apprentice has the name `investigate`, not
 it cannot make a change for a question. The run waits until the runner
 has the new release.
 
+## Task queue
+
+The workflow `task-queue` does the open tasks of one Longhouse project as
+code changes, one at a time (`docs/decisions/0019-task-queue.md`,
+`compose/queue.go`). The engineering persona starts it with
+`start_task_queue` when the person asks for the tasks of a project.
+
+| Step | Kind | What happens |
+| --- | --- | --- |
+| `next` | Magi | Reads the open tasks of the project and takes the first that the queue did not take before. With none, the queue ends. |
+| `start` | Magi | The model of the persona reads the task and the repositories. It gives the repository, the title, and the instructions, and Magi starts the code change. A task that is not a change to a known repository stays open, and the queue goes on. |
+| `wait`, `look` | Magi | Each minute Magi reads the code change. When the change is on the default branch (`task.result` is `published`), Magi closes the Longhouse task with a comment that names the code change and the pull request. |
+| `stopped` | A person | A code change failed or did not start. The person decides: `retry`, `skip`, or `stop`. |
+| `finish` | Magi | The person gets the count of the tasks that are done and the list of the tasks that the queue did not do. |
+
+- One queue works on a project at one time.
+- `tasks` of `start_task_queue` limits the queue to some tasks, and
+  `approval` gives each code change a gate, as for `start_code_change`.
+- `list_tasks`, `task_status`, `cancel_task`, and `decide_task` work on a
+  queue. A stop of the queue does not stop the code change that it
+  started.
+- The Longhouse calls use the connection of the person (`connect_account`).
+
 ## Runners
 
 A runner is a program on another machine that does the steps of code

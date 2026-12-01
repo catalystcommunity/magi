@@ -248,12 +248,17 @@ func (s *System) repoGate(repo string) string {
 // installation has more than one: with one repository there is nothing to
 // choose. Each line has the name and what the runner tells about it.
 func (s *System) repoContext() string {
-	repos := s.fleet.repos()
-	if len(repos) < 2 {
+	if len(s.fleet.repos()) < 2 {
 		return ""
 	}
+	return s.repoLines()
+}
+
+// repoLines gives one line for each repository of the connected runners:
+// the name and what the runner tells about it.
+func (s *System) repoLines() string {
 	var b strings.Builder
-	for _, r := range repos {
+	for _, r := range s.fleet.repos() {
 		fmt.Fprintf(&b, "- %s", r.Name)
 		if d := deref(r.Description); d != "" {
 			fmt.Fprintf(&b, ": %s", d)
