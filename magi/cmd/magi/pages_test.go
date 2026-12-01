@@ -21,8 +21,10 @@ import (
 // commands can be tested against the real RPC transport and codec.
 type fakePages struct {
 	magiapi.MagiService
-	pages []magiapi.Page
-	got   []string // the ids that get-page asked for
+	pages   []magiapi.Page
+	got     []string // the ids that get-page asked for
+	runners []magiapi.RunnerInfo
+	release *string
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {
@@ -37,6 +39,10 @@ func (f *fakePages) GetPage(_ context.Context, r magiapi.GetPageRequest) (magiap
 		}
 	}
 	return magiapi.Page{}, rpc.NotFound("no such page")
+}
+
+func (f *fakePages) ListRunners(context.Context, magiapi.ListRunnersRequest) (magiapi.ListRunnersResponse, error) {
+	return magiapi.ListRunnersResponse{Runners: f.runners, Release: f.release}, nil
 }
 
 // pageServer serves the fake page store; it returns the server URL and the
