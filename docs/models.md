@@ -33,6 +33,7 @@ A task is a name for one kind of model call. Magi uses these tasks:
 | `persona-turn` | A persona reply (tools) |
 | `persona.<id>` | The replies of one persona, for example `persona.engineering` (Archimedes, persona id `persona:engineering`); then `persona-turn` |
 | `note-taker` | The note taker in a persona turn; then `librarian` |
+| `thing-notes` | The thing notes of a persona turn: facts about projects, systems, and tools (`docs/knowledge.md`, "Thing notes"); then `librarian`. Use a model with no note taker adapter |
 | `librarian` | The librarian (classification of utterances) |
 | `search-judge` | The check and filter of web searches; then `librarian` |
 | `interrupt` | Which sentence a new message answers; then `librarian` |

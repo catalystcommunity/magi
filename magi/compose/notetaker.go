@@ -76,6 +76,8 @@ type noteItem struct {
 	Value       string `json:"value"`
 	Field       string `json:"field"`
 	Also        bool   `json:"also"`
+	// thing: the item is from the thing notes (thingnotes.go).
+	thing bool
 }
 
 // toolCall returns the tool and its arguments for the item, or "" when the
@@ -107,6 +109,10 @@ func (n noteItem) toolCall(reason string) (string, map[string]string) {
 			"object": n.Object, "object_kind": n.ObjectKind, "value": n.Value}
 		if n.Also {
 			args["also"] = "true"
+		}
+		if n.thing && n.Relation == "is-a" && n.Value != "" {
+			// What the thing is: also the summary of a thing with none.
+			args["summary"] = n.Value
 		}
 		return "remember", args
 	case "event":
@@ -218,6 +224,16 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 		items, served, err := s.takeNotes(nctx, utt.Text, notes, before)
 		ch <- notesResult{items, served, err}
 	}()
+	// The thing notes read the same message at the same time, when it can
+	// be a message about things (thingnotes.go).
+	var tch chan notesResult
+	if s.Cfg.ThingNotes && thingsLikely(utt.Text) {
+		tch = make(chan notesResult, 1)
+		go func() {
+			items, served, err := s.takeThingNotes(nctx, utt.Text, before)
+			tch <- notesResult{items, served, err}
+		}()
+	}
 	if g, ok := s.noteGate(ctx, a.Vars["owner_name"], notes, utt.Text); ok || g.Error != "" {
 		log.Gate = &g
 		if g.Skip {
@@ -239,6 +255,18 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 	}
 	items, glog := guardNotes(items, notes, utt.Text, time.UnixMilli(int64(utt.CreatedMs)), a.Vars["owner_name"], strings.TrimPrefix(as.person, "user:"))
 	log.Calls = append(log.Calls, glog...)
+	if tch != nil {
+		t := <-tch
+		things := guardThingNotes(t.items, utt.Text, a.Vars["owner_name"], strings.TrimPrefix(as.person, "user:"))
+		entry := map[string]any{"tool": "thing-notes", "by": "note-taker", "served": t.served, "ms": time.Since(start).Milliseconds(),
+			"result": fmt.Sprintf("%d items from the model, %d kept, used: %v", len(t.items), len(things), len(things) >= thingDense)}
+		if t.err != nil {
+			entry["error"] = t.err.Error()
+			s.Log.Warn("thing notes", "run", a.Run, "err", t.err)
+		}
+		log.Calls = append(log.Calls, entry)
+		items = mergeThingNotes(items, things)
+	}
 	var done []string
 	// The note taker writes only knowledge, whatever the model gave.
 	gate := &toolTurn{a: a, as: as, utt: utt, ts: &turnState{effects: effects}, tools: []string{"remember", "change_knowledge"}, by: "note-taker"}
@@ -260,7 +288,10 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 		// change, it is an update of that fact.
 		// Only a fact of the same relation: "job engineering lead" must not
 		// replace "works-at Juniper Labs", which the store also counts.
-		if m := currentFact.FindStringSubmatch(out); m != nil && tool == "remember" && changeWords.MatchString(utt.Text) &&
+		// A thing has one version and one port: the newest statement of
+		// the person replaces the old value, with no words of a change.
+		changed := changeWords.MatchString(utt.Text) || (it.thing && thingUpdates[it.Relation])
+		if m := currentFact.FindStringSubmatch(out); m != nil && tool == "remember" && changed &&
 			sameRelation(claimLine(notes, m[1])+recordText(out), it.Relation) {
 			v := it.Value
 			if v == "" {

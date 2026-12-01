@@ -62,6 +62,9 @@ type Config struct {
 	// NoteTaker turns on the note taker (notetaker.go) in persona turns
 	// that can record knowledge. MAGI_NOTE_TAKER=false turns it off.
 	NoteTaker bool
+	// ThingNotes turns on the second reading of a message for facts about
+	// things (thingnotes.go). It needs NoteTaker.
+	ThingNotes bool
 	// NoteGate: the note taker does not run when the decision model
 	// (task "decide") gives a probability less than this that the message
 	// has something for the notes (notegate.go). MAGI_NOTE_GATE; 0 turns
@@ -142,6 +145,7 @@ func ConfigFromEnv() (Config, error) {
 		Publisher:    os.Getenv("MAGI_PUBLISHER"),
 		CheckCommand: env("MAGI_CHECK_COMMAND", "./tools/check.sh"),
 		NoteTaker:    env("MAGI_NOTE_TAKER", "true") != "false",
+		ThingNotes:   env("MAGI_THING_NOTES", "true") != "false",
 	}
 	c.NoteGate = 0.15
 	if g := os.Getenv("MAGI_NOTE_GATE"); g != "" {

@@ -1,0 +1,122 @@
+package compose
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/catalystcommunity/magi/magi/model"
+)
+
+const projectMessage = "Corndogs is our task-state service. It is a Go server with a CLI, and it speaks RPC on port 5080. Reactorcide and TallyOwl use Corndogs. The current version is 0.8.1."
+
+// The cheap test before the model call: a message about a person or a
+// short message does not start the thing notes, and a message that names
+// projects does.
+func TestThingsLikely(t *testing.T) {
+	for text, want := range map[string]bool{
+		projectMessage:                         true,
+		"My dentist is Dr. Rivera now.":        false,
+		"What time is the meeting on Tuesday?": false,
+		"I went to the store and then I cooked dinner for the kids and we watched a movie together after that":      false,
+		"The test deployment of the calendar is at cal.test.example.local and production runs at cal.example.local": true,
+	} {
+		if got := thingsLikely(text); got != want {
+			t.Errorf("thingsLikely(%q) = %v", text, got)
+		}
+	}
+}
+
+// The model call sends the prompt of the thing notes and the schema, with
+// the message in a data fence, and reads the items.
+func TestTakeThingNotes(t *testing.T) {
+	f := &schemaFake{answers: map[string]string{"You keep the notes of one person. Read the newest message of the person and give the facts": `{"items":[
+		{"subject":"Corndogs","subject_kind":"system","relation":"is-a","object":"","object_kind":"","value":"task-state service"},
+		{"subject":"Reactorcide","subject_kind":"system","relation":"uses","object":"Corndogs","object_kind":"system","value":""}]}`}}
+	items, _, err := takeThingNotesWith(context.Background(), f, projectMessage, nil)
+	if err != nil || len(items) != 2 || items[1].Subject != "Reactorcide" || items[1].Object != "Corndogs" {
+		t.Fatalf("items %+v, err %v", items, err)
+	}
+	if len(f.got) != 1 || !strings.Contains(f.got[0], projectMessage) || !strings.Contains(f.got[0], "<<data ") {
+		t.Fatalf("the request: %v", f.got)
+	}
+	var _ model.SchemaChatter = f
+}
+
+// The checks keep an item that is complete, about a thing that the message
+// names, in the words of the person. They drop an item about the person
+// (the note taker has it), a sentence as the object, a subject or a value
+// that the message does not have, and a copy.
+func TestGuardThingNotes(t *testing.T) {
+	in := []noteItem{
+		{Subject: "Corndogs", Relation: "is-a", Value: "task-state service"},
+		{Subject: "Corndogs", Relation: "Written In", Object: "Go", Value: "Go"},
+		{Subject: "Corndogs", Relation: "port", Value: "5080"},
+		{Subject: "Reactorcide", Relation: "uses", Object: "Corndogs"},
+		{Subject: "TallyOwl", Relation: "uses", Object: "Corndogs"},
+		{Subject: "TallyOwl", Relation: "uses", Object: "corndogs"},                                                    // a copy
+		{Subject: "me", Relation: "project", Object: "Corndogs"},                                                       // about the person
+		{Subject: "Tod", Relation: "works-on", Object: "Corndogs"},                                                     // the person by name
+		{Subject: "Corndogs", Relation: "uses", Object: ""},                                                            // not complete
+		{Subject: "Kubernetes", Relation: "runs", Object: "Corndogs"},                                                  // a subject that the message does not name
+		{Subject: "Corndogs", Relation: "written-in", Object: "Haskell"},                                               // an object that the message does not name
+		{Subject: "Corndogs", Relation: "uses", Object: "Corndogs"},                                                    // itself
+		{Subject: "Corndogs", Relation: "described-as", Object: "Go server with a CLI and it speaks RPC on port 5080"}, // a sentence
+	}
+	out := guardThingNotes(in, projectMessage, "Tod")
+	var got []string
+	for _, it := range out {
+		if it.Op != "remember" || !it.thing {
+			t.Fatalf("op %q, thing %v", it.Op, it.thing)
+		}
+		got = append(got, it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+	}
+	want := "Corndogs is-a task-state service; Corndogs written-in Go; Corndogs port 5080; Reactorcide uses Corndogs; TallyOwl uses Corndogs"
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("kept:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
+	}
+	// One version, one port, one is-a: no second value. More than one use.
+	also := map[string]bool{}
+	for _, it := range out {
+		also[it.Relation] = it.Also
+	}
+	if also["is-a"] || also["port"] || !also["uses"] || !also["written-in"] {
+		t.Fatalf("also: %v", also)
+	}
+	// The is-a value is also the summary of a thing with none.
+	if tool, args := out[0].toolCall(""); tool != "remember" || args["summary"] != "task-state service" || args["value"] != "task-state service" {
+		t.Fatalf("is-a call: %s %v", tool, args)
+	}
+}
+
+// A message with few thing items keeps the items of the note taker with no
+// change. A message about things takes the thing items for its new facts:
+// the note taker's sentence about the person and its relations in the
+// wrong direction go, and its changes and a short fact of the person stay.
+func TestMergeThingNotes(t *testing.T) {
+	personal := []noteItem{
+		{Op: "remember", Subject: "me", Relation: "project", Object: "Corndogs (task-state service, Go server with CLI, port 5080)"},
+		{Op: "remember", Subject: "Corndogs", Relation: "uses", Object: "Reactorcide"},
+		{Op: "remember", Subject: "TallyOwl", Relation: "me-favorite-toolkit", Object: "Zest"},
+		{Op: "remember", Subject: "me", Relation: "me-system", Object: "Reactorcide"},
+		{Op: "remember", Subject: "me", Relation: "works-at", Object: "Juniper Labs"},
+		{Op: "update", Id: "clm_1", Subject: "me", Relation: "dentist", Value: "Dr. Chen"},
+	}
+	few := []noteItem{{Op: "remember", Subject: "Corndogs", Relation: "port", Value: "5080", thing: true}}
+	if got := mergeThingNotes(personal, few); len(got) != len(personal) {
+		t.Fatalf("a message with one thing item changed the items of the note taker: %+v", got)
+	}
+	things := guardThingNotes([]noteItem{
+		{Subject: "Corndogs", Relation: "is-a", Value: "task-state service"},
+		{Subject: "Reactorcide", Relation: "uses", Object: "Corndogs"},
+		{Subject: "TallyOwl", Relation: "uses", Object: "Corndogs"},
+	}, projectMessage)
+	var got []string
+	for _, it := range mergeThingNotes(personal, things) {
+		got = append(got, it.Op+" "+it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+	}
+	want := "remember me works-at Juniper Labs; update me dentist Dr. Chen; remember Corndogs is-a task-state service; remember Reactorcide uses Corndogs; remember TallyOwl uses Corndogs"
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("merged:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
+	}
+}

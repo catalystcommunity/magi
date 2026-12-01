@@ -944,6 +944,11 @@ The turn annotation has each call with
 `"by": "note-taker"` and the model call in `notes`.
 `MAGI_NOTE_TAKER=false` turns it off. See `docs/knowledge.md`.
 
+A message that is mostly about things (projects, systems, tools) gets a
+second reading at the same time, the thing notes: one fact for each
+statement, with the thing as the subject. `MAGI_THING_NOTES=false` turns
+it off. See `docs/knowledge.md`, "Thing notes".
+
 ## Web search
 
 A persona can look up facts with two tools. It does not reach the web
@@ -1035,7 +1040,7 @@ client of a newer contract and a server of an older one.
 
 `MAGI_LISTEN`, `MAGI_AUTH_KEYS`, `MAGI_SERVICE_TOKEN_FILE`, the `MAGI_*_URL`
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
-`MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
+`MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
 `MAGI_RELEASE_URL`, `MAGI_IMAGE_REGISTRY`, `MAGI_IMAGE_PULL_REGISTRY`,
 `MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE`, `MAGI_RELEASE_TARGET`,
 `MAGI_EGRESS_URL` (the egress proxy API; set it when the installation has

@@ -217,6 +217,54 @@ A `retract` item also names the thing to forget. Magi does not apply it
 when the record of the id does not have each word of that name. Example:
 "There is no chores calendar" must not retract the family calendar.
 
+### Thing notes
+
+The note taker is made for the facts of a person. A message about things
+(projects, systems, tools, organizations: what a thing is, what it uses,
+where it runs) has 5 to 15 facts, and no fact is about the person. For
+such a message the note taker gave one fact of the person with a sentence
+as the object, or a relation in the wrong direction. A question like
+"What uses Corndogs?" then finds no fact.
+
+The thing notes (`magi/compose/thingnotes.go`) are a second reading of the
+same message, at the same time:
+
+- One item for each fact. The subject is the thing, not the person.
+  "Reactorcide and TallyOwl use Corndogs" gives two facts with the relation
+  `uses`.
+- The prompt has a list of relations (`is-a`, `uses`, `written-in`,
+  `deployed-at`, `test-deployment-at`, `version`, and more). The model can
+  make a new one in the same style.
+- The value of `is-a` is also the summary of a thing that has none.
+- A thing has one `version` and one `port`: a new statement replaces the
+  old value. A thing has more than one `uses` and `deployed-at`.
+
+Magi starts the reading only for a message of 12 words or more with two
+or more words that look like names. It uses the items only when 3 or more
+stay after the checks: complete, about a thing that the message names, in
+the words of the person, with a name or a short value as the object. Then
+the items replace the new facts of the note taker, except a short fact of
+the person. The changes of the note taker (`update`, `fix`, `end`,
+`retract`, events) stay. A message with fewer items keeps the items of the
+note taker with no change.
+
+The model is the default of the task `thing-notes` in the catalog
+(`docs/models.md`). `MAGI_THING_NOTES=false` turns the reading off.
+
+Measured on 2026-11-30 with 21 messages about software projects and 126
+expected facts (the subject and a word of the object or value must agree):
+
+| Reading | Model | Facts | Seconds for each message |
+| --- | --- | --- | --- |
+| Thing notes | gemma-4-12b, no adapter | 121 of 126 | 3.4 |
+| Thing notes | qwen3.6-35b-a3b, no thinking | 114 of 126 | 2.7 |
+| Thing notes | qwen3.6-35b-a3b, thinking | 117 of 126 | 17.1 |
+
+The better result is from the prompt, not from a larger model. Of the 400
+messages of the note taker test set (`evals/notetaker`), 49 start the
+reading and none has 3 or more items, so that set gets the same items as
+before.
+
 ## Fact shape
 
 Small models give facts in shapes that the graph cannot use. Before
