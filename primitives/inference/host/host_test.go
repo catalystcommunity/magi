@@ -384,3 +384,51 @@ func TestSysGPUs(t *testing.T) {
 		t.Fatal("a directory that is not there")
 	}
 }
+
+// gateSampler implements Sampler but blocks the first caller on gate.
+type gateSampler struct {
+	mu      sync.Mutex
+	n       int
+	entered chan int
+	gate    chan struct{}
+}
+
+func (s *gateSampler) Sample(context.Context, int) Sample {
+	s.mu.Lock()
+	s.n++
+	k := s.n
+	s.mu.Unlock()
+	s.entered <- k
+	if k == 1 {
+		<-s.gate
+	}
+	return Sample{GPUs: []GPU{{Name: fmt.Sprint(k)}}}
+}
+
+func TestOneCheckAtATime(t *testing.T) {
+	s := &gateSampler{entered: make(chan int, 2), gate: make(chan struct{})}
+	h := New(Config{Engine: Engine{Port: 1, Model: "local"}, Rules: DefaultRules()}, s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	done := make(chan struct{}, 2)
+	go func() { h.check(ctx); done <- struct{}{} }()
+	<-s.entered
+	go func() { h.check(ctx); done <- struct{}{} }()
+	select {
+	case <-s.entered:
+		t.Fatal("second check entered before first left Sample")
+	case <-time.After(200 * time.Millisecond):
+	}
+	h.mu.Lock()
+	if len(h.sample.GPUs) != 0 {
+		t.Fatalf("sample has %d GPUs while first check is blocked", len(h.sample.GPUs))
+	}
+	h.mu.Unlock()
+	close(s.gate)
+	<-done
+	<-done
+	h.mu.Lock()
+	if h.sample.GPUs[0].Name != "2" {
+		t.Fatalf("first GPU = %q, want 2", h.sample.GPUs[0].Name)
+	}
+	h.mu.Unlock()
+}
