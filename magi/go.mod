@@ -63,7 +63,7 @@ require (
 
 require (
 	github.com/catalystcommunity/catalystcal/clients/go v0.3.0
-	github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261108205303-831c2556920a
+	github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461
 	github.com/catalystcommunity/magi/lib/revconn v0.0.0
 	github.com/catalystcommunity/magi/primitives/release/goapi v0.0.0
 	github.com/google/go-containerregistry v0.20.2

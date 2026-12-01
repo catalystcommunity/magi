@@ -165,6 +165,19 @@ func localTime(v string, loc *time.Location) (t time.Time, date bool, err error)
 	return time.Time{}, false, fmt.Errorf("%q is not YYYY-MM-DD or YYYY-MM-DD HH:MM", v)
 }
 
+// lhDue parses a due date string and returns a UTC time.Time. A date alone
+// (YYYY-MM-DD) means midnight of the next day in UTC (17:00 local).
+func lhDue(v string, loc *time.Location) (time.Time, error) {
+	d, date, err := localTime(v, loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("due: %q is not YYYY-MM-DD or YYYY-MM-DD HH:MM", v)
+	}
+	if date {
+		d = d.Add(17 * time.Hour)
+	}
+	return d.UTC(), nil
+}
+
 func ts(t time.Time) cal.Timestamp { return cal.Timestamp(t.UTC().Format(time.RFC3339)) }
 
 func parseTS(v cal.Timestamp) time.Time {
@@ -713,7 +726,7 @@ type lhHouse struct {
 	members          map[lh.MemberID]string
 }
 
-func (s *System) lhHouse(ctx context.Context, tr cal.Transport, want string) (lhHouse, error) {
+func (s *System) lhHouse(ctx context.Context, tr lh.Transport, want string) (lhHouse, error) {
 	me, err := lh.NewAuthClient(tr).Me(ctx, lh.EmptyRequest{})
 	if err != nil {
 		return lhHouse{}, err
@@ -775,7 +788,7 @@ func (h lhHouse) memberID(name string) (lh.MemberID, error) {
 	return "", fmt.Errorf("member %q: %d match. Members: %s", name, len(hit), strings.Join(names, ", "))
 }
 
-func (s *System) lhProjects(ctx context.Context, tr cal.Transport, h lhHouse) ([]lh.Project, error) {
+func (s *System) lhProjects(ctx context.Context, tr lh.Transport, h lhHouse) ([]lh.Project, error) {
 	lim := uint64(500)
 	l, err := lh.NewProjectClient(tr).ListProjects(ctx, lh.HouseScopedListRequest{HouseId: lh.HouseID(h.id), Limit: &lim})
 	return l.Projects, err
@@ -813,7 +826,7 @@ func (s *System) describeTask(t lh.Task, h lhHouse, projects map[lh.TaskID][]str
 	}
 	b.WriteString(" [" + st + "]")
 	if t.DueAt != nil {
-		b.WriteString(" due " + parseTS(cal.Timestamp(*t.DueAt)).In(loc).Format("Mon 2006-01-02 15:04"))
+		b.WriteString(" due " + t.DueAt.In(loc).Format("Mon 2006-01-02 15:04"))
 	}
 	var who []string
 	for _, a := range t.Assignees {
@@ -831,7 +844,7 @@ func (s *System) describeTask(t lh.Task, h lhHouse, projects map[lh.TaskID][]str
 		b.WriteString(" #" + *t.Tag)
 	}
 	b.WriteString(" id " + string(t.TaskId))
-	b.WriteString(" updated " + parseTS(cal.Timestamp(t.UpdatedAt)).In(loc).Format("2006-01-02"))
+	b.WriteString(" updated " + t.UpdatedAt.In(loc).Format("2006-01-02"))
 	if t.Description != nil && *t.Description != "" {
 		b.WriteString("\n  " + clip(strings.ReplaceAll(*t.Description, "\n", " "), 200))
 	}
@@ -964,14 +977,11 @@ func (s *System) longhouseTool(ctx context.Context, owner, name string, args map
 			t.Description = &v
 		}
 		if v := strings.TrimSpace(args["due"]); v != "" {
-			d, date, err := localTime(v, loc)
+			d, err := lhDue(v, loc)
 			if err != nil {
 				return "", fmt.Errorf("due: %v", err)
 			}
-			if date {
-				d = d.Add(17 * time.Hour)
-			}
-			t.DueAt = ptr(lh.Timestamp(d.UTC().Format(time.RFC3339)))
+			t.DueAt = &d
 		}
 		var proj *lh.Project
 		if v := args["project"]; v != "" {
@@ -1014,14 +1024,11 @@ func (s *System) longhouseTool(ctx context.Context, owner, name string, args map
 			t.Description, changed = &v, true
 		}
 		if v := strings.TrimSpace(args["due"]); v != "" {
-			d, date, err := localTime(v, loc)
+			d, err := lhDue(v, loc)
 			if err != nil {
 				return "", fmt.Errorf("due: %v", err)
 			}
-			if date {
-				d = d.Add(17 * time.Hour)
-			}
-			t.DueAt, changed = ptr(lh.Timestamp(d.UTC().Format(time.RFC3339))), true
+			t.DueAt, changed = &d, true
 		}
 		out := ""
 		if changed {
@@ -1402,7 +1409,7 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) strin
 // taskComments gives, for each task, its newest comments (at most three)
 // as text to put after the task line ("11 of 14 families paid" is in a
 // comment, not in the task). The calls run at the same time.
-func taskComments(ctx context.Context, tr cal.Transport, h lhHouse, tasks []lh.Task) map[lh.TaskID]string {
+func taskComments(ctx context.Context, tr lh.Transport, h lhHouse, tasks []lh.Task) map[lh.TaskID]string {
 	out := map[lh.TaskID]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup

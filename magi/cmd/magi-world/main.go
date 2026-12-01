@@ -371,7 +371,7 @@ func seedLonghouse(ctx context.Context, sys *compose.System, me, alex string, h 
 			if err != nil {
 				fail(err)
 			}
-			x.DueAt = ptr(lh.Timestamp(d.Add(17 * time.Hour).UTC().Format(time.RFC3339)))
+			x.DueAt = ptr(d.Add(17 * time.Hour).UTC())
 		}
 		got, err := tc.CreateTask(ctx, x)
 		if err != nil {

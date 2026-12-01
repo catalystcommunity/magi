@@ -193,12 +193,10 @@ type lhSession struct {
 
 const lhSystem = "longhouse"
 
-func (l *Longhouse) public() *cal.HTTPTransport { return l.http(nil) }
+func (l *Longhouse) public() lh.Transport { return l.transport("") }
 
-func (l *Longhouse) http(tokens cal.TokenSource) *cal.HTTPTransport {
-	t := cal.NewHTTPTransport(l.URL, tokens)
-	t.HTTP = l.HTTP
-	return t
+func (l *Longhouse) http(tokens cal.TokenSource) lh.Transport {
+	return &lhTransport{tokens: tokens, HTTP: l.HTTP, URL: l.URL}
 }
 
 // connect starts a CLI login. A goroutine waits for the approval and
@@ -208,8 +206,8 @@ func (l *Longhouse) connect(ctx context.Context, owner string) (magiapi.ConnectR
 	if err != nil {
 		return magiapi.ConnectResponse{}, fmt.Errorf("longhouse: %w", err)
 	}
-	exp := tsMs(string(b.ExpiresAt))
-	go l.await(context.WithoutCancel(ctx), owner, b.DeviceCode, time.Duration(max(2, b.IntervalSeconds))*time.Second, time.UnixMilli(exp))
+	exp := timeMs(b.ExpiresAt)
+	go l.await(context.WithoutCancel(ctx), owner, b.DeviceCode, time.Duration(max(2, b.IntervalSeconds))*time.Second, b.ExpiresAt)
 	return magiapi.ConnectResponse{System: lhSystem, Url: b.VerificationUrl, UserCode: &b.UserCode, ExpiresMs: uint64(exp),
 		Message: "Open the link, sign in to Longhouse, and approve \"Magi\" with the code " + b.UserCode + "."}, nil
 }
@@ -239,7 +237,7 @@ func (l *Longhouse) await(ctx context.Context, owner, device string, every time.
 				return
 			}
 			v := lhSession{Refresh: r.Session.RefreshToken, Session: string(r.Session.SessionId), Token: r.Session.Token,
-				Expires: tsMs(string(r.Session.ExpiresAt)), RefreshE: tsMs(string(r.Session.RefreshExpiresAt))}
+				Expires: timeMs(r.Session.ExpiresAt), RefreshE: timeMs(r.Session.RefreshExpiresAt)}
 			b, _ := json.Marshal(v)
 			_, err := l.s.Identity.PutCredential(l.s.AsService(ctx), identityapi.PutCredentialRequest{Owner: owner, System: lhSystem,
 				Value: string(b), Label: ptr("Longhouse CLI session " + v.Session), ExpiresMs: ptr(uint64(v.RefreshE))})
@@ -278,6 +276,43 @@ type staticToken string
 
 func (t staticToken) Token(context.Context) (string, error) { return string(t), nil }
 func (t staticToken) Invalidate(string)                     {}
+
+// lhGone is true when Longhouse answers that the session does not exist
+// (401). The Longhouse client gives an error of the transport back as it
+// is, and the transport is that of the calendar client: the error is its
+// ClientError. An error arm that the client itself decodes is the second
+// form.
+func lhGone(err error) bool {
+	var ce *cal.ClientError
+	if errors.As(err, &ce) {
+		return ce.Code == 401
+	}
+	var app *lh.RPCApplicationError[lh.ServiceError]
+	return errors.As(err, &app) && app.Value.Code == 401
+}
+
+// lhTransport wraps a catalystcal HTTPTransport for the Longhouse client.
+// The new Longhouse client uses its own Transport interface with Call and
+// CallReply methods.
+type lhTransport struct {
+	tokens cal.TokenSource
+	HTTP   *http.Client
+	URL    string
+}
+
+func (t *lhTransport) Call(ctx context.Context, service, op string, req []byte) ([]byte, error) {
+	ht := cal.NewHTTPTransport(t.URL, t.tokens)
+	ht.HTTP = t.HTTP
+	return ht.Call(ctx, service, op, req)
+}
+
+func (t *lhTransport) CallReply(ctx context.Context, service, op string, req []byte) (lh.WireReply, error) {
+	b, err := t.Call(ctx, service, op, req)
+	if err != nil {
+		return lh.WireReply{}, err
+	}
+	return lh.WireReply{Payload: b}, nil
+}
 
 // lhTokens is the bearer source of one person.
 type lhTokens struct {
@@ -339,15 +374,14 @@ func (t *lhTokens) Token(ctx context.Context) (string, error) {
 		}
 		r, err := lh.NewAuthClient(t.l.public()).RefreshSession(ctx, lh.RefreshSessionRequest{RefreshToken: v.Refresh})
 		if err != nil {
-			var ce *cal.ClientError
-			if errors.As(err, &ce) && ce.Code == 401 {
+			if lhGone(err) {
 				// The session is gone (revoked, expired, or a reuse).
 				ids.ForgetCredential(sctx, identityapi.CredentialRef{Owner: t.owner, System: lhSystem})
 				return "", errNotConnected{lhSystem}
 			}
 			return "", fmt.Errorf("longhouse refresh: %w", err)
 		}
-		v = lhSession{Refresh: r.RefreshToken, Session: string(r.SessionId), Token: r.Token, Expires: tsMs(string(r.ExpiresAt)), RefreshE: tsMs(string(r.RefreshExpiresAt))}
+		v = lhSession{Refresh: r.RefreshToken, Session: string(r.SessionId), Token: r.Token, Expires: timeMs(r.ExpiresAt), RefreshE: timeMs(r.RefreshExpiresAt)}
 		b, _ = json.Marshal(v)
 		if _, err := ids.PutCredential(sctx, identityapi.PutCredentialRequest{Owner: t.owner, System: lhSystem, Value: string(b), Label: &c.Label, ExpiresMs: ptr(uint64(v.RefreshE)), ExpectedRevision: ptr(leased.Revision)}); err != nil {
 			// The new refresh token is lost: the session must be connected again.
@@ -359,7 +393,7 @@ func (t *lhTokens) Token(ctx context.Context) (string, error) {
 	return "", errors.New("longhouse: could not get a session; try again")
 }
 
-func (l *Longhouse) transport(owner string) cal.Transport {
+func (l *Longhouse) transport(owner string) lh.Transport {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.tokens == nil {
@@ -376,6 +410,14 @@ func (l *Longhouse) transport(owner string) cal.Transport {
 func tsMs(v string) int64 {
 	t, err := time.Parse(time.RFC3339Nano, v)
 	if err != nil {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// timeMs gives the milliseconds of t. It returns 0 for a zero time.
+func timeMs(t time.Time) int64 {
+	if t.IsZero() {
 		return 0
 	}
 	return t.UnixMilli()
@@ -523,7 +565,7 @@ func (s *System) CalendarFor(ctx context.Context, owner string) (cal.Transport, 
 }
 
 // LonghouseFor is a Longhouse transport that acts as owner (seed tools).
-func (s *System) LonghouseFor(owner string) (cal.Transport, error) {
+func (s *System) LonghouseFor(owner string) (lh.Transport, error) {
 	if s.Longhouse == nil {
 		return nil, errors.New("Longhouse is not configured")
 	}

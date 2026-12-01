@@ -1,11 +1,14 @@
 package compose
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	cal "github.com/catalystcommunity/catalystcal/clients/go"
+	lh "github.com/catalystcommunity/longhouse/clients/go"
 )
 
 func TestContentWords(t *testing.T) {
@@ -72,6 +75,100 @@ func TestDaysIn(t *testing.T) {
 			if !got[i].Equal(want[i]) {
 				t.Errorf("%q: %v", text, got)
 			}
+		}
+	}
+}
+
+func TestDescribeTaskTimes(t *testing.T) {
+	loc, _ := time.LoadLocation("America/Denver")
+	due := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	updated := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	status := lh.TaskStatusOpen
+	tag := "home"
+	desc := "Call the shop\ntoday"
+	tk := lh.Task{
+		Title:         "Order tile",
+		TaskId:        lh.TaskID("t1"),
+		Status:        &status,
+		DueAt:         &due,
+		UpdatedAt:     updated,
+		OwnerMemberId: lh.MemberID("m1"),
+		Assignees:     []lh.MemberID{"m2"},
+		Tag:           &tag,
+		Description:   &desc,
+	}
+	h := lhHouse{members: map[lh.MemberID]string{"m2": "Alex"}}
+	projects := map[lh.TaskID][]string{"t1": {"Kitchen"}}
+	got := (&System{Cfg: Config{TimeZone: loc}}).describeTask(tk, h, projects)
+	want := "Order tile [open] due Fri 2026-11-20 17:00 for Alex in Kitchen #home id t1 updated 2026-11-09\n  Call the shop today"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// UTC format must fail (different day)
+	utcDue := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	utcUpdated := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	tkUTC := tk
+	tkUTC.DueAt = &utcDue
+	tkUTC.UpdatedAt = utcUpdated
+	gotUTC := (&System{Cfg: Config{TimeZone: time.UTC}}).describeTask(tkUTC, h, projects)
+	if gotUTC == want {
+		t.Error("UTC format must differ from local")
+	}
+}
+
+func TestLhDue(t *testing.T) {
+	loc, _ := time.LoadLocation("America/Denver")
+	// Date alone: midnight local = 17:00 UTC next day
+	d, err := lhDue("2026-11-20", loc)
+	if err != nil {
+		t.Fatalf("2026-11-20: %v", err)
+	}
+	want := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	if !d.Equal(want) {
+		t.Errorf("2026-11-20: %v, want %v", d, want)
+	}
+	// Date with time
+	d, err = lhDue("2026-11-20 09:30", loc)
+	if err != nil {
+		t.Fatalf("2026-11-20 09:30: %v", err)
+	}
+	want = time.Date(2026, 11, 20, 16, 30, 0, 0, time.UTC)
+	if !d.Equal(want) {
+		t.Errorf("2026-11-20 09:30: %v, want %v", d, want)
+	}
+	// Invalid input
+	if _, err := lhDue("soon", loc); err == nil {
+		t.Error("soon: no error")
+	} else if got := err.Error(); got != `due: "soon" is not YYYY-MM-DD or YYYY-MM-DD HH:MM` {
+		t.Errorf("soon: %q", got)
+	}
+}
+
+func TestTimeMs(t *testing.T) {
+	if got := timeMs(time.Time{}); got != 0 {
+		t.Errorf("zero time: %d, want 0", got)
+	}
+	want := int64(1796083200000)
+	if got := timeMs(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)); got != want {
+		t.Errorf("2026-12-01 UTC: %d, want %d", got, want)
+	}
+}
+
+// A refresh that Longhouse refuses with 401 means that the session is
+// gone, in the two forms in which the error can come.
+func TestLonghouseSessionGone(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"the transport, 401":      {fmt.Errorf("longhouse: %w", &cal.ClientError{Code: 401, Message: "session revoked"}), true},
+		"the transport, 503":      {&cal.ClientError{Code: 503, Message: "try again"}, false},
+		"an error arm, 401":       {&lh.RPCApplicationError[lh.ServiceError]{Value: lh.ServiceError{Code: 401, Message: "session revoked"}}, true},
+		"an error arm, 403":       {&lh.RPCApplicationError[lh.ServiceError]{Value: lh.ServiceError{Code: 403, Message: "no"}}, false},
+		"an error of the network": {errors.New("connection refused"), false},
+	} {
+		if got := lhGone(c.err); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }
