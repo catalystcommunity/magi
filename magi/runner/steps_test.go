@@ -421,3 +421,149 @@ func TestReviewModelOfTheRun(t *testing.T) {
 		}
 	}
 }
+
+// TestRepoCheckCommandWorkStep checks that a repo with CheckCommand set uses
+// it for the apprentice --check-command flag, that an empty CheckCommand
+// falls back to the global check_command, that an unknown repo has no flag,
+// and that a question gets no check command.
+func TestRepoCheckCommandWorkStep(t *testing.T) {
+	// Check 3: a repo with CheckCommand set uses it.
+	var cfg Config
+	cfg.Repos = map[string]Repo{"r": {CheckCommand: "make test"}, "other": {CheckCommand: "make other"}}
+	vars := map[string]string{"repo": "r", "check_command": "./tools/check.sh"}
+	_, _, args := workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, vars, cfg)
+	if !strings.Contains(args, "--check-command\nmake test") {
+		t.Errorf("check 3: arguments = %q, want --check-command\\nmake test", args)
+	}
+	if strings.Contains(args, "./tools/check.sh") {
+		t.Errorf("check 3: arguments have the global default: %q", args)
+	}
+	if strings.Contains(args, "make other") {
+		t.Errorf("check 3: arguments have the other repo: %q", args)
+	}
+
+	// Check 4 (work): a repo with empty CheckCommand falls back to global.
+	cfg.Repos = map[string]Repo{"r": {}}
+	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, vars, cfg)
+	if !strings.Contains(args, "--check-command\n./tools/check.sh") {
+		t.Errorf("check 4 (work): arguments = %q, want --check-command\\n./tools/check.sh", args)
+	}
+
+	// Check 7: no repo var and no Repos: no --check-command flag.
+	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, nil, Config{})
+	if strings.Contains(args, "--check-command") {
+		t.Errorf("check 7: arguments have --check-command without a repo: %q", args)
+	}
+
+	// Check 8: a question gets no check command.
+	cfg.Repos = map[string]Repo{"r": {CheckCommand: "make test"}}
+	_, _, args, _ = apprenticeStep(t, "investigate", `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`,
+		map[string]string{"repo": "r"}, cfg)
+	if strings.Contains(args, "--check-command") {
+		t.Errorf("check 8: a question got --check-command: %q", args)
+	}
+}
+
+// TestRepoCheckCommandCheckStep checks that a repo with CheckCommand set uses
+// it in the check step, that an empty CheckCommand falls back to the global,
+// and that the default works when no check_command var is set.
+func TestRepoCheckCommandCheckStep(t *testing.T) {
+	up, base, _ := evalUpstream(t)
+	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello", "base": base[:7], "check_command": "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Check 2: a repo with CheckCommand set uses it.
+	repo := r.Cfg.Repos["r"]
+	repo.CheckCommand = "false"
+	r.Cfg.Repos["r"] = repo
+	r.Cfg.Repos["other"] = Repo{CheckCommand: "true"}
+	vars := map[string]string{"repo": "r", "check_command": "true"}
+	for k, v := range out {
+		vars[k] = v
+	}
+	res, err := r.check(context.Background(),
+		magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars},
+		magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != "fail-checks" {
+		t.Fatalf("check 2: outcome = %q, want fail-checks", res.Outcome)
+	}
+	if !hasNote(fake.notes, "Running false") {
+		t.Fatalf("check 2: no note with 'Running false': %q", fake.notes)
+	}
+	if hasNote(fake.notes, "Running true") {
+		t.Fatalf("check 2: note has 'Running true': %q", fake.notes)
+	}
+
+	// Check 6: empty CheckCommand and no check_command var uses the default.
+	repo = r.Cfg.Repos["r"]
+	repo.CheckCommand = ""
+	r.Cfg.Repos["r"] = repo
+	delete(r.Cfg.Repos, "other")
+	vars2 := map[string]string{"repo": "r"}
+	for k, v := range out {
+		vars2[k] = v
+	}
+	res, err = r.check(context.Background(),
+		magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars2},
+		magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasNote(fake.notes, "Running ./tools/check.sh") {
+		t.Fatalf("check 6: no note with 'Running ./tools/check.sh': %q", fake.notes)
+	}
+
+	// Check 4 (check): empty CheckCommand falls back to global check_command.
+	repo = r.Cfg.Repos["r"]
+	repo.CheckCommand = ""
+	r.Cfg.Repos["r"] = repo
+	vars3 := map[string]string{"repo": "r", "check_command": "true", "check.attempts": "0", "title": "Say hello"}
+	for k, v := range out {
+		if k == "check_command" || k == "check.attempts" {
+			continue
+		}
+		vars3[k] = v
+	}
+	// Write a file so the check sees a change.
+	if err := r.writeFile(context.Background(), "run_1", out["workdir"]+"/greeting.txt", []byte("hello there\n")); err != nil {
+		t.Fatal(err)
+	}
+	res, err = r.check(context.Background(),
+		magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars3},
+		magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != "pass" {
+		t.Fatalf("check 4 (check): outcome = %q, want pass", res.Outcome)
+	}
+	if !hasNote(fake.notes, "Running true") {
+		t.Fatalf("check 4 (check): no note with 'Running true': %q", fake.notes)
+	}
+}
+
+// TestLoadConfigRepoCheckCommand checks that LoadConfig reads the
+// check_command field of a repository.
+func TestLoadConfigRepoCheckCommand(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"check_command":"make test"}}}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Repos["r"].CheckCommand != "make test" {
+		t.Errorf("CheckCommand = %q, want %q", c.Repos["r"].CheckCommand, "make test")
+	}
+	if c.Repos["r"].DefaultBranch != "main" {
+		t.Errorf("DefaultBranch = %q, want %q", c.Repos["r"].DefaultBranch, "main")
+	}
+}
