@@ -36,13 +36,19 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 		if runners {
 			switch id {
 			case "release", "rollout", "backup":
-			case "publish", "pr-check":
+			case "publish", "pr-check", "deploy":
 				queue = "runner.${publisher}." + id
 			default:
 				queue = "runner.${runner}." + id
 			}
 		}
 		return workflowapi.Step{Id: id, Kind: "task", Queue: ptr(queue), Next: next, MaxAttempts: ptr(attempts)}
+	}
+	// The deployment of a repository that Magi does not deploy (deploy) is
+	// a step of a runner: without runners the task ends at the rollout.
+	afterRollout := "cleanup"
+	if runners {
+		afterRollout = "deploy"
 	}
 	return workflowapi.Definition{
 		Name:        CodeChange,
@@ -82,7 +88,15 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// (pr-wait) only when that merge fails.
 			task("publish", "magi.publish", map[string]string{"done": "rollout", "skipped": "cleanup", "rejected": "cleanup", "proposed": "pr-merge"}, 3),
 			// Runners update to a published change that built new packages.
-			task("rollout", "magi.rollout", map[string]string{"done": "cleanup", "skipped": "cleanup", "fail": "cleanup"}, 3),
+			task("rollout", "magi.rollout", map[string]string{"done": afterRollout, "skipped": afterRollout, "fail": afterRollout}, 3),
+			// The CI of a repository can deploy a merged change (Repo.Deploy
+			// of the runner). The publishing runner looks for the proof of
+			// the deployment each 2 minutes, and the person learns the
+			// result. "skipped": the repository has no such deployment.
+			task("deploy", "magi.deploy", map[string]string{"done": "cleanup", "skipped": "cleanup", "failed": "cleanup", "timeout": "cleanup", "pending": "deploy-wait"}, 3),
+			{Id: "deploy-wait", Kind: "human", Prompt: ptr("The change is merged. Magi waits for its deployment and looks again in 2 minutes. No decision is necessary. stop: Magi stops the wait."),
+				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(2 * 60 * 1000)), TimeoutOutcome: ptr("check"),
+				Next: map[string]string{"check": "deploy", "stop": "cleanup"}},
 			task("cleanup", "magi.cleanup", map[string]string{}, 3),
 			// The pull request waits on GitHub. Each 10 minutes the
 			// publishing runner checks it. The owner can also say that it
@@ -94,7 +108,15 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// pr-merge runs in the sandbox of the task: the request goes
 			// through the egress proxy, which puts in the GitHub token only
 			// for a task of the engineering persona (GH_TOKEN placeholder).
-			task("pr-merge", "magi.pr-merge", map[string]string{"merged": "pr-check", "fail": "pr-wait"}, 2),
+			// It merges only when the checks of the pull request are green.
+			// "pending": a check runs; the task waits one minute (pr-ci) and
+			// the step looks again. A failed check, or checks that do not
+			// finish, leave the pull request to the person (pr-wait).
+			task("pr-merge", "magi.pr-merge", map[string]string{"merged": "pr-check", "fail": "pr-wait", "pending": "pr-ci",
+				"checks-failed": "pr-wait", "ci-timeout": "pr-wait"}, 2),
+			{Id: "pr-ci", Kind: "human", Prompt: ptr("The pull request (pr.url) waits for its checks (pr.ci). Magi looks again in one minute and merges it when they are green. No decision is necessary. closed: the pull request was closed."),
+				Outcomes: []string{"check", "closed"}, WaitMs: ptr(uint64(60 * 1000)), TimeoutOutcome: ptr("check"),
+				Next: map[string]string{"check": "pr-merge", "closed": "cleanup"}},
 		},
 	}
 }

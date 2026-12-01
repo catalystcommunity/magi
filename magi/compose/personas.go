@@ -695,8 +695,21 @@ func describeTask(run workflowapi.Run) string {
 			state = "merged"
 		case "pr-closed":
 			state = "closed without a merge"
+		default:
+			if t.CurrentStep == "pr-ci" || t.CurrentStep == "pr-merge" {
+				state = "waits for its checks, then Magi merges it: " + clip(run.Vars["pr.ci"], 300)
+			}
 		}
 		fmt.Fprintf(&b, "Pull request: %s (%s).\n", u, state)
+	}
+	if d := run.Vars["deploy.state"]; d != "" {
+		if rel := run.Vars["deploy.release"]; rel != "" {
+			d += ", release " + rel
+		}
+		if d == "waiting" {
+			d = "not yet: Magi waits for it and tells the person"
+		}
+		fmt.Fprintf(&b, "Deployment: %s.\n", d)
 	}
 	return b.String()
 }

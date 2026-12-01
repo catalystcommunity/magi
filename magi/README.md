@@ -162,8 +162,8 @@ runner. A task can name another runner (`start -runner NAME`, or the
 person names the machine to the persona).
 
 ```text
-prepare -> work -> check --> review --> merge (and build) -> release -> publish -> rollout -> cleanup
-  runner   runner   runner    person       runner            Magi      publisher    Magi      runner
+prepare -> work -> check --> review --> merge (and build) -> release -> publish -> rollout -> deploy -> cleanup
+  runner   runner   runner    person       runner            Magi      publisher    Magi    publisher   runner
 ```
 
 - The runner says hello to Magi once a minute with its release, platform,
@@ -207,11 +207,29 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   `publish` pushes the merge to the branch `magi/<task>` of the GitHub
   upstream and opens a pull request with the `gh` command of that machine
   (outcome `proposed`). The person approved the change at the review
-  step, so `pr-merge` merges the pull request at once, with no second
-  question. `pr-merge` tries a merge commit first, then a rebase, then a
-  squash, because a repository can permit only some of these. When that
-  merge fails (a conflict, a review rule of the repository, no token), the
-  task waits in `pr-wait`. Each 10 minutes
+  step, so `pr-merge` merges the pull request with no second question,
+  when the checks of the pull request are green. `pr-merge` tries a merge
+  commit first, then a rebase, then a squash, because a repository can
+  permit only some of these. When that merge fails (a conflict, a review
+  rule of the repository, no token), the task waits in `pr-wait`.
+- Before the merge, `pr-merge` reads the commit statuses and the check
+  runs of the head commit of the pull request, with the GitHub token of
+  the task. A repository with no checks is green.
+  - A check that runs gives the outcome `pending`: the task waits one
+    minute in `pr-ci`, and `pr-merge` looks again. The task shows the
+    checks that are not done (`pr.ci`).
+  - `"checks": ["NAME", ...]` on the repository names checks that must
+    report a success. A check of the list that did not report is not
+    done. Use it when the CI starts some seconds after the pull request
+    opens, or when two workflows report with one name.
+  - A failed check gives `checks-failed`. The person gets the notice
+    "Checks failed" with the names of the checks, and the task waits in
+    `pr-wait`.
+  - After 60 waits the outcome is `ci-timeout`: the person gets the
+    notice "Checks not done", and the task waits in `pr-wait`.
+  - When Magi cannot read the checks, it asks for the merge. A refusal of
+    GitHub for a required status check is `pending` or `checks-failed`.
+- Each 10 minutes
   `pr-check` reads the pull request on the same runner: merged goes to
   `rollout`, closed goes to `cleanup`, open waits again. The owner can
   decide `pr-wait` with `merge` (Magi tries again), `merged` (Magi checks
@@ -219,6 +237,29 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   else pushed to it.
 - `rollout` makes the new runner packages the runner release, when they
   differ from the current release. See "Runner updates".
+- `deploy` is for a repository that its own CI deploys after a merge.
+  Magi does not deploy it. `"deploy"` on the repository of the publishing
+  runner tells where the proof of the deployment is:
+
+  ```json
+  "deploy": {"release": true, "status": "CI Jobs", "where": "https://app.example.local", "minutes": 60}
+  ```
+
+  - `release`: the change is deployed when a GitHub release has the
+    merged commit. Use it when the release job runs after the deployment
+    job.
+  - `status`: the name of a commit status of the merged commit. A failure
+    of it is a failed deployment. Without `release`, its success is the
+    deployment.
+  - `where` is the place of the deployment, for the notice. `minutes` is
+    the time limit (default 60).
+
+  The publishing runner looks with the `gh` command of that machine. While
+  there is no proof, the task waits 2 minutes in `deploy-wait`, and
+  `deploy` looks again. The person gets one notice: "Deployed", "Deploy
+  failed", or "Not deployed" (the time limit). Each of them starts a turn
+  of the persona that started the task, so the persona tells the person.
+  A repository with no `deploy` field skips the step.
 - The review diff is the patch that the runner uploads.
 - A runner removes the environments of runs that ended, also after a cancel.
 - The commits of a task have the author in `author` (`name`, `email`) of

@@ -122,3 +122,67 @@ func TestPullRequestMergesAfterApproval(t *testing.T) {
 		t.Fatalf("pr-wait = %+v", w)
 	}
 }
+
+// Magi merges a pull request only with green checks: while a check runs,
+// the task waits one minute and the merge step looks again. Failed checks
+// and checks that do not finish leave the pull request to the person.
+func TestPullRequestWaitsForChecks(t *testing.T) {
+	steps := map[string]workflowapi.Step{}
+	for _, st := range codeChangeDefinition(true).Steps {
+		steps[st.Id] = st
+	}
+	m := steps["pr-merge"]
+	if m.Next["pending"] != "pr-ci" || m.Next["checks-failed"] != "pr-wait" || m.Next["ci-timeout"] != "pr-wait" {
+		t.Fatalf("pr-merge next = %v", m.Next)
+	}
+	ci := steps["pr-ci"]
+	if ci.Kind != "human" || deref(ci.TimeoutOutcome) != "check" || ci.WaitMs == nil || *ci.WaitMs != 60_000 {
+		t.Fatalf("pr-ci = %+v", ci)
+	}
+	if !maps.Equal(ci.Next, map[string]string{"check": "pr-merge", "closed": "cleanup"}) {
+		t.Fatalf("pr-ci next = %v", ci.Next)
+	}
+	for _, title := range []string{"Checks failed", "Checks not done"} {
+		if eventTitles[title] == "" {
+			t.Errorf("the report %q starts no turn of the persona", title)
+		}
+	}
+}
+
+// After the merge the publishing runner looks for the deployment of the
+// change, and the person learns the result. Without runners there is no
+// such step.
+func TestDeployStepFollowsTheRollout(t *testing.T) {
+	steps := map[string]workflowapi.Step{}
+	for _, st := range codeChangeDefinition(true).Steps {
+		steps[st.Id] = st
+	}
+	for _, outcome := range []string{"done", "skipped", "fail"} {
+		if got := steps["rollout"].Next[outcome]; got != "deploy" {
+			t.Fatalf("rollout %s -> %q, want deploy", outcome, got)
+		}
+	}
+	d := steps["deploy"]
+	if deref(d.Queue) != "runner.${publisher}.deploy" {
+		t.Fatalf("deploy queue = %q", deref(d.Queue))
+	}
+	if !maps.Equal(d.Next, map[string]string{"done": "cleanup", "skipped": "cleanup", "failed": "cleanup", "timeout": "cleanup", "pending": "deploy-wait"}) {
+		t.Fatalf("deploy next = %v", d.Next)
+	}
+	w := steps["deploy-wait"]
+	if w.Kind != "human" || deref(w.TimeoutOutcome) != "check" || w.WaitMs == nil || *w.WaitMs != 120_000 || w.Next["check"] != "deploy" || w.Next["stop"] != "cleanup" {
+		t.Fatalf("deploy-wait = %+v", w)
+	}
+	for _, title := range []string{"Deployed", "Deploy failed", "Not deployed"} {
+		if eventTitles[title] == "" {
+			t.Errorf("the report %q starts no turn of the persona", title)
+		}
+	}
+	for _, st := range codeChangeDefinition(false).Steps {
+		for outcome, next := range st.Next {
+			if next == "deploy" && st.Id != "deploy-wait" {
+				t.Errorf("without runners, %s %s goes to deploy, which no worker runs", st.Id, outcome)
+			}
+		}
+	}
+}

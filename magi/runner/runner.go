@@ -50,6 +50,33 @@ type Repo struct {
 	// The check step and the apprentice work step use it instead of the
 	// global value.
 	CheckCommand string `json:"check_command"`
+	// Checks are the names of the status checks of a pull request that must
+	// be green before Magi merges it: the context of a commit status, or
+	// the name of a check run. Magi waits while one of them did not report.
+	// A check that reports "pending" or a failure counts also when it is
+	// not in the list.
+	Checks []string `json:"checks"`
+	// Deploy tells how a merged change gets to its users. With it, the
+	// task waits after the merge and tells the person when the change is
+	// deployed (deploy.go). Without it, the task ends at the merge.
+	Deploy *Deploy `json:"deploy"`
+}
+
+// Deploy is the deployment of a repository that something other than Magi
+// does after a merge, for example the CI of the repository.
+type Deploy struct {
+	// Release: the change is deployed when a GitHub release has the merged
+	// commit. Use it when the release job runs after the deployment.
+	Release bool `json:"release"`
+	// Status is the context of a commit status of the merged commit. A
+	// failure of it is a failed deployment. Without Release, its success
+	// is the deployment.
+	Status string `json:"status"`
+	// Where is the place of the deployment, for the notice: a URL or a
+	// name.
+	Where string `json:"where"`
+	// Minutes is how long Magi waits. The default is 60.
+	Minutes int `json:"minutes"`
 }
 
 // Config is the runner configuration file.
@@ -232,7 +259,7 @@ func LoadConfig(path string) (Config, error) {
 // Steps are the steps that a runner runs: those of a code change, and
 // "investigate", the step of the apprentice for a question
 // (compose.Investigation).
-var Steps = []string{"prepare", "work", "investigate", "check", "merge", "publish", "pr-check", "pr-merge", "cleanup"}
+var Steps = []string{"prepare", "work", "investigate", "check", "merge", "publish", "pr-check", "pr-merge", "deploy", "cleanup"}
 
 const lease = 2 * time.Minute
 
@@ -338,7 +365,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	defer stopExec()
 	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "check": r.check,
-		"merge": r.merge, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "cleanup": r.cleanup}
+		"merge": r.merge, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "cleanup": r.cleanup}
 	for _, step := range Steps {
 		go r.loop(ctx, step, handlers[step])
 	}

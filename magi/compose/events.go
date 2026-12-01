@@ -84,6 +84,11 @@ var eventTitles = map[string]string{
 	"Not pushed":       "was not pushed",
 	"Pull request":     "has an open pull request",
 	"Closed":           "has a closed pull request",
+	"Checks failed":    "has a pull request with failed checks; Magi did not merge it",
+	"Checks not done":  "has a pull request with checks that did not finish; Magi did not merge it",
+	"Deployed":         "is merged and deployed",
+	"Deploy failed":    "is merged, but its deployment failed",
+	"Not deployed":     "is merged, but Magi did not see its deployment",
 }
 
 // eventRuns lists the event runs of owner.

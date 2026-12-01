@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,34 +108,78 @@ func (r *Runner) prCheck(ctx context.Context, a magiapi.RunnerAssignment, st mag
 
 var prURL = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)$`)
 
-// prMerge merges the pull request through the GitHub API, from the sandbox
-// of the task. The sandbox reaches GitHub only through the egress proxy and
-// has only a placeholder in GH_TOKEN; the proxy puts the token in for a
-// task of a persona that the egress rules permit (the engineering persona).
-// The runner's own GitHub login is not used.
+// ghAnswer is the answer to one request of githubCall: the body, the body
+// with the error text of curl, and the exit code of the script.
+type ghAnswer struct {
+	Body []byte
+	Text string
+	Exit int
+}
+
+// githubCall is one request to the GitHub API from the sandbox of the
+// task. The sandbox reaches GitHub only through the egress proxy and has
+// only a placeholder in GH_TOKEN; the proxy puts the token in for a task
+// of a persona that the egress rules permit (the engineering persona).
+// The runner's own GitHub login is not used. It is a variable for the
+// tests.
+var githubCall = func(r *Runner, ctx context.Context, a magiapi.RunnerAssignment, method, path, body string) (ghAnswer, error) {
+	args := ""
+	if method != "GET" {
+		args = "-X " + shellQuote(method) + " "
+	}
+	if body != "" {
+		args += "-d " + shellQuote(body) + " "
+	}
+	script := `set -e
+if [ -z "$GH_TOKEN" ]; then echo "no GH_TOKEN: this task may not use the GitHub token"; exit 3; fi
+curl -sS --max-time 60 ` + args + `-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" ` + shellQuote("https://api.github.com/"+path)
+	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], script, 120000)
+	if err != nil {
+		return ghAnswer{}, err
+	}
+	return ghAnswer{Body: res.Stdout, Text: strings.TrimSpace(string(res.Stdout) + string(res.Stderr)), Exit: int(res.ExitCode)}, nil
+}
+
+// prCIWaits is how many times pr-merge waits for the checks of a pull
+// request. The workflow waits one minute each time (the step pr-ci).
+const prCIWaits = 60
+
+// prMerge merges the pull request through the GitHub API when its checks
+// are green. While a check runs, the outcome is "pending" and the workflow
+// calls the step again after a wait. A failed check gives "checks-failed":
+// the person learns which checks failed, and the pull request waits.
 func (r *Runner) prMerge(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	m := prURL.FindStringSubmatch(a.Vars["pr.url"])
 	if m == nil {
 		return Result{}, fmt.Errorf("the task has no GitHub pull request URL")
 	}
-	env := a.Vars["environment"]
+	ci, err := r.prCI(ctx, a, m[1], m[2], m[3], r.Cfg.Repos[a.Vars["repo"]].Checks)
+	if err != nil {
+		return Result{}, err
+	}
+	switch ci.State {
+	case "merged":
+		// A person merged it while Magi waited.
+		r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+a.Vars["pr.url"])
+		return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": ci.Sha}}, nil
+	case "failed":
+		return r.prChecksFailed(ctx, a, st, ci.Detail), nil
+	case "pending":
+		return r.prChecksPending(ctx, a, st, ci.Detail), nil
+	}
 	// A repository permits some merge methods only. The merge commit is
 	// first: it keeps the commits of the task as they are.
 	var v mergeAnswer
 	var out string
 	for _, method := range []string{"merge", "rebase", "squash"} {
-		script := fmt.Sprintf(`set -e
-if [ -z "$GH_TOKEN" ]; then echo "no GH_TOKEN: this task may not use the GitHub token"; exit 3; fi
-curl -sS -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-  -d '{"merge_method":"%s"}' https://api.github.com/repos/%s/%s/pulls/%s/merge`, method, m[1], m[2], m[3])
-		res, err := r.exec(ctx, env, a.Vars["workdir"], script, 120000)
+		res, err := githubCall(r, ctx, a, "PUT", fmt.Sprintf("repos/%s/%s/pulls/%s/merge", m[1], m[2], m[3]), `{"merge_method":"`+method+`"}`)
 		if err != nil {
 			return Result{}, err
 		}
-		out = strings.TrimSpace(string(res.Stdout) + string(res.Stderr))
+		out = res.Text
 		v = mergeAnswer{}
-		json.Unmarshal(res.Stdout, &v)
-		if res.ExitCode != 0 {
+		json.Unmarshal(res.Body, &v)
+		if res.Exit != 0 {
 			v.Merged = false
 		}
 		if v.Merged || !v.otherMethod() {
@@ -142,15 +187,178 @@ curl -sS -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd
 		}
 	}
 	if !v.Merged {
+		// GitHub knows the rules of the repository better than the list of
+		// checks that Magi read: a refusal for a status check is a wait or
+		// a failed check, not a failed merge.
+		switch v.checks() {
+		case "pending":
+			return r.prChecksPending(ctx, a, st, v.Message), nil
+		case "failed":
+			return r.prChecksFailed(ctx, a, st, v.Message), nil
+		}
 		msg := v.Message
 		if msg == "" {
 			msg = tail(out, 300)
 		}
 		r.report(ctx, st, "normal", "Merge failed", "I could not merge the pull request "+a.Vars["pr.url"]+": "+msg)
-		return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg}}, nil
+		return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg, "pr.ci_waits": "0"}}, nil
 	}
 	r.report(ctx, st, "normal", "Merged", "I merged the pull request: "+a.Vars["pr.url"])
 	return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": v.Sha}}, nil
+}
+
+func (r *Runner) prChecksFailed(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, detail string) Result {
+	r.report(ctx, st, "normal", "Checks failed", "I did not merge the pull request "+a.Vars["pr.url"]+", because its checks failed: "+detail)
+	return Result{Outcome: "checks-failed", Outputs: map[string]string{"pr.ci": detail, "pr.ci_waits": "0"}}
+}
+
+func (r *Runner) prChecksPending(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, detail string) Result {
+	waits, _ := strconv.Atoi(a.Vars["pr.ci_waits"])
+	if waits >= prCIWaits {
+		r.report(ctx, st, "normal", "Checks not done", fmt.Sprintf("I did not merge the pull request %s: its checks did not finish in %d minutes. %s",
+			a.Vars["pr.url"], prCIWaits, detail))
+		return Result{Outcome: "ci-timeout", Outputs: map[string]string{"pr.ci": detail, "pr.ci_waits": "0"}}
+	}
+	r.note(ctx, st, "The pull request waits for its checks: "+detail)
+	return Result{Outcome: "pending", Outputs: map[string]string{"pr.ci": detail, "pr.ci_waits": strconv.Itoa(waits + 1)}}
+}
+
+// ciCheck is one check of a commit: a commit status or a check run.
+// State is "success", "pending", or "failed".
+type ciCheck struct{ Name, State, Detail string }
+
+// ciState is the state of the checks of a pull request. State is "green",
+// "pending", "failed", "merged" (the pull request is merged already), or
+// "unknown" (Magi could not read the checks; GitHub decides at the merge).
+type ciState struct{ State, Detail, Sha string }
+
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// prCI reads the pull request and the checks of its head commit.
+func (r *Runner) prCI(ctx context.Context, a magiapi.RunnerAssignment, owner, repo, number string, required []string) (ciState, error) {
+	base := fmt.Sprintf("repos/%s/%s/", owner, repo)
+	res, err := githubCall(r, ctx, a, "GET", base+"pulls/"+number, "")
+	if err != nil {
+		return ciState{}, err
+	}
+	var pr struct {
+		Merged         bool   `json:"merged"`
+		MergeCommitSha string `json:"merge_commit_sha"`
+		Head           struct {
+			Sha string `json:"sha"`
+		} `json:"head"`
+	}
+	json.Unmarshal(res.Body, &pr)
+	if pr.Merged {
+		return ciState{State: "merged", Sha: pr.MergeCommitSha}, nil
+	}
+	if res.Exit != 0 || !commitSHA.MatchString(pr.Head.Sha) {
+		return ciState{State: "unknown", Detail: tail(res.Text, 300)}, nil
+	}
+	var checks []ciCheck
+	res, err = githubCall(r, ctx, a, "GET", base+"commits/"+pr.Head.Sha+"/status?per_page=100", "")
+	if err != nil {
+		return ciState{}, err
+	}
+	var st struct {
+		Statuses []struct {
+			Context     string `json:"context"`
+			State       string `json:"state"`
+			Description string `json:"description"`
+		} `json:"statuses"`
+	}
+	if res.Exit != 0 || json.Unmarshal(res.Body, &st) != nil {
+		return ciState{State: "unknown", Detail: tail(res.Text, 300)}, nil
+	}
+	for _, s := range st.Statuses {
+		c := ciCheck{Name: s.Context, State: "failed", Detail: s.Description}
+		switch s.State {
+		case "success":
+			c.State = "success"
+		case "pending":
+			c.State = "pending"
+		}
+		checks = append(checks, c)
+	}
+	// A check run is large in the answer of GitHub, and the output of a
+	// command in the sandbox has a limit: small pages.
+	for page := 1; page <= 5; page++ {
+		res, err = githubCall(r, ctx, a, "GET", fmt.Sprintf("%scommits/%s/check-runs?per_page=25&page=%d", base, pr.Head.Sha, page), "")
+		if err != nil {
+			return ciState{}, err
+		}
+		var runs struct {
+			Total     int `json:"total_count"`
+			CheckRuns []struct {
+				Name       string `json:"name"`
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+			} `json:"check_runs"`
+		}
+		if res.Exit != 0 || json.Unmarshal(res.Body, &runs) != nil {
+			return ciState{State: "unknown", Detail: tail(res.Text, 300)}, nil
+		}
+		for _, c := range runs.CheckRuns {
+			checks = append(checks, checkRun(c.Name, c.Status, c.Conclusion))
+		}
+		if len(runs.CheckRuns) == 0 || page*25 >= runs.Total {
+			break
+		}
+		if page == 5 {
+			// More check runs than Magi reads: GitHub decides.
+			return ciState{State: "unknown", Detail: "the commit has more than 125 check runs"}, nil
+		}
+	}
+	out := ciOf(checks, required)
+	out.Sha = pr.Head.Sha
+	return out, nil
+}
+
+// checkRun gives the check of a check run of GitHub.
+func checkRun(name, status, conclusion string) ciCheck {
+	c := ciCheck{Name: name, State: "failed", Detail: conclusion}
+	switch {
+	case status != "completed":
+		c.State, c.Detail = "pending", strings.ReplaceAll(status, "_", " ")
+	case conclusion == "success" || conclusion == "neutral" || conclusion == "skipped":
+		c.State = "success"
+	}
+	return c
+}
+
+// ciOf gives the state of the checks. A required check that did not
+// report is not done. With no check and no required check, the state is
+// green: the repository has no CI.
+func ciOf(checks []ciCheck, required []string) ciState {
+	name := func(c ciCheck) string {
+		if c.Detail == "" {
+			return c.Name
+		}
+		return c.Name + " (" + c.Detail + ")"
+	}
+	var failed, pending []string
+	seen := map[string]bool{}
+	for _, c := range checks {
+		seen[c.Name] = true
+		switch c.State {
+		case "failed":
+			failed = append(failed, name(c))
+		case "pending":
+			pending = append(pending, name(c))
+		}
+	}
+	for _, n := range required {
+		if !seen[n] {
+			pending = append(pending, n+" (no report)")
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		return ciState{State: "failed", Detail: strings.Join(failed, "; ")}
+	case len(pending) > 0:
+		return ciState{State: "pending", Detail: fmt.Sprintf("%d not done: %s", len(pending), strings.Join(pending, "; "))}
+	}
+	return ciState{State: "green"}
 }
 
 // mergeAnswer is the answer of GitHub to a merge of a pull request.
@@ -165,6 +373,20 @@ type mergeAnswer struct {
 // can then merge the same pull request.
 func (v mergeAnswer) otherMethod() bool {
 	return !v.Merged && strings.Contains(v.Message, "not allowed on this repository")
+}
+
+// checks tells if GitHub refused the merge for a status check: "pending"
+// ("Required status check "ci" is expected.", "2 of 3 required status
+// checks are in progress."), "failed" ("... is failing."), or "".
+func (v mergeAnswer) checks() string {
+	msg := strings.ToLower(v.Message)
+	switch {
+	case v.Merged || !strings.Contains(msg, "status check"):
+		return ""
+	case strings.Contains(msg, "fail"):
+		return "failed"
+	}
+	return "pending"
 }
 
 // prCheckState gives the outcome of pr-check for the state on GitHub.
