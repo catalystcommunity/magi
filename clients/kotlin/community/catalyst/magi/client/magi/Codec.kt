@@ -3002,6 +3002,31 @@ fun speakResponseFromCborValue(cbor: CborValue): SpeakResponse {
 /** Decode CSIL CBOR bytes into a SpeakResponse. */
 fun speakResponseFromCbor(bytes: ByteArray): SpeakResponse = speakResponseFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a RepoFacts (deep, canonical key order). */
+fun RepoFacts.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    this.titleRule?.let { csilV -> csilEntries.add(CborValue.CText("title_rule") to CborValue.CText(csilV)) }
+    this.description?.let { csilV -> csilEntries.add(CborValue.CText("description") to CborValue.CText(csilV)) }
+    this.titlePattern?.let { csilV -> csilEntries.add(CborValue.CText("title_pattern") to CborValue.CText(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a RepoFacts to canonical CSIL CBOR bytes. */
+fun RepoFacts.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a RepoFacts from a decoded CBOR value tree. */
+fun repoFactsFromCborValue(cbor: CborValue): RepoFacts {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val description = CsilCbor.mapGet(cbor, "description")?.let { csilV -> CsilCbor.asText(csilV) }
+    val titlePattern = CsilCbor.mapGet(cbor, "title_pattern")?.let { csilV -> CsilCbor.asText(csilV) }
+    val titleRule = CsilCbor.mapGet(cbor, "title_rule")?.let { csilV -> CsilCbor.asText(csilV) }
+    return RepoFacts(name = name, description = description, titlePattern = titlePattern, titleRule = titleRule)
+}
+
+/** Decode CSIL CBOR bytes into a RepoFacts. */
+fun repoFactsFromCbor(bytes: ByteArray): RepoFacts = repoFactsFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a RunnerInfo (deep, canonical key order). */
 fun RunnerInfo.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -3013,6 +3038,7 @@ fun RunnerInfo.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("seen_ms") to CborValue.CUint(this.seenMs))
     csilEntries.add(CborValue.CText("version") to CborValue.CText(this.version))
     csilEntries.add(CborValue.CText("publishes") to CborValue.CArray((this.publishes).map { csilE -> CborValue.CText(csilE) }))
+    this.repoFacts?.let { csilV -> csilEntries.add(CborValue.CText("repo_facts") to CborValue.CArray((csilV).map { csilE -> csilE.toCborValue() })) }
     this.updateError?.let { csilV -> csilEntries.add(CborValue.CText("update_error") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -3031,7 +3057,8 @@ fun runnerInfoFromCborValue(cbor: CborValue): RunnerInfo {
     val busy = CsilCbor.asBoolean(CsilCbor.require(cbor, "busy"))
     val seenMs = CsilCbor.asULong(CsilCbor.require(cbor, "seen_ms"))
     val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
-    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, seenMs = seenMs, updateError = updateError)
+    val repoFacts = CsilCbor.mapGet(cbor, "repo_facts")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> repoFactsFromCborValue(csilE) } }
+    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, seenMs = seenMs, updateError = updateError, repoFacts = repoFacts)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerInfo. */
@@ -4628,6 +4655,7 @@ fun RunnerHelloRequest.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("repos") to CborValue.CArray((this.repos).map { csilE -> CborValue.CText(csilE) }))
     csilEntries.add(CborValue.CText("version") to CborValue.CText(this.version))
     csilEntries.add(CborValue.CText("publishes") to CborValue.CArray((this.publishes).map { csilE -> CborValue.CText(csilE) }))
+    this.repoFacts?.let { csilV -> csilEntries.add(CborValue.CText("repo_facts") to CborValue.CArray((csilV).map { csilE -> csilE.toCborValue() })) }
     this.updateError?.let { csilV -> csilEntries.add(CborValue.CText("update_error") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -4644,7 +4672,8 @@ fun runnerHelloRequestFromCborValue(cbor: CborValue): RunnerHelloRequest {
     val publishes = CsilCbor.asArray(CsilCbor.require(cbor, "publishes")).map { csilE -> CsilCbor.asText(csilE) }
     val busy = CsilCbor.asBoolean(CsilCbor.require(cbor, "busy"))
     val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
-    return RunnerHelloRequest(version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, updateError = updateError)
+    val repoFacts = CsilCbor.mapGet(cbor, "repo_facts")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> repoFactsFromCborValue(csilE) } }
+    return RunnerHelloRequest(version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, updateError = updateError, repoFacts = repoFacts)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerHelloRequest. */
@@ -5321,6 +5350,7 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is DeleteLexiconWordResponse -> value.toCborValue()
     is SpeakRequest -> value.toCborValue()
     is SpeakResponse -> value.toCborValue()
+    is RepoFacts -> value.toCborValue()
     is RunnerInfo -> value.toCborValue()
     is ListRunnersRequest -> value.toCborValue()
     is ListRunnersResponse -> value.toCborValue()
@@ -5527,6 +5557,7 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     DeleteLexiconWordResponse::class -> deleteLexiconWordResponseFromCborValue(cbor)
     SpeakRequest::class -> speakRequestFromCborValue(cbor)
     SpeakResponse::class -> speakResponseFromCborValue(cbor)
+    RepoFacts::class -> repoFactsFromCborValue(cbor)
     RunnerInfo::class -> runnerInfoFromCborValue(cbor)
     ListRunnersRequest::class -> listRunnersRequestFromCborValue(cbor)
     ListRunnersResponse::class -> listRunnersResponseFromCborValue(cbor)

@@ -185,6 +185,22 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   `curl -fsS -o /dev/null --max-time 20 https://proxy.golang.org/`. When it
   fails, the round does not start (outcome `environment`), and the task
   waits in step `blocked` with the output in `apprentice.error`.
+- A repository in `repos` can tell facts about itself, and the runner
+  gives them to Magi in its hello (`repo_facts`):
+  - `description`: what the repository is, in a sentence or two.
+  - `title_pattern` and `title_rule`: a regular expression that the title
+    of a task must match, and the rule in words. The title is the subject
+    of the commits of the task. Magi does not start a code change in the
+    repository with another title: the persona gets the rule and gives a
+    new title. Use it for a repository whose CI checks the commit
+    subjects.
+
+  When the connected runners have more than one repository, each turn of
+  a persona that can start a task gets the list of the repositories with
+  these facts, so that the persona gives the right `repo`. `list_runners`
+  shows the repositories of each runner. With no runner in the request,
+  the default runner does the work when it has the repository; otherwise
+  a connected runner that has it does.
 - `check_command` on a repository in `repos` replaces the global
   `MAGI_CHECK_COMMAND` (default `./tools/check.sh`) for that repository.
   The check step and the apprentice work step use it instead of the global

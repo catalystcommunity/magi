@@ -199,7 +199,8 @@ func (r *Runners) Hello(ctx context.Context, req magiapi.RunnerHelloRequest) (ma
 		return magiapi.RunnerHelloResponse{}, err
 	}
 	r.S.fleet.seen(magiapi.RunnerInfo{Name: name, Version: req.Version, Os: req.Os, Arch: req.Arch, Repos: nonNil(req.Repos),
-		Publishes: nonNil(req.Publishes), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError})
+		Publishes: nonNil(req.Publishes), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError,
+		RepoFacts: keepRepoFacts(req.RepoFacts, req.Repos)})
 	rel, ok, err := r.S.runnerRelease(ctx)
 	if err != nil || !ok || rel.Version == req.Version {
 		return magiapi.RunnerHelloResponse{}, err

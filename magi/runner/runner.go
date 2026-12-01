@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,15 @@ type Repo struct {
 	// The check step and the apprentice work step use it instead of the
 	// global value.
 	CheckCommand string `json:"check_command"`
+	// Description says what the repository is, in a sentence or two. Magi
+	// gives it to the persona that chooses the repository of a task.
+	Description string `json:"description"`
+	// TitlePattern is a regular expression that the title of a task in
+	// this repository must match: the title is the subject of the commits
+	// of the task. TitleRule says the rule in words, for the persona that
+	// writes the title. Magi does not start a task with another title.
+	TitlePattern string `json:"title_pattern"`
+	TitleRule    string `json:"title_rule"`
 	// Checks are the names of the status checks of a pull request that must
 	// be green before Magi merges it: the context of a commit status, or
 	// the name of a check run. Magi waits while one of them did not report.
@@ -251,6 +261,9 @@ func LoadConfig(path string) (Config, error) {
 		if r.DefaultBranch == "" {
 			r.DefaultBranch = "main"
 			c.Repos[name] = r
+		}
+		if _, err := regexp.Compile(r.TitlePattern); err != nil {
+			return Config{}, fmt.Errorf("repository %s: title_pattern: %w", name, err)
 		}
 	}
 	return c, nil

@@ -996,6 +996,16 @@ data class SpeakResponse(
     }
 }
 
+/** RepoFacts record. */
+data class RepoFacts(
+    val name: String,
+    val description: String? = null,
+    // wire key: title_pattern
+    val titlePattern: String? = null,
+    // wire key: title_rule
+    val titleRule: String? = null
+)
+
 /** RunnerInfo record. */
 data class RunnerInfo(
     val name: String,
@@ -1008,7 +1018,9 @@ data class RunnerInfo(
     // wire key: seen_ms
     val seenMs: ULong,
     // wire key: update_error
-    val updateError: String? = null
+    val updateError: String? = null,
+    // wire key: repo_facts
+    val repoFacts: List<RepoFacts>? = null
 )
 
 /** ListRunnersRequest record. */
@@ -1630,7 +1642,9 @@ data class RunnerHelloRequest(
     val publishes: List<String>,
     val busy: Boolean,
     // wire key: update_error
-    val updateError: String? = null
+    val updateError: String? = null,
+    // wire key: repo_facts
+    val repoFacts: List<RepoFacts>? = null
 )
 
 /** RunnerUpdate record. */

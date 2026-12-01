@@ -18,6 +18,7 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -129,7 +130,10 @@ type evalCase struct {
 	// Given are tool calls that run before the first message (facts,
 	// to-dos), through the gate, as the persona.
 	Given []evalGiven `json:"given"`
-	Steps []evalStep  `json:"steps"`
+	// Repos are repositories that the runner of the case has, with "magi".
+	// With them, the turn gets the repositories and their facts.
+	Repos []magiapi.RepoFacts `json:"repos"`
+	Steps []evalStep          `json:"steps"`
 }
 
 type evalGiven struct {
@@ -172,6 +176,10 @@ type evalStep struct {
 	ReplyNone []string `json:"reply_none"`
 	// MaxCalls limits the tool calls of the turn; 0 is no limit.
 	MaxCalls int `json:"max_calls"`
+	// Args: for each tool, a call that did its work has arguments that
+	// match these regular expressions (argument name to expression, with
+	// no difference of case).
+	Args map[string]map[string]string `json:"args"`
 }
 
 // evalResult is one run of one case: a line of the result file.
@@ -220,7 +228,16 @@ func loadEvalCases(t *testing.T, path string) []evalCase {
 					t.Fatalf("%s: case %s: %v", path, c.Id, err)
 				}
 			}
-			for _, tool := range slices.Concat(st.ToolsAll, st.ToolsAny, st.ToolsCalled, st.ToolsNone, st.Refused) {
+			tools := slices.Concat(st.ToolsAll, st.ToolsAny, st.ToolsCalled, st.ToolsNone, st.Refused)
+			for tool, args := range st.Args {
+				tools = append(tools, tool)
+				for _, re := range args {
+					if _, err := regexp.Compile("(?i)" + re); err != nil {
+						t.Fatalf("%s: case %s: %v", path, c.Id, err)
+					}
+				}
+			}
+			for _, tool := range tools {
 				if _, ok := toolRules[tool]; !ok {
 					t.Fatalf("%s: case %s names %q, which is not a tool", path, c.Id, tool)
 				}
@@ -235,6 +252,21 @@ func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 	t.Helper()
 	res := evalResult{Case: c.Id, Core: c.Core, Run: run, Fails: []string{}, Tools: []string{}}
 	ctx := s.AsService(context.Background())
+	// The runner of the case says hello with its repositories. A case
+	// with none has no connected runner, as before the repositories of a
+	// case.
+	s.fleet.mu.Lock()
+	s.fleet.runners = nil
+	s.fleet.mu.Unlock()
+	if len(c.Repos) > 0 {
+		info := magiapi.RunnerInfo{Name: s.Cfg.Runner, Version: "eval", Os: "linux", Arch: "amd64", Repos: []string{"magi"}, Publishes: []string{"magi"},
+			SeenMs: uint64(time.Now().UnixMilli())}
+		for _, r := range c.Repos {
+			info.Repos, info.Publishes = append(info.Repos, r.Name), append(info.Publishes, r.Name)
+		}
+		info.RepoFacts = keepRepoFacts(c.Repos, info.Repos)
+		s.fleet.seen(info)
+	}
 	person := fmt.Sprintf("user:eval-%s-%d-%d@example.local", strings.ToLower(c.Id), run, time.Now().UnixNano())
 	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: c.Persona, Person: &person})
 	if err != nil {
@@ -494,6 +526,26 @@ func checkEvalStep(step evalStep, calls []map[string]any, reply string) []string
 	for _, tool := range step.Refused {
 		if !refused[tool] {
 			fails = append(fails, "no refused call of "+tool)
+		}
+	}
+	for tool, want := range step.Args {
+		ok := false
+		for _, c := range calls {
+			if fmt.Sprint(c["tool"]) != tool || c["refused"] == true || !toolDone(fmt.Sprint(c["result"])) {
+				continue
+			}
+			args, _ := c["args"].(map[string]any)
+			match := true
+			for name, re := range want {
+				v, _ := args[name].(string)
+				if !regexp.MustCompile("(?i)" + re).MatchString(v) {
+					match = false
+				}
+			}
+			ok = ok || match
+		}
+		if !ok {
+			fails = append(fails, fmt.Sprintf("no call of %s that did its work with the arguments %v", tool, want))
 		}
 	}
 	if step.MaxCalls > 0 && len(calls) > step.MaxCalls {
@@ -825,5 +877,85 @@ func TestNoticeWithKeyIsNotRepeated(t *testing.T) {
 	inc.Seq = 8
 	if err := s.incidentNotice(ctx, owner, inc, ""); err != nil || count() != 2 {
 		t.Fatalf("another incident: %v, %d notices", err, count())
+	}
+}
+
+// A case with repositories: the turn gets them with their facts, a title
+// that does not agree with the rule of the repository starts no task, the
+// model learns the rule, and the argument checks read the call that did
+// its work.
+func TestTurnEvalRepositories(t *testing.T) {
+	s := turnSystem(t)
+	m := &scriptModel{}
+	m.reply = func(n int, _ []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return toolCall("start_code_change", `{"title":"Remove the gap between the cards","instructions":"Remove the gap between the cards of the shop page.","repo":"widgets"}`), nil
+		case 2:
+			return toolCall("start_code_change", `{"title":"fix: remove the gap between the cards","instructions":"Remove the gap between the cards of the shop page.","repo":"widgets"}`), nil
+		}
+		return model.Message{Role: "assistant", Content: "The task for the widgets shop is running. I tell you when it is ready for review."}, nil
+	}
+	s.Model = m
+	c := evalCase{Id: "h02", Persona: Engineering, Repos: []magiapi.RepoFacts{widgetsFacts()},
+		Steps: []evalStep{{Say: "Remove the gap between the cards of the widgets shop.", ToolsAll: []string{"start_code_change"},
+			Args: map[string]map[string]string{"start_code_change": {"repo": "^widgets$", "title": "^fix: "}}}}}
+	res := runEvalCase(t, s, c, 1)
+	if !res.Pass {
+		t.Fatalf("result = %+v", res)
+	}
+	told, rule := false, false
+	for _, msg := range m.seen[0] {
+		if msg.Role == "user" && strings.Contains(msg.Content, "The repositories that an apprentice can work on") && strings.Contains(msg.Content, "- widgets: The widgets shop") {
+			told = true
+		}
+	}
+	for _, msg := range m.seen[1] {
+		if msg.Role == "tool" && strings.Contains(msg.Content, "does not agree with the rule for titles of the repository widgets") && strings.Contains(msg.Content, "conventional") {
+			rule = true
+		}
+	}
+	if !told || !rule {
+		t.Fatalf("the model got the repositories: %v; it got the rule of the title: %v", told, rule)
+	}
+	// The run is in the repository of the call.
+	runs, err := s.Workflow.ListRuns(s.AsService(context.Background()), workflowapi.ListRunsRequest{Definition: ptr(CodeChange), Limit: ptr(uint64(50))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range runs.Runs {
+		if r.Vars["repo"] == "widgets" {
+			n++
+			if r.Vars["title"] != "fix: remove the gap between the cards" {
+				t.Fatalf("a task started with the title %q", r.Vars["title"])
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d tasks in widgets, want 1", n)
+	}
+	// The argument check fails for a call in another repository.
+	calls := []map[string]any{{"tool": "start_code_change", "args": map[string]any{"repo": "magi", "title": "fix: x"}, "result": "Task run_1 started."}}
+	if f := checkEvalStep(c.Steps[0], calls, "x"); len(f) != 1 || !strings.Contains(f[0], "with the arguments") {
+		t.Fatalf("fails = %v", f)
+	}
+	// The set with the repository cases is valid.
+	if n := len(loadEvalCases(t, "../../evals/turn/core-v4.json")); n != 34 {
+		t.Fatalf("core-v4 has %d cases, want 34", n)
+	}
+	// A case with no repositories has no connected runner, and its turn
+	// gets no list.
+	plain := evalCase{Id: "h03", Persona: Engineering, Steps: []evalStep{{Say: "Hello."}}}
+	m2 := &scriptModel{}
+	m2.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: "Hello."}, nil
+	}
+	s.Model = m2
+	runEvalCase(t, s, plain, 1)
+	for _, msg := range m2.seen[0] {
+		if strings.Contains(msg.Content, "The repositories that an apprentice can work on") {
+			t.Fatal("a case with no repositories got the list")
+		}
 	}
 }

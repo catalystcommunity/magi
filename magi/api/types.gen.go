@@ -799,17 +799,26 @@ type SpeakResponse struct {
 	MediaType string `json:"media_type" yaml:"media_type"`
 }
 
+// RepoFacts represents a structured data type
+type RepoFacts struct {
+	Name         string  `json:"name" yaml:"name"`
+	Description  *string `json:"description,omitempty" yaml:"description,omitempty"`
+	TitlePattern *string `json:"title_pattern,omitempty" yaml:"title_pattern,omitempty"`
+	TitleRule    *string `json:"title_rule,omitempty" yaml:"title_rule,omitempty"`
+}
+
 // RunnerInfo represents a structured data type
 type RunnerInfo struct {
-	Name        string   `json:"name" yaml:"name"`
-	Version     string   `json:"version" yaml:"version"`
-	Os          string   `json:"os" yaml:"os"`
-	Arch        string   `json:"arch" yaml:"arch"`
-	Repos       []string `json:"repos" yaml:"repos"`
-	Publishes   []string `json:"publishes" yaml:"publishes"`
-	Busy        bool     `json:"busy" yaml:"busy"`
-	SeenMs      uint64   `json:"seen_ms" yaml:"seen_ms"`
-	UpdateError *string  `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	Name        string      `json:"name" yaml:"name"`
+	Version     string      `json:"version" yaml:"version"`
+	Os          string      `json:"os" yaml:"os"`
+	Arch        string      `json:"arch" yaml:"arch"`
+	Repos       []string    `json:"repos" yaml:"repos"`
+	Publishes   []string    `json:"publishes" yaml:"publishes"`
+	Busy        bool        `json:"busy" yaml:"busy"`
+	SeenMs      uint64      `json:"seen_ms" yaml:"seen_ms"`
+	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	RepoFacts   []RepoFacts `json:"repo_facts,omitempty" yaml:"repo_facts,omitempty"`
 }
 
 // ListRunnersRequest represents a structured data type
@@ -1290,13 +1299,14 @@ type RunnerAck struct {
 
 // RunnerHelloRequest represents a structured data type
 type RunnerHelloRequest struct {
-	Version     string   `json:"version" yaml:"version"`
-	Os          string   `json:"os" yaml:"os"`
-	Arch        string   `json:"arch" yaml:"arch"`
-	Repos       []string `json:"repos" yaml:"repos"`
-	Publishes   []string `json:"publishes" yaml:"publishes"`
-	Busy        bool     `json:"busy" yaml:"busy"`
-	UpdateError *string  `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	Version     string      `json:"version" yaml:"version"`
+	Os          string      `json:"os" yaml:"os"`
+	Arch        string      `json:"arch" yaml:"arch"`
+	Repos       []string    `json:"repos" yaml:"repos"`
+	Publishes   []string    `json:"publishes" yaml:"publishes"`
+	Busy        bool        `json:"busy" yaml:"busy"`
+	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	RepoFacts   []RepoFacts `json:"repo_facts,omitempty" yaml:"repo_facts,omitempty"`
 }
 
 // RunnerUpdate represents a structured data type

@@ -177,7 +177,7 @@ func (r *Runner) hello(ctx context.Context) (*magiapi.RunnerUpdate, error) {
 	sort.Strings(repos)
 	sort.Strings(pubs)
 	req := magiapi.RunnerHelloRequest{Version: r.version, Os: runtime.GOOS, Arch: runtime.GOARCH,
-		Repos: nonNil(repos), Publishes: nonNil(pubs), Busy: r.busy.Load() > 0}
+		Repos: nonNil(repos), Publishes: nonNil(pubs), Busy: r.busy.Load() > 0, RepoFacts: repoFacts(r.Cfg.Repos)}
 	if e := r.updateError(); e != "" {
 		req.UpdateError = &e
 	}
@@ -412,4 +412,25 @@ func Supervise(ctx context.Context, cfgPath string, cfg Config, log *slog.Logger
 		case <-time.After(restartDelay):
 		}
 	}
+}
+
+// repoFacts gives what the configuration tells about the repositories,
+// for the hello: only the repositories that have a fact.
+func repoFacts(repos map[string]Repo) []magiapi.RepoFacts {
+	var out []magiapi.RepoFacts
+	for name, r := range repos {
+		if r.Description == "" && r.TitlePattern == "" && r.TitleRule == "" {
+			continue
+		}
+		opt := func(v string) *string {
+			if v == "" {
+				return nil
+			}
+			return &v
+		}
+		f := magiapi.RepoFacts{Name: name, Description: opt(r.Description), TitlePattern: opt(r.TitlePattern), TitleRule: opt(r.TitleRule)}
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

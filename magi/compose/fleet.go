@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -64,12 +65,137 @@ func (f *fleet) get(name string) (magiapi.RunnerInfo, bool) {
 	return magiapi.RunnerInfo{}, false
 }
 
+// repoFactsMax limits the text of one fact of a repository: the facts go
+// into the context of a persona turn.
+const repoFactsMax = 400
+
+// keepRepoFacts keeps the facts of the repositories that the runner has,
+// with a limit on each text, and with a title pattern only when it is a
+// regular expression.
+func keepRepoFacts(facts []magiapi.RepoFacts, repos []string) []magiapi.RepoFacts {
+	cut := func(v *string) *string {
+		if v == nil || strings.TrimSpace(*v) == "" {
+			return nil
+		}
+		return ptr(clip(strings.TrimSpace(*v), repoFactsMax))
+	}
+	var out []magiapi.RepoFacts
+	for _, f := range facts {
+		if !slices.Contains(repos, f.Name) {
+			continue
+		}
+		f.Description, f.TitleRule = cut(f.Description), cut(f.TitleRule)
+		if f.TitlePattern != nil {
+			if _, err := regexp.Compile(*f.TitlePattern); err != nil || len(*f.TitlePattern) > repoFactsMax {
+				f.TitlePattern = nil
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// repos gives the repositories of the connected runners, by name, each
+// with the facts of the first runner that tells some.
+func (f *fleet) repos() []magiapi.RepoFacts {
+	byName := map[string]magiapi.RepoFacts{}
+	for _, r := range f.connected() {
+		for _, name := range r.Repos {
+			if _, ok := byName[name]; !ok {
+				byName[name] = magiapi.RepoFacts{Name: name}
+			}
+		}
+		for _, facts := range r.RepoFacts {
+			if have := byName[facts.Name]; have.Description == nil && have.TitlePattern == nil && have.TitleRule == nil {
+				byName[facts.Name] = facts
+			}
+		}
+	}
+	out := make([]magiapi.RepoFacts, 0, len(byName))
+	for _, v := range byName {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// repoNames gives the names of the repositories for a message.
+func (s *System) repoNames() string {
+	var n []string
+	for _, r := range s.fleet.repos() {
+		n = append(n, r.Name)
+	}
+	if len(n) == 0 {
+		return "none"
+	}
+	return strings.Join(n, ", ")
+}
+
+// titleRule checks the title of a task against the rule of its
+// repository (RepoFacts.title_pattern). The title is the subject of the
+// commits of the task, and the CI of a repository can refuse a commit
+// with another subject. The error tells the rule, so that the one who
+// starts the task can give a title that agrees.
+func (s *System) titleRule(repo, title string) error {
+	for _, f := range s.fleet.repos() {
+		if f.Name != repo || f.TitlePattern == nil {
+			continue
+		}
+		re, err := regexp.Compile(*f.TitlePattern)
+		if err != nil || re.MatchString(strings.TrimSpace(title)) {
+			return nil
+		}
+		rule := deref(f.TitleRule)
+		if rule == "" {
+			rule = "the title must match " + *f.TitlePattern
+		}
+		return rpc.Invalid("the task did not start: the title %q does not agree with the rule for titles of the repository %s. The rule: %s Start the task again with a title that agrees",
+			title, repo, rule)
+	}
+	return nil
+}
+
+// repoContext gives the repositories for a persona turn, when the
+// installation has more than one: with one repository there is nothing to
+// choose. Each line has the name and what the runner tells about it.
+func (s *System) repoContext() string {
+	repos := s.fleet.repos()
+	if len(repos) < 2 {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range repos {
+		fmt.Fprintf(&b, "- %s", r.Name)
+		if d := deref(r.Description); d != "" {
+			fmt.Fprintf(&b, ": %s", d)
+		}
+		if t := deref(r.TitleRule); t != "" {
+			fmt.Fprintf(&b, " Rule for the title of a task: %s", t)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 // chooseRunner picks the runner that does the work of a task in repo. An
 // explicit runner must be connected and have the repository. "" means
 // that Magi itself does the work (no runners).
 func (s *System) chooseRunner(runner, repo string) (string, error) {
 	if runner == "" {
-		return s.Cfg.Runner, nil
+		// The default runner does the work when it has the repository, or
+		// when it is not connected now (it can be back when the step
+		// starts). When it is connected without the repository, a runner
+		// that has it does the work.
+		info, ok := s.fleet.get(s.Cfg.Runner)
+		if s.Cfg.Runner == "" || !ok || slices.Contains(info.Repos, repo) {
+			return s.Cfg.Runner, nil
+		}
+		for _, r := range s.fleet.connected() {
+			if slices.Contains(r.Repos, repo) {
+				return r.Name, nil
+			}
+		}
+		return "", rpc.Invalid("no runner has the repository %s. The repositories are: %s", repo, s.repoNames())
 	}
 	info, ok := s.fleet.get(runner)
 	if !ok {

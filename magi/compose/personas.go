@@ -731,7 +731,18 @@ func describeRunners(rs []magiapi.RunnerInfo) string {
 		if r.Busy {
 			state = "busy"
 		}
-		fmt.Fprintf(&b, "- %s: %s/%s, %s, version %s\n", r.Name, r.Os, r.Arch, state, r.Version)
+		fmt.Fprintf(&b, "- %s: %s/%s, %s, version %s", r.Name, r.Os, r.Arch, state, r.Version)
+		if len(r.Repos) > 0 {
+			var repos []string
+			for _, name := range r.Repos {
+				if slices.Contains(r.Publishes, name) {
+					name += " (publishes)"
+				}
+				repos = append(repos, name)
+			}
+			fmt.Fprintf(&b, ". Repositories: %s", strings.Join(repos, ", "))
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }
@@ -753,6 +764,9 @@ var claims = []struct {
 	re   *regexp.Regexp
 }{
 	{"start_code_change", regexp.MustCompile(`(?i)\b(task|change|work)\b[^.!?\n]{0,40}\b(started|has begun|is running now)\b|\bI(?:'ve| have)? started\b`)},
+	// "I'll start a code change to add the option." with no call: the
+	// person waits for a task that does not exist.
+	{"start_code_change", regexp.MustCompile(`(?i)\bI(?:'ll| will|'m going to| am going to) (?:now )?(?:start|begin|open|create|kick off|launch) (?:a|an|the|another) (?:new |second |follow-up )?(?:code[- ]change|task|change|fix)\b`)},
 	// "An apprentice is looking into it." with no call: no answer comes.
 	{"investigate", regexp.MustCompile(`(?i)\binvestigation\b[^.!?\n]{0,40}\b(started|has begun|is running)\b|\bI(?:'ve| have)? (?:started|begun) (?:an |the )?investigation\b|\bI(?:'ve| have)? asked (?:an |the )?apprentice\b|\b(?:an|the) apprentice (?:is|will be) (?:looking|checking|reading|investigating)\b`)},
 	{"send_notice", regexp.MustCompile(`(?i)\b(sent|put|pushed)\b[^.!?\n]{0,40}\b(phone|computer|laptop|browser|device|devices|notice|notification)\b`)},

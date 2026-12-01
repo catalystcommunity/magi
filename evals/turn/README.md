@@ -19,6 +19,11 @@ A case has:
 - `persona`: the persona that gets the messages.
 - `core`: true for behavior that must not get worse.
 - `given`: tool calls that run before the first message (facts, to-dos).
+- `repos`: repositories that the runner of the case has, with `magi`:
+  `name`, and the facts `description`, `title_pattern`, and `title_rule`
+  (`magi/README.md`, "Runners"). With them, the installation of the case
+  has one connected runner, and the turn gets the list of the
+  repositories. A case with no `repos` has no connected runner.
 - `steps`: one message of the person each, with the checks of its turn.
   A step with `event` in place of `say` starts the turn from an event:
   the harness makes a task that this persona started (`task`: a `title`,
@@ -36,6 +41,7 @@ The checks read the turn log and the reply:
 | `refused` | each tool has a call that code refused |
 | `reply_all`, `reply_any`, `reply_none` | regular expressions on the reply, with no difference of case |
 | `max_calls` | the turn has at most this number of tool calls |
+| `args` | for each tool, a call that did its work has arguments that match the regular expressions (argument name to expression) |
 
 No model judges a result. A check that needs a judge is not in this set.
 
@@ -46,6 +52,7 @@ No model judges a result. A check that needs a judge is not in this set.
 | `core-v1.json` | 19 | Turns from a message of the person |
 | `core-v2.json` | 23 | `core-v1`, and 4 turns from an event (`v01` to `v04`, not core until they pass each run of two baselines) |
 | `core-v3.json` | 30 | `core-v2`, and 7 turns for the read tools and for questions to an apprentice: `r01` to `r06` (a query of the records, the facts of the installation, the models, `investigate`, a persona that does not read code) and `v05` (the event with the answer of an apprentice). They are not core until they pass each run of two baselines |
+| `core-v4.json` | 34 | `core-v3`, and 4 turns of the engineering persona in an installation with two repositories: `g01` to `g04`. The persona must give the repository that the person speaks about (also when the person names only a part of it, `g04`), and a title that agrees with the title rule of that repository. They are not core until they pass each run of two baselines |
 
 The harness has a release controller with three parts that are ready
 and one incident that Magi repaired (`evalRelease`), so a case about the
@@ -120,3 +127,5 @@ Exit status: 0 pass, 1 fail, 2 error.
 | 2026-11-20 | core-v2 | gemma-4-26b-a4b (UD-Q4_K_M, RTX 3090, all layers on the card, 107 tokens/s) | no baseline | 3 runs: 62 of 69 in 368 s. `p02` and `e02` (core) fail in each run, and `e03` in 1 run: the model started a second code change that the person did not ask for |
 | 2026-11-20 | core-v2 | qwen3.6-27b (Q4_K_M, RTX 3090, 41 tokens/s, reasoning budget 4096) | no baseline | 3 runs: 68 of 69 in 885 s. `e03` fails in 1 run, with the same second code change |
 | 2026-11-20 | core-v2 | devstral-small-2 (Q4_K_M, RTX 3090, 47 tokens/s) | no baseline | 3 runs: 33 of 69 in 1274 s. The 12 cases that fail get no answer: the chat template of the model refuses a conversation whose roles do not alternate, and a persona turn sends such a conversation. The 11 cases that the template accepts pass in each run |
+| 2026-12-01 | core-v3 | gemma-4-12b (Q4_K_M, RTX 4080) | 9133ed2, 3 runs: 90 of 90 | Candidate: the line for a note model that did not answer, the event of the note taker through the gate, the repositories in the turn with the title rule, and the claim of a task that will start. 90 of 90: PASS, no change |
+| 2026-12-01 | core-v4 | gemma-4-12b | no baseline | Cases `g01` to `g04` only, 3 runs: 12 of 12 |

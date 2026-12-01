@@ -8048,13 +8048,85 @@ func DecodeSpeakResponse(csilData []byte) (SpeakResponse, error) {
 	return csilDecSpeakResponse(csilRoot)
 }
 
+// csilEncRepoFacts builds the canonical CBOR value tree for a RepoFacts.
+func csilEncRepoFacts(csilV RepoFacts, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	if csilV.TitleRule != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("title_rule"), cborText((*csilV.TitleRule))})
+	}
+	if csilV.Description != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("description"), cborText((*csilV.Description))})
+	}
+	if csilV.TitlePattern != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("title_pattern"), cborText((*csilV.TitlePattern))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecRepoFacts reconstructs a RepoFacts from a decoded CBOR value tree.
+func csilDecRepoFacts(csilRoot cborValue) (RepoFacts, error) {
+	var csilOut RepoFacts
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "description"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Description = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "title_pattern"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.TitlePattern = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "title_rule"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.TitleRule = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeRepoFacts encodes a RepoFacts to canonical CSIL CBOR bytes.
+func EncodeRepoFacts(csilV RepoFacts) ([]byte, error) {
+	return cborEncodeE(csilEncRepoFacts(csilV, 0))
+}
+
+// DecodeRepoFacts decodes canonical CSIL CBOR bytes into a RepoFacts.
+func DecodeRepoFacts(csilData []byte) (RepoFacts, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero RepoFacts
+		return csilZero, csilErr
+	}
+	return csilDecRepoFacts(csilRoot)
+}
+
 // csilEncRunnerInfo builds the canonical CBOR value tree for a RunnerInfo.
 func csilEncRunnerInfo(csilV RunnerInfo, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 9)
+	csilEntries := make(cborMap, 0, 10)
 	csilEntries = append(csilEntries, cborEntry{cborText("os"), cborText(csilV.Os)})
 	csilEntries = append(csilEntries, cborEntry{cborText("arch"), cborText(csilV.Arch)})
 	csilEntries = append(csilEntries, cborEntry{cborText("busy"), cborBool(csilV.Busy)})
@@ -8063,6 +8135,9 @@ func csilEncRunnerInfo(csilV RunnerInfo, csilDepth int) (cborValue, error) {
 	csilEntries = append(csilEntries, cborEntry{cborText("seen_ms"), cborUint(csilV.SeenMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("version"), cborText(csilV.Version)})
 	csilEntries = append(csilEntries, cborEntry{cborText("publishes"), csilE.val(cborEncArray(csilV.Publishes, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.RepoFacts != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("repo_facts"), csilE.val(cborEncArray(csilV.RepoFacts, func(csilElem RepoFacts) (cborValue, error) { return csilEncRepoFacts(csilElem, csilDepth+1) }))})
+	}
 	if csilV.UpdateError != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("update_error"), cborText((*csilV.UpdateError))})
 	}
@@ -8166,6 +8241,13 @@ func csilDecRunnerInfo(csilRoot cborValue) (RunnerInfo, error) {
 			return csilOut, csilErr
 		}
 		csilOut.UpdateError = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "repo_facts"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]RepoFacts, error) { return cborDecArray(csilV, csilDecRepoFacts) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.RepoFacts = csilVal
 	}
 	return csilOut, nil
 }
@@ -12574,13 +12656,16 @@ func csilEncRunnerHelloRequest(csilV RunnerHelloRequest, csilDepth int) (cborVal
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 8)
 	csilEntries = append(csilEntries, cborEntry{cborText("os"), cborText(csilV.Os)})
 	csilEntries = append(csilEntries, cborEntry{cborText("arch"), cborText(csilV.Arch)})
 	csilEntries = append(csilEntries, cborEntry{cborText("busy"), cborBool(csilV.Busy)})
 	csilEntries = append(csilEntries, cborEntry{cborText("repos"), csilE.val(cborEncArray(csilV.Repos, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("version"), cborText(csilV.Version)})
 	csilEntries = append(csilEntries, cborEntry{cborText("publishes"), csilE.val(cborEncArray(csilV.Publishes, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.RepoFacts != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("repo_facts"), csilE.val(cborEncArray(csilV.RepoFacts, func(csilElem RepoFacts) (cborValue, error) { return csilEncRepoFacts(csilElem, csilDepth+1) }))})
+	}
 	if csilV.UpdateError != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("update_error"), cborText((*csilV.UpdateError))})
 	}
@@ -12662,6 +12747,13 @@ func csilDecRunnerHelloRequest(csilRoot cborValue) (RunnerHelloRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.UpdateError = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "repo_facts"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]RepoFacts, error) { return cborDecArray(csilV, csilDecRepoFacts) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.RepoFacts = csilVal
 	}
 	return csilOut, nil
 }

@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,5 +56,36 @@ func TestPRBody(t *testing.T) {
 	}
 	if prTitle(map[string]string{"title": strings.Repeat("x", 150)}) != strings.Repeat("x", 100) {
 		t.Error("long title")
+	}
+}
+
+// The hello tells the facts of the repositories that have some.
+func TestRepoFactsOfTheHello(t *testing.T) {
+	got := repoFacts(map[string]Repo{
+		"magi":    {Upstream: "git@github.com:o/magi.git"},
+		"widgets": {Description: "The widgets shop.", TitlePattern: `^(feat|fix): `, TitleRule: "A conventional commit subject."},
+		"docs":    {Description: "The handbook."},
+	})
+	if len(got) != 2 || got[0].Name != "docs" || got[1].Name != "widgets" {
+		t.Fatalf("%+v", got)
+	}
+	if *got[0].Description != "The handbook." || got[0].TitlePattern != nil || got[0].TitleRule != nil {
+		t.Fatalf("docs = %+v", got[0])
+	}
+	if *got[1].TitlePattern != `^(feat|fix): ` || *got[1].TitleRule != "A conventional commit subject." {
+		t.Fatalf("widgets = %+v", got[1])
+	}
+}
+
+// A title pattern that is no regular expression stops the runner at its
+// start, not at the first task.
+func TestLoadConfigRefusesABadTitlePattern(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"title_pattern":"("}}}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "title_pattern") {
+		t.Fatalf("err = %v", err)
 	}
 }

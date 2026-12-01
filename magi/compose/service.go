@@ -101,6 +101,9 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 	if err != nil {
 		return workflowapi.Run{}, err
 	}
+	if err := s.titleRule(repo, title); err != nil {
+		return workflowapi.Run{}, err
+	}
 	// A task does not stop for the lessons: an error of the knowledge service
 	// gives no text.
 	lessons := s.lessonsFor(ctx, repo, title, instructions)

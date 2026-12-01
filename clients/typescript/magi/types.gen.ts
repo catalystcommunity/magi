@@ -991,6 +991,20 @@ export interface SpeakResponse {
 }
 
 /**
+ * What a runner tells about one of its repositories, for the one who
+ * chooses the repository of a task. description says what the repository
+ * is. title_pattern is a regular expression that the title of a task in
+ * the repository must match (the title is the subject of its commits),
+ * and title_rule says that rule in words.
+ */
+export interface RepoFacts {
+  name: string;
+  description?: string;
+  titlePattern?: string;
+  titleRule?: string;
+}
+
+/**
  * A runner that said hello to Magi. version is the runner release it
  * runs. update_error tells why the last update was rolled back.
  */
@@ -1004,6 +1018,7 @@ export interface RunnerInfo {
   busy: boolean;
   seenMs: number;
   updateError?: string;
+  repoFacts?: RepoFacts[];
 }
 
 export interface ListRunnersRequest {
@@ -1599,6 +1614,7 @@ export interface RunnerHelloRequest {
   publishes: string[];
   busy: boolean;
   updateError?: string;
+  repoFacts?: RepoFacts[];
 }
 
 export interface RunnerUpdate {

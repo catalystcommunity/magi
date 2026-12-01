@@ -3651,6 +3651,41 @@ def _speak_response_from_cbor(data: bytes) -> "SpeakResponse":
 SpeakResponse.to_cbor = _speak_response_to_cbor
 SpeakResponse.from_cbor = staticmethod(_speak_response_from_cbor)
 
+def _encode_repo_facts_value(v: "RepoFacts") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_x = v.title_rule
+    if csil_x is not None:
+        csil_m["title_rule"] = csil_x
+    csil_x = v.description
+    if csil_x is not None:
+        csil_m["description"] = csil_x
+    csil_x = v.title_pattern
+    if csil_x is not None:
+        csil_m["title_pattern"] = csil_x
+    return csil_m
+
+def _decode_repo_facts_value(tree: Any) -> "RepoFacts":
+    tree = _csil_expect_map(tree)
+    return RepoFacts(
+        name=_csil_expect_text(tree["name"]),
+        description=(None if tree.get("description") is None else _csil_expect_text(tree["description"])),
+        title_pattern=(None if tree.get("title_pattern") is None else _csil_expect_text(tree["title_pattern"])),
+        title_rule=(None if tree.get("title_rule") is None else _csil_expect_text(tree["title_rule"])),
+    )
+
+
+def _repo_facts_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_repo_facts_value(self))
+
+
+def _repo_facts_from_cbor(data: bytes) -> "RepoFacts":
+    return _decode_repo_facts_value(cbor_decode(data))
+
+
+RepoFacts.to_cbor = _repo_facts_to_cbor
+RepoFacts.from_cbor = staticmethod(_repo_facts_from_cbor)
+
 def _encode_runner_info_value(v: "RunnerInfo") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["os"] = v.os
@@ -3661,6 +3696,9 @@ def _encode_runner_info_value(v: "RunnerInfo") -> Dict[Any, Any]:
     csil_m["seen_ms"] = v.seen_ms
     csil_m["version"] = v.version
     csil_m["publishes"] = v.publishes
+    csil_x = v.repo_facts
+    if csil_x is not None:
+        csil_m["repo_facts"] = [_encode_repo_facts_value(csil_e) for csil_e in csil_x]
     csil_x = v.update_error
     if csil_x is not None:
         csil_m["update_error"] = csil_x
@@ -3678,6 +3716,7 @@ def _decode_runner_info_value(tree: Any) -> "RunnerInfo":
         busy=_csil_expect_bool(tree["busy"]),
         seen_ms=_csil_expect_uint(tree["seen_ms"]),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
+        repo_facts=(None if tree.get("repo_facts") is None else [_decode_repo_facts_value(csil_e) for csil_e in _csil_expect_array(tree["repo_facts"])]),
     )
 
 
@@ -5662,6 +5701,9 @@ def _encode_runner_hello_request_value(v: "RunnerHelloRequest") -> Dict[Any, Any
     csil_m["repos"] = v.repos
     csil_m["version"] = v.version
     csil_m["publishes"] = v.publishes
+    csil_x = v.repo_facts
+    if csil_x is not None:
+        csil_m["repo_facts"] = [_encode_repo_facts_value(csil_e) for csil_e in csil_x]
     csil_x = v.update_error
     if csil_x is not None:
         csil_m["update_error"] = csil_x
@@ -5677,6 +5719,7 @@ def _decode_runner_hello_request_value(tree: Any) -> "RunnerHelloRequest":
         publishes=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["publishes"])],
         busy=_csil_expect_bool(tree["busy"]),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
+        repo_facts=(None if tree.get("repo_facts") is None else [_decode_repo_facts_value(csil_e) for csil_e in _csil_expect_array(tree["repo_facts"])]),
     )
 
 
