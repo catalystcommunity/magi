@@ -410,20 +410,40 @@ func TestOneCheckAtATime(t *testing.T) {
 	h := New(Config{Engine: Engine{Port: 1, Model: "local"}, Rules: DefaultRules()}, s, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 	done := make(chan struct{}, 2)
-	go func() { h.check(ctx); done <- struct{}{} }()
-	<-s.entered
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			close(s.gate)
+		}
+	})
 	go func() { h.check(ctx); done <- struct{}{} }()
 	select {
 	case <-s.entered:
-		t.Fatal("second check entered before first left Sample")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(5 * time.Second):
+		t.Fatal("first check did not enter Sample")
 	}
-	h.mu.Lock()
+	// Prove checkMu is held (TryLock fails) and mu is not held (TryLock succeeds).
+	if h.checkMu.TryLock() {
+		h.checkMu.Unlock()
+		t.Fatal("checkMu is not held while first check is in Sample")
+	}
+	if !h.mu.TryLock() {
+		t.Fatal("mu is held while first check is in Sample")
+	}
+	h.mu.Unlock()
 	if len(h.sample.GPUs) != 0 {
 		t.Fatalf("sample has %d GPUs while first check is blocked", len(h.sample.GPUs))
 	}
-	h.mu.Unlock()
+	// Start the second check only to prove the order of the stored samples.
+	go func() { h.check(ctx); done <- struct{}{} }()
+	// Release the first check so both can complete.
+	closed = true
 	close(s.gate)
+	select {
+	case <-s.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second check did not enter Sample")
+	}
 	<-done
 	<-done
 	h.mu.Lock()
