@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminGetRunOutputRequest, AdminGetRunRequest, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminReadChatRequest, AdminReadChatResponse, AdminRun, AdminRunSummary, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutDeviceRequest, PutLexiconWordRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
+import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminGetRunOutputRequest, AdminGetRunRequest, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminReadChatRequest, AdminReadChatResponse, AdminRun, AdminRunSummary, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1828,6 +1828,7 @@ export function toNoticeCborValue(v: Notice): CborValue {
   if (v.ackedMs !== undefined) csilMap.set("acked_ms", v.ackedMs);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("deliveries", v.deliveries.map((csilE): CborValue => toNoticeDeliveryCborValue(csilE)));
+  if (v.deliverAfterMs !== undefined) csilMap.set("deliver_after_ms", v.deliverAfterMs);
   return csilMap;
 }
 
@@ -1843,6 +1844,7 @@ export function fromNoticeCborValue(value: CborValue): Notice {
     createdMs: asNumber(requireKey(value, "created_ms")),
     ackedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "acked_ms")),
     deliveries: asArray(requireKey(value, "deliveries")).map((csilE) => fromNoticeDeliveryCborValue(csilE)),
+    deliverAfterMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "deliver_after_ms")),
   };
 }
 
@@ -1852,6 +1854,98 @@ export function toNoticeCbor(v: Notice): Uint8Array {
 
 export function fromNoticeCbor(bytes: Uint8Array): Notice {
   return fromNoticeCborValue(decode(bytes));
+}
+
+export function toAttentionHoursCborValue(v: AttentionHours): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("end", v.end);
+  csilMap.set("start", v.start);
+  csilMap.set("urgency", v.urgency);
+  return csilMap;
+}
+
+export function fromAttentionHoursCborValue(value: CborValue): AttentionHours {
+  return {
+    urgency: asString(requireKey(value, "urgency")),
+    start: asString(requireKey(value, "start")),
+    end: asString(requireKey(value, "end")),
+  };
+}
+
+export function toAttentionHoursCbor(v: AttentionHours): Uint8Array {
+  return encodeValue(toAttentionHoursCborValue(v));
+}
+
+export function fromAttentionHoursCbor(bytes: Uint8Array): AttentionHours {
+  return fromAttentionHoursCborValue(decode(bytes));
+}
+
+export function toAttentionCborValue(v: Attention): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("zone", v.zone);
+  csilMap.set("hours", v.hours.map((csilE): CborValue => toAttentionHoursCborValue(csilE)));
+  csilMap.set("updated_ms", v.updatedMs);
+  if (v.quietUntilMs !== undefined) csilMap.set("quiet_until_ms", v.quietUntilMs);
+  return csilMap;
+}
+
+export function fromAttentionCborValue(value: CborValue): Attention {
+  return {
+    quietUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+    zone: asString(requireKey(value, "zone")),
+    hours: asArray(requireKey(value, "hours")).map((csilE) => fromAttentionHoursCborValue(csilE)),
+    updatedMs: asNumber(requireKey(value, "updated_ms")),
+  };
+}
+
+export function toAttentionCbor(v: Attention): Uint8Array {
+  return encodeValue(toAttentionCborValue(v));
+}
+
+export function fromAttentionCbor(bytes: Uint8Array): Attention {
+  return fromAttentionCborValue(decode(bytes));
+}
+
+export function toGetAttentionRequestCborValue(v: GetAttentionRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  return csilMap;
+}
+
+export function fromGetAttentionRequestCborValue(value: CborValue): GetAttentionRequest {
+  void value;
+  return {} as GetAttentionRequest;
+}
+
+export function toGetAttentionRequestCbor(v: GetAttentionRequest): Uint8Array {
+  return encodeValue(toGetAttentionRequestCborValue(v));
+}
+
+export function fromGetAttentionRequestCbor(bytes: Uint8Array): GetAttentionRequest {
+  return fromGetAttentionRequestCborValue(decode(bytes));
+}
+
+export function toPutAttentionRequestCborValue(v: PutAttentionRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.zone !== undefined) csilMap.set("zone", v.zone);
+  if (v.hours !== undefined) csilMap.set("hours", v.hours.map((csilE): CborValue => toAttentionHoursCborValue(csilE)));
+  if (v.quietUntilMs !== undefined) csilMap.set("quiet_until_ms", v.quietUntilMs);
+  return csilMap;
+}
+
+export function fromPutAttentionRequestCborValue(value: CborValue): PutAttentionRequest {
+  return {
+    quietUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+    zone: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "zone")),
+    hours: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromAttentionHoursCborValue(csilE)))(mapGet(value, "hours")),
+  };
+}
+
+export function toPutAttentionRequestCbor(v: PutAttentionRequest): Uint8Array {
+  return encodeValue(toPutAttentionRequestCborValue(v));
+}
+
+export function fromPutAttentionRequestCbor(bytes: Uint8Array): PutAttentionRequest {
+  return fromPutAttentionRequestCborValue(decode(bytes));
 }
 
 export function toWaitNoticesRequestCborValue(v: WaitNoticesRequest): CborValue {

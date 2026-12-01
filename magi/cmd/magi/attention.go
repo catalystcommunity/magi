@@ -25,7 +25,15 @@ const attentionUsage = `
   notices [-open]            list your notices, newest first
   ack ID                     acknowledge a notice (it closes on all devices)
   watch [-name N] [-play]    be a desktop device: print notices as they
-                             come; -play says them (aplay, paplay, or afplay)`
+                             come; -play says them (aplay, paplay, or afplay)
+  quiet [2h | until 07:00 | off]
+                             quiet mode: no notice interrupts you, a page
+                             included, until the time; no argument shows it
+  attention                  show your attention settings
+  attention zone ZONE        the time zone of the hours (America/Denver)
+  attention hours URGENCY 07:00-22:00 | off
+                             notices of the urgency (low, normal, high, page)
+                             go to your devices only in these hours`
 
 func (c *cli) attention(cmd string, args []string) (bool, error) {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -63,6 +71,46 @@ func (c *cli) attention(cmd string, args []string) (bool, error) {
 		}
 		_, err := c.magi.AckNotice(c.ctx, magiapi.AckNoticeRequest{Id: args[0]})
 		return true, err
+	case "quiet":
+		if len(args) == 0 {
+			return true, c.showAttention()
+		}
+		until, err := quietUntil(args, time.Now())
+		if err != nil {
+			return true, err
+		}
+		ms := uint64(0)
+		if !until.IsZero() {
+			ms = uint64(until.UnixMilli())
+		}
+		if _, err := c.magi.PutAttention(c.ctx, magiapi.PutAttentionRequest{QuietUntilMs: &ms}); err != nil {
+			return true, err
+		}
+		return true, c.showAttention()
+	case "attention":
+		switch {
+		case len(args) == 0:
+			return true, c.showAttention()
+		case len(args) == 2 && args[0] == "zone":
+			if _, err := c.magi.PutAttention(c.ctx, magiapi.PutAttentionRequest{Zone: &args[1]}); err != nil {
+				return true, err
+			}
+			return true, c.showAttention()
+		case len(args) == 3 && args[0] == "hours":
+			a, err := c.magi.GetAttention(c.ctx, magiapi.GetAttentionRequest{})
+			if err != nil {
+				return true, err
+			}
+			hours, err := setHours(a.Hours, args[1], args[2])
+			if err != nil {
+				return true, err
+			}
+			if _, err := c.magi.PutAttention(c.ctx, magiapi.PutAttentionRequest{Hours: hours}); err != nil {
+				return true, err
+			}
+			return true, c.showAttention()
+		}
+		return true, errors.New("attention | attention zone ZONE | attention hours URGENCY HH:MM-HH:MM|off")
 	case "watch":
 		host, _ := os.Hostname()
 		name := fs.String("name", "magi on "+host, "device name")
@@ -73,10 +121,80 @@ func (c *cli) attention(cmd string, args []string) (bool, error) {
 	return false, nil
 }
 
+// quietUntil gives the end of quiet mode for the arguments of "quiet": a
+// duration ("2h", "45m"), "until HH:MM" (the next time that the clock of
+// this machine shows it), or "off" (the zero time).
+func quietUntil(args []string, now time.Time) (time.Time, error) {
+	usage := errors.New("quiet 2h | quiet until 07:00 | quiet off")
+	switch {
+	case len(args) == 1 && args[0] == "off":
+		return time.Time{}, nil
+	case len(args) == 1:
+		d, err := time.ParseDuration(args[0])
+		if err != nil || d <= 0 {
+			return time.Time{}, usage
+		}
+		return now.Add(d), nil
+	case len(args) == 2 && args[0] == "until":
+		t, err := time.Parse("15:04", args[1])
+		if err != nil {
+			return time.Time{}, usage
+		}
+		at := time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
+		if !at.After(now) {
+			at = at.AddDate(0, 0, 1)
+		}
+		return at, nil
+	}
+	return time.Time{}, usage
+}
+
+// setHours gives the hours with the entry of urgency set to spec
+// ("HH:MM-HH:MM"), or with no entry for it ("off"). The server checks the
+// urgency and the times.
+func setHours(hours []magiapi.AttentionHours, urgency, spec string) ([]magiapi.AttentionHours, error) {
+	out := []magiapi.AttentionHours{}
+	for _, h := range hours {
+		if h.Urgency != urgency {
+			out = append(out, h)
+		}
+	}
+	if spec == "off" {
+		return out, nil
+	}
+	start, end, ok := strings.Cut(spec, "-")
+	if !ok {
+		return nil, errors.New("give the hours as HH:MM-HH:MM, or off")
+	}
+	return append(out, magiapi.AttentionHours{Urgency: urgency, Start: start, End: end}), nil
+}
+
+func (c *cli) showAttention() error {
+	a, err := c.magi.GetAttention(c.ctx, magiapi.GetAttentionRequest{})
+	if err != nil {
+		return err
+	}
+	if q := time.UnixMilli(int64(deref(a.QuietUntilMs))); q.After(time.Now()) {
+		fmt.Printf("quiet mode until %s: no notice interrupts you, a page included\n", q.Format("Mon Jan 2 15:04"))
+	} else {
+		fmt.Println("quiet mode is off")
+	}
+	fmt.Printf("zone %s\n", a.Zone)
+	if len(a.Hours) == 0 {
+		fmt.Println("no hours: each notice goes to your devices at once")
+	}
+	for _, h := range a.Hours {
+		fmt.Printf("%-6s goes to your devices from %s to %s; outside these hours it waits\n", h.Urgency, h.Start, h.End)
+	}
+	return nil
+}
+
 func printNotice(n magiapi.Notice) {
 	state := "open"
 	if n.AckedMs != nil {
 		state = "done"
+	} else if at := time.UnixMilli(int64(deref(n.DeliverAfterMs))); at.After(time.Now()) {
+		state = "held until " + at.Format("Jan 2 15:04")
 	}
 	fmt.Printf("%s  %s  %s  [%s, %s]\n  %s\n", n.Id, time.UnixMilli(int64(n.CreatedMs)).Format("Jan 2 15:04"), n.Title, n.Urgency, state,
 		strings.ReplaceAll(strings.TrimSpace(n.Text), "\n", "\n  "))

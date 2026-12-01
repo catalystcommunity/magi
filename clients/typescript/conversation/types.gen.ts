@@ -221,10 +221,15 @@ export interface DeviceReport {
 /**
  * A notice tells the person about an utterance of a persona (the text
  * is in the utterance). urgency is "low" (show it), "normal" (say it at
- * the next pause), or "high" (say it at once, also over a persona that
- * speaks). device is the device that the notice is for; without it, all
+ * the next pause), "high" (say it at once, also over a persona that
+ * speaks), or "page" (interrupt the person on each device, also through
+ * the do-not-disturb mode of the device, until the person acknowledges
+ * it). device is the device that the notice is for; without it, all
  * devices of the person get the notice. A notice is open until the person
  * acknowledges it on one device; then the other devices remove it.
+ * deliver_after_ms: the attention settings of the person hold the notice
+ * until this time (quiet mode, or the hours of its urgency). A device
+ * does not get a held notice from wait-notices; list-notices shows it.
  */
 export interface Notice {
   id: string;
@@ -240,6 +245,45 @@ export interface Notice {
   ackedMs?: number;
   ackedBy?: string;
   deliveries: NoticeDelivery[];
+  deliverAfterMs?: number;
+}
+
+/**
+ * The attention settings of a person: when notices can interrupt.
+ * quiet_until_ms: quiet mode. Until this time no notice goes to a
+ * device, a page included. hours: for an urgency, the hours of the day in
+ * which its notices go to devices; outside them a notice waits for the
+ * next start. start and end are local times "HH:MM" in zone (an IANA time
+ * zone name; the default is UTC); an end before start goes over midnight.
+ * An urgency with no entry has no limit.
+ */
+export interface AttentionHours {
+  urgency: string;
+  start: string;
+  end: string;
+}
+
+export interface Attention {
+  person: string;
+  quietUntilMs?: number;
+  zone: string;
+  hours: AttentionHours[];
+  updatedMs: number;
+}
+
+export interface GetAttentionRequest {
+  person?: string;
+}
+
+/**
+ * A field that is absent keeps its value. quiet_until_ms 0 ends quiet
+ * mode. A change releases or holds the open notices by the new settings.
+ */
+export interface PutAttentionRequest {
+  person?: string;
+  quietUntilMs?: number;
+  zone?: string;
+  hours?: AttentionHours[];
 }
 
 /**

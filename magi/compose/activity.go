@@ -27,7 +27,7 @@ func activityOf(tool string, args map[string]string) string {
 		"list_tasks": "checking the tasks", "task_status": "reading the task", "task_diff": "reading the change", "terminal_link": "making a terminal link", "list_models": "reading the model catalog",
 		"query_knowledge": "looking in the notes", "magi_system": "checking the Magi system", "list_runners": "checking the runners", "list_devices": "checking the devices",
 		"investigate":       "asking an apprentice to look into it",
-		"start_code_change": "starting a task", "send_notice": "sending a notice", "connect_account": "making a link",
+		"start_code_change": "starting a task", "send_notice": "sending a notice", "quiet_mode": "setting quiet mode", "connect_account": "making a link",
 	}
 	w, ok := words[tool]
 	if !ok {

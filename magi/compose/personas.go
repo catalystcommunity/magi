@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,18 +42,18 @@ var readTools = []string{"recall", "query_knowledge", "search_conversation", "we
 
 var profiles = map[string]personaProfile{
 	Persona: {name: "Magi", prompt: personaPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + askEngineering + noticeRules, tools: withRead(
-		"remember", "change_knowledge", "start_code_change", "cancel_task", "send_notice",
+		"remember", "change_knowledge", "start_code_change", "cancel_task", "send_notice", "quiet_mode",
 		"add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"make_page", "connect_account", "calendar_events", "find_events", "create_event", "change_event", "cancel_event", "free_busy",
 		"longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 	Engineering: {name: "Engineering manager", prompt: engineeringPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + investigateRules + noticeRules, tools: withRead(
 		"task_diff", "terminal_link", "start_code_change", "investigate", "decide_task", "cancel_task",
-		"send_notice", "remember", "change_knowledge",
+		"send_notice", "quiet_mode", "remember", "change_knowledge",
 		"add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"make_page", "connect_account", "calendar_events", "find_events", "free_busy", "longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 	Assistant: {name: "Executive assistant", prompt: assistantPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + askEngineering + noticeRules, tools: withRead(
 		"remember", "change_knowledge", "add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
-		"send_notice",
+		"send_notice", "quiet_mode",
 		"make_page", "connect_account", "calendar_events", "find_events", "create_event", "change_event", "cancel_event", "free_busy", "longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 }
 
@@ -165,6 +166,9 @@ func toolDefs() map[string]model.Tool {
 			"device":  str("Optional. The device: 'phone', 'browser', 'computer', a device name, or 'all' (the default)."),
 			"urgency": map[string]any{"type": "string", "enum": []string{"low", "normal", "high"}, "description": "low: show only. normal (default): say it at the next pause. high: say it at once."},
 		}, "title", "text")},
+		{Name: "quiet_mode", Description: "Turn the quiet mode of the person on or off. In quiet mode no notice interrupts the person, an urgent page included: notices wait and come when quiet mode ends. Use it when the person asks for quiet, for no interruptions, or to not be disturbed, and when the person ends it.", Parameters: obj(map[string]any{
+			"until": str("When quiet mode ends: a duration ('2 hours', '45 minutes'), a clock time of the person ('07:00', '7:30 pm'), or 'off' to end quiet mode now."),
+		}, "until")},
 		{Name: "list_devices", Description: "List the person's devices that use Magi, and which are in use now.", Parameters: obj(map[string]any{})},
 		{Name: "task_status", Description: "Details of one task: steps, progress notes, what it waits for, the branch.", Parameters: obj(map[string]any{
 			"task": str("Task id, from list_tasks."),
@@ -255,6 +259,24 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			where = "device " + dev
 		}
 		return fmt.Sprintf("Notice %s sent to %s.", n.Id, where), &conversationapi.Ref{Kind: "utterance", Ref: n.Utterance, Title: ptr(title)}, true
+	case "quiet_mode":
+		now := time.Now().In(s.zone())
+		until, err := quietSpec(args["until"], now)
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		ms := uint64(0)
+		if !until.IsZero() {
+			ms = uint64(until.UnixMilli())
+		}
+		if _, err := s.Conversation.PutAttention(s.AsService(ctx), conversationapi.PutAttentionRequest{Person: ptr(a.Owner), QuietUntilMs: &ms}); err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		if until.IsZero() {
+			return "Quiet mode is off. Notices that waited go to the devices now.", nil, true
+		}
+		return fmt.Sprintf("Quiet mode is on until %s. No notice interrupts the person until then, a page included. Notices wait and come after that.",
+			until.Format("Monday 15:04")), nil, true
 	case "list_devices":
 		return s.describeDevices(ctx, a.Owner), nil, true
 	case "list_runners":
@@ -769,6 +791,8 @@ var claims = []struct {
 	{"start_code_change", regexp.MustCompile(`(?i)\bI(?:'ll| will|'m going to| am going to) (?:now )?(?:start|begin|open|create|kick off|launch) (?:a|an|the|another) (?:new |second |follow-up )?(?:code[- ]change|task|change|fix)\b`)},
 	// "An apprentice is looking into it." with no call: no answer comes.
 	{"investigate", regexp.MustCompile(`(?i)\binvestigation\b[^.!?\n]{0,40}\b(started|has begun|is running)\b|\bI(?:'ve| have)? (?:started|begun) (?:an |the )?investigation\b|\bI(?:'ve| have)? asked (?:an |the )?apprentice\b|\b(?:an|the) apprentice (?:is|will be) (?:looking|checking|reading|investigating)\b`)},
+	// "Quiet mode is on." with no call: the person gets a page in the night.
+	{"quiet_mode", regexp.MustCompile(`(?i)\bquiet mode is (?:now )?(?:on|off|set|active|enabled|disabled)\b|\bI(?:'ve| have)? (?:turned|switched|set|put|enabled|disabled|ended)\b[^.!?\n]{0,30}\bquiet mode\b`)},
 	{"send_notice", regexp.MustCompile(`(?i)\b(sent|put|pushed)\b[^.!?\n]{0,40}\b(phone|computer|laptop|browser|device|devices|notice|notification)\b`)},
 	{"decide_task", regexp.MustCompile(`(?i)\bI(?:'ve| have)? (approved|rejected|sent (?:it|the task|the change) back)\b`)},
 	{"cancel_task", regexp.MustCompile(`(?i)\bI(?:'ve| have)? (stopped|cancell?ed) (?:the |that |your )?task\b`)},
@@ -790,6 +814,7 @@ var claimNote = map[string]string{
 	"start_code_change":  "no task was started.",
 	"investigate":        "no investigation was started.",
 	"send_notice":        "no notice was sent.",
+	"quiet_mode":         "quiet mode did not change.",
 	"decide_task":        "no decision was recorded.",
 	"cancel_task":        "no task was stopped.",
 	"remember":           "nothing was recorded.",
@@ -880,4 +905,59 @@ func falseClaim(reply string, calls []map[string]any, tools []string) string {
 		}
 	}
 	return ""
+}
+
+var (
+	quietOff      = regexp.MustCompile(`(?i)^(off|end|stop|none|no|disable|disabled|cancel|now)$`)
+	quietDuration = regexp.MustCompile(`(?i)^(?:for )?(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)$`)
+	quietClock    = regexp.MustCompile(`(?i)^(?:until |till |to )?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$`)
+)
+
+// quietSpec gives the end of quiet mode for the words of the tool: a
+// duration, a clock time (the next time that the clock of the person
+// shows it), or "off" (the zero time). now is in the zone of the person.
+func quietSpec(spec string, now time.Time) (time.Time, error) {
+	spec = strings.TrimSpace(spec)
+	bad := fmt.Errorf("quiet mode did not change: give until as a duration ('2 hours'), a clock time ('07:00', '7:30 pm'), or 'off'")
+	if quietOff.MatchString(spec) {
+		return time.Time{}, nil
+	}
+	if m := quietDuration.FindStringSubmatch(spec); m != nil {
+		n, err := strconv.ParseFloat(m[1], 64)
+		if err != nil || n <= 0 {
+			return time.Time{}, bad
+		}
+		unit := time.Minute
+		switch strings.ToLower(m[2])[0] {
+		case 'h':
+			unit = time.Hour
+		case 'd':
+			unit = 24 * time.Hour
+		}
+		return now.Add(time.Duration(n * float64(unit))), nil
+	}
+	if m := quietClock.FindStringSubmatch(spec); m != nil {
+		h, _ := strconv.Atoi(m[1])
+		min, _ := strconv.Atoi(m[2])
+		switch half := strings.ToLower(strings.ReplaceAll(m[3], ".", "")); {
+		case half == "" && m[2] == "":
+			// "7" alone is not a time: a model that means 7 hours says so.
+			return time.Time{}, bad
+		case half != "" && (h < 1 || h > 12):
+			return time.Time{}, bad
+		case half == "pm" && h < 12:
+			h += 12
+		case half == "am" && h == 12:
+			h = 0
+		}
+		if h > 23 || min > 59 {
+			return time.Time{}, bad
+		}
+		at := time.Date(now.Year(), now.Month(), now.Day(), h, min, 0, 0, now.Location())
+		if !at.After(now) {
+			at = at.AddDate(0, 0, 1)
+		}
+		return at, nil
+	}
+	return time.Time{}, bad
 }

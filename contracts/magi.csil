@@ -290,8 +290,10 @@ CheckOverlapResponse = {
 ;;; person: to one device ("send it to my phone"), or to all devices. kind
 ;;; is "phone", "browser", "desktop", or "speaker". can: "speak", "notify",
 ;;; "show". active: the person uses the client now. urgency: "low" (show),
-;;; "normal" (say at the next pause), "high" (say at once). how: "spoken",
-;;; "shown", "notified".
+;;; "normal" (say at the next pause), "high" (say at once), "page"
+;;; (interrupt on each device, also through its do-not-disturb mode, until
+;;; the person acknowledges it). deliver_after_ms: the attention settings
+;;; hold the notice until this time. how: "spoken", "shown", "notified".
 Device = {
   id: text,
   kind: text,
@@ -355,6 +357,27 @@ Notice = {
   created_ms: uint,
   ? acked_ms: uint,
   deliveries: [* NoticeDelivery],
+  ? deliver_after_ms: uint,
+}
+;;; The attention settings of the caller: when notices can interrupt
+;;; (docs/attention.md). quiet_until_ms: quiet mode; until this time no
+;;; notice goes to a device, a page included. hours: for an urgency, the
+;;; hours of the day ("HH:MM" in zone) in which its notices go to devices;
+;;; an urgency with no entry has no limit.
+AttentionHours = { urgency: text, start: text, end: text }
+Attention = {
+  ? quiet_until_ms: uint,
+  zone: text,
+  hours: [* AttentionHours],
+  updated_ms: uint,
+}
+GetAttentionRequest = { }
+;;; A field that is absent keeps its value. quiet_until_ms 0 ends quiet
+;;; mode.
+PutAttentionRequest = {
+  ? quiet_until_ms: uint,
+  ? zone: text,
+  ? hours: [* AttentionHours],
 }
 WaitNoticesRequest = { device: text, ? wait_ms: uint, ? closed_after: uint }
 ;;; closed has the ids of notices that this device got and that were
@@ -867,6 +890,8 @@ service MagiService {
   deliver-notice: DeliverNoticeRequest -> Notice,
   ack-notice: AckNoticeRequest -> Notice,
   list-notices: ListNoticesRequest -> ListNoticesResponse,
+  get-attention: GetAttentionRequest -> Attention,
+  put-attention: PutAttentionRequest -> Attention,
   start-task: StartTaskRequest -> Task,
   get-task: GetTaskRequest -> Task,
   list-tasks: ListTasksRequest -> ListTasksResponse,

@@ -984,6 +984,9 @@ def _encode_notice_value(v: "Notice") -> Dict[Any, Any]:
     csil_m["utterance"] = v.utterance
     csil_m["created_ms"] = v.created_ms
     csil_m["deliveries"] = [_encode_notice_delivery_value(csil_e) for csil_e in v.deliveries]
+    csil_x = v.deliver_after_ms
+    if csil_x is not None:
+        csil_m["deliver_after_ms"] = csil_x
     return csil_m
 
 def _decode_notice_value(tree: Any) -> "Notice":
@@ -1002,6 +1005,7 @@ def _decode_notice_value(tree: Any) -> "Notice":
         acked_ms=(None if tree.get("acked_ms") is None else _csil_expect_uint(tree["acked_ms"])),
         acked_by=(None if tree.get("acked_by") is None else _csil_expect_text(tree["acked_by"])),
         deliveries=[_decode_notice_delivery_value(csil_e) for csil_e in _csil_expect_array(tree["deliveries"])],
+        deliver_after_ms=(None if tree.get("deliver_after_ms") is None else _csil_expect_uint(tree["deliver_after_ms"])),
     )
 
 
@@ -1015,6 +1019,128 @@ def _notice_from_cbor(data: bytes) -> "Notice":
 
 Notice.to_cbor = _notice_to_cbor
 Notice.from_cbor = staticmethod(_notice_from_cbor)
+
+def _encode_attention_hours_value(v: "AttentionHours") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["end"] = v.end
+    csil_m["start"] = v.start
+    csil_m["urgency"] = v.urgency
+    return csil_m
+
+def _decode_attention_hours_value(tree: Any) -> "AttentionHours":
+    tree = _csil_expect_map(tree)
+    return AttentionHours(
+        urgency=_csil_expect_text(tree["urgency"]),
+        start=_csil_expect_text(tree["start"]),
+        end=_csil_expect_text(tree["end"]),
+    )
+
+
+def _attention_hours_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_attention_hours_value(self))
+
+
+def _attention_hours_from_cbor(data: bytes) -> "AttentionHours":
+    return _decode_attention_hours_value(cbor_decode(data))
+
+
+AttentionHours.to_cbor = _attention_hours_to_cbor
+AttentionHours.from_cbor = staticmethod(_attention_hours_from_cbor)
+
+def _encode_attention_value(v: "Attention") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["zone"] = v.zone
+    csil_m["hours"] = [_encode_attention_hours_value(csil_e) for csil_e in v.hours]
+    csil_m["person"] = v.person
+    csil_m["updated_ms"] = v.updated_ms
+    csil_x = v.quiet_until_ms
+    if csil_x is not None:
+        csil_m["quiet_until_ms"] = csil_x
+    return csil_m
+
+def _decode_attention_value(tree: Any) -> "Attention":
+    tree = _csil_expect_map(tree)
+    return Attention(
+        person=_csil_expect_text(tree["person"]),
+        quiet_until_ms=(None if tree.get("quiet_until_ms") is None else _csil_expect_uint(tree["quiet_until_ms"])),
+        zone=_csil_expect_text(tree["zone"]),
+        hours=[_decode_attention_hours_value(csil_e) for csil_e in _csil_expect_array(tree["hours"])],
+        updated_ms=_csil_expect_uint(tree["updated_ms"]),
+    )
+
+
+def _attention_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_attention_value(self))
+
+
+def _attention_from_cbor(data: bytes) -> "Attention":
+    return _decode_attention_value(cbor_decode(data))
+
+
+Attention.to_cbor = _attention_to_cbor
+Attention.from_cbor = staticmethod(_attention_from_cbor)
+
+def _encode_get_attention_request_value(v: "GetAttentionRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.person
+    if csil_x is not None:
+        csil_m["person"] = csil_x
+    return csil_m
+
+def _decode_get_attention_request_value(tree: Any) -> "GetAttentionRequest":
+    tree = _csil_expect_map(tree)
+    return GetAttentionRequest(
+        person=(None if tree.get("person") is None else _csil_expect_text(tree["person"])),
+    )
+
+
+def _get_attention_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_get_attention_request_value(self))
+
+
+def _get_attention_request_from_cbor(data: bytes) -> "GetAttentionRequest":
+    return _decode_get_attention_request_value(cbor_decode(data))
+
+
+GetAttentionRequest.to_cbor = _get_attention_request_to_cbor
+GetAttentionRequest.from_cbor = staticmethod(_get_attention_request_from_cbor)
+
+def _encode_put_attention_request_value(v: "PutAttentionRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.zone
+    if csil_x is not None:
+        csil_m["zone"] = csil_x
+    csil_x = v.hours
+    if csil_x is not None:
+        csil_m["hours"] = [_encode_attention_hours_value(csil_e) for csil_e in csil_x]
+    csil_x = v.person
+    if csil_x is not None:
+        csil_m["person"] = csil_x
+    csil_x = v.quiet_until_ms
+    if csil_x is not None:
+        csil_m["quiet_until_ms"] = csil_x
+    return csil_m
+
+def _decode_put_attention_request_value(tree: Any) -> "PutAttentionRequest":
+    tree = _csil_expect_map(tree)
+    return PutAttentionRequest(
+        person=(None if tree.get("person") is None else _csil_expect_text(tree["person"])),
+        quiet_until_ms=(None if tree.get("quiet_until_ms") is None else _csil_expect_uint(tree["quiet_until_ms"])),
+        zone=(None if tree.get("zone") is None else _csil_expect_text(tree["zone"])),
+        hours=(None if tree.get("hours") is None else [_decode_attention_hours_value(csil_e) for csil_e in _csil_expect_array(tree["hours"])]),
+    )
+
+
+def _put_attention_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_put_attention_request_value(self))
+
+
+def _put_attention_request_from_cbor(data: bytes) -> "PutAttentionRequest":
+    return _decode_put_attention_request_value(cbor_decode(data))
+
+
+PutAttentionRequest.to_cbor = _put_attention_request_to_cbor
+PutAttentionRequest.from_cbor = staticmethod(_put_attention_request_from_cbor)
 
 def _encode_notice_delivery_value(v: "NoticeDelivery") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}

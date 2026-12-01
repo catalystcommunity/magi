@@ -18,7 +18,7 @@ import (
 var (
 	deviceKinds = []string{"phone", "browser", "desktop", "speaker"}
 	deviceCan   = []string{"speak", "notify", "show"}
-	urgencies   = []string{"low", "normal", "high"}
+	urgencies   = []string{"low", "normal", "high", "page"}
 	deliveryHow = []string{"spoken", "shown", "notified"}
 	deviceIDRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
@@ -188,6 +188,14 @@ func (s *Service) Notify(ctx context.Context, req api.NotifyRequest) (api.Notice
 	}
 	n := api.Notice{Id: newID("ntc_"), Person: st.Person, Persona: st.Persona, Stream: st.Id, Utterance: u.Id,
 		Title: req.Title, Text: u.Text, Urgency: *urgency, Device: req.Device, CreatedMs: s.nowMs()}
+	// The attention settings of the person can hold the notice.
+	att, err := s.DB.GetAttention(ctx, st.Person)
+	if err != nil {
+		return api.Notice{}, err
+	}
+	if after := holdUntil(att, n.Urgency, s.now()); !after.IsZero() {
+		n.DeliverAfterMs = ptr(uint64(after.UnixMilli()))
+	}
 	return s.DB.PutNotice(ctx, n)
 }
 
@@ -214,7 +222,7 @@ func (s *Service) WaitNotices(ctx context.Context, req api.WaitNoticesRequest) (
 		if err := s.DB.TouchDevice(ctx, who, req.Device, now); err != nil {
 			return api.WaitNoticesResponse{}, err
 		}
-		pending, err := s.DB.PendingNotices(ctx, who, req.Device, now-uint64(noticeWindow.Milliseconds()))
+		pending, err := s.DB.PendingNotices(ctx, who, req.Device, now-uint64(noticeWindow.Milliseconds()), now)
 		if err != nil {
 			return api.WaitNoticesResponse{}, err
 		}

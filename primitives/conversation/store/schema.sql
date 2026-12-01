@@ -200,6 +200,20 @@ CREATE TABLE IF NOT EXISTS notices (
 );
 CREATE INDEX IF NOT EXISTS notices_person ON notices (person, created_ms DESC);
 
+-- The attention settings hold a notice until deliver_after_ms (quiet mode,
+-- or the hours of its urgency). 0: no hold.
+ALTER TABLE notices ADD COLUMN IF NOT EXISTS deliver_after_ms bigint NOT NULL DEFAULT 0;
+
+-- The attention settings of a person: quiet mode, and for an urgency the
+-- hours of the day in which its notices go to devices.
+CREATE TABLE IF NOT EXISTS attention (
+  person         text   PRIMARY KEY,
+  quiet_until_ms bigint NOT NULL DEFAULT 0,
+  zone           text   NOT NULL DEFAULT 'UTC',
+  hours          jsonb  NOT NULL DEFAULT '[]',
+  updated_ms     bigint NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS notice_deliveries (
   notice text   NOT NULL,
   device text   NOT NULL,

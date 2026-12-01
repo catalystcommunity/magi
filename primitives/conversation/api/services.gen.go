@@ -44,4 +44,6 @@ type ConversationService interface {
 	DeliverNotice(ctx context.Context, req DeliverNoticeRequest) (Notice, error)
 	AckNotice(ctx context.Context, req AckNoticeRequest) (Notice, error)
 	ListNotices(ctx context.Context, req ListNoticesRequest) (ListNoticesResponse, error)
+	GetAttention(ctx context.Context, req GetAttentionRequest) (Attention, error)
+	PutAttention(ctx context.Context, req PutAttentionRequest) (Attention, error)
 }

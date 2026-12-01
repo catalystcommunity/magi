@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, DeliverNoticeRequest, Device, DeviceHealth, DeviceReport, Example, GetCalibrationRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, NewLink, Notice, NoticeDelivery, NotifyRequest, OpenStreamRequest, Persona, PostRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, Ref, RemoveDeviceRequest, RetractLinkRequest, Review, SearchHit, SearchRequest, SearchResponse, SetAudioRequest, SetVisibilityRequest, SetVisibilityResponse, Span, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
+import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Attention, AttentionHours, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, DeliverNoticeRequest, Device, DeviceHealth, DeviceReport, Example, GetAttentionRequest, GetCalibrationRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, NewLink, Notice, NoticeDelivery, NotifyRequest, OpenStreamRequest, Persona, PostRequest, PutAttentionRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, Ref, RemoveDeviceRequest, RetractLinkRequest, Review, SearchHit, SearchRequest, SearchResponse, SetAudioRequest, SetVisibilityRequest, SetVisibilityResponse, Span, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -919,6 +919,7 @@ export function toNoticeCborValue(v: Notice): CborValue {
   csilMap.set("utterance", v.utterance);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("deliveries", v.deliveries.map((csilE): CborValue => toNoticeDeliveryCborValue(csilE)));
+  if (v.deliverAfterMs !== undefined) csilMap.set("deliver_after_ms", v.deliverAfterMs);
   return csilMap;
 }
 
@@ -937,6 +938,7 @@ export function fromNoticeCborValue(value: CborValue): Notice {
     ackedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "acked_ms")),
     ackedBy: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "acked_by")),
     deliveries: asArray(requireKey(value, "deliveries")).map((csilE) => fromNoticeDeliveryCborValue(csilE)),
+    deliverAfterMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "deliver_after_ms")),
   };
 }
 
@@ -946,6 +948,104 @@ export function toNoticeCbor(v: Notice): Uint8Array {
 
 export function fromNoticeCbor(bytes: Uint8Array): Notice {
   return fromNoticeCborValue(decode(bytes));
+}
+
+export function toAttentionHoursCborValue(v: AttentionHours): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("end", v.end);
+  csilMap.set("start", v.start);
+  csilMap.set("urgency", v.urgency);
+  return csilMap;
+}
+
+export function fromAttentionHoursCborValue(value: CborValue): AttentionHours {
+  return {
+    urgency: asString(requireKey(value, "urgency")),
+    start: asString(requireKey(value, "start")),
+    end: asString(requireKey(value, "end")),
+  };
+}
+
+export function toAttentionHoursCbor(v: AttentionHours): Uint8Array {
+  return encodeValue(toAttentionHoursCborValue(v));
+}
+
+export function fromAttentionHoursCbor(bytes: Uint8Array): AttentionHours {
+  return fromAttentionHoursCborValue(decode(bytes));
+}
+
+export function toAttentionCborValue(v: Attention): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("zone", v.zone);
+  csilMap.set("hours", v.hours.map((csilE): CborValue => toAttentionHoursCborValue(csilE)));
+  csilMap.set("person", v.person);
+  csilMap.set("updated_ms", v.updatedMs);
+  if (v.quietUntilMs !== undefined) csilMap.set("quiet_until_ms", v.quietUntilMs);
+  return csilMap;
+}
+
+export function fromAttentionCborValue(value: CborValue): Attention {
+  return {
+    person: asString(requireKey(value, "person")),
+    quietUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+    zone: asString(requireKey(value, "zone")),
+    hours: asArray(requireKey(value, "hours")).map((csilE) => fromAttentionHoursCborValue(csilE)),
+    updatedMs: asNumber(requireKey(value, "updated_ms")),
+  };
+}
+
+export function toAttentionCbor(v: Attention): Uint8Array {
+  return encodeValue(toAttentionCborValue(v));
+}
+
+export function fromAttentionCbor(bytes: Uint8Array): Attention {
+  return fromAttentionCborValue(decode(bytes));
+}
+
+export function toGetAttentionRequestCborValue(v: GetAttentionRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.person !== undefined) csilMap.set("person", v.person);
+  return csilMap;
+}
+
+export function fromGetAttentionRequestCborValue(value: CborValue): GetAttentionRequest {
+  return {
+    person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
+  };
+}
+
+export function toGetAttentionRequestCbor(v: GetAttentionRequest): Uint8Array {
+  return encodeValue(toGetAttentionRequestCborValue(v));
+}
+
+export function fromGetAttentionRequestCbor(bytes: Uint8Array): GetAttentionRequest {
+  return fromGetAttentionRequestCborValue(decode(bytes));
+}
+
+export function toPutAttentionRequestCborValue(v: PutAttentionRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.zone !== undefined) csilMap.set("zone", v.zone);
+  if (v.hours !== undefined) csilMap.set("hours", v.hours.map((csilE): CborValue => toAttentionHoursCborValue(csilE)));
+  if (v.person !== undefined) csilMap.set("person", v.person);
+  if (v.quietUntilMs !== undefined) csilMap.set("quiet_until_ms", v.quietUntilMs);
+  return csilMap;
+}
+
+export function fromPutAttentionRequestCborValue(value: CborValue): PutAttentionRequest {
+  return {
+    person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
+    quietUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+    zone: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "zone")),
+    hours: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromAttentionHoursCborValue(csilE)))(mapGet(value, "hours")),
+  };
+}
+
+export function toPutAttentionRequestCbor(v: PutAttentionRequest): Uint8Array {
+  return encodeValue(toPutAttentionRequestCborValue(v));
+}
+
+export function fromPutAttentionRequestCbor(bytes: Uint8Array): PutAttentionRequest {
+  return fromPutAttentionRequestCborValue(decode(bytes));
 }
 
 export function toNoticeDeliveryCborValue(v: NoticeDelivery): CborValue {

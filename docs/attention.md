@@ -41,6 +41,10 @@ keeps it. The notice has:
   - `normal`: say it at the next pause: when no persona speaks and the
     person does not speak.
   - `high`: say it at once. A persona that speaks stops (reason `notice`).
+  - `page`: interrupt the person on each device until the person
+    acknowledges the notice. A phone sounds an alarm also in its
+    do-not-disturb mode. Use it only when the person must act now, for
+    example when customers feel a failure.
 - `device`: the device that the notice is for. Without it, all devices of
   the person get the notice.
 
@@ -63,6 +67,36 @@ devices get its id in `closed` of `wait-notices` and remove it.
 
 Notices that nobody acknowledges go to devices for 24 hours.
 
+### 2.2 Attention settings: quiet mode and hours
+
+Each person has attention settings (`get-attention`, `put-attention`).
+They decide when a notice goes to a device. Code applies them; no model
+does.
+
+- Quiet mode (`quiet_until_ms`): until that time no notice goes to a
+  device, a page included. Quiet mode is the only state that stops a
+  page. It lasts 31 days at most.
+- Hours (`hours`): for an urgency, the hours of the day in which its
+  notices go to devices, as local times in `zone`. Outside the hours a
+  notice waits for the next start. An urgency with no entry has no
+  limit. With hours for `normal` and `high` and none for `page`, a task
+  that is ready for review waits for the morning, and a page comes at
+  3 AM.
+
+A notice that the settings hold has `deliver_after_ms`. `wait-notices`
+does not give it to a device before that time, and `list-notices` shows
+it. Its 24 hours start at that time. A change of the settings releases or
+holds the notices that no device got.
+
+A person sets them in three ways:
+
+- `magi quiet 2h`, `magi quiet until 07:00`, `magi quiet off`.
+- `magi attention zone America/Denver`, and
+  `magi attention hours normal 07:00-22:00` (`off` removes the hours).
+- The persona tool `quiet_mode` ("no interruptions for two hours", "quiet
+  until 7 tomorrow", "end quiet mode"). A persona cannot change the
+  hours.
+
 ## 3. Who sends notices
 
 - A persona, with the tool `send_notice`, when the person asks for it ("send
@@ -78,6 +112,33 @@ Notices that nobody acknowledges go to devices for 24 hours.
   | Ready for review | normal |
   | Checks failed and the task stopped, merge failed, push failed, release failed | normal |
   | Merged, rejected, released, done, stopped by the person | low |
+
+### 3.1 Watches
+
+Magi looks at the sites that the installation names in the file of
+`MAGI_WATCHES` (a JSON array; in the cluster, the ConfigMap `magi-watches`
+with `WATCHES=true`):
+
+```json
+[{"name": "Shop production", "url": "https://shop.example.local/health",
+  "contains": "ok", "every_s": 60, "failures": 3, "urgency": "page",
+  "owners": ["user:a@example.local"]}]
+```
+
+- Each `every_s` seconds (default 60) Magi sends a GET request. An answer
+  with a status from 200 to 299, and with the text of `contains` when it
+  is set, is healthy.
+- After `failures` looks in a row that fail (default 3), the site is
+  down: each owner gets the notice "Down: NAME" with the cause, with the
+  `urgency` of the watch (default `page`). The owners are the admins when
+  the watch names none.
+- Give `page` to a site whose failure customers feel, and `high` or
+  `normal` to a site that can wait. The attention settings of each owner
+  then decide the time.
+- At the first healthy look after that, each owner gets "Recovered: NAME"
+  (`normal`).
+- The state is in memory. After a start of Magi, a site that is still
+  down gives its notice one more time.
 
 ## 4. The engineering manager
 

@@ -577,7 +577,37 @@ data class Notice(
     val createdMs: ULong,
     // wire key: acked_ms
     val ackedMs: ULong? = null,
-    val deliveries: List<NoticeDelivery>
+    val deliveries: List<NoticeDelivery>,
+    // wire key: deliver_after_ms
+    val deliverAfterMs: ULong? = null
+)
+
+/** AttentionHours record. */
+data class AttentionHours(
+    val urgency: String,
+    val start: String,
+    val end: String
+)
+
+/** Attention record. */
+data class Attention(
+    // wire key: quiet_until_ms
+    val quietUntilMs: ULong? = null,
+    val zone: String,
+    val hours: List<AttentionHours>,
+    // wire key: updated_ms
+    val updatedMs: ULong
+)
+
+/** GetAttentionRequest record. */
+class GetAttentionRequest
+
+/** PutAttentionRequest record. */
+data class PutAttentionRequest(
+    // wire key: quiet_until_ms
+    val quietUntilMs: ULong? = null,
+    val zone: String? = null,
+    val hours: List<AttentionHours>? = null
 )
 
 /** WaitNoticesRequest record. */

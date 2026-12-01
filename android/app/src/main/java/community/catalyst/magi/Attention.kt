@@ -32,6 +32,8 @@ object Attention {
     private const val TAG = "MagiNotices"
     const val EXTRA_NOTICE = "community.catalyst.magi.NOTICE"
     const val EXTRA_PERSONA = "community.catalyst.magi.PERSONA"
+    /** The notice of the intent is a page: opening the app does not acknowledge it. */
+    const val EXTRA_PAGE = "community.catalyst.magi.PAGE"
 
     private var lastHealth = 0L
 
@@ -104,7 +106,39 @@ object Attention {
         context.getSystemService(NotificationManager::class.java).cancel(id, 0)
     }
 
+    /**
+     * True when the person gave Magi the do-not-disturb access of the
+     * phone. With it, the channel of pages sounds also in the
+     * do-not-disturb mode. Without it, a page sounds as an alarm: the
+     * do-not-disturb mode of most phones lets alarms through, and "total
+     * silence" does not.
+     */
+    fun pagesPassDnd(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+    /** Opens the screen where the person gives the do-not-disturb access. */
+    fun askDndAccess(context: Context) {
+        runCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { Log.w(TAG, "do-not-disturb settings: $it") }
+    }
+
     internal fun channels(nm: NotificationManager) {
+        // A page: the sound of an alarm, on the alarm stream, again and
+        // again until the person answers. Android applies the bypass of
+        // do-not-disturb only when the person gave the access; the service
+        // makes the channels at each start, so the bypass comes on after
+        // the person gives it.
+        val page = NotificationChannel("notices-page", "Pages", NotificationManager.IMPORTANCE_HIGH)
+        page.description = "Something needs you now. A page sounds until you acknowledge it."
+        page.setBypassDnd(true)
+        page.enableVibration(true)
+        page.vibrationPattern = longArrayOf(0, 800, 400, 800, 400, 800)
+        page.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        page.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
+            android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        nm.createNotificationChannel(page)
         nm.createNotificationChannel(NotificationChannel("notices-high", "Urgent notices", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel("notices", "Notices", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel("notices-low", "Quiet notices", NotificationManager.IMPORTANCE_LOW))
@@ -115,13 +149,15 @@ object Attention {
     internal fun notify(context: Context, n: Notice) {
         val nm = context.getSystemService(NotificationManager::class.java)
         val open = Intent(context, MainActivity::class.java).putExtra(EXTRA_NOTICE, n.id).putExtra(EXTRA_PERSONA, n.persona)
+            .putExtra(EXTRA_PAGE, n.urgency == "page")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val code = n.id.hashCode()
         val tap = PendingIntent.getActivity(context, code, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val swipe = PendingIntent.getBroadcast(context, code, Intent(context, NoticeAckReceiver::class.java).putExtra(EXTRA_NOTICE, n.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val channel = when (n.urgency) { "high" -> "notices-high"; "low" -> "notices-low"; else -> "notices" }
-        val note = Notification.Builder(context, channel)
+        val page = n.urgency == "page"
+        val channel = when (n.urgency) { "page" -> "notices-page"; "high" -> "notices-high"; "low" -> "notices-low"; else -> "notices" }
+        val b = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(n.title)
             .setContentText(n.text.take(200))
@@ -131,7 +167,19 @@ object Attention {
             .setAutoCancel(true)
             .setWhen(n.createdMs.toLong())
             .setShowWhen(true)
-            .build()
+        if (page) {
+            // A page stays until the person acknowledges it: it cannot be
+            // swiped away, it comes over the lock screen, and its sound
+            // repeats (FLAG_INSISTENT).
+            b.setCategory(Notification.CATEGORY_ALARM)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setFullScreenIntent(tap, true)
+                .addAction(Notification.Action.Builder(null, "Acknowledge", swipe).build())
+        }
+        val note = b.build()
+        if (page) note.flags = note.flags or Notification.FLAG_INSISTENT
         nm.notify(n.id, 0, note)
     }
 }
@@ -249,7 +297,14 @@ class NoticeService : Service() {
                     Talk.view?.let { v -> android.os.Handler(android.os.Looper.getMainLooper()).post { r.closed.forEach { v.noticeClosed(it) } } }
                 }
                 for (n in r.notices) {
-                    val how = Talk.notice(n) ?: run { Attention.notify(this, n); "notified" }
+                    // A page is always an alarm, also when the app is on
+                    // the screen: a spoken notice ends when it was said, and
+                    // a page ends only when the person acknowledges it.
+                    val how = if (n.urgency == "page") {
+                        Attention.notify(this, n)
+                        Talk.show(n)
+                        "notified"
+                    } else Talk.notice(n) ?: run { Attention.notify(this, n); "notified" }
                     runCatching { client.magi.deliverNotice(DeliverNoticeRequest(id = n.id, device = dev, how = how)) }
                 }
             } catch (e: Exception) {

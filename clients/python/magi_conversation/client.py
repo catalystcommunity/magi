@@ -171,3 +171,11 @@ class ConversationClient:
         """list-notices"""
         return ListNoticesResponse.from_cbor(self._transport.call("ConversationService", "list-notices", req.to_cbor()))
 
+    def get_attention(self, req: GetAttentionRequest) -> Attention:
+        """get-attention"""
+        return Attention.from_cbor(self._transport.call("ConversationService", "get-attention", req.to_cbor()))
+
+    def put_attention(self, req: PutAttentionRequest) -> Attention:
+        """put-attention"""
+        return Attention.from_cbor(self._transport.call("ConversationService", "put-attention", req.to_cbor()))
+

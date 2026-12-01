@@ -597,6 +597,12 @@ object Talk {
         return if (say) "spoken" else "shown"
     }
 
+    /** Shows a notice in the app when the app is on the screen, and does not say it. */
+    fun show(n: Notice) {
+        val v = view ?: return
+        main.post { v.notice(n) }
+    }
+
     /** Says the next notice when the turn is free: at once when it is urgent. */
     private fun pumpNotices() {
         if (noticeSaying) return

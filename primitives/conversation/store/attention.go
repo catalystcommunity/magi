@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	api "github.com/catalystcommunity/magi/primitives/conversation/api"
 	"github.com/jackc/pgx/v5"
@@ -143,16 +144,19 @@ func (db *DB) RemoveDevice(ctx context.Context, person, id string) (api.Device, 
 	return d, err
 }
 
-const noticeCols = "id, person, persona, stream, utterance, title, text, urgency, device, created_ms, acked_ms, acked_by"
+const noticeCols = "id, person, persona, stream, utterance, title, text, urgency, device, created_ms, acked_ms, acked_by, deliver_after_ms"
 
 func scanNotice(r pgx.Row) (api.Notice, error) {
 	var n api.Notice
-	var created int64
+	var created, after int64
 	var acked *int64
-	err := r.Scan(&n.Id, &n.Person, &n.Persona, &n.Stream, &n.Utterance, &n.Title, &n.Text, &n.Urgency, &n.Device, &created, &acked, &n.AckedBy)
+	err := r.Scan(&n.Id, &n.Person, &n.Persona, &n.Stream, &n.Utterance, &n.Title, &n.Text, &n.Urgency, &n.Device, &created, &acked, &n.AckedBy, &after)
 	n.CreatedMs = uint64(created)
 	if acked != nil {
 		n.AckedMs = ptr(uint64(*acked))
+	}
+	if after > 0 {
+		n.DeliverAfterMs = ptr(uint64(after))
 	}
 	n.Deliveries = []api.NoticeDelivery{}
 	return n, err
@@ -188,8 +192,8 @@ func (db *DB) deliveries(ctx context.Context, ns []api.Notice) ([]api.Notice, er
 
 func (db *DB) PutNotice(ctx context.Context, n api.Notice) (api.Notice, error) {
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO notices (`+noticeCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, NULL)`,
-			n.Id, n.Person, n.Persona, n.Stream, n.Utterance, n.Title, n.Text, n.Urgency, n.Device, int64(n.CreatedMs)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO notices (`+noticeCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, NULL, $11)`,
+			n.Id, n.Person, n.Persona, n.Stream, n.Utterance, n.Title, n.Text, n.Urgency, n.Device, int64(n.CreatedMs), int64(deref(n.DeliverAfterMs))); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, Channel, NoticeKey(n.Person))
@@ -213,12 +217,14 @@ func (db *DB) GetNotice(ctx context.Context, id string) (api.Notice, error) {
 
 // PendingNotices returns the open notices of person since sinceMs for
 // device (or for all devices) that the device did not get yet, oldest
-// first.
-func (db *DB) PendingNotices(ctx context.Context, person, device string, sinceMs uint64) ([]api.Notice, error) {
+// first. A notice that the attention settings hold is not pending before
+// its time, and its 24 hours start at that time.
+func (db *DB) PendingNotices(ctx context.Context, person, device string, sinceMs, nowMs uint64) ([]api.Notice, error) {
 	rows, err := db.pool.Query(ctx, `SELECT `+noticeCols+` FROM notices n
-WHERE person = $1 AND acked_ms IS NULL AND created_ms >= $3 AND (device IS NULL OR device = $2)
+WHERE person = $1 AND acked_ms IS NULL AND GREATEST(created_ms, deliver_after_ms) >= $3 AND deliver_after_ms <= $4
+  AND (device IS NULL OR device = $2)
   AND NOT EXISTS (SELECT 1 FROM notice_deliveries d WHERE d.notice = n.id AND d.device = $2)
-ORDER BY created_ms, id LIMIT 50`, person, device, int64(sinceMs))
+ORDER BY created_ms, id LIMIT 50`, person, device, int64(sinceMs), int64(nowMs))
 	ns, err := many(rows, err, scanNotice)
 	if err != nil {
 		return nil, err
@@ -268,4 +274,68 @@ WHERE n.person = $1 AND n.acked_ms > $3 ORDER BY n.acked_ms LIMIT 100`, person, 
 	})
 }
 
+// GetAttention returns the attention settings of person. A person with
+// no settings has no quiet mode and no hours.
+func (db *DB) GetAttention(ctx context.Context, person string) (api.Attention, error) {
+	a := api.Attention{Person: person, Zone: "UTC", Hours: []api.AttentionHours{}}
+	var quiet, updated int64
+	var hours []byte
+	err := db.pool.QueryRow(ctx, `SELECT quiet_until_ms, zone, hours, updated_ms FROM attention WHERE person = $1`, person).Scan(&quiet, &a.Zone, &hours, &updated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, nil
+	}
+	if err != nil {
+		return a, err
+	}
+	if quiet > 0 {
+		a.QuietUntilMs = ptr(uint64(quiet))
+	}
+	a.UpdatedMs = uint64(updated)
+	if err := json.Unmarshal(hours, &a.Hours); err != nil {
+		return a, err
+	}
+	return a, nil
+}
+
+func (db *DB) PutAttention(ctx context.Context, a api.Attention) error {
+	hours, err := json.Marshal(a.Hours)
+	if err != nil {
+		return err
+	}
+	_, err = db.pool.Exec(ctx, `INSERT INTO attention (person, quiet_until_ms, zone, hours, updated_ms) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (person) DO UPDATE SET quiet_until_ms = EXCLUDED.quiet_until_ms, zone = EXCLUDED.zone, hours = EXCLUDED.hours, updated_ms = EXCLUDED.updated_ms`,
+		a.Person, int64(deref(a.QuietUntilMs)), a.Zone, hours, int64(a.UpdatedMs))
+	return err
+}
+
+// WaitingNotices returns the open notices of person that no device got:
+// the notices that a change of the attention settings can hold or release.
+func (db *DB) WaitingNotices(ctx context.Context, person string, sinceMs uint64) ([]api.Notice, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+noticeCols+` FROM notices n
+WHERE person = $1 AND acked_ms IS NULL AND GREATEST(created_ms, deliver_after_ms) >= $2
+  AND NOT EXISTS (SELECT 1 FROM notice_deliveries d WHERE d.notice = n.id)
+ORDER BY created_ms, id LIMIT 500`, person, int64(sinceMs))
+	return many(rows, err, scanNotice)
+}
+
+// HoldNotice sets the time before which the notice goes to no device (0:
+// no hold) and wakes the devices of the person.
+func (db *DB) HoldNotice(ctx context.Context, n api.Notice, afterMs uint64) error {
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE notices SET deliver_after_ms = $2 WHERE id = $1`, n.Id, int64(afterMs)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, Channel, NoticeKey(n.Person))
+		return err
+	})
+}
+
 func ptr[T any](v T) *T { return &v }
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}

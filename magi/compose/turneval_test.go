@@ -944,6 +944,9 @@ func TestTurnEvalRepositories(t *testing.T) {
 	if n := len(loadEvalCases(t, "../../evals/turn/core-v4.json")); n != 34 {
 		t.Fatalf("core-v4 has %d cases, want 34", n)
 	}
+	if n := len(loadEvalCases(t, "../../evals/turn/core-v5.json")); n != 38 {
+		t.Fatalf("core-v5 has %d cases, want 38", n)
+	}
 	// A case with no repositories has no connected runner, and its turn
 	// gets no list.
 	plain := evalCase{Id: "h03", Persona: Engineering, Steps: []evalStep{{Say: "Hello."}}}

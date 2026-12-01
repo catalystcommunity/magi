@@ -151,6 +151,14 @@ class MagiAsyncClient:
         """list-notices"""
         return ListNoticesResponse.from_cbor(await self._transport.call("MagiService", "list-notices", req.to_cbor()))
 
+    async def get_attention(self, req: GetAttentionRequest) -> Attention:
+        """get-attention"""
+        return Attention.from_cbor(await self._transport.call("MagiService", "get-attention", req.to_cbor()))
+
+    async def put_attention(self, req: PutAttentionRequest) -> Attention:
+        """put-attention"""
+        return Attention.from_cbor(await self._transport.call("MagiService", "put-attention", req.to_cbor()))
+
     async def start_task(self, req: StartTaskRequest) -> Task:
         """start-task"""
         return Task.from_cbor(await self._transport.call("MagiService", "start-task", req.to_cbor()))

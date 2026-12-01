@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Notices (Attention.kt): a foreground service that waits for them. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A page (docs/attention.md): an alarm on the screen, also in the
+         do-not-disturb mode when the person permits it in the settings. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <!-- Hands-free talk with the app in the background: the notice service also has the microphone type. -->

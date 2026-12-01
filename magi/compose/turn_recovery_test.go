@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -26,6 +28,46 @@ type turnWorld struct {
 	starts      []workflowapi.StartRequest
 	runs        map[string]workflowapi.Run // by key
 	failHistory bool
+	// notices, when set, makes the world accept notify and keeps the
+	// urgency of each notice. Without it the world has no notify, as a
+	// conversation service that is away.
+	notices   *[]string
+	attention *conversationapi.PutAttentionRequest
+}
+
+func (w *turnWorld) Notify(_ context.Context, r conversationapi.NotifyRequest) (conversationapi.Notice, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.notices == nil {
+		panic("the test world has no notify")
+	}
+	*w.notices = append(*w.notices, deref(r.Urgency))
+	return conversationapi.Notice{Id: fmt.Sprintf("ntc_%d", len(*w.notices)), Utterance: r.Utterance, Title: r.Title, Urgency: deref(r.Urgency), Deliveries: []conversationapi.NoticeDelivery{}}, nil
+}
+
+// OpenStream: the world has one stream. It answers only with notices on,
+// as Notify.
+func (w *turnWorld) OpenStream(_ context.Context, r conversationapi.OpenStreamRequest) (conversationapi.Stream, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.notices == nil {
+		panic("the test world has no open-stream")
+	}
+	return conversationapi.Stream{Id: "str_1", Persona: r.Persona, Person: deref(r.Person)}, nil
+}
+
+// PutAttention keeps the last request, for the quiet mode tool.
+func (w *turnWorld) PutAttention(_ context.Context, r conversationapi.PutAttentionRequest) (conversationapi.Attention, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.attention = &r
+	return conversationapi.Attention{Person: deref(r.Person), QuietUntilMs: r.QuietUntilMs, Zone: "UTC", Hours: []conversationapi.AttentionHours{}}, nil
+}
+
+func (w *turnWorld) noticeUrgencies() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(*w.notices)
 }
 
 func (w *turnWorld) GetUtterance(_ context.Context, r conversationapi.GetUtteranceRequest) (conversationapi.Utterance, error) {
@@ -67,7 +109,8 @@ func (w *turnWorld) Post(_ context.Context, r conversationapi.PostRequest) (conv
 		}
 	}
 	u := conversationapi.Utterance{Id: fmt.Sprintf("utt_%d", len(w.utts)+1), Stream: r.Stream, Seq: uint64(len(w.utts) + 1),
-		Author: deref(r.Author), AuthorKind: deref(r.AuthorKind), Modality: deref(r.Modality), Text: r.Text, Attachments: []conversationapi.Ref{}}
+		Author: deref(r.Author), AuthorKind: deref(r.AuthorKind), Modality: deref(r.Modality), Text: r.Text, Attachments: []conversationapi.Ref{},
+		CreatedMs: uint64(time.Now().UnixMilli())}
 	w.utts = append(w.utts, u)
 	if r.Key != nil {
 		w.keys[*r.Key] = u.Id

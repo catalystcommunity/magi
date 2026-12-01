@@ -39,7 +39,7 @@ var toolRules = map[string]toolRule{
 	"start_code_change": writeRule, "investigate": writeRule, "decide_task": writeRule, "cancel_task": writeRule,
 	"magi_system": readRule,
 	"list_tasks":  readRule, "task_status": readRule, "task_diff": readRule, "terminal_link": readRule, "list_runners": readRule, "list_models": readRule,
-	"send_notice": writeRule, "list_devices": readRule,
+	"send_notice": writeRule, "list_devices": readRule, "quiet_mode": writeRule,
 	"web_search": publicRule, "read_page": publicRule,
 	"add_todo": writeRule, "set_reminder": writeRule, "list_todos": readRule, "finish_todo": writeRule, "change_todo": writeRule,
 	"make_page": writeRule, "connect_account": writeRule,

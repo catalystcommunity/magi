@@ -409,6 +409,28 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeListNoticesResponse(resp)
 		},
+		"get-attention": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeGetAttentionRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.GetAttention(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAttention(resp)
+		},
+		"put-attention": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodePutAttentionRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.PutAttention(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAttention(resp)
+		},
 		"start-task": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeStartTaskRequest(b)
 			if err != nil {

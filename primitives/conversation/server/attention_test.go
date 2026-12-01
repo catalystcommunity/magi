@@ -212,3 +212,112 @@ func deref[T any](p *T) T {
 	}
 	return z
 }
+
+// The attention settings hold a notice: quiet mode holds each urgency, a
+// page included, and the hours of an urgency hold a notice outside them.
+// A change of the settings releases what it holds no more.
+func TestAttentionSettingsHoldNotices(t *testing.T) {
+	e := setup(t, 1, 50*time.Millisecond)
+	ctx := context.Background()
+	must[api.Persona](t)(e.client(0, "user:root@example.local", server.ScopeAdmin).PutPersona(ctx, api.PutPersonaRequest{Id: magi, Name: "Magi", Sharing: "private"}))
+	a, b, svc := e.client(0, alice), e.client(0, bob), e.client(0, "service:magi", server.ScopeActAs)
+	st := must[api.Stream](t)(a.OpenStream(ctx, api.OpenStreamRequest{Persona: magi}))
+	must[api.Device](t)(a.PutDevice(ctx, api.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel", Can: []string{"notify"}}))
+	notify := func(text, urgency string) api.Notice {
+		t.Helper()
+		msg := must[api.Utterance](t)(svc.Post(ctx, api.PostRequest{Stream: st.Id, Text: text, Author: ptr(magi), AuthorKind: ptr("persona")}))
+		return must[api.Notice](t)(svc.Notify(ctx, api.NotifyRequest{Utterance: msg.Id, Title: text, Urgency: ptr(urgency)}))
+	}
+	pending := func() []string {
+		t.Helper()
+		var titles []string
+		for _, n := range must[api.WaitNoticesResponse](t)(a.WaitNotices(ctx, api.WaitNoticesRequest{Device: "phone-0001"})).Notices {
+			titles = append(titles, n.Title)
+		}
+		return titles
+	}
+	// No settings: defaults, and a page goes at once.
+	def := must[api.Attention](t)(a.GetAttention(ctx, api.GetAttentionRequest{}))
+	if def.Person != alice || def.QuietUntilMs != nil || def.Zone != "UTC" || len(def.Hours) != 0 {
+		t.Fatalf("default settings = %+v", def)
+	}
+	if n := notify("The site is down", "page"); n.Urgency != "page" || n.DeliverAfterMs != nil {
+		t.Fatalf("page = %+v", n)
+	}
+	if got := pending(); len(got) != 1 || got[0] != "The site is down" {
+		t.Fatalf("pending = %v", got)
+	}
+	must[api.Notice](t)(a.DeliverNotice(ctx, api.DeliverNoticeRequest{Id: must[api.ListNoticesResponse](t)(a.ListNotices(ctx, api.ListNoticesRequest{})).Notices[0].Id, Device: "phone-0001", How: "notified"}))
+
+	// Quiet mode: a page waits too. The list shows the held notice.
+	until := uint64(time.Now().Add(time.Hour).UnixMilli())
+	q := must[api.Attention](t)(a.PutAttention(ctx, api.PutAttentionRequest{QuietUntilMs: &until}))
+	if deref(q.QuietUntilMs) != until {
+		t.Fatalf("quiet = %+v", q)
+	}
+	held := notify("The site is down again", "page")
+	if deref(held.DeliverAfterMs) != until {
+		t.Fatalf("a page in quiet mode: %+v", held)
+	}
+	notify("The report is ready", "low")
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("quiet mode gave %v to a device", got)
+	}
+	if l := must[api.ListNoticesResponse](t)(a.ListNotices(ctx, api.ListNoticesRequest{Open: ptr(true)})); len(l.Notices) != 3 || deref(l.Notices[0].DeliverAfterMs) != until {
+		t.Fatalf("list = %+v", l.Notices)
+	}
+	// The end of quiet mode releases the two notices.
+	off := must[api.Attention](t)(a.PutAttention(ctx, api.PutAttentionRequest{QuietUntilMs: ptr(uint64(0))}))
+	if off.QuietUntilMs != nil {
+		t.Fatalf("quiet off = %+v", off)
+	}
+	if got := pending(); len(got) != 2 || got[0] != "The site is down again" || got[1] != "The report is ready" {
+		t.Fatalf("after quiet mode: %v", got)
+	}
+	for _, n := range must[api.ListNoticesResponse](t)(a.ListNotices(ctx, api.ListNoticesRequest{Open: ptr(true)})).Notices {
+		must[api.Notice](t)(a.AckNotice(ctx, api.AckNoticeRequest{Id: n.Id}))
+	}
+
+	// Hours for "normal" that do not have this time: a normal notice
+	// waits for the start, and a page does not wait.
+	now := time.Now().UTC()
+	start, end := now.Add(2*time.Hour).Format("15:04"), now.Add(3*time.Hour).Format("15:04")
+	h := must[api.Attention](t)(a.PutAttention(ctx, api.PutAttentionRequest{Zone: ptr("UTC"), Hours: []api.AttentionHours{{Urgency: "normal", Start: start, End: end}}}))
+	if len(h.Hours) != 1 || h.Hours[0].Start != start {
+		t.Fatalf("hours = %+v", h)
+	}
+	wait := notify("The task is ready for review", "normal")
+	if d := time.UnixMilli(int64(deref(wait.DeliverAfterMs))).Sub(now); d < 119*time.Minute || d > 121*time.Minute {
+		t.Fatalf("a normal notice outside its hours waits %v, want 2 hours", d)
+	}
+	notify("Customers get errors", "page")
+	if got := pending(); len(got) != 1 || got[0] != "Customers get errors" {
+		t.Fatalf("with hours for normal: %v", got)
+	}
+	// No hours: the normal notice goes now.
+	must[api.Attention](t)(a.PutAttention(ctx, api.PutAttentionRequest{Hours: []api.AttentionHours{}}))
+	if got := pending(); len(got) != 2 {
+		t.Fatalf("after the hours were removed: %v", got)
+	}
+
+	// Checks of the request, and the settings of a different person.
+	for _, bad := range []api.PutAttentionRequest{
+		{Zone: ptr("Mars/Olympus")},
+		{Hours: []api.AttentionHours{{Urgency: "loud", Start: "07:00", End: "22:00"}}},
+		{Hours: []api.AttentionHours{{Urgency: "normal", Start: "7am", End: "22:00"}}},
+		{Hours: []api.AttentionHours{{Urgency: "normal", Start: "07:00", End: "07:00"}}},
+		{Hours: []api.AttentionHours{{Urgency: "normal", Start: "07:00", End: "22:00"}, {Urgency: "normal", Start: "08:00", End: "21:00"}}},
+		{QuietUntilMs: ptr(uint64(time.Now().Add(40 * 24 * time.Hour).UnixMilli()))},
+	} {
+		_, err := a.PutAttention(ctx, bad)
+		wantCode(t, err, http.StatusBadRequest)
+	}
+	_, err := b.GetAttention(ctx, api.GetAttentionRequest{Person: ptr(alice)})
+	wantCode(t, err, http.StatusForbidden)
+	_, err = b.PutAttention(ctx, api.PutAttentionRequest{Person: ptr(alice), QuietUntilMs: &until})
+	wantCode(t, err, http.StatusForbidden)
+	// A service with act-as sets quiet mode for the person (the persona tool).
+	if s := must[api.Attention](t)(svc.PutAttention(ctx, api.PutAttentionRequest{Person: ptr(alice), QuietUntilMs: &until})); deref(s.QuietUntilMs) != until || s.Person != alice {
+		t.Fatalf("by a service = %+v", s)
+	}
+}

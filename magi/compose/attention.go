@@ -31,7 +31,7 @@ func device(d conversationapi.Device) magiapi.Device {
 
 func notice(n conversationapi.Notice) magiapi.Notice {
 	out := magiapi.Notice{Id: n.Id, Persona: n.Persona, Message: n.Utterance, Title: n.Title, Text: n.Text, Urgency: n.Urgency,
-		Device: n.Device, CreatedMs: n.CreatedMs, AckedMs: n.AckedMs, Deliveries: []magiapi.NoticeDelivery{}}
+		Device: n.Device, CreatedMs: n.CreatedMs, AckedMs: n.AckedMs, Deliveries: []magiapi.NoticeDelivery{}, DeliverAfterMs: n.DeliverAfterMs}
 	for _, d := range n.Deliveries {
 		out.Deliveries = append(out.Deliveries, magiapi.NoticeDelivery{Device: d.Device, How: d.How, AtMs: d.AtMs})
 	}
@@ -111,6 +111,34 @@ func (m *Service) DeliverNotice(ctx context.Context, req magiapi.DeliverNoticeRe
 func (m *Service) AckNotice(ctx context.Context, req magiapi.AckNoticeRequest) (magiapi.Notice, error) {
 	n, err := m.S.Conversation.AckNotice(AsCaller(ctx), conversationapi.AckNoticeRequest{Id: req.Id, Device: req.Device})
 	return notice(n), err
+}
+
+func attention(a conversationapi.Attention) magiapi.Attention {
+	out := magiapi.Attention{QuietUntilMs: a.QuietUntilMs, Zone: a.Zone, Hours: []magiapi.AttentionHours{}, UpdatedMs: a.UpdatedMs}
+	for _, h := range a.Hours {
+		out.Hours = append(out.Hours, magiapi.AttentionHours{Urgency: h.Urgency, Start: h.Start, End: h.End})
+	}
+	return out
+}
+
+// GetAttention and PutAttention pass the attention settings of the caller
+// through: the conversation service keeps them and applies them to each
+// notice (quiet mode, and the hours of an urgency).
+func (m *Service) GetAttention(ctx context.Context, _ magiapi.GetAttentionRequest) (magiapi.Attention, error) {
+	a, err := m.S.Conversation.GetAttention(AsCaller(ctx), conversationapi.GetAttentionRequest{})
+	return attention(a), err
+}
+
+func (m *Service) PutAttention(ctx context.Context, req magiapi.PutAttentionRequest) (magiapi.Attention, error) {
+	in := conversationapi.PutAttentionRequest{QuietUntilMs: req.QuietUntilMs, Zone: req.Zone}
+	if req.Hours != nil {
+		in.Hours = []conversationapi.AttentionHours{}
+		for _, h := range req.Hours {
+			in.Hours = append(in.Hours, conversationapi.AttentionHours{Urgency: h.Urgency, Start: h.Start, End: h.End})
+		}
+	}
+	a, err := m.S.Conversation.PutAttention(AsCaller(ctx), in)
+	return attention(a), err
 }
 
 func (m *Service) ListNotices(ctx context.Context, req magiapi.ListNoticesRequest) (magiapi.ListNoticesResponse, error) {

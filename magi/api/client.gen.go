@@ -433,6 +433,32 @@ func (c *MagiClient) ListNotices(ctx context.Context, req ListNoticesRequest) (L
 	return DecodeListNoticesResponse(csilResp)
 }
 
+func (c *MagiClient) GetAttention(ctx context.Context, req GetAttentionRequest) (Attention, error) {
+	var csilZero Attention
+	csilReq, csilErr := EncodeGetAttentionRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "get-attention", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAttention(csilResp)
+}
+
+func (c *MagiClient) PutAttention(ctx context.Context, req PutAttentionRequest) (Attention, error) {
+	var csilZero Attention
+	csilReq, csilErr := EncodePutAttentionRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "put-attention", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAttention(csilResp)
+}
+
 func (c *MagiClient) StartTask(ctx context.Context, req StartTaskRequest) (Task, error) {
 	var csilZero Task
 	csilReq, csilErr := EncodeStartTaskRequest(req)

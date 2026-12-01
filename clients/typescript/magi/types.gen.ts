@@ -473,8 +473,10 @@ export interface CheckOverlapResponse {
  * person: to one device ("send it to my phone"), or to all devices. kind
  * is "phone", "browser", "desktop", or "speaker". can: "speak", "notify",
  * "show". active: the person uses the client now. urgency: "low" (show),
- * "normal" (say at the next pause), "high" (say at once). how: "spoken",
- * "shown", "notified".
+ * "normal" (say at the next pause), "high" (say at once), "page"
+ * (interrupt on each device, also through its do-not-disturb mode, until
+ * the person acknowledges it). deliver_after_ms: the attention settings
+ * hold the notice until this time. how: "spoken", "shown", "notified".
  */
 export interface Device {
   id: string;
@@ -559,6 +561,40 @@ export interface Notice {
   createdMs: number;
   ackedMs?: number;
   deliveries: NoticeDelivery[];
+  deliverAfterMs?: number;
+}
+
+/**
+ * The attention settings of the caller: when notices can interrupt
+ * (docs/attention.md). quiet_until_ms: quiet mode; until this time no
+ * notice goes to a device, a page included. hours: for an urgency, the
+ * hours of the day ("HH:MM" in zone) in which its notices go to devices;
+ * an urgency with no entry has no limit.
+ */
+export interface AttentionHours {
+  urgency: string;
+  start: string;
+  end: string;
+}
+
+export interface Attention {
+  quietUntilMs?: number;
+  zone: string;
+  hours: AttentionHours[];
+  updatedMs: number;
+}
+
+export interface GetAttentionRequest {
+}
+
+/**
+ * A field that is absent keeps its value. quiet_until_ms 0 ends quiet
+ * mode.
+ */
+export interface PutAttentionRequest {
+  quietUntilMs?: number;
+  zone?: string;
+  hours?: AttentionHours[];
 }
 
 export interface WaitNoticesRequest {

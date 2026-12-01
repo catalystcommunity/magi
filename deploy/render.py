@@ -390,8 +390,13 @@ def render(img, v):
             sys.exit("SEARCH needs EGRESS: SearXNG and the pages go through the egress proxy")
         search_env = [{"name": "MAGI_SEARCH_URL", "value": f"http://search.{ns}.svc:8080"}]
         out += search(v)
+    # WATCHES=true: the ConfigMap magi-watches has watches.json, the sites
+    # that Magi looks at (docs/attention.md, "Watches").
+    watch_env = []
+    if v.get("WATCHES") == "true":
+        watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *svc_token, *persona, {"name": "MAGI_MODELS_URL", "value": urls["models"]}, *egress_env, *detector_env, *search_env,
+        *model, *svc_token, *persona, {"name": "MAGI_MODELS_URL", "value": urls["models"]}, *egress_env, *detector_env, *search_env, *watch_env,
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
         {"name": "MAGI_ENV_IMAGE", "value": v["ENV_IMAGE"]},
         # RUNNER: the default runner for code changes (RunnerService).
@@ -420,6 +425,8 @@ def render(img, v):
         configmap(mg, "magi-egress-ca", "/etc/magi/egress-ca")
     if egress and v.get("EGRESS_RULES") == "true":
         configmap(mg, "magi-egress-rules", "/etc/magi/egress-rules")
+    if v.get("WATCHES") == "true":
+        configmap(mg, "magi-watches", "/etc/magi/watches")
     out += mg
     # The apprentice worker has no Service; it only claims work.
     # With MODEL_EGRESS, the apprentice is the proxy user svc_apprentice:

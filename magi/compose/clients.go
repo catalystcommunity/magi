@@ -59,6 +59,9 @@ type Config struct {
 	// LexiconEditors are user subjects that can change the household
 	// lexicon. Empty means the admins.
 	LexiconEditors []string
+	// Watches are the sites that Magi looks at (watch.go): the file of
+	// MAGI_WATCHES.
+	Watches []Watch
 	// NoteTaker turns on the note taker (notetaker.go) in persona turns
 	// that can record knowledge. MAGI_NOTE_TAKER=false turns it off.
 	NoteTaker bool
@@ -220,6 +223,13 @@ func ConfigFromEnv() (Config, error) {
 		if c.Egress != "" {
 			c.EnvNetwork = "proxy"
 		}
+	}
+	if f := os.Getenv("MAGI_WATCHES"); f != "" {
+		ws, err := LoadWatches(f)
+		if err != nil {
+			return c, err
+		}
+		c.Watches = ws
 	}
 	if f := os.Getenv("MAGI_EGRESS_RULES"); f != "" {
 		r, err := LoadEgressRules(f)

@@ -116,6 +116,12 @@ class MagiClient(private val transport: Transport) {
     fun listNotices(request: ListNoticesRequest): ListNoticesResponse {
         return decode<ListNoticesResponse>(transport.call("MagiService", "list-notices", encode(request)))
     }
+    fun getAttention(request: GetAttentionRequest): Attention {
+        return decode<Attention>(transport.call("MagiService", "get-attention", encode(request)))
+    }
+    fun putAttention(request: PutAttentionRequest): Attention {
+        return decode<Attention>(transport.call("MagiService", "put-attention", encode(request)))
+    }
     fun startTask(request: StartTaskRequest): Task {
         return decode<Task>(transport.call("MagiService", "start-task", encode(request)))
     }

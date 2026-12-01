@@ -4445,7 +4445,7 @@ func csilEncNotice(csilV Notice, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 10)
+	csilEntries := make(cborMap, 0, 11)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText(csilV.Text)})
 	csilEntries = append(csilEntries, cborEntry{cborText("title"), cborText(csilV.Title)})
@@ -4460,6 +4460,9 @@ func csilEncNotice(csilV Notice, csilDepth int) (cborValue, error) {
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("deliveries"), csilE.val(cborEncArray(csilV.Deliveries, func(csilElem NoticeDelivery) (cborValue, error) { return csilEncNoticeDelivery(csilElem, csilDepth+1) }))})
+	if csilV.DeliverAfterMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("deliver_after_ms"), cborUint((*csilV.DeliverAfterMs))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -4568,6 +4571,13 @@ func csilDecNotice(csilRoot cborValue) (Notice, error) {
 		}
 		csilOut.Deliveries = csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "deliver_after_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.DeliverAfterMs = &csilVal
+	}
 	return csilOut, nil
 }
 
@@ -4584,6 +4594,240 @@ func DecodeNotice(csilData []byte) (Notice, error) {
 		return csilZero, csilErr
 	}
 	return csilDecNotice(csilRoot)
+}
+
+// csilEncAttentionHours builds the canonical CBOR value tree for a AttentionHours.
+func csilEncAttentionHours(csilV AttentionHours, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	csilEntries = append(csilEntries, cborEntry{cborText("end"), cborText(csilV.End)})
+	csilEntries = append(csilEntries, cborEntry{cborText("start"), cborText(csilV.Start)})
+	csilEntries = append(csilEntries, cborEntry{cborText("urgency"), cborText(csilV.Urgency)})
+	return csilEntries, nil
+}
+
+// csilDecAttentionHours reconstructs a AttentionHours from a decoded CBOR value tree.
+func csilDecAttentionHours(csilRoot cborValue) (AttentionHours, error) {
+	var csilOut AttentionHours
+	{
+		csilField, csilErr := cborRequire(csilRoot, "urgency")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Urgency = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "start")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Start = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "end")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.End = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAttentionHours encodes a AttentionHours to canonical CSIL CBOR bytes.
+func EncodeAttentionHours(csilV AttentionHours) ([]byte, error) {
+	return cborEncodeE(csilEncAttentionHours(csilV, 0))
+}
+
+// DecodeAttentionHours decodes canonical CSIL CBOR bytes into a AttentionHours.
+func DecodeAttentionHours(csilData []byte) (AttentionHours, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AttentionHours
+		return csilZero, csilErr
+	}
+	return csilDecAttentionHours(csilRoot)
+}
+
+// csilEncAttention builds the canonical CBOR value tree for a Attention.
+func csilEncAttention(csilV Attention, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("zone"), cborText(csilV.Zone)})
+	csilEntries = append(csilEntries, cborEntry{cborText("hours"), csilE.val(cborEncArray(csilV.Hours, func(csilElem AttentionHours) (cborValue, error) { return csilEncAttentionHours(csilElem, csilDepth+1) }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	if csilV.QuietUntilMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("quiet_until_ms"), cborUint((*csilV.QuietUntilMs))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecAttention reconstructs a Attention from a decoded CBOR value tree.
+func csilDecAttention(csilRoot cborValue) (Attention, error) {
+	var csilOut Attention
+	if csilField, csilOk := cborMapGet(csilRoot, "quiet_until_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.QuietUntilMs = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "zone")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Zone = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "hours")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AttentionHours, error) { return cborDecArray(csilV, csilDecAttentionHours) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Hours = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "updated_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UpdatedMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAttention encodes a Attention to canonical CSIL CBOR bytes.
+func EncodeAttention(csilV Attention) ([]byte, error) {
+	return cborEncodeE(csilEncAttention(csilV, 0))
+}
+
+// DecodeAttention decodes canonical CSIL CBOR bytes into a Attention.
+func DecodeAttention(csilData []byte) (Attention, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero Attention
+		return csilZero, csilErr
+	}
+	return csilDecAttention(csilRoot)
+}
+
+// csilEncGetAttentionRequest builds the canonical CBOR value tree for a GetAttentionRequest.
+func csilEncGetAttentionRequest(csilV GetAttentionRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 0)
+	return csilEntries, nil
+}
+
+// csilDecGetAttentionRequest reconstructs a GetAttentionRequest from a decoded CBOR value tree.
+func csilDecGetAttentionRequest(csilRoot cborValue) (GetAttentionRequest, error) {
+	var csilOut GetAttentionRequest
+	return csilOut, nil
+}
+
+// EncodeGetAttentionRequest encodes a GetAttentionRequest to canonical CSIL CBOR bytes.
+func EncodeGetAttentionRequest(csilV GetAttentionRequest) ([]byte, error) {
+	return cborEncodeE(csilEncGetAttentionRequest(csilV, 0))
+}
+
+// DecodeGetAttentionRequest decodes canonical CSIL CBOR bytes into a GetAttentionRequest.
+func DecodeGetAttentionRequest(csilData []byte) (GetAttentionRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero GetAttentionRequest
+		return csilZero, csilErr
+	}
+	return csilDecGetAttentionRequest(csilRoot)
+}
+
+// csilEncPutAttentionRequest builds the canonical CBOR value tree for a PutAttentionRequest.
+func csilEncPutAttentionRequest(csilV PutAttentionRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 3)
+	if csilV.Zone != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("zone"), cborText((*csilV.Zone))})
+	}
+	if csilV.Hours != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("hours"), csilE.val(cborEncArray(csilV.Hours, func(csilElem AttentionHours) (cborValue, error) { return csilEncAttentionHours(csilElem, csilDepth+1) }))})
+	}
+	if csilV.QuietUntilMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("quiet_until_ms"), cborUint((*csilV.QuietUntilMs))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecPutAttentionRequest reconstructs a PutAttentionRequest from a decoded CBOR value tree.
+func csilDecPutAttentionRequest(csilRoot cborValue) (PutAttentionRequest, error) {
+	var csilOut PutAttentionRequest
+	if csilField, csilOk := cborMapGet(csilRoot, "quiet_until_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.QuietUntilMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "zone"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Zone = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "hours"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]AttentionHours, error) { return cborDecArray(csilV, csilDecAttentionHours) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Hours = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePutAttentionRequest encodes a PutAttentionRequest to canonical CSIL CBOR bytes.
+func EncodePutAttentionRequest(csilV PutAttentionRequest) ([]byte, error) {
+	return cborEncodeE(csilEncPutAttentionRequest(csilV, 0))
+}
+
+// DecodePutAttentionRequest decodes canonical CSIL CBOR bytes into a PutAttentionRequest.
+func DecodePutAttentionRequest(csilData []byte) (PutAttentionRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PutAttentionRequest
+		return csilZero, csilErr
+	}
+	return csilDecPutAttentionRequest(csilRoot)
 }
 
 // csilEncWaitNoticesRequest builds the canonical CBOR value tree for a WaitNoticesRequest.

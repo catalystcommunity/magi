@@ -412,6 +412,10 @@ class MainActivity : Activity() {
             }
         m.menu.add(if (Talk.prints.enrolled) "Your voice (Magi knows it)" else "Your voice (teach Magi)").setOnMenuItemClickListener { showVoiceSetup(); true }
         m.menu.add(if (AssistantService.active(this)) "Assistant app: Magi" else "Make Magi the assistant app").setOnMenuItemClickListener { showAssistant(); true }
+        // A page sounds as an alarm. With the do-not-disturb access of the
+        // phone it sounds also in "total silence".
+        m.menu.add(if (Attention.pagesPassDnd(this)) "Pages pass Do Not Disturb" else "Let pages pass Do Not Disturb")
+            .setOnMenuItemClickListener { Attention.askDndAccess(this); true }
         val theme = m.menu.addSubMenu("Theme")
         for ((label, value) in listOf("Dark" to "dark", "Light" to "light", "As the phone" to "system")) {
             theme.add(label).apply { isCheckable = true; isChecked = settings.theme == value }
@@ -1121,9 +1125,13 @@ class MainActivity : Activity() {
     private fun openNotice(intent: Intent?) {
         val id = intent?.getStringExtra(Attention.EXTRA_NOTICE) ?: return
         val p = intent.getStringExtra(Attention.EXTRA_PERSONA)
+        val page = intent.getBooleanExtra(Attention.EXTRA_PAGE, false)
         intent.removeExtra(Attention.EXTRA_NOTICE)
         if (settings.token == null) return
-        background(null) { Attention.ack(this, client(), id) }
+        // Android opens the app for a page with no touch of the person (the
+        // alarm on the screen), so that is no acknowledgement: the person
+        // acknowledges a page with the button of the notice.
+        if (!page) background(null) { Attention.ack(this, client(), id) }
         if (p != null && p != persona) showConversation(p)
     }
 

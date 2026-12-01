@@ -156,19 +156,49 @@ type DeviceReport struct {
 
 // Notice represents a structured data type
 type Notice struct {
-	Id         string           `json:"id" yaml:"id"`
-	Person     string           `json:"person" yaml:"person"`
-	Persona    string           `json:"persona" yaml:"persona"`
-	Stream     string           `json:"stream" yaml:"stream"`
-	Utterance  string           `json:"utterance" yaml:"utterance"`
-	Title      string           `json:"title" yaml:"title"`
-	Text       string           `json:"text" yaml:"text"`
-	Urgency    string           `json:"urgency" yaml:"urgency"`
-	Device     *string          `json:"device,omitempty" yaml:"device,omitempty"`
-	CreatedMs  uint64           `json:"created_ms" yaml:"created_ms"`
-	AckedMs    *uint64          `json:"acked_ms,omitempty" yaml:"acked_ms,omitempty"`
-	AckedBy    *string          `json:"acked_by,omitempty" yaml:"acked_by,omitempty"`
-	Deliveries []NoticeDelivery `json:"deliveries" yaml:"deliveries"`
+	Id             string           `json:"id" yaml:"id"`
+	Person         string           `json:"person" yaml:"person"`
+	Persona        string           `json:"persona" yaml:"persona"`
+	Stream         string           `json:"stream" yaml:"stream"`
+	Utterance      string           `json:"utterance" yaml:"utterance"`
+	Title          string           `json:"title" yaml:"title"`
+	Text           string           `json:"text" yaml:"text"`
+	Urgency        string           `json:"urgency" yaml:"urgency"`
+	Device         *string          `json:"device,omitempty" yaml:"device,omitempty"`
+	CreatedMs      uint64           `json:"created_ms" yaml:"created_ms"`
+	AckedMs        *uint64          `json:"acked_ms,omitempty" yaml:"acked_ms,omitempty"`
+	AckedBy        *string          `json:"acked_by,omitempty" yaml:"acked_by,omitempty"`
+	Deliveries     []NoticeDelivery `json:"deliveries" yaml:"deliveries"`
+	DeliverAfterMs *uint64          `json:"deliver_after_ms,omitempty" yaml:"deliver_after_ms,omitempty"`
+}
+
+// AttentionHours represents a structured data type
+type AttentionHours struct {
+	Urgency string `json:"urgency" yaml:"urgency"`
+	Start   string `json:"start" yaml:"start"`
+	End     string `json:"end" yaml:"end"`
+}
+
+// Attention represents a structured data type
+type Attention struct {
+	Person       string           `json:"person" yaml:"person"`
+	QuietUntilMs *uint64          `json:"quiet_until_ms,omitempty" yaml:"quiet_until_ms,omitempty"`
+	Zone         string           `json:"zone" yaml:"zone"`
+	Hours        []AttentionHours `json:"hours" yaml:"hours"`
+	UpdatedMs    uint64           `json:"updated_ms" yaml:"updated_ms"`
+}
+
+// GetAttentionRequest represents a structured data type
+type GetAttentionRequest struct {
+	Person *string `json:"person,omitempty" yaml:"person,omitempty"`
+}
+
+// PutAttentionRequest represents a structured data type
+type PutAttentionRequest struct {
+	Person       *string          `json:"person,omitempty" yaml:"person,omitempty"`
+	QuietUntilMs *uint64          `json:"quiet_until_ms,omitempty" yaml:"quiet_until_ms,omitempty"`
+	Zone         *string          `json:"zone,omitempty" yaml:"zone,omitempty"`
+	Hours        []AttentionHours `json:"hours,omitempty" yaml:"hours,omitempty"`
 }
 
 // NoticeDelivery represents a structured data type

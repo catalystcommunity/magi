@@ -497,3 +497,29 @@ func (c *ConversationClient) ListNotices(ctx context.Context, req ListNoticesReq
 	}
 	return DecodeListNoticesResponse(csilResp)
 }
+
+func (c *ConversationClient) GetAttention(ctx context.Context, req GetAttentionRequest) (Attention, error) {
+	var csilZero Attention
+	csilReq, csilErr := EncodeGetAttentionRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ConversationService", "get-attention", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAttention(csilResp)
+}
+
+func (c *ConversationClient) PutAttention(ctx context.Context, req PutAttentionRequest) (Attention, error) {
+	var csilZero Attention
+	csilReq, csilErr := EncodePutAttentionRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ConversationService", "put-attention", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAttention(csilResp)
+}

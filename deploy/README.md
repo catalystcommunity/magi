@@ -89,6 +89,7 @@ RUNNER=                       # optional: default runner for code changes
 PUBLISHER=                    # optional: runner that pushes merged changes upstream
 ADMINS=                       # optional: user subjects for operator calls, comma-separated
 LEXICON_EDITORS=              # optional: user subjects that can change the household lexicon; empty: ADMINS
+WATCHES=                      # optional: true mounts ConfigMap magi-watches (watches.json) into magi: the sites that Magi looks at
 EGRESS=                       # optional: true adds the egress proxy (see "Egress proxy")
 EGRESS_RULES=                 # optional: true mounts ConfigMap magi-egress-rules into magi
 EGRESS_SSH=                   # optional: true lets the proxy end SSH (Secret magi-egress-ssh-key)

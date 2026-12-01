@@ -1109,6 +1109,8 @@ endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
 `MAGI_RELEASE_URL`, `MAGI_IMAGE_REGISTRY`, `MAGI_IMAGE_PULL_REGISTRY`,
 `MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE`, `MAGI_RELEASE_TARGET`,
+`MAGI_WATCHES` (the file of the sites that Magi looks at; see
+`docs/attention.md`, "Watches"),
 `MAGI_EGRESS_URL` (the egress proxy API; set it when the installation has
 the proxy), `MAGI_EGRESS_RULES` (the rules file; without it, `evaluate`
 gives `review` for each flow), `MAGI_ENV_NETWORK` (the execution network of code-change

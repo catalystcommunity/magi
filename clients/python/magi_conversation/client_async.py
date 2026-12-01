@@ -171,3 +171,11 @@ class ConversationAsyncClient:
         """list-notices"""
         return ListNoticesResponse.from_cbor(await self._transport.call("ConversationService", "list-notices", req.to_cbor()))
 
+    async def get_attention(self, req: GetAttentionRequest) -> Attention:
+        """get-attention"""
+        return Attention.from_cbor(await self._transport.call("ConversationService", "get-attention", req.to_cbor()))
+
+    async def put_attention(self, req: PutAttentionRequest) -> Attention:
+        """put-attention"""
+        return Attention.from_cbor(await self._transport.call("ConversationService", "put-attention", req.to_cbor()))
+

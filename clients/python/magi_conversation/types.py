@@ -604,6 +604,7 @@ class Notice:
     device: Optional[str] = None
     acked_ms: Optional[int] = None
     acked_by: Optional[str] = None
+    deliver_after_ms: Optional[int] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -633,12 +634,14 @@ class Notice:
             result['acked_by'] = self.acked_by
         if hasattr(self, 'deliveries') and self.deliveries is not None:
             result['deliveries'] = [item0.to_dict() for item0 in self.deliveries]
+        if hasattr(self, 'deliver_after_ms') and self.deliver_after_ms is not None:
+            result['deliver_after_ms'] = self.deliver_after_ms
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Notice':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), person=data.get('person'), persona=data.get('persona'), stream=data.get('stream'), utterance=data.get('utterance'), title=data.get('title'), text=data.get('text'), urgency=data.get('urgency'), device=data.get('device'), created_ms=data.get('created_ms'), acked_ms=data.get('acked_ms'), acked_by=data.get('acked_by'), deliveries=(None if data.get('deliveries') is None else [NoticeDelivery.from_dict(item0) for item0 in data['deliveries']]))
+        return cls(id=data.get('id'), person=data.get('person'), persona=data.get('persona'), stream=data.get('stream'), utterance=data.get('utterance'), title=data.get('title'), text=data.get('text'), urgency=data.get('urgency'), device=data.get('device'), created_ms=data.get('created_ms'), acked_ms=data.get('acked_ms'), acked_by=data.get('acked_by'), deliveries=(None if data.get('deliveries') is None else [NoticeDelivery.from_dict(item0) for item0 in data['deliveries']]), deliver_after_ms=data.get('deliver_after_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -646,6 +649,133 @@ class Notice:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'Notice':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AttentionHours:
+    urgency: str
+    start: str
+    end: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'urgency') and self.urgency is not None:
+            result['urgency'] = self.urgency
+        if hasattr(self, 'start') and self.start is not None:
+            result['start'] = self.start
+        if hasattr(self, 'end') and self.end is not None:
+            result['end'] = self.end
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AttentionHours':
+        """Create instance from dictionary."""
+        return cls(urgency=data.get('urgency'), start=data.get('start'), end=data.get('end'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AttentionHours':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class Attention:
+    person: str
+    zone: str
+    hours: List[AttentionHours]
+    updated_ms: int
+    quiet_until_ms: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'person') and self.person is not None:
+            result['person'] = self.person
+        if hasattr(self, 'quiet_until_ms') and self.quiet_until_ms is not None:
+            result['quiet_until_ms'] = self.quiet_until_ms
+        if hasattr(self, 'zone') and self.zone is not None:
+            result['zone'] = self.zone
+        if hasattr(self, 'hours') and self.hours is not None:
+            result['hours'] = [item0.to_dict() for item0 in self.hours]
+        if hasattr(self, 'updated_ms') and self.updated_ms is not None:
+            result['updated_ms'] = self.updated_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'Attention':
+        """Create instance from dictionary."""
+        return cls(person=data.get('person'), quiet_until_ms=data.get('quiet_until_ms'), zone=data.get('zone'), hours=(None if data.get('hours') is None else [AttentionHours.from_dict(item0) for item0 in data['hours']]), updated_ms=data.get('updated_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'Attention':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class GetAttentionRequest:
+    person: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'person') and self.person is not None:
+            result['person'] = self.person
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'GetAttentionRequest':
+        """Create instance from dictionary."""
+        return cls(person=data.get('person'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'GetAttentionRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class PutAttentionRequest:
+    person: Optional[str] = None
+    quiet_until_ms: Optional[int] = None
+    zone: Optional[str] = None
+    hours: Optional[List[AttentionHours]] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'person') and self.person is not None:
+            result['person'] = self.person
+        if hasattr(self, 'quiet_until_ms') and self.quiet_until_ms is not None:
+            result['quiet_until_ms'] = self.quiet_until_ms
+        if hasattr(self, 'zone') and self.zone is not None:
+            result['zone'] = self.zone
+        if hasattr(self, 'hours') and self.hours is not None:
+            result['hours'] = [item0.to_dict() for item0 in self.hours]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PutAttentionRequest':
+        """Create instance from dictionary."""
+        return cls(person=data.get('person'), quiet_until_ms=data.get('quiet_until_ms'), zone=data.get('zone'), hours=(None if data.get('hours') is None else [AttentionHours.from_dict(item0) for item0 in data['hours']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PutAttentionRequest':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

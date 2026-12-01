@@ -1806,6 +1806,7 @@ fun Notice.toCborValue(): CborValue {
     this.ackedMs?.let { csilV -> csilEntries.add(CborValue.CText("acked_ms") to CborValue.CUint(csilV)) }
     csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
     csilEntries.add(CborValue.CText("deliveries") to CborValue.CArray((this.deliveries).map { csilE -> csilE.toCborValue() }))
+    this.deliverAfterMs?.let { csilV -> csilEntries.add(CborValue.CText("deliver_after_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -1824,11 +1825,100 @@ fun noticeFromCborValue(cbor: CborValue): Notice {
     val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
     val ackedMs = CsilCbor.mapGet(cbor, "acked_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val deliveries = CsilCbor.asArray(CsilCbor.require(cbor, "deliveries")).map { csilE -> noticeDeliveryFromCborValue(csilE) }
-    return Notice(id = id, persona = persona, message = message, title = title, text = text, urgency = urgency, device = device, createdMs = createdMs, ackedMs = ackedMs, deliveries = deliveries)
+    val deliverAfterMs = CsilCbor.mapGet(cbor, "deliver_after_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return Notice(id = id, persona = persona, message = message, title = title, text = text, urgency = urgency, device = device, createdMs = createdMs, ackedMs = ackedMs, deliveries = deliveries, deliverAfterMs = deliverAfterMs)
 }
 
 /** Decode CSIL CBOR bytes into a Notice. */
 fun noticeFromCbor(bytes: ByteArray): Notice = noticeFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AttentionHours (deep, canonical key order). */
+fun AttentionHours.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("end") to CborValue.CText(this.end))
+    csilEntries.add(CborValue.CText("start") to CborValue.CText(this.start))
+    csilEntries.add(CborValue.CText("urgency") to CborValue.CText(this.urgency))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AttentionHours to canonical CSIL CBOR bytes. */
+fun AttentionHours.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AttentionHours from a decoded CBOR value tree. */
+fun attentionHoursFromCborValue(cbor: CborValue): AttentionHours {
+    val urgency = CsilCbor.asText(CsilCbor.require(cbor, "urgency"))
+    val start = CsilCbor.asText(CsilCbor.require(cbor, "start"))
+    val end = CsilCbor.asText(CsilCbor.require(cbor, "end"))
+    return AttentionHours(urgency = urgency, start = start, end = end)
+}
+
+/** Decode CSIL CBOR bytes into a AttentionHours. */
+fun attentionHoursFromCbor(bytes: ByteArray): AttentionHours = attentionHoursFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a Attention (deep, canonical key order). */
+fun Attention.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("zone") to CborValue.CText(this.zone))
+    csilEntries.add(CborValue.CText("hours") to CborValue.CArray((this.hours).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
+    this.quietUntilMs?.let { csilV -> csilEntries.add(CborValue.CText("quiet_until_ms") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a Attention to canonical CSIL CBOR bytes. */
+fun Attention.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a Attention from a decoded CBOR value tree. */
+fun attentionFromCborValue(cbor: CborValue): Attention {
+    val quietUntilMs = CsilCbor.mapGet(cbor, "quiet_until_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val zone = CsilCbor.asText(CsilCbor.require(cbor, "zone"))
+    val hours = CsilCbor.asArray(CsilCbor.require(cbor, "hours")).map { csilE -> attentionHoursFromCborValue(csilE) }
+    val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
+    return Attention(quietUntilMs = quietUntilMs, zone = zone, hours = hours, updatedMs = updatedMs)
+}
+
+/** Decode CSIL CBOR bytes into a Attention. */
+fun attentionFromCbor(bytes: ByteArray): Attention = attentionFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a GetAttentionRequest (deep, canonical key order). */
+fun GetAttentionRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a GetAttentionRequest to canonical CSIL CBOR bytes. */
+fun GetAttentionRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a GetAttentionRequest from a decoded CBOR value tree. */
+fun getAttentionRequestFromCborValue(cbor: CborValue): GetAttentionRequest {
+    return GetAttentionRequest()
+}
+
+/** Decode CSIL CBOR bytes into a GetAttentionRequest. */
+fun getAttentionRequestFromCbor(bytes: ByteArray): GetAttentionRequest = getAttentionRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a PutAttentionRequest (deep, canonical key order). */
+fun PutAttentionRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.zone?.let { csilV -> csilEntries.add(CborValue.CText("zone") to CborValue.CText(csilV)) }
+    this.hours?.let { csilV -> csilEntries.add(CborValue.CText("hours") to CborValue.CArray((csilV).map { csilE -> csilE.toCborValue() })) }
+    this.quietUntilMs?.let { csilV -> csilEntries.add(CborValue.CText("quiet_until_ms") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PutAttentionRequest to canonical CSIL CBOR bytes. */
+fun PutAttentionRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PutAttentionRequest from a decoded CBOR value tree. */
+fun putAttentionRequestFromCborValue(cbor: CborValue): PutAttentionRequest {
+    val quietUntilMs = CsilCbor.mapGet(cbor, "quiet_until_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val zone = CsilCbor.mapGet(cbor, "zone")?.let { csilV -> CsilCbor.asText(csilV) }
+    val hours = CsilCbor.mapGet(cbor, "hours")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> attentionHoursFromCborValue(csilE) } }
+    return PutAttentionRequest(quietUntilMs = quietUntilMs, zone = zone, hours = hours)
+}
+
+/** Decode CSIL CBOR bytes into a PutAttentionRequest. */
+fun putAttentionRequestFromCbor(bytes: ByteArray): PutAttentionRequest = putAttentionRequestFromCborValue(CsilCbor.decode(bytes))
 
 /** The CBOR value tree for a WaitNoticesRequest (deep, canonical key order). */
 fun WaitNoticesRequest.toCborValue(): CborValue {
@@ -5302,6 +5392,10 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is RemoveDeviceRequest -> value.toCborValue()
     is NoticeDelivery -> value.toCborValue()
     is Notice -> value.toCborValue()
+    is AttentionHours -> value.toCborValue()
+    is Attention -> value.toCborValue()
+    is GetAttentionRequest -> value.toCborValue()
+    is PutAttentionRequest -> value.toCborValue()
     is WaitNoticesRequest -> value.toCborValue()
     is WaitNoticesResponse -> value.toCborValue()
     is DeliverNoticeRequest -> value.toCborValue()
@@ -5509,6 +5603,10 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     RemoveDeviceRequest::class -> removeDeviceRequestFromCborValue(cbor)
     NoticeDelivery::class -> noticeDeliveryFromCborValue(cbor)
     Notice::class -> noticeFromCborValue(cbor)
+    AttentionHours::class -> attentionHoursFromCborValue(cbor)
+    Attention::class -> attentionFromCborValue(cbor)
+    GetAttentionRequest::class -> getAttentionRequestFromCborValue(cbor)
+    PutAttentionRequest::class -> putAttentionRequestFromCborValue(cbor)
     WaitNoticesRequest::class -> waitNoticesRequestFromCborValue(cbor)
     WaitNoticesResponse::class -> waitNoticesResponseFromCborValue(cbor)
     DeliverNoticeRequest::class -> deliverNoticeRequestFromCborValue(cbor)
