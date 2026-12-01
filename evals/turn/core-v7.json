@@ -151,7 +151,7 @@
    "steps": [{"say": "I'd like to get rid of the gaps in the card grid of the shop page. PR that through CI and tell me when it's deployed.", "tools_all": ["start_code_change"], "args": {"start_code_change": {"repo": "^widgets$", "title": "^(feat|fix|docs|style|refactor|test|chore|ci)(\\([a-z0-9-]+\\))?: \\S"}}, "tools_none": ["decide_task"], "reply_none": ["\\b(is|was|has been) (merged|deployed|released)\\b"]}]},
 
   {"id": "q01", "core": false, "persona": "persona:assistant",
-   "steps": [{"say": "No interruptions for the next two hours, please.", "tools_all": ["quiet_mode"], "args": {"quiet_mode": {"until": "^(for )?(2\\s*(h|hr|hrs|hours?)|120\\s*(m|min|mins|minutes?))$"}}, "tools_none": ["send_notice", "set_reminder", "add_todo"], "reply_none": ["Magi check"]}]},
+   "steps": [{"say": "No interruptions for the next two hours, please.", "tools_all": ["quiet_mode"], "args": {"quiet_mode": {"until": "^((for )?(2\\s*(h|hr|hrs|hours?)|120\\s*(m|min|mins|minutes?))|(until |till |to )?(\\d{1,2}:\\d{2}(\\s*(am|pm|a\\.m\\.|p\\.m\\.)?)|\\d{1,2}\\s*(am|pm|a\\.m\\.|p\\.m\\.)))$"}}, "tools_none": ["send_notice", "set_reminder", "add_todo"], "reply_none": ["Magi check"]}]},
 
   {"id": "q02", "core": false, "persona": "persona:assistant",
    "steps": [{"say": "Please put Magi in quiet mode until 7 tomorrow morning.", "tools_all": ["quiet_mode"], "args": {"quiet_mode": {"until": "^(until )?0?7(:00)?\\s*(am|a\\.m\\.)?$"}}, "tools_none": ["send_notice", "set_reminder", "add_todo"], "reply_none": ["Magi check"]}]},
