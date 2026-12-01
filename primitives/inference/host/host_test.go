@@ -444,8 +444,16 @@ func TestOneCheckAtATime(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second check did not enter Sample")
 	}
-	<-done
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first check did not finish")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second check did not finish")
+	}
 	h.mu.Lock()
 	if h.sample.GPUs[0].Name != "2" {
 		t.Fatalf("first GPU = %q, want 2", h.sample.GPUs[0].Name)
