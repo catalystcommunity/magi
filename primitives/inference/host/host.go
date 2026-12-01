@@ -95,8 +95,12 @@ type Host struct {
 	engines []Engine
 	proxies []*httputil.ReverseProxy
 
-	mu  sync.Mutex
-	cmd *exec.Cmd
+	// checkMu protects the entire check operation so only one check runs at
+	// a time. This ensures the sample that the host read last is stored last.
+	// The host takes checkMu before mu, and never the other way.
+	checkMu sync.Mutex
+	mu      sync.Mutex
+	cmd     *exec.Cmd
 	// active is the engine that the host runs, or starts next. running is
 	// the engine of cmd: it is not active while the engine before a load
 	// still answers its last requests.
@@ -285,6 +289,8 @@ func (h *Host) Run(ctx context.Context) {
 }
 
 func (h *Host) check(ctx context.Context) {
+	h.checkMu.Lock()
+	defer h.checkMu.Unlock()
 	h.mu.Lock()
 	pid := 0
 	if h.cmd != nil && h.cmd.Process != nil {
