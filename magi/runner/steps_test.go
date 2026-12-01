@@ -529,6 +529,14 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 	if !hasNote(fake.notes, "Running ./tools/check.sh") {
 		t.Fatalf("no note with 'Running ./tools/check.sh': %q", fake.notes)
 	}
+	// Check the artifact: the command ran and produced output.
+	art, ok := fake.artifacts["sha256:check-output"]
+	if !ok {
+		t.Fatalf("no check-output artifact")
+	}
+	if len(art) == 0 {
+		t.Fatalf("check-output artifact is empty")
+	}
 
 	// Empty CheckCommand falls back to the global check_command.
 	repo = r.Cfg.Repos["r"]
