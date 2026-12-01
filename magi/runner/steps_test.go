@@ -424,43 +424,52 @@ func TestReviewModelOfTheRun(t *testing.T) {
 
 // TestRepoCheckCommandWorkStep checks that a repo with CheckCommand set uses
 // it for the apprentice --check-command flag, that an empty CheckCommand
-// falls back to the global check_command, that an unknown repo has no flag,
-// and that a question gets no check command.
+// falls back to the global check_command, that an unknown repo uses the
+// global check_command, and that a question gets no check command.
 func TestRepoCheckCommandWorkStep(t *testing.T) {
-	// Check 3: a repo with CheckCommand set uses it.
+	// A repo with CheckCommand set uses it.
 	var cfg Config
 	cfg.Repos = map[string]Repo{"r": {CheckCommand: "make test"}, "other": {CheckCommand: "make other"}}
 	vars := map[string]string{"repo": "r", "check_command": "./tools/check.sh"}
 	_, _, args := workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, vars, cfg)
 	if !strings.Contains(args, "--check-command\nmake test") {
-		t.Errorf("check 3: arguments = %q, want --check-command\\nmake test", args)
+		t.Errorf("arguments = %q, want --check-command\\nmake test", args)
 	}
 	if strings.Contains(args, "./tools/check.sh") {
-		t.Errorf("check 3: arguments have the global default: %q", args)
+		t.Errorf("arguments have the global default: %q", args)
 	}
 	if strings.Contains(args, "make other") {
-		t.Errorf("check 3: arguments have the other repo: %q", args)
+		t.Errorf("arguments have the other repo: %q", args)
 	}
 
-	// Check 4 (work): a repo with empty CheckCommand falls back to global.
+	// A repo with empty CheckCommand falls back to the global check_command.
 	cfg.Repos = map[string]Repo{"r": {}}
-	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, vars, cfg)
-	if !strings.Contains(args, "--check-command\n./tools/check.sh") {
-		t.Errorf("check 4 (work): arguments = %q, want --check-command\\n./tools/check.sh", args)
+	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`,
+		map[string]string{"repo": "r", "check_command": "run-checks"}, cfg)
+	if !strings.Contains(args, "--check-command\nrun-checks") {
+		t.Errorf("arguments = %q, want --check-command\\nrun-checks", args)
 	}
 
-	// Check 7: no repo var and no Repos: no --check-command flag.
+	// An unknown repo uses the global check_command.
+	cfg.Repos = map[string]Repo{"r": {}}
+	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`,
+		map[string]string{"repo": "unknown", "check_command": "run-checks"}, cfg)
+	if !strings.Contains(args, "--check-command\nrun-checks") {
+		t.Errorf("arguments = %q, want --check-command\\nrun-checks", args)
+	}
+
+	// No repo var and no Repos: no --check-command flag.
 	_, _, args = workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, nil, Config{})
 	if strings.Contains(args, "--check-command") {
-		t.Errorf("check 7: arguments have --check-command without a repo: %q", args)
+		t.Errorf("arguments have --check-command without a repo: %q", args)
 	}
 
-	// Check 8: a question gets no check command.
+	// A question gets no check command.
 	cfg.Repos = map[string]Repo{"r": {CheckCommand: "make test"}}
 	_, _, args, _ = apprenticeStep(t, "investigate", `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`,
 		map[string]string{"repo": "r"}, cfg)
 	if strings.Contains(args, "--check-command") {
-		t.Errorf("check 8: a question got --check-command: %q", args)
+		t.Errorf("a question got --check-command: %q", args)
 	}
 }
 
@@ -474,7 +483,7 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Check 2: a repo with CheckCommand set uses it.
+	// A repo with CheckCommand set uses it.
 	repo := r.Cfg.Repos["r"]
 	repo.CheckCommand = "false"
 	r.Cfg.Repos["r"] = repo
@@ -490,16 +499,16 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Outcome != "fail-checks" {
-		t.Fatalf("check 2: outcome = %q, want fail-checks", res.Outcome)
+		t.Fatalf("outcome = %q, want fail-checks", res.Outcome)
 	}
 	if !hasNote(fake.notes, "Running false") {
-		t.Fatalf("check 2: no note with 'Running false': %q", fake.notes)
+		t.Fatalf("no note with 'Running false': %q", fake.notes)
 	}
 	if hasNote(fake.notes, "Running true") {
-		t.Fatalf("check 2: note has 'Running true': %q", fake.notes)
+		t.Fatalf("note has 'Running true': %q", fake.notes)
 	}
 
-	// Check 6: empty CheckCommand and no check_command var uses the default.
+	// Empty CheckCommand and no check_command var uses the default.
 	repo = r.Cfg.Repos["r"]
 	repo.CheckCommand = ""
 	r.Cfg.Repos["r"] = repo
@@ -514,11 +523,14 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.Outcome != "fail-checks" {
+		t.Fatalf("outcome = %q, want fail-checks", res.Outcome)
+	}
 	if !hasNote(fake.notes, "Running ./tools/check.sh") {
-		t.Fatalf("check 6: no note with 'Running ./tools/check.sh': %q", fake.notes)
+		t.Fatalf("no note with 'Running ./tools/check.sh': %q", fake.notes)
 	}
 
-	// Check 4 (check): empty CheckCommand falls back to global check_command.
+	// Empty CheckCommand falls back to the global check_command.
 	repo = r.Cfg.Repos["r"]
 	repo.CheckCommand = ""
 	r.Cfg.Repos["r"] = repo
@@ -529,7 +541,6 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 		}
 		vars3[k] = v
 	}
-	// Write a file so the check sees a change.
 	if err := r.writeFile(context.Background(), "run_1", out["workdir"]+"/greeting.txt", []byte("hello there\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -540,10 +551,10 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Outcome != "pass" {
-		t.Fatalf("check 4 (check): outcome = %q, want pass", res.Outcome)
+		t.Fatalf("outcome = %q, want pass", res.Outcome)
 	}
 	if !hasNote(fake.notes, "Running true") {
-		t.Fatalf("check 4 (check): no note with 'Running true': %q", fake.notes)
+		t.Fatalf("no note with 'Running true': %q", fake.notes)
 	}
 }
 
