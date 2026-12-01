@@ -274,7 +274,7 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 	// A turn that was stopped is not a model that did not answer.
 	missed = missed && ctx.Err() == nil
 	// The note taker writes only knowledge, whatever the model gave.
-	gate := &toolTurn{a: a, as: as, utt: utt, ts: &turnState{effects: effects}, tools: []string{"remember", "change_knowledge"}, by: "note-taker"}
+	gate := &toolTurn{a: a, as: as, utt: utt, ts: &turnState{effects: effects}, tools: noteTakerTools, by: "note-taker"}
 	for _, it := range items {
 		tool, args := it.toolCall(reason)
 		if tool == "" {
@@ -317,6 +317,10 @@ func (s *System) applyNotes(ctx context.Context, a workflowapi.Assignment, as co
 	}
 	return done, missed
 }
+
+// noteTakerTools are the tools that the items of the note taker become
+// (noteItem.toolCall). The gate refuses each other tool.
+var noteTakerTools = []string{"remember", "change_knowledge", "record_event"}
 
 // notesMissed is what the persona learns when the note taker could not
 // read the newest message. Without it, a persona answers "I have the

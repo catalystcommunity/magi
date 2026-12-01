@@ -3,12 +3,14 @@ package compose
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/magi/model"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 )
 
 // awayModel is a note model that does not answer for its first calls.
@@ -153,4 +155,62 @@ func (w *turnWorld) systemTexts() []string {
 		}
 	}
 	return out
+}
+
+// Each operation of the note taker becomes a tool that the gate lets the
+// note taker call. The gate refused record_event, so no event of a
+// conversation was recorded.
+func TestTheGateKnowsEachToolOfTheNoteTaker(t *testing.T) {
+	for _, op := range []string{"remember", "event", "update", "fix", "retract", "end"} {
+		tool, _ := noteItem{Op: op, Id: "clm_1", Subject: "me", Relation: "lives-in", Value: "Lisbon"}.toolCall("the reason")
+		if tool == "" {
+			t.Fatalf("%s gives no tool", op)
+		}
+		if _, ok := toolRules[tool]; !ok || !slices.Contains(noteTakerTools, tool) {
+			t.Errorf("%s: the gate refuses the tool %s of the note taker", op, tool)
+		}
+	}
+}
+
+// eventModel is a note model that gives one event.
+type eventModel struct{ awayModel }
+
+func (m *eventModel) ChatSchema(context.Context, []model.Message, map[string]any, int) (model.Message, error) {
+	return model.Message{Role: "assistant", Content: `{"items":[{"op":"event","subject":"me","value":"hurt my shoulder climbing"}]}`}, nil
+}
+
+// An event of the note taker goes through the gate in a turn.
+func TestNoteTakerEventIsNotRefused(t *testing.T) {
+	m := &scriptModel{}
+	m.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: "Get well soon."}, nil
+	}
+	sys, w, a := turnEnv(t, "I hurt my shoulder climbing on Saturday.", m)
+	sys.Cfg.NoteTaker, sys.LibrarianModel = true, &eventModel{}
+	if _, err := run(sys, context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	log := w.interpretation(t, "utt_1")
+	if !strings.Contains(log, `"tool":"record_event"`) {
+		t.Fatalf("the turn log has no record_event call: %s", log)
+	}
+	if strings.Contains(log, "did not run") {
+		t.Fatalf("the gate refused the event: %s", log)
+	}
+}
+
+// interpretation gives the turn log of an utterance.
+func (w *turnWorld) interpretation(t *testing.T, utt string) string {
+	t.Helper()
+	res, err := w.ListAnnotations(context.Background(), conversationapi.ListAnnotationsRequest{Utterance: utt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, an := range res.Annotations {
+		if an.Kind == "interpretation" {
+			b.WriteString(an.Body)
+		}
+	}
+	return b.String()
 }

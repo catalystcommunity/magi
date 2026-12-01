@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -25,7 +26,9 @@ func TestEachToolHasAGateRule(t *testing.T) {
 		}
 	}
 	for name := range toolRules {
-		if _, ok := defs[name]; !ok {
+		// record_event has no definition: no persona gets it, and only the
+		// note taker calls it (noteTakerTools).
+		if _, ok := defs[name]; !ok && !(name == "record_event" && slices.Contains(noteTakerTools, name)) {
 			t.Errorf("toolRules has %q, which is not a tool", name)
 		}
 	}
