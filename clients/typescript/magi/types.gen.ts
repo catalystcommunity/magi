@@ -1575,8 +1575,15 @@ export interface RunnerRunStatusResponse {
   status: string;
 }
 
+/**
+ * stop is in the answer to a heartbeat when Magi wants the step to end
+ * with its work kept (the stall check): the runner stops the apprentice,
+ * stores the change of the work directory, and completes the step. The
+ * text is the reason.
+ */
 export interface RunnerAck {
   ok: boolean;
+  stop?: string;
 }
 
 /**

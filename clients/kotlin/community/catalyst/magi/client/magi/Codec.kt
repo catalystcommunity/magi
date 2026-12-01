@@ -4602,6 +4602,7 @@ fun runnerRunStatusResponseFromCbor(bytes: ByteArray): RunnerRunStatusResponse =
 fun RunnerAck.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("ok") to CborValue.CBool(this.ok))
+    this.stop?.let { csilV -> csilEntries.add(CborValue.CText("stop") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -4611,7 +4612,8 @@ fun RunnerAck.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
 /** Reconstruct a RunnerAck from a decoded CBOR value tree. */
 fun runnerAckFromCborValue(cbor: CborValue): RunnerAck {
     val ok = CsilCbor.asBoolean(CsilCbor.require(cbor, "ok"))
-    return RunnerAck(ok = ok)
+    val stop = CsilCbor.mapGet(cbor, "stop")?.let { csilV -> CsilCbor.asText(csilV) }
+    return RunnerAck(ok = ok, stop = stop)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerAck. */

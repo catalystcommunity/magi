@@ -1617,7 +1617,8 @@ data class RunnerRunStatusResponse(
 
 /** RunnerAck record. */
 data class RunnerAck(
-    val ok: Boolean
+    val ok: Boolean,
+    val stop: String? = null
 )
 
 /** RunnerHelloRequest record. */

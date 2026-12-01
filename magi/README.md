@@ -528,14 +528,30 @@ The gate is the loop limit:
 `MAGI_EVENTS=off` starts no turn from an event.
 
 The stall check (`compose/stall.go`, `docs/decisions/0012`) looks at each
-task whose apprentice works, each `MAGI_STALL_EVERY` (default `1m`). It
-cancels a task whose apprentice wrote no status line for
-`MAGI_STALL_AFTER` (default `30m`), or whose last `MAGI_STALL_REPEAT`
-status lines (default 6) have the same actions. The person gets the
-reason as a notice, and the persona gets the event. Make the numbers
-smaller where model capacity is small. For a question to an apprentice
-the quiet time is 20 minutes at most, and a question that no runner
-takes for 15 minutes is stopped: the person gets "there is no answer".
+task whose apprentice works, each `MAGI_STALL_EVERY` (default `1m`). A
+task is stalled when its apprentice wrote no status line for
+`MAGI_STALL_AFTER` (default `30m`), or when its last `MAGI_STALL_REPEAT`
+status lines (default 6) have the same actions. Make the numbers smaller
+where model capacity is small.
+
+For a stalled code change on a runner, Magi first asks the runner to end
+the work step. The request is in the answer to the next heartbeat of the
+runner (`stop` in `RunnerAck`). The runner stops the apprentice and
+completes the step with the status `stalled`, so the work stays:
+
+- With a change in the environment, the checks decide about it.
+- With no change, or when the checks fail, the `backup` step starts a
+  round with the backup model, or a person decides. A task that stops
+  keeps the patch of its work.
+
+When the runner does not end the step in 5 minutes, Magi cancels the
+task. The person gets the reason as a notice, and the persona gets the
+event. A cancelled task loses the work of its environment.
+
+For a question to an apprentice the quiet time is 20 minutes at most,
+and a question that no runner takes for 15 minutes is stopped. Magi
+cancels a stalled question at once: the person gets "there is no
+answer".
 
 ## Authorization
 

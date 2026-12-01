@@ -5426,17 +5426,20 @@ class RunnerRunStatusResponse:
 @dataclass
 class RunnerAck:
     ok: bool
+    stop: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
         if hasattr(self, 'ok') and self.ok is not None:
             result['ok'] = self.ok
+        if hasattr(self, 'stop') and self.stop is not None:
+            result['stop'] = self.stop
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RunnerAck':
         """Create instance from dictionary."""
-        return cls(ok=data.get('ok'))
+        return cls(ok=data.get('ok'), stop=data.get('stop'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

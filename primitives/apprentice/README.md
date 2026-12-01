@@ -210,10 +210,12 @@ summary, as at a limit.
 
 The rule for status lines finds a model that runs one kind of command again
 and again with different results, for example a test that fails only in
-some runs. The stall check of the server cancels a task at 6 such lines.
-A cancelled task loses its work, and it gets no backup round. This rule
-ends the run one line before that, so the work stays and the task goes on
-as after each `loop`.
+some runs. The stall check of the server finds a task at 6 such lines: it
+asks the runner to stop the apprentice, and it cancels the task when the
+runner does not answer. A stopped apprentice writes no summary, and a
+cancelled task loses its work. This rule ends the run one line before
+that, so the model writes its summary and the task goes on as after each
+`loop`.
 
 ## Diff rules
 

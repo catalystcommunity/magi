@@ -12521,8 +12521,11 @@ func csilEncRunnerAck(csilV RunnerAck, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 1)
+	csilEntries := make(cborMap, 0, 2)
 	csilEntries = append(csilEntries, cborEntry{cborText("ok"), cborBool(csilV.Ok)})
+	if csilV.Stop != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("stop"), cborText((*csilV.Stop))})
+	}
 	return csilEntries, nil
 }
 
@@ -12539,6 +12542,13 @@ func csilDecRunnerAck(csilRoot cborValue) (RunnerAck, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Ok = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "stop"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Stop = &csilVal
 	}
 	return csilOut, nil
 }

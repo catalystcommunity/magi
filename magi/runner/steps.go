@@ -244,7 +244,11 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, r.Cfg.Apprentice.Python, args...)
+	// A stop request of Magi (the stall check) ends the apprentice, not the
+	// step: the step goes on and keeps the work.
+	cmdCtx, endCmd := context.WithCancel(ctx)
+	defer endCmd()
+	cmd := exec.CommandContext(cmdCtx, r.Cfg.Apprentice.Python, args...)
 	cmd.Env = append(r.apprenticeEnv(dir),
 		// The coding model behind /runner/v1 is a large provider model
 		// (glm-5.3). The apprentice defaults fit a small local model: at
@@ -269,14 +273,30 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
 	}
+	stopWhy := make(chan string, 1)
+	go func() {
+		select {
+		case why := <-stopAsked(ctx):
+			// The reason is there before the process ends.
+			stopWhy <- why
+			endCmd()
+		case <-cmdCtx.Done():
+		}
+	}()
 	// The apprentice logs "progress: ..." lines; they become step notes.
 	var last []string
+	lastSteps, lastCalls := 0, 0
 	sc := bufio.NewScanner(stderr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
 		if i := strings.Index(line, "progress: "); i >= 0 {
-			r.note(ctx, st, strings.TrimRight(strings.TrimSpace(line[i+10:]), `"'}`))
+			note := strings.TrimRight(strings.TrimSpace(line[i+10:]), `"'}`)
+			if m := statusLine.FindStringSubmatch(note); m != nil {
+				lastSteps, _ = strconv.Atoi(m[1])
+				lastCalls, _ = strconv.Atoi(m[2])
+			}
+			r.note(ctx, st, note)
 		}
 		last = append(last, line)
 		if len(last) > 40 {
@@ -284,6 +304,12 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		}
 	}
 	waitErr := cmd.Wait()
+	endCmd()
+	stopped := ""
+	select {
+	case stopped = <-stopWhy:
+	default:
+	}
 	var out struct {
 		Status string `json:"status"`
 		// Outcome is the workflow outcome of the status (guards.outcome_of in
@@ -300,7 +326,15 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(stdout.String()), &out); err != nil {
-		return Result{}, fmt.Errorf("apprentice failed (%v): %s", waitErr, tail(strings.Join(last, "\n"), 3000))
+		if stopped == "" {
+			return Result{}, fmt.Errorf("apprentice failed (%v): %s", waitErr, tail(strings.Join(last, "\n"), 3000))
+		}
+		// The runner stopped the apprentice, so there is no result of it.
+		// The status is the status of a stop of a guard: the work stays,
+		// the checks decide about a change, and the backup step of Magi
+		// can start a round with the backup model.
+		out.Status, out.Outcome, out.Steps, out.ToolCalls = "stalled", "blocked", lastSteps, lastCalls
+		out.Summary = "Magi stopped the apprentice: " + stopped + "."
 	}
 	outputs := map[string]string{"apprentice.summary": out.Summary, "apprentice.steps": strconv.Itoa(out.Steps),
 		"apprentice.status": out.Status, "apprentice.tool_calls": strconv.Itoa(out.ToolCalls)}
@@ -381,6 +415,10 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	return Result{Outcome: "done", Outputs: outputs}, nil
 }
+
+// statusLine matches a status line of the apprentice: "step 12, 30 tool
+// calls: ...".
+var statusLine = regexp.MustCompile(`^step (\d+), (\d+) tool calls: `)
 
 // environmentPatterns are errors that the environment causes. The apprentice
 // has the same list (guards.ENVIRONMENT_PATTERNS) for its tool results.

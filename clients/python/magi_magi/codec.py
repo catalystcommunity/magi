@@ -5630,12 +5630,16 @@ RunnerRunStatusResponse.from_cbor = staticmethod(_runner_run_status_response_fro
 def _encode_runner_ack_value(v: "RunnerAck") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["ok"] = v.ok
+    csil_x = v.stop
+    if csil_x is not None:
+        csil_m["stop"] = csil_x
     return csil_m
 
 def _decode_runner_ack_value(tree: Any) -> "RunnerAck":
     tree = _csil_expect_map(tree)
     return RunnerAck(
         ok=_csil_expect_bool(tree["ok"]),
+        stop=(None if tree.get("stop") is None else _csil_expect_text(tree["stop"])),
     )
 
 

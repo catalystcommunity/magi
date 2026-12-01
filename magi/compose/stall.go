@@ -12,11 +12,19 @@ import (
 )
 
 // The stall check (docs/decisions/0012) looks at each task whose
-// apprentice works: a code change, and a question (an investigation). The apprentice writes a status line (a progress note
-// of the step) each few tool calls. A task with no new line for too long,
-// or whose lines repeat, is stopped, and the persona that started it gets
-// the event. The guards of the apprentice find a loop from the inside;
-// this check finds a process that hangs, and a loop that the guards miss.
+// apprentice works: a code change, and a question (an investigation).
+// The apprentice writes a status line (a progress note of the step) each
+// few tool calls. A task with no new line for too long, or whose lines
+// repeat, is stalled. The guards of the apprentice find a loop from the
+// inside; this check finds a process that hangs, and a loop that the
+// guards miss.
+//
+// The check first asks the runner to end the step of a stalled code
+// change: the runner stops the apprentice and keeps the work, and the
+// workflow goes on as after a stop of a guard (the checks decide, then
+// the backup model, then a person). When the runner does not end the step
+// in time, and for a question, the check cancels the task, and the
+// persona that started it gets the event.
 
 // stallLimits are the settings of the stall check.
 type stallLimits struct {
@@ -44,6 +52,42 @@ func (s *System) stallLimits() stallLimits {
 		l.Repeat = 6
 	}
 	return l
+}
+
+// stopGrace is the time that a runner has to end a step after the stall
+// check asked for it. The runner gets the request with its next heartbeat
+// (each 40 seconds). It then stops the apprentice, stores the change of
+// the work directory, and uploads the transcript.
+const stopGrace = 5 * time.Minute
+
+// stallStop is one request to a runner to end a step with its work kept.
+type stallStop struct {
+	// key names the attempt of the step, as in stallSeen.
+	key string
+	why string
+	at  time.Time
+}
+
+// attemptKey names one attempt of the current step of a run.
+func attemptKey(run workflowapi.Run) string {
+	return fmt.Sprintf("%s/%d/%d", run.Id, len(run.History), run.History[len(run.History)-1].Attempt)
+}
+
+// stopAsked gives the reason when the stall check asked the runner to end
+// the step that it works on now, or "". The request is for one attempt of
+// one step: a later work round of the same run does not get it.
+func (s *System) stopAsked(ctx context.Context, runID, step string) string {
+	s.stallMu.Lock()
+	req, ok := s.stallStop[runID]
+	s.stallMu.Unlock()
+	if !ok {
+		return ""
+	}
+	run, err := s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: runID})
+	if err != nil || run.Status != "running" || run.CurrentStep != step || len(run.History) == 0 || attemptKey(run) != req.key {
+		return ""
+	}
+	return req.why
 }
 
 // stallSteps has the step that the check looks at for each kind of task:
@@ -136,9 +180,11 @@ func unanswered(run workflowapi.Run, now time.Time) string {
 	return ""
 }
 
-// checkStalls stops each task that is stalled at now, and gives their
-// ids. The owner gets a notice, and the persona that started the task
-// gets the event (events.go).
+// checkStalls looks at each task that is stalled at now. It asks the
+// runner of a code change to end the step, and it cancels the other
+// tasks. It gives the ids of the tasks that it cancelled: their owner
+// gets a notice, and the persona that started the task gets the event
+// (events.go).
 func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 	ctx = s.AsService(ctx)
 	var runs []workflowapi.Run
@@ -157,6 +203,9 @@ func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 	if s.stallSeen == nil {
 		s.stallSeen = map[string]time.Time{}
 	}
+	if s.stallStop == nil {
+		s.stallStop = map[string]stallStop{}
+	}
 	working := map[string]bool{}
 	for _, run := range runs {
 		why := unanswered(run, now)
@@ -165,12 +214,26 @@ func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 				continue
 			}
 			// One time for each attempt of the step.
-			key := fmt.Sprintf("%s/%d/%d", run.Id, len(run.History), run.History[len(run.History)-1].Attempt)
+			key := attemptKey(run)
 			working[key] = true
 			if _, ok := s.stallSeen[key]; !ok {
 				s.stallSeen[key] = now
 			}
 			why = stalled(run, lim, s.stallSeen[key], now)
+			if why != "" && run.Definition == CodeChange && strings.HasPrefix(deref(run.History[len(run.History)-1].Worker), "runner:") {
+				// A runner can end the step and keep the work. A cancelled
+				// run loses the work, and it gets no backup model.
+				req, asked := s.stallStop[run.Id]
+				if !asked || req.key != key {
+					s.stallStop[run.Id] = stallStop{key: key, why: why, at: now}
+					s.Log.Warn("task stalled; the runner must end the step", "run", run.Id, "why", why)
+					continue
+				}
+				if now.Sub(req.at) < stopGrace {
+					continue
+				}
+				why = fmt.Sprintf("%s. The runner did not end the step in %s", req.why, stopGrace)
+			}
 		}
 		if why == "" {
 			continue
@@ -203,6 +266,11 @@ func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 	for key := range s.stallSeen {
 		if !working[key] {
 			delete(s.stallSeen, key)
+		}
+	}
+	for id, req := range s.stallStop {
+		if !working[req.key] {
+			delete(s.stallStop, id)
 		}
 	}
 	return stopped

@@ -1284,7 +1284,8 @@ type RunnerRunStatusResponse struct {
 
 // RunnerAck represents a structured data type
 type RunnerAck struct {
-	Ok bool `json:"ok" yaml:"ok"`
+	Ok   bool    `json:"ok" yaml:"ok"`
+	Stop *string `json:"stop,omitempty" yaml:"stop,omitempty"`
 }
 
 // RunnerHelloRequest represents a structured data type

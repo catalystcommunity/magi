@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -17,6 +19,10 @@ func (f *eventWorkflow) Cancel(_ context.Context, r workflowapi.CancelRequest) (
 	run.Status, run.CurrentStep = "cancelled", ""
 	run.Error = r.Reason
 	return *run, nil
+}
+
+func (f *eventWorkflow) Heartbeat(context.Context, workflowapi.HeartbeatRequest) (workflowapi.Ack, error) {
+	return workflowapi.Ack{Ok: true}, nil
 }
 
 // working puts a task of the engineering persona in the fake workflow,
@@ -150,5 +156,88 @@ func TestStallCheckStopsAQuestion(t *testing.T) {
 		if !told {
 			t.Fatalf("the person did not get the reason %q", why)
 		}
+	}
+}
+
+// A stalled code change on a runner is not cancelled at once: the runner
+// gets the request to end the step with the answer to its heartbeat, so
+// that the work is kept and the workflow goes on. The request is for one
+// attempt of one step. When the runner does not end the step in time, the
+// check cancels the task as before.
+func TestStallCheckAsksTheRunnerFirst(t *testing.T) {
+	sys, _, wf := eventEnv(t, nil)
+	sys.Cfg.Stall.Repeat = 3
+	now := time.Now()
+	var loop []string
+	for i := range 4 {
+		loop = append(loop, fmt.Sprintf("step %d, %d tool calls: bash go test ./... (failed)", 10+i, 20+2*i))
+	}
+	onRunner := func(id string) *workflowapi.Run {
+		run := working(sys, wf, id, now, loop...)
+		run.History[1].Worker = ptr("runner:r1")
+		return run
+	}
+	ends, hangs := onRunner("run_ends"), onRunner("run_hangs")
+	runner := &Runners{S: sys}
+	rctx := authn.With(context.Background(), authn.Principal{Subject: "runner:r1", Kind: authn.KindService, Scopes: []string{ScopeRunner}})
+	beat := func(run, step string) string {
+		t.Helper()
+		ack, err := runner.Heartbeat(rctx, magiapi.RunnerStep{Run: run, Step: step, Claim: "c"})
+		if err != nil || !ack.Ok {
+			t.Fatalf("heartbeat of %s: %+v %v", run, ack, err)
+		}
+		return deref(ack.Stop)
+	}
+	if why := beat("run_ends", "work"); why != "" {
+		t.Fatalf("a stop request before the check looked: %q", why)
+	}
+
+	if stopped := sys.checkStalls(context.Background(), now.Add(5*time.Second)); len(stopped) != 0 {
+		t.Fatalf("the check cancelled %v at the first look", stopped)
+	}
+	if ends.Status != "running" || hangs.Status != "running" {
+		t.Fatalf("status %s, %s", ends.Status, hangs.Status)
+	}
+	if why := beat("run_ends", "work"); !strings.Contains(why, "same actions") || !strings.Contains(why, "go test") {
+		t.Fatalf("the reason for the runner: %q", why)
+	}
+	// The request is for the work step of the run, and for no other run.
+	if why := beat("run_ends", "prepare"); why != "" {
+		t.Fatalf("a different step got the request: %q", why)
+	}
+	fine := working(sys, wf, "run_fine", now, "step 3, 6 tool calls: edit a.go")
+	fine.History[1].Worker = ptr("runner:r1")
+	if why := beat("run_fine", "work"); why != "" {
+		t.Fatalf("a task that works got the request: %q", why)
+	}
+
+	// The runner ended the step, and a new work round started before the
+	// next look of the check: the new round does not get the old request.
+	wf.w.mu.Lock()
+	ends.History[1].Status = "done"
+	ends.History = append(ends.History, workflowapi.StepState{Step: "work", Attempt: 1, Status: "claimed", Worker: ptr("runner:r1"),
+		StartedMs: uint64(now.UnixMilli()), Progress: []workflowapi.Progress{}})
+	wf.w.mu.Unlock()
+	if why := beat("run_ends", "work"); why != "" {
+		t.Fatalf("the next work round got the request: %q", why)
+	}
+
+	// Inside the time for the runner the check waits. After it, the check
+	// cancels the task that still has the same step.
+	if stopped := sys.checkStalls(context.Background(), now.Add(stopGrace-time.Minute)); len(stopped) != 0 {
+		t.Fatalf("the check cancelled %v before the time of the runner ended", stopped)
+	}
+	if _, ok := sys.stallStop["run_ends"]; ok {
+		t.Fatal("the request of an ended step stays")
+	}
+	stopped := sys.checkStalls(context.Background(), now.Add(stopGrace+time.Minute))
+	if len(stopped) != 1 || stopped[0] != "run_hangs" || hangs.Status != "cancelled" {
+		t.Fatalf("after the time of the runner: %v, status %s", stopped, hangs.Status)
+	}
+	if e := deref(hangs.Error); !strings.Contains(e, "same actions") || !strings.Contains(e, "did not end the step") {
+		t.Fatalf("the reason of the cancel: %q", e)
+	}
+	if ends.Status != "running" {
+		t.Fatalf("the task whose runner ended the step: %s", ends.Status)
 	}
 }

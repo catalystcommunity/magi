@@ -4743,12 +4743,14 @@ export function fromRunnerRunStatusResponseCbor(bytes: Uint8Array): RunnerRunSta
 export function toRunnerAckCborValue(v: RunnerAck): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("ok", v.ok);
+  if (v.stop !== undefined) csilMap.set("stop", v.stop);
   return csilMap;
 }
 
 export function fromRunnerAckCborValue(value: CborValue): RunnerAck {
   return {
     ok: asBool(requireKey(value, "ok")),
+    stop: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "stop")),
   };
 }
 

@@ -311,6 +311,9 @@ type System struct {
 	// stallSeen is when the stall check first saw each step with a worker.
 	stallMu   sync.Mutex
 	stallSeen map[string]time.Time
+	// stallStop has the steps that the stall check asked a runner to end,
+	// by the id of the run.
+	stallStop map[string]stallStop
 }
 
 // New creates clients. Each call uses the token in its context (see

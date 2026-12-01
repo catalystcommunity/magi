@@ -248,6 +248,8 @@ type Runner struct {
 	updating atomic.Bool  // no new claims during an update
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
+	// heartbeatEvery replaces the time between two heartbeats in a test.
+	heartbeatEvery time.Duration
 	// proxies are the proxy sockets of the environments (egress.go).
 	mu      sync.Mutex
 	proxies map[string]net.Listener
@@ -280,6 +282,35 @@ type Result struct {
 }
 
 type handler func(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error)
+
+// stopAsk carries a request of Magi to end a step with its work kept (the
+// answer to a heartbeat has it). A lost claim is different: it ends the
+// context of the step, and the step is not completed.
+type stopAsk struct {
+	once sync.Once
+	ch   chan string
+}
+
+type stopAskKey struct{}
+
+func withStopAsk(ctx context.Context) (context.Context, *stopAsk) {
+	s := &stopAsk{ch: make(chan string, 1)}
+	return context.WithValue(ctx, stopAskKey{}, s), s
+}
+
+// ask gives the reason to the step. Only the first request counts.
+func (s *stopAsk) ask(why string) {
+	s.once.Do(func() { s.ch <- why })
+}
+
+// stopAsked gives the channel with the reason of a stop request for the
+// step of ctx. With no such step it is nil: a receive waits for all time.
+func stopAsked(ctx context.Context) <-chan string {
+	if s, ok := ctx.Value(stopAskKey{}).(*stopAsk); ok {
+		return s.ch
+	}
+	return nil
+}
 
 // Run claims and runs steps until ctx ends. It returns ErrRestart when an
 // update is installed and the supervisor must start the new release.
@@ -348,20 +379,31 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
 	hctx, stop := context.WithCancel(ctx)
 	defer stop()
+	hctx, asked := withStopAsk(hctx)
+	every := r.heartbeatEvery
+	if every <= 0 {
+		every = lease / 3
+	}
 	go func() {
-		t := time.NewTicker(lease / 3)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
 			case <-hctx.Done():
 				return
 			case <-t.C:
-				if _, err := r.Magi.Heartbeat(ctx, st); err != nil {
+				ack, err := r.Magi.Heartbeat(ctx, st)
+				if err != nil {
 					log.Warn("heartbeat failed", "err", err)
 					if c := rpc.CodeOf(err); c == 409 || c == 404 {
 						stop()
 						return
 					}
+					continue
+				}
+				if why := deref(ack.Stop); why != "" {
+					log.Warn("Magi asked to end the step", "why", why)
+					asked.ask(why)
 				}
 			}
 		}

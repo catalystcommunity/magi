@@ -285,6 +285,12 @@ round of 7200 seconds. The next section has the measurement of a larger
 context window on the long cases, and it changes the context and the work
 round of the backup model.
 
+The model files of the candidates that are not in use were removed from
+the hosts on 2026-11-30: Gemma 4 26B A4B, Devstral Small 2 24B,
+Qwen3.6-27B, and Ternary Bonsai 2.5 27B. The tables of this section and
+of the section before it are the record of their results. Their catalog
+entries are disabled.
+
 ## Context window on the long cases (2026-11-27 to 2026-11-29)
 
 The three long cases of the coding eval (`evals/coding/README.md`, "Long
@@ -363,7 +369,9 @@ Findings:
   test command more than 30 times with different results. A cancelled
   task loses its work and gets no backup round. The apprentice now ends
   such a run itself, one status line earlier
-  (`primitives/apprentice/README.md`, "Run guards").
+  (`primitives/apprentice/README.md`, "Run guards"). The stall check now
+  asks the runner to end the step first, so the work stays also when the
+  apprentice does not end the run (`magi/README.md`, the stall check).
 
 Decision: the usual model stays at 64k. The backup model takes the tasks
 that it does not finish, and at 128k the usual model fills the 24 GB of

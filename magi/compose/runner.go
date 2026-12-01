@@ -103,8 +103,16 @@ func (r *Runners) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (ma
 }
 
 func (r *Runners) Heartbeat(ctx context.Context, req magiapi.RunnerStep) (magiapi.RunnerAck, error) {
-	_, err := r.held(ctx, req)
-	return magiapi.RunnerAck{Ok: err == nil}, err
+	sctx, err := r.held(ctx, req)
+	if err != nil {
+		return magiapi.RunnerAck{}, err
+	}
+	ack := magiapi.RunnerAck{Ok: true}
+	// The stall check asks the runner to end the step with its work kept.
+	if why := r.S.stopAsked(sctx, req.Run, req.Step); why != "" {
+		ack.Stop = &why
+	}
+	return ack, nil
 }
 
 func (r *Runners) Progress(ctx context.Context, req magiapi.RunnerProgressRequest) (magiapi.RunnerAck, error) {
