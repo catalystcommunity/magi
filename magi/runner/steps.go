@@ -532,10 +532,47 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment) (v
 	return res.Verdict, res.Summary
 }
 
-func environmentLine(output string) string {
+// outputSection holds one section of check output. A section starts with
+// "== <lang>", "--- FAIL:", or "FAILED". "FAIL:" marks the end of the
+// current section without starting a new one. The global section
+// (before the first header) has failed: true so that global environment
+// errors are still detected.
+type outputSection struct {
+	lines  []string
+	failed bool
+}
+
+// outputSections splits check output into sections. A section starts with
+// "== <lang>", "--- FAIL:", or "FAILED". "FAIL:" marks the end of the
+// current section without starting a new one. A section that starts with
+// "--- FAIL:", "FAIL:", or "FAILED" is failed. The global section
+// (before any header) is failed so that global environment errors are
+// still detected.
+func outputSections(output string) []outputSection {
+	sections := []outputSection{{failed: true}}
 	for _, line := range strings.Split(output, "\n") {
-		if environmentPatterns.MatchString(line) {
-			return tail(strings.TrimSpace(line), 300)
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "== ") {
+			sections = append(sections, outputSection{failed: false})
+		} else if strings.HasPrefix(t, "--- FAIL:") || strings.Contains(t, "FAILED") {
+			sections = append(sections, outputSection{failed: true})
+		} else if strings.HasPrefix(t, "FAIL:") {
+			sections[len(sections)-1].failed = true
+		}
+		sections[len(sections)-1].lines = append(sections[len(sections)-1].lines, line)
+	}
+	return sections
+}
+
+func environmentLine(output string) string {
+	for _, sec := range outputSections(output) {
+		if !sec.failed {
+			continue
+		}
+		for _, line := range sec.lines {
+			if environmentPatterns.MatchString(line) {
+				return tail(strings.TrimSpace(line), 300)
+			}
 		}
 	}
 	return ""
