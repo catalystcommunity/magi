@@ -30,6 +30,29 @@ BUSY_TYPES = {"host_busy", "warming"}
 BUSY_WAIT_DEFAULT_S = 30.0
 BUSY_WAIT_MAX_S = 120.0
 
+# The model is away: a gateway answers in its place, or the connection does
+# not open. Magi and the inference hosts start again in normal operation (a
+# release, an update), and a task must not stop for that. This is a wait
+# too, with its own limit (away_wait_s). A call that got to the model and
+# then failed (a timeout, an answer that stopped, a 500, the 504 and 524 of
+# a gateway that waited for the model) is not this case: it uses the
+# retries.
+AWAY_STATUS = {502, 503, 521, 522, 523}
+AWAY_WAIT_MAX_S = 30.0
+AWAY_REASON = "not reachable"
+
+
+def away_error(e: BaseException) -> bool:
+    """True when the connection to the model did not open or was refused:
+    the request did not get to a model."""
+    reason = getattr(e, "reason", None)
+    for x in (e, reason):
+        if isinstance(x, (socket.timeout, TimeoutError)):
+            return False
+    if isinstance(e, ConnectionError) or isinstance(reason, (ConnectionError, socket.gaierror)):
+        return True
+    return isinstance(reason, OSError)
+
 
 def busy_reason(code: int, body: str) -> str | None:
     """The busy error type of a 503 answer, or None when the answer does not
@@ -257,7 +280,10 @@ class ChatModel:
         last = ""
         attempt = 0
         waited = 0.0  # seconds spent waiting for a busy host in this call
+        away = 0.0  # seconds spent waiting for a model that is not reachable
+        away_tries = 0
         while True:
+            is_away, away_for = False, 0.0
             req = urllib.request.Request(url, data=payload, method="POST",
                                          headers={"Content-Type": "application/json",
                                                   # Some providers block the default urllib agent.
@@ -298,13 +324,28 @@ class ChatModel:
                     continue
                 if ra and ra.isdigit():
                     delay = min(60.0, float(ra))
+                    away_for = delay
+                is_away = e.code in AWAY_STATUS
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, http.client.HTTPException) as e:
                 # HTTPException: the answer stopped in the middle (IncompleteRead).
                 last = f"connection: {getattr(e, 'reason', None) or repr(e)}"
+                is_away = away_error(e)
             except ValueError as e:
                 last = f"bad response: {e}"
             except CallTimeout as e:
                 last = str(e)
+            if is_away:
+                wait = away_for if away_for > 0 else min(AWAY_WAIT_MAX_S, 2.0 * 2 ** min(away_tries, 4))
+                if away + wait > self.cfg.away_wait_s:
+                    raise ModelError(f"the model was not reachable for {int(away)} s "
+                                     f"(the limit is {int(self.cfg.away_wait_s)} s): {last}",
+                                     kind="unavailable")
+                away += wait
+                away_tries += 1
+                if self.on_wait:
+                    self.on_wait(wait, AWAY_REASON)
+                self._sleep(wait)
+                continue
             if attempt >= self.cfg.max_retries:
                 raise ModelError(f"model request failed after {self.cfg.max_retries + 1} attempts: {last}",
                                  kind="unavailable")

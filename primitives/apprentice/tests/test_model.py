@@ -315,6 +315,39 @@ class BudgetErrorTest(unittest.TestCase):
         m.complete([{"role": "user", "content": "hi"}], [])
         self.assertEqual((len(op.requests), slept), (2, [2.0]))
 
+    def test_a_model_that_is_away_is_a_wait_and_not_a_failure(self):
+        # Magi or the inference host starts again: the connection does not
+        # open, or a gateway answers. The waits do not use up the retries.
+        refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        op = Opener([refused, refused, http_error(502), http_error(503), ConnectionResetError(104, "reset"), refused, refused, OK])
+        waits = []
+        m, slept = model(op, on_wait=lambda s, r: waits.append((s, r)), max_retries=2)
+        m.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(len(op.requests), 8)
+        self.assertEqual(slept, [2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0])
+        self.assertEqual({r for _, r in waits}, {"not reachable"})
+
+    def test_the_away_budget_ends_the_waits(self):
+        refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        op = Opener([refused] * 10)
+        m, slept = model(op, away_wait_s=20)
+        with self.assertRaises(ModelError) as cm:
+            m.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(cm.exception.kind, "unavailable")
+        self.assertIn("not reachable for 14 s (the limit is 20 s)", str(cm.exception))
+        self.assertEqual(slept, [2.0, 4.0, 8.0])
+
+    def test_a_call_that_got_to_the_model_uses_the_retries(self):
+        # A timeout, and the 504 of a gateway that waited for the model, are
+        # not "away": the model had the request.
+        for err in (TimeoutError("slow"), urllib.error.URLError(TimeoutError("timed out")), http_error(504), http_error(500)):
+            op = Opener([err] * 3)
+            m, _ = model(op, max_retries=2)
+            with self.assertRaises(ModelError) as cm:
+                m.complete([{"role": "user", "content": "hi"}], [])
+            self.assertEqual((cm.exception.kind, len(op.requests)), ("unavailable", 3), repr(err))
+            self.assertIn("after 3 attempts", str(cm.exception))
+
     def test_used_up_retries_are_an_unavailable_endpoint(self):
         op = Opener([http_error(524)] * 3)
         m, _ = model(op, max_retries=2)

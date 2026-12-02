@@ -185,7 +185,7 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
                 task.instructions)
             task.instructions = with_checks(task.instructions, checks)
             tr.record("spec_step", model=review_model, **rec)
-    worker_model = model or ChatModel(model_cfg, on_wait=model_wait_recorder(tr))
+    worker_model = model or ChatModel(model_cfg, on_wait=model_wait_recorder(tr, on_progress))
     # The tester is the worker model with an empty context.
     tester_model = _Noting(worker_model) if review_model else None
     apprentice = Apprentice(worker_model,

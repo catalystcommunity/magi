@@ -355,6 +355,19 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(r.status, "error")
         self.assertIn("401", r.error)
 
+    def test_a_long_wait_for_the_model_gives_a_status_line_each_minute(self):
+        # Magi stops a task with no status line for a long time (the stall
+        # check). A wait for a model that is away is not a stall.
+        now, lines = [1000.0], []
+        tr = Transcript(Redactor())
+        on_wait = model_wait_recorder(tr, lines.append, clock=lambda: now[0])
+        for _ in range(5):  # 5 waits of 30 s
+            on_wait(30.0, "not reachable")
+            now[0] += 30
+        self.assertEqual(lines, ["working: waiting for the model (not reachable)"] * 3)
+        waits = [json.loads(l) for l in tr.body().decode().splitlines() if '"model_wait"' in l]
+        self.assertEqual(len(waits), 5)
+
     def test_a_wait_for_a_busy_host_is_in_the_transcript(self):
         # The model client tells the loop about each wait, so the transcript
         # shows why a model call took long.

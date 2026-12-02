@@ -171,11 +171,19 @@ class Result:
 Steering = Callable[[], list[str]]
 
 
-def model_wait_recorder(tr: Transcript) -> Callable[[float, str], None]:
-    """The on_wait callback of the model client: record each wait for a busy
-    inference host, so the transcript shows why a model call took long."""
+def model_wait_recorder(tr: Transcript, on_progress: Callable[[str], None] | None = None,
+                        clock: Callable[[], float] = time.monotonic) -> Callable[[float, str], None]:
+    """The on_wait callback of the model client: record each wait for a model
+    that is busy or not reachable, so the transcript shows why a model call
+    took long. A status line each minute tells Magi that the apprentice is
+    alive: a long wait is not a stall."""
+    told = [float("-inf")]
+
     def on_wait(seconds: float, reason: str) -> None:
         tr.record("model_wait", seconds=seconds, reason=reason)
+        if on_progress and clock() - told[0] >= 60:
+            told[0] = clock()
+            on_progress(f"working: waiting for the model ({reason})")
     return on_wait
 
 

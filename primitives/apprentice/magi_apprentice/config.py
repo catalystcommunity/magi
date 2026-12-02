@@ -39,6 +39,11 @@ class ModelConfig:
     # stops its engine while the machine is busy answers 503 with a wait, not
     # with a failure. These waits do not use up the retries.
     busy_wait_s: float = 1800.0
+    # The most time that one call waits for a model that is not reachable:
+    # the connection does not open, or a gateway answers in the place of
+    # the model (502, 503, 504). That is what a call sees while Magi or the
+    # inference host starts again. These waits do not use up the retries.
+    away_wait_s: float = 1800.0
     max_tokens: int = 4096
     temperature: float | None = 0.2
     # Extra fields merged into each request body (for example top_p).
@@ -65,6 +70,7 @@ class ModelConfig:
             stream=_env("MAGI_MODEL_STREAM", "true") != "false",
             max_retries=_int("MAGI_MODEL_MAX_RETRIES", 5),
             busy_wait_s=float(_env("MAGI_MODEL_BUSY_WAIT_S", "1800")),
+            away_wait_s=float(_env("MAGI_MODEL_AWAY_WAIT_S", "1800")),
             max_tokens=_int("MAGI_MODEL_MAX_TOKENS", 4096),
             temperature=_float("MAGI_MODEL_TEMPERATURE", 0.2),
         )

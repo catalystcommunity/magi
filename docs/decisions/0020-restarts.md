@@ -45,7 +45,7 @@ installation. An installation that needs that rule has a defect.
 | --- | --- |
 | The lease, the result, and the hand-back (the table above) | Done |
 | A step that runs again goes on where it was | Done in part (`magi/runner/resume.go`). The check step does not run the check command, the checker, or the model review again when that part is done for the same files. The work step uses the plan that is there, and the apprentice learns that the files have the work until then. Not done: the apprentice does not get its transcript back, so it reads the files again. |
-| A model that is away for some minutes does not block a task for a person | Not done |
+| A model that is away for some minutes does not block a task for a person | Done for the apprentice (`primitives/apprentice/magi_apprentice/model.py`): a call waits up to 30 minutes for a model that is not reachable (no connection, or a 502 or 503 of a gateway), with a status line each minute, and these waits do not use the retries. Not done: after 30 minutes the task is blocked and waits for a person; Magi does not resume it when the model is back. |
 | Magi finds a task that nobody works on and tells its owner, one time for each attempt of a step: a step that no worker took for 10 minutes (the runner is not connected; or the runner is connected with no work, which is a defect; or a step of Magi itself did not start), a step that waits behind a different task of its runner for 3 hours, and a step that a worker holds for 3 hours with no news | Done (`magi/compose/unattended.go`). Magi tells the person; it does not move the task to a different runner, and it does not put a task back that the queue lost. |
 | Tests with real restarts of each part in each step | Not done |
 
