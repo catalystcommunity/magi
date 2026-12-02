@@ -236,8 +236,10 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	for k, v := range c.Sandbox.Env {
-		fix(&v)
-		c.Sandbox.Env[k] = v
+		// A path list can have more than one home path. With only the
+		// first one expanded, the database tools and csilgen were not on the
+		// PATH of a task, and its check skipped the database tests.
+		c.Sandbox.Env[k] = strings.ReplaceAll(":"+v, ":~/", ":"+home+"/")[1:]
 	}
 	if c.Server == "" || c.Name == "" || c.TokenFile == "" || c.StateDir == "" {
 		return c, fmt.Errorf("%s: server, name, token_file, and state_dir are required", path)

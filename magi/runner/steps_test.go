@@ -586,3 +586,25 @@ func TestLoadConfigRepoCheckCommand(t *testing.T) {
 		t.Errorf("DefaultBranch = %q, want %q", c.Repos["r"].DefaultBranch, "main")
 	}
 }
+
+// Each home path of a path list in the environment of the sandbox is
+// expanded, not only the first one.
+func TestLoadConfigExpandsEachHomePathOfTheSandbox(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s",
+		"sandbox":{"env":{"PATH":"~/a/bin:~/b/bin:/usr/bin","GOTOOLCHAIN":"local"}}}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	if got, want := c.Sandbox.Env["PATH"], home+"/a/bin:"+home+"/b/bin:/usr/bin"; got != want {
+		t.Errorf("PATH = %q, want %q", got, want)
+	}
+	if c.Sandbox.Env["GOTOOLCHAIN"] != "local" {
+		t.Errorf("GOTOOLCHAIN = %q", c.Sandbox.Env["GOTOOLCHAIN"])
+	}
+}
