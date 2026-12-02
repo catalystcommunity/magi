@@ -66,7 +66,11 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 			case <-hctx.Done():
 				return
 			case <-t.C:
-				if _, err := s.Workflow.Heartbeat(ctx, workflowapi.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(lease.Milliseconds()))}); err != nil {
+				// A heartbeat that hangs must not stop the next ones.
+				bctx, done := context.WithTimeout(ctx, max(heartbeatEvery, 5*time.Second))
+				_, err := s.Workflow.Heartbeat(bctx, workflowapi.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(lease.Milliseconds()))})
+				done()
+				if err != nil {
 					log.Warn("heartbeat failed", "err", err)
 					// The claim is not current: a different worker has the
 					// step now. Stop, so that two workers do not do the work.
@@ -91,9 +95,16 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 		return
 	}
 	if ctx.Err() != nil {
-		// Shutting down: do not report a failure. The lease expires and
-		// another worker, possibly the next version of Magi, resumes the step.
-		log.Warn("stopped before the step finished; the lease will expire")
+		// Magi stops: the step is not done and did not fail. Give it back,
+		// so that the next worker, possibly the next version of Magi, gets
+		// it at once and not at the end of the lease.
+		bctx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer done()
+		if _, err := s.Workflow.Complete(bctx, workflowapi.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: stepGivenBack}); err != nil {
+			log.Warn("stopped before the step finished; could not give the step back, so its lease will expire", "err", err)
+			return
+		}
+		log.Warn("stopped before the step finished; gave the step back")
 		return
 	}
 	req := workflowapi.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: res.Outcome, Outputs: res.Outputs}
@@ -101,12 +112,50 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 		log.Error("step failed", "err", err)
 		req.Outcome, req.Error = "fail", ptr(err.Error())
 	}
-	if _, err := s.Workflow.Complete(ctx, req); err != nil {
-		log.Error("complete failed", "err", err)
-		return
+	// Send the result until the workflow service has it or refuses it: a
+	// result that is thrown away is work that is done again. The heartbeats
+	// go on in this time; they end hctx when the claim is lost.
+	start := time.Now()
+	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
+		cctx, done := context.WithTimeout(hctx, time.Minute)
+		_, err := s.Workflow.Complete(cctx, req)
+		done()
+		if err == nil {
+			log.Info("step finished", "outcome", req.Outcome)
+			return
+		}
+		c := rpc.CodeOf(err)
+		switch {
+		case c >= 400 && c < 500:
+			log.Error("complete refused", "err", err)
+			return
+		case ctx.Err() != nil:
+			// Magi stops with a result in its hands. One try with its own
+			// time: without it the next worker does the step again.
+			bctx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_, err := s.Workflow.Complete(bctx, req)
+			done()
+			log.Warn("Magi stops; sent the result one more time", "outcome", req.Outcome, "err", err)
+			return
+		case lost.Load():
+			log.Warn("the claim was lost before the workflow service got the result", "outcome", req.Outcome)
+			return
+		case time.Since(start) > completeFor:
+			log.Error("gave the result up: the workflow service did not take it", "outcome", req.Outcome, "after", completeFor, "err", err)
+			return
+		}
+		log.Warn("complete failed; trying again", "err", err)
+		sleep(hctx, wait)
 	}
-	log.Info("step finished", "outcome", req.Outcome)
 }
+
+// completeFor is how long a worker sends the result of a step. After it
+// the step loses its claim and runs again.
+var completeFor = 30 * time.Minute
+
+// stepGivenBack is the outcome of a step that its worker gives back when
+// the worker stops (the workflow service: OutcomeLost).
+const stepGivenBack = "lost"
 
 func sleep(ctx context.Context, d time.Duration) {
 	select {

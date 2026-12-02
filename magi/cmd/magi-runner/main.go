@@ -148,7 +148,10 @@ func build(path string, cfg runner.Config, log *slog.Logger) (*runner.Runner, er
 		}
 		return strings.TrimSpace(string(b))
 	}
-	return runner.New(path, cfg, log, magiapi.NewRunnerClient(rpc.NewClient(cfg.Server, token)), &sandbox.Sandboxes{Cfg: box},
+	// Magi starts again at each release of itself. A call of a step in
+	// that time waits for Magi (runner.Transport), and the step goes on.
+	magi := runner.Transport{Client: rpc.NewClient(cfg.Server, token)}
+	return runner.New(path, cfg, log, magiapi.NewRunnerClient(magi), &sandbox.Sandboxes{Cfg: box},
 		&sourceserver.Service{Dir: filepath.Join(cfg.StateDir, "repos")}), nil
 }
 

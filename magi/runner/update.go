@@ -218,11 +218,12 @@ func (r *Runner) helloLoop(ctx context.Context, restart func()) {
 // update installs release u as a trial. On success the caller restarts.
 func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 	r.Log.Info("update: waiting until no step runs", "version", u.Version)
-	for r.busy.Load() > 0 {
-		sleep(ctx, 5*time.Second)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	// The gate, and not a look at the count of steps: a claim that a loop
+	// sent before the update started can give a step after that look.
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	pkg, err := r.Magi.GetPackage(ctx, magiapi.RunnerGetPackageRequest{Version: u.Version, Os: runtime.GOOS, Arch: runtime.GOARCH})
 	if err != nil {

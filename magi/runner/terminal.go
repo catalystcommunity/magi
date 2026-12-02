@@ -26,7 +26,7 @@ func (r *Runner) terminalLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if rpc.CodeOf(err) == 404 {
+			if rpc.CodeOf(err) == 404 && rpc.FromService(err) {
 				// An older Magi release has no terminals operation.
 				sleep(ctx, 5*time.Minute)
 				continue

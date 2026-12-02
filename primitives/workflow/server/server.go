@@ -373,7 +373,9 @@ func claimed(tx *store.RunTx, r *api.Run, step, claim string) (*store.Task, erro
 	if err != nil {
 		return nil, err
 	}
-	if t == nil || t.State != store.TaskClaimed || t.Step != step || t.LeaseUntil < store.Now() || finished(r.Status) {
+	// A lease that is over does not end the claim: the sweep does. Until
+	// then the result of the worker is good.
+	if t == nil || t.State != store.TaskClaimed || t.Step != step || finished(r.Status) {
 		return nil, rpc.Conflict("claim is not current")
 	}
 	return t, nil
@@ -428,11 +430,12 @@ func (s *Service) Complete(ctx context.Context, req api.CompleteRequest) (api.Ru
 			return err
 		}
 		step := findStep(def, t.Step)
-		if req.Outcome != "fail" && req.Outcome != "retry" && !outcomeAllowed(step, req.Outcome) {
+		engine := req.Outcome == "fail" || req.Outcome == "retry" || req.Outcome == OutcomeLost
+		if !engine && !outcomeAllowed(step, req.Outcome) {
 			return rpc.Invalid("outcome %q is not allowed for step %s", req.Outcome, step.Id)
 		}
 		status := StepDone
-		if req.Outcome == "fail" || req.Outcome == "retry" {
+		if engine {
 			status = StepFailed
 		}
 		if k := protectedOutput(r.Vars, req.Outputs); k != "" {

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/egressenv"
 	"github.com/catalystcommunity/magi/primitives/execution/envd"
@@ -38,11 +37,9 @@ func (r *Runner) accessFile(id string) string {
 // egress proxy for runners, or this sandbox kind cannot isolate the
 // network.
 func (r *Runner) egressProxy(ctx context.Context, st magiapi.RunnerStep) (*magiapi.RunnerEgressProxy, error) {
+	// An error is an error, also a 404: a sandbox must not get the host
+	// network because Magi or a gateway did not answer well for a moment.
 	res, err := r.Magi.EgressAccess(ctx, st)
-	if rpc.CodeOf(err) == 404 {
-		r.Log.Warn("Magi has no egress-access operation (an older release); the sandbox uses the host network")
-		return nil, nil
-	}
 	if err != nil {
 		return nil, fmt.Errorf("egress access: %w", err)
 	}

@@ -26,6 +26,17 @@ import (
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	// gateway: a client made this error from an answer that is not an
+	// error of the service (a gateway or a proxy in front of it answered).
+	gateway bool
+}
+
+// FromService tells if err is an error that the service itself gave. A 404
+// of the service means "there is no such thing"; a 404 of a gateway means
+// only that the service was not there at that moment.
+func FromService(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && !e.gateway
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("rpc %d: %s", e.Code, e.Message) }
@@ -130,6 +141,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.Log.Error("rpc internal", "op", parts[0]+"/"+parts[1], "err", err)
 			}
 		}
+		if e.gateway {
+			// The operation called a service, and a gateway answered in its
+			// place. For the caller of this service that is "a part behind
+			// me did not answer", not the status of that gateway: its 404
+			// must not read as "there is no such thing".
+			e = Errorf(http.StatusBadGateway, "a service behind this one did not answer (%d): %s", e.Code, e.Message)
+		}
 		writeError(w, e)
 		return
 	}
@@ -191,6 +209,14 @@ type Client struct {
 	Base  string
 	Token func() string
 	HTTP  *http.Client
+	// Retry is how long Call sends a request again when the connection to
+	// the service did not open: the service has no open port while it
+	// starts again. Zero: one try. The request was not sent, so a second
+	// try is safe for each operation. Each other error is not tried again
+	// here: the service can have done the work (also when a gateway
+	// answers 502), and only the caller knows if its operation is safe to
+	// do two times.
+	Retry time.Duration
 }
 
 // NewClient returns a client for base, such as "http://artifacts:8080".
@@ -202,9 +228,27 @@ func NewClient(base string, token func() string) *Client {
 func StaticToken(t string) func() string { return func() string { return t } }
 
 func (c *Client) Call(ctx context.Context, service, op string, req []byte) ([]byte, error) {
+	start, wait := time.Now(), 500*time.Millisecond
+	for {
+		body, err, reached := c.call(ctx, service, op, req)
+		if err == nil || reached || time.Since(start)+wait > c.Retry {
+			return body, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 5*time.Second)
+	}
+}
+
+// call sends the request one time. reached is false when the request did
+// not get to the service for sure.
+func (c *Client) call(ctx context.Context, service, op string, req []byte) (_ []byte, _ error, reached bool) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/rpc/"+service+"/"+op, bytes.NewReader(req))
 	if err != nil {
-		return nil, err
+		return nil, err, true
 	}
 	r.Header.Set("Content-Type", "application/cbor")
 	tok, _ := ctx.Value(tokenKey{}).(string)
@@ -216,21 +260,24 @@ func (c *Client) Call(ctx context.Context, service, op string, req []byte) ([]by
 	}
 	resp, err := c.HTTP.Do(r)
 	if err != nil {
-		return nil, err
+		var dial *net.OpError
+		return nil, err, !(errors.As(err, &dial) && dial.Op == "dial")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	if err != nil {
-		return nil, err
+		return nil, err, true
 	}
 	if resp.StatusCode != http.StatusOK {
 		e := &Error{}
 		if json.Unmarshal(body, e) != nil || e.Code == 0 {
+			// Not an error of the service: a gateway in front of it answered.
 			e = Errorf(resp.StatusCode, "%s", strings.TrimSpace(string(body)))
+			e.gateway = true
 		}
-		return nil, e
+		return nil, e, true
 	}
-	return body, nil
+	return body, nil, true
 }
 
 // Mux returns a handler with the RPC server at /rpc/ and a health check at

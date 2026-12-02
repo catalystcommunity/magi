@@ -56,6 +56,14 @@ func runnerName(ctx context.Context) (string, error) {
 	return name, nil
 }
 
+// runnerLease is the lease of a step of a runner. Each call of the runner
+// for the step starts it again; the runner sends a heartbeat each 30
+// seconds. A runner reaches the workflow service only through Magi, so
+// the lease is longer than a restart of Magi with some margin: the step
+// of a runner must not end because Magi started again. The cost is the
+// time until Magi sees a runner that is gone with no word.
+const runnerLease = 5 * time.Minute
+
 // held checks that the caller is a runner that holds the claim of the step.
 // A claim is a secret that only the claimant got, and a runner can claim
 // only from its own queues.
@@ -64,7 +72,7 @@ func (r *Runners) held(ctx context.Context, st magiapi.RunnerStep) (context.Cont
 		return nil, err
 	}
 	sctx := r.S.AsService(ctx)
-	ack, err := r.S.Workflow.Heartbeat(sctx, workflowapi.HeartbeatRequest{Run: st.Run, Step: st.Step, Claim: st.Claim})
+	ack, err := r.S.Workflow.Heartbeat(sctx, workflowapi.HeartbeatRequest{Run: st.Run, Step: st.Step, Claim: st.Claim, LeaseMs: ptr(uint64(runnerLease.Milliseconds()))})
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +95,7 @@ func (r *Runners) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (ma
 		wait = min(*req.WaitMs, 25000)
 	}
 	res, err := r.S.Workflow.Claim(r.S.AsService(ctx), workflowapi.ClaimRequest{
-		Queue: req.Queue, Worker: "runner:" + name, WaitMs: &wait, LeaseMs: ptr(uint64(lease.Milliseconds())),
+		Queue: req.Queue, Worker: "runner:" + name, WaitMs: &wait, LeaseMs: ptr(uint64(runnerLease.Milliseconds())),
 	})
 	if err != nil || res.Assignment == nil {
 		return magiapi.RunnerClaimResponse{}, err

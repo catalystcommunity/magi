@@ -279,8 +279,11 @@ func putTasks(ctx context.Context, tx pgx.Tx, tasks []Task) error {
 
 // Heartbeat extends the lease of an unexpired claim.
 func (s *Store) Heartbeat(ctx context.Context, run, step, claim string, until int64) (bool, error) {
+	// A lease that is over is not a lost claim: the claim holds until the
+	// sweep ends it. A worker that could not reach the service for some
+	// time keeps its step with its next heartbeat.
 	tag, err := s.DB.Exec(ctx, `UPDATE workflow_tasks SET lease_until=$4, updated_ms=$5
-		WHERE run_id=$1 AND step=$2 AND claim=$3 AND state='claimed' AND lease_until >= $5`, run, step, claim, until, Now())
+		WHERE run_id=$1 AND step=$2 AND claim=$3 AND state='claimed'`, run, step, claim, until, Now())
 	return tag.RowsAffected() == 1, err
 }
 
@@ -305,14 +308,15 @@ func (s *Store) WithTask(ctx context.Context, key string, fn func(Task) (Task, e
 
 // Due returns tasks that need queue work: unsent submissions and unclosed
 // queue tasks older than settle, claims whose lease ended, and queued tasks
-// not changed since stale (to check for a lost claim).
-func (s *Store) Due(ctx context.Context, settle, stale int64, limit int) ([]Task, error) {
+// not changed since stale (to check for a lost claim). With expired false,
+// the claims whose lease ended are not in the result.
+func (s *Store) Due(ctx context.Context, settle, stale int64, limit int, expired bool) ([]Task, error) {
 	now := Now()
 	rows, err := s.DB.Query(ctx, `SELECT `+taskCols+` FROM workflow_tasks WHERE
 		(state IN ('submit','finish') AND updated_ms <= $1) OR
-		(state='claimed' AND lease_until < $2) OR
+		($5 AND state='claimed' AND lease_until < $2) OR
 		(state='queued' AND updated_ms <= $3)
-		ORDER BY updated_ms LIMIT $4`, now-settle, now, now-stale, limit)
+		ORDER BY updated_ms LIMIT $4`, now-settle, now, now-stale, limit, expired)
 	if err != nil {
 		return nil, err
 	}

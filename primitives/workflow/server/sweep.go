@@ -17,6 +17,18 @@ var (
 	// staleMs is the age of a queued task before the sweep checks the queue
 	// for a claim that was never recorded.
 	staleMs int64 = 30_000
+	// blindAfter is the time without a good pass after which the sweep was
+	// blind: the service started, or the database did not answer. In that
+	// time the heartbeats of the workers failed too, so a lease that is
+	// over tells nothing about its worker.
+	blindAfter = 5 * time.Second
+	// expireGrace is the time that the workers get after a blind time to
+	// send a heartbeat, before the sweep ends a lease. It is longer than
+	// the time between two heartbeats of a worker.
+	expireGrace = 90 * time.Second
+	// sweepHook runs in a pass after the read of the tasks (a test makes
+	// the database slow with it).
+	sweepHook func()
 )
 
 // flush sends the queue work of tasks that a transition wrote. Failures stay
@@ -85,9 +97,9 @@ func (s *Service) expire(ctx context.Context, key, runID string) {
 		t.State = store.TaskFinish
 		tasks = append(tasks, *t)
 		ts := now()
-		endStep(&r.History[t.Index], StepFailed, "expired", ts)
+		endStep(&r.History[t.Index], StepFailed, OutcomeExpired, ts)
 		if !finished(r.Status) {
-			if nt := retry(r, def, "lease expired", ts); nt != nil {
+			if nt := retry(r, def, "lease expired", true, ts); nt != nil {
 				tasks = append(tasks, *nt)
 			}
 		}
@@ -110,12 +122,24 @@ func errorOr(err, def error) error {
 }
 
 // Sweep runs until ctx ends. It retries queue work, expires leases, and
-// recovers lost claims.
+// recovers lost claims. After a blind time it does not expire leases for
+// expireGrace: a restart of this service or of its database must not take
+// the steps from workers that are alive.
 func (s *Service) Sweep(ctx context.Context) {
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
+	var lastGood, graceUntil time.Time
 	for {
-		s.SweepOnce(ctx)
+		now := time.Now()
+		if lastGood.IsZero() || now.Sub(lastGood) > blindAfter {
+			graceUntil = now.Add(expireGrace)
+			if s.Log != nil && !lastGood.IsZero() {
+				s.Log.Warn("the sweep was blind; leases get time before they expire", "blind", now.Sub(lastGood).Round(time.Second), "grace", expireGrace)
+			}
+		}
+		if s.sweep(ctx, !now.Before(graceUntil)) {
+			lastGood = time.Now()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -125,19 +149,33 @@ func (s *Service) Sweep(ctx context.Context) {
 }
 
 // SweepOnce does one pass of the sweep.
-func (s *Service) SweepOnce(ctx context.Context) {
-	due, err := s.Store.Due(ctx, settleMs, staleMs, 64)
+func (s *Service) SweepOnce(ctx context.Context) { s.sweep(ctx, true) }
+
+// sweep does one pass. It tells if the pass was good: it could read the
+// tasks, and the database did not make it wait. With expire false it
+// leaves the leases that are over.
+func (s *Service) sweep(ctx context.Context, expire bool) bool {
+	start := time.Now()
+	due, err := s.Store.Due(ctx, settleMs, staleMs, 64, expire)
 	if err != nil {
 		if s.Log != nil && ctx.Err() == nil {
 			s.Log.Warn("sweep", "err", err)
 		}
-		return
+		return false
 	}
+	if sweepHook != nil {
+		sweepHook()
+	}
+	// A database that answers after a long time was away for the workers
+	// too: the list of leases that are over is from before their next
+	// heartbeats. A pass that waited ends no lease, and it is not a good
+	// pass, also when it had nothing to do.
+	waited := func() bool { return time.Since(start) > blindAfter }
 	for _, t := range due {
-		if t.State == store.TaskClaimed {
-			s.expire(ctx, t.Key, t.Run)
-		} else {
+		if t.State != store.TaskClaimed {
 			s.work(ctx, t.Key)
+		} else if !waited() {
+			s.expire(ctx, t.Key, t.Run)
 		}
 	}
 	over, err := s.Store.WaitOver(ctx, 64)
@@ -145,11 +183,12 @@ func (s *Service) SweepOnce(ctx context.Context) {
 		if s.Log != nil && ctx.Err() == nil {
 			s.Log.Warn("sweep waits", "err", err)
 		}
-		return
+		return false
 	}
 	for _, id := range over {
 		s.timeout(ctx, id)
 	}
+	return !waited()
 }
 
 // timeout ends a human step whose wait is over with its timeout outcome.

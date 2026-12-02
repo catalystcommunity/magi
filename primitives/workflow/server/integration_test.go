@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -328,15 +329,29 @@ func TestLeaseExpiry(t *testing.T) {
 	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
 		ctx := context.Background()
 		e, alice, w := setup(t, q(t))
+		old := MaxLost
+		MaxLost = 1
+		t.Cleanup(func() { MaxLost = old })
 		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
 		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
 
+		// A lease that is over is not a lost claim before the sweep ends it:
+		// a worker that could not reach the service keeps its step with a
+		// late heartbeat.
 		a := claim(t, w, "builds", 1000)
 		time.Sleep(1100 * time.Millisecond)
-		_, err := w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim})
-		code(t, err, 409)
+		must[api.Ack](t)(w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(1000))}))
 		e.svc.SweepOnce(ctx)
 		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("after a late heartbeat: %+v", r.History)
+		}
+
+		time.Sleep(1100 * time.Millisecond)
+		e.svc.SweepOnce(ctx)
+		_, err := w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim})
+		code(t, err, 409)
+		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
 		if len(r.History) != 2 || *r.History[0].Outcome != "expired" || r.History[1].Attempt != 2 || r.History[1].Status != StepPending {
 			t.Fatalf("after expiry: %+v", r.History)
 		}
@@ -351,14 +366,156 @@ func TestLeaseExpiry(t *testing.T) {
 		time.Sleep(1100 * time.Millisecond)
 		e.svc.SweepOnce(ctx)
 		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
-		if r.Status != RunFailed || len(r.History) != 2 {
-			t.Fatalf("after max_attempts expiries: %+v", r)
+		if r.Status != RunFailed || len(r.History) != 2 || !strings.Contains(*r.Error, "lost its worker 2 times") {
+			t.Fatalf("after more than MaxLost expiries: %+v", r)
 		}
 		if n := openTasks(t, e); n != 0 {
 			t.Fatalf("%d open tasks", n)
 		}
 		_, err = w.Complete(ctx, api.CompleteRequest{Run: b.Run, Step: b.Step, Claim: b.Claim, Outcome: "ok"})
 		code(t, err, 409)
+	})
+}
+
+// A worker that is lost does not use the attempts of the step: a restart
+// of a part of the system must not fail a run. The step in the test has 2
+// attempts.
+func TestLostWorkerKeepsTheAttempts(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		e, alice, w := setup(t, q(t))
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		run := must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+
+		// Three leases expire, and the worker gives the step back two times.
+		for i := 1; i <= 5; i++ {
+			a := claim(t, w, "builds", 1000) // the shortest lease
+			if a.Attempt != uint64(i) {
+				t.Fatalf("attempt %d, want %d", a.Attempt, i)
+			}
+			if i%2 == 0 {
+				r := must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: OutcomeLost}))
+				if r.Status != RunRunning || r.History[i-1].Status != StepFailed || *r.History[i-1].Outcome != OutcomeLost {
+					t.Fatalf("after the worker gave the step back: %+v", r)
+				}
+				continue
+			}
+			time.Sleep(1100 * time.Millisecond)
+			e.svc.SweepOnce(ctx)
+		}
+		// The step has its 2 attempts still: one retry, then the result.
+		a := claim(t, w, "builds", 60000)
+		r := must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "retry"}))
+		if r.Status != RunRunning {
+			t.Fatalf("the first retry after 5 lost workers: %+v", r)
+		}
+		a = claim(t, w, "builds", 60000)
+		r = must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "ok"}))
+		if r.Id != run.Id || r.Status != RunWaiting || r.CurrentStep != "review" || len(r.History) != 8 {
+			t.Fatalf("after the result: %+v", r)
+		}
+	})
+}
+
+// A definition cannot make "the worker gave the step back" a result of
+// the step.
+func TestLostIsNotAResultOfAStep(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		_, alice, w := setup(t, q(t))
+		d := testDef()
+		d.Steps[0].Next[OutcomeLost] = ""
+		must[api.Definition](t)(alice.PutDefinition(ctx, d))
+		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		a := claim(t, w, "builds", 60000)
+		r := must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: OutcomeLost}))
+		if r.Status != RunRunning || r.CurrentStep != "build" || len(r.History) != 2 || r.History[1].Attempt != 2 {
+			t.Fatalf("after a step that was given back: %+v", r)
+		}
+	})
+}
+
+// A database that answers the sweep after a long time was away for the
+// workers too. The pass that waited ends no lease, and the grace time
+// starts.
+func TestSweepThatWaitedEndsNoLease(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		e, alice, w := setup(t, q(t))
+		oldEvery, oldGrace, oldBlind := sweepEvery, expireGrace, blindAfter
+		sweepEvery, expireGrace, blindAfter = 20*time.Millisecond, 0, 300*time.Millisecond
+		var slow atomic.Bool
+		sweepHook = func() {
+			if slow.Load() {
+				time.Sleep(400 * time.Millisecond)
+			}
+		}
+		t.Cleanup(func() { sweepEvery, expireGrace, blindAfter, sweepHook = oldEvery, oldGrace, oldBlind, nil })
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		a := claim(t, w, "builds", 1000)
+		done := make(chan struct{})
+		go func() { e.svc.Sweep(ctx); close(done) }()
+		time.Sleep(100 * time.Millisecond)
+		slow.Store(true) // the database is slow from now
+		expireGrace = 1500 * time.Millisecond
+		time.Sleep(1200 * time.Millisecond) // the lease is over, and each pass waited
+		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("a pass that waited ended a lease: %+v", r.History)
+		}
+		slow.Store(false) // the database is back; the grace time starts
+		time.Sleep(500 * time.Millisecond)
+		must[api.Ack](t)(w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(60000))}))
+		time.Sleep(1500 * time.Millisecond)
+		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("after the database came back, with a heartbeat in the grace time: %+v", r.History)
+		}
+		stop()
+		<-done
+	})
+}
+
+// After a time in which the sweep could not work (a start of the service,
+// a database that did not answer), the workers could not send heartbeats
+// either. The sweep gives them time before it ends a lease.
+func TestSweepGivesTimeAfterABlindTime(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		e, alice, w := setup(t, q(t))
+		oldEvery, oldGrace := sweepEvery, expireGrace
+		sweepEvery, expireGrace = 20*time.Millisecond, 1500*time.Millisecond
+		t.Cleanup(func() { sweepEvery, expireGrace = oldEvery, oldGrace })
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		a := claim(t, w, "builds", 1000)
+		time.Sleep(1100 * time.Millisecond) // the lease is over; the service "starts" now
+		done := make(chan struct{})
+		go func() { e.svc.Sweep(ctx); close(done) }()
+		time.Sleep(500 * time.Millisecond)
+		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("in the grace time: %+v", r.History)
+		}
+		// The worker is alive: its heartbeat keeps the step after the grace time.
+		must[api.Ack](t)(w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(60000))}))
+		time.Sleep(1500 * time.Millisecond)
+		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("after the grace time, with a heartbeat: %+v", r.History)
+		}
+		// A worker that is not alive loses the step after the grace time.
+		must[api.Ack](t)(w.Heartbeat(ctx, api.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(1000))}))
+		time.Sleep(1300 * time.Millisecond)
+		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 2 || *r.History[0].Outcome != OutcomeExpired {
+			t.Fatalf("with no heartbeat: %+v", r.History)
+		}
+		stop()
+		<-done
 	})
 }
 

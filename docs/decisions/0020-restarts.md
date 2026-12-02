@@ -1,0 +1,59 @@
+# 0020 A task lives through a restart of each other part
+
+Status: accepted
+
+## Decision
+
+A task (a run of a code change, of an investigation, or of a task queue)
+must not fail, and must not stop for all time, because a different part
+of the installation started again. The parts are Magi, the workflow
+service, a runner, an inference host, and a database.
+
+- A step whose worker is gone is given to a worker again. The task goes
+  on from the work that is kept.
+- A worker that is lost is not a failure of the step. It does not use the
+  attempts of the step.
+- A result that a worker has is not thrown away. The worker sends it
+  until the workflow service has it.
+- No task stays `running` with no worker and no person that it waits
+  for. Magi finds such a task and tells the person.
+- No environment stays alive for a task that ended.
+
+"Do not release Magi while a task works" is not a rule of the
+installation. An installation that needs that rule has a defect.
+
+## Rules of the lease
+
+| Rule | Where |
+| --- | --- |
+| A step of a runner has a lease of 5 minutes. Each call of the runner for the step starts the lease again. The runner sends a heartbeat each 30 seconds, with a time limit for each heartbeat. | `runnerLease` in `magi/compose/runner.go`, `heartbeatEvery` in `magi/runner/runner.go` |
+| A lease that is over does not end a claim. Only the sweep of the workflow service ends it. Until then a late heartbeat keeps the step, and a result is good. | `primitives/workflow/store`, `claimed` in `primitives/workflow/server` |
+| After the sweep was blind (the service started, the database did not answer, or a pass waited for the database for 5 seconds), it ends no lease for 90 seconds. In that time the workers could not send heartbeats either. | `Sweep` in `primitives/workflow/server/sweep.go` |
+| An attempt that lost its worker ends as `expired` (the lease) or `lost` (the worker gave the step back). The step is offered again. These attempts do not count against `max_attempts`. More than 10 of them for one entry of a step fail the run: such a step ends its worker each time. A definition cannot map `lost` to a next step. | `retry` in `primitives/workflow/server/engine.go` |
+| A worker that stops (Magi at a release, a runner at a stop) completes each of its steps with the outcome `lost`. The next worker gets the step at once. A runner waits 20 seconds for that before it ends. | `magi/compose/worker.go`, `handle` in `magi/runner/runner.go` |
+| A worker sends the result of a step until the service has it or refuses it, for 30 minutes. The heartbeats go on in that time. A worker that stops in that time sends the result one more time. | the same |
+| A step of a runner that got no answer of Magi after that wait did not fail. The runner gives it back. | `notReached` in `magi/runner/runner.go` |
+| A client sends a request again while the service has no open port: the request was not sent, so a second try is safe for each operation. Magi does this for 30 seconds for the primitives that the steps of a task use. A client does not send a request again after a different error: the service can have done the work, also when a gateway answers 502. | `Retry` in `lib/rpc` |
+| A call of a step of a runner waits for Magi for 10 minutes: no connection, the answer of a gateway, or an error of Magi that is not about the request (5xx). Only the operations that are safe to do two times wait in this way. | `Transport` in `magi/runner/runner.go` |
+| Only Magi itself can say that a run or a claim is gone (404, 409). The same status of a gateway changes nothing, also of a gateway behind Magi: a service that forwards the answer of a gateway gives 502. A runner does not remove the work of a run, and does not give a sandbox the host network, because of an answer of a gateway. | `rpc.FromService` |
+| A runner installs an update only when no step runs and no claim is open. A claim that was sent before the update started can give a step after it; the update waits for that step. | `gate` in `magi/runner/runner.go` |
+
+## State
+
+| Part | State |
+| --- | --- |
+| The lease, the result, and the hand-back (the table above) | Done |
+| A step that runs again goes on where it was (the transcript of the apprentice, the parts of the check step that are done) | Not done. A step starts again from its start; the files of the work stay. |
+| A model that is away for some minutes does not block a task for a person | Not done |
+| Magi finds a task with no worker (a runner that does not come back, a release that does not end) and tells the person | Not done. A dead worker is found by its lease; a queue with no worker is not. |
+| Tests with real restarts of each part in each step | Not done |
+
+## Why
+
+The person gives a task and goes away. A release of Magi is a normal
+event: Magi releases itself after each of its own changes, and a runner
+updates itself after that. Before this record, a step of a runner had a
+lease of 60 seconds after its first heartbeat and sent a heartbeat each
+40 seconds, so one slow heartbeat ended the step. The long steps had 2
+attempts, and an attempt that lost its worker used one. A result was sent
+one time. Each failed call of a step failed the run.

@@ -25,8 +25,16 @@ Step rules:
 - Outcome `fail` without a mapping fails the run.
 - Outcome `retry` without a mapping offers the task step again. After
   `max_attempts` (default 3) the run fails.
-- When a lease expires, the step is offered again with the next attempt. After
-  `max_attempts` the run fails.
+- When a lease expires, the sweep ends the attempt as `expired` and offers
+  the step again with the next attempt. A worker that stops completes its
+  step with the outcome `lost`: the step is offered again at once. These
+  attempts lost their worker. They do not count against `max_attempts`.
+  After more than 10 of them for one entry of a step, the run fails.
+- A lease that is over does not end the claim: the sweep does. Until then a
+  heartbeat keeps the step, and the service takes the result.
+- After the service starts, and after its database did not answer, the
+  sweep ends no lease for 90 seconds. The workers could not send heartbeats
+  in that time.
 - A claim token is good for one attempt only. A stale token gets error 409.
 - Task outputs merge into `vars`. An output cannot change a variable that
   the run started with: those say for whom and where the run works, and a

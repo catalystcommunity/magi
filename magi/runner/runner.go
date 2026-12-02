@@ -12,6 +12,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -287,7 +288,15 @@ func LoadConfig(path string) (Config, error) {
 // (compose.Investigation).
 var Steps = []string{"prepare", "work", "investigate", "check", "merge", "publish", "pr-check", "pr-merge", "deploy", "cleanup"}
 
-const lease = 2 * time.Minute
+// heartbeatEvery is the time between two heartbeats of a step. Magi gives
+// a lease of some minutes for each heartbeat (compose: runnerLease), so a
+// step lives through some heartbeats that fail while Magi starts again.
+const heartbeatEvery = 30 * time.Second
+
+// gaveBack is the outcome of a step that the runner gives back when it
+// stops: the workflow service offers the step again at once, and the step
+// does not use one of its attempts.
+const gaveBack = "lost"
 
 // Runner runs steps.
 type Runner struct {
@@ -299,10 +308,16 @@ type Runner struct {
 	// exec is the loopback execution API for the apprentice.
 	execURL, execTokenFile string
 	// cfgPath is the configuration file; a new release gets it too.
-	cfgPath  string
-	version  string
-	busy     atomic.Int64 // steps that run now
-	updating atomic.Bool  // no new claims during an update
+	cfgPath string
+	version string
+	busy    atomic.Int64 // steps that run now
+	// gate: a loop holds it for reading from before its claim to the end
+	// of the step; the update takes it for writing. Thus no step starts
+	// after the update saw that no step runs.
+	gate sync.RWMutex
+	// loops counts the step loops, so that Run can wait for them.
+	loops    sync.WaitGroup
+	updating atomic.Bool // no new claims during an update
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
 	// heartbeatEvery replaces the time between two heartbeats in a test.
@@ -393,38 +408,66 @@ func (r *Runner) Run(ctx context.Context) error {
 	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "check": r.check,
 		"merge": r.merge, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "cleanup": r.cleanup}
 	for _, step := range Steps {
-		go r.loop(ctx, step, handlers[step])
+		r.loops.Add(1)
+		go func() {
+			defer r.loops.Done()
+			r.loop(ctx, step, handlers[step])
+		}()
 	}
 	go r.collect(ctx)
 	go r.terminalLoop(ctx)
 	r.Log.Info("runner started", "server", r.Cfg.Server, "name", r.Cfg.Name, "version", r.version)
+	var end error
 	select {
 	case <-ctx.Done():
-		return nil
 	case <-restart:
-		return ErrRestart
+		end = ErrRestart
 	}
+	// A step that runs now gives itself back to Magi (handle). Wait for
+	// that: without it the step waits for the end of its lease.
+	stopAll()
+	stopped := make(chan struct{})
+	go func() { r.loops.Wait(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(stopWait):
+		r.Log.Warn("a step did not stop in time; its lease will expire")
+	}
+	return end
 }
+
+// stopWait is how long a runner that stops waits for its steps to stop and
+// to give themselves back.
+const stopWait = 20 * time.Second
 
 func (r *Runner) loop(ctx context.Context, step string, h handler) {
 	queue := "runner." + r.Cfg.Name + "." + step
 	for ctx.Err() == nil {
-		if r.updating.Load() {
+		if !r.claimAndRun(ctx, queue, h) {
 			sleep(ctx, 5*time.Second)
-			continue
-		}
-		res, err := r.Magi.Claim(ctx, magiapi.RunnerClaimRequest{Queue: queue, WaitMs: ptr(uint64(20000))})
-		if err != nil {
-			if ctx.Err() == nil {
-				r.Log.Warn("claim failed", "queue", queue, "err", err)
-				sleep(ctx, 5*time.Second)
-			}
-			continue
-		}
-		if res.Assignment != nil {
-			r.handle(ctx, *res.Assignment, h)
 		}
 	}
+}
+
+// claimAndRun claims one step and runs it. It gives false when the loop
+// must wait before the next claim.
+func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool {
+	r.gate.RLock()
+	defer r.gate.RUnlock()
+	if r.updating.Load() {
+		return false
+	}
+	res, err := r.Magi.Claim(ctx, magiapi.RunnerClaimRequest{Queue: queue, WaitMs: ptr(uint64(20000))})
+	if err != nil {
+		if ctx.Err() == nil {
+			r.Log.Warn("claim failed", "queue", queue, "err", err)
+		}
+		return false
+	}
+	if res.Assignment != nil {
+		r.handle(ctx, *res.Assignment, h)
+	}
+	return true
 }
 
 // handle runs one step with heartbeats. A lost claim (for example a
@@ -439,7 +482,7 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	hctx, asked := withStopAsk(hctx)
 	every := r.heartbeatEvery
 	if every <= 0 {
-		every = lease / 3
+		every = heartbeatEvery
 	}
 	go func() {
 		t := time.NewTicker(every)
@@ -449,10 +492,13 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 			case <-hctx.Done():
 				return
 			case <-t.C:
-				ack, err := r.Magi.Heartbeat(ctx, st)
+				// A heartbeat that hangs must not stop the next ones.
+				bctx, done := context.WithTimeout(ctx, max(every, 5*time.Second))
+				ack, err := r.Magi.Heartbeat(bctx, st)
+				done()
 				if err != nil {
 					log.Warn("heartbeat failed", "err", err)
-					if c := rpc.CodeOf(err); c == 409 || c == 404 {
+					if claimGone(err) {
 						stop()
 						return
 					}
@@ -468,7 +514,15 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	log.Info("step started")
 	res, err := h(hctx, a, st)
 	if ctx.Err() != nil {
-		log.Warn("stopped before the step finished; the lease will expire")
+		// The runner stops. The step is not done and did not fail: give it
+		// back, so that the next start of the runner gets it at once.
+		bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
+		defer done()
+		if _, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack}); err != nil {
+			log.Warn("stopped before the step finished; could not give the step back, so its lease will expire", "err", err)
+			return
+		}
+		log.Warn("stopped before the step finished; gave the step back")
 		return
 	}
 	if hctx.Err() != nil {
@@ -476,15 +530,131 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 		return
 	}
 	req := magiapi.RunnerCompleteRequest{Step: st, Outcome: res.Outcome, Outputs: res.Outputs}
-	if err != nil {
+	switch {
+	case err != nil && notReached(err):
+		// The step could not get to Magi (the client tried for some
+		// minutes). That is not a failure of the step: it runs again.
+		log.Error("step stopped: Magi was not reachable", "err", err)
+		req.Outcome, req.Outputs, req.Error = gaveBack, nil, ptr(err.Error())
+	case err != nil:
 		log.Error("step failed", "err", err)
 		req.Outcome, req.Error = "fail", ptr(err.Error())
 	}
-	if _, err := r.Magi.Complete(ctx, req); err != nil {
-		log.Error("complete failed", "err", err)
-		return
+	r.complete(ctx, hctx, log, req)
+}
+
+// completeFor is how long a runner sends the result of a step. A result
+// that Magi does not take in this time is given up: the step loses its
+// claim and runs again.
+var completeFor = 30 * time.Minute
+
+// complete sends the result of a step until Magi has it or refuses it. The
+// result can be an hour of work. The heartbeats go on in this time; they
+// end hctx when the claim is lost. ctx ends when the runner stops: the
+// result is then sent one more time, with its own time.
+func (r *Runner) complete(ctx, hctx context.Context, log *slog.Logger, req magiapi.RunnerCompleteRequest) {
+	start := time.Now()
+	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
+		cctx, done := context.WithTimeout(hctx, time.Minute)
+		_, err := r.Magi.Complete(cctx, req)
+		done()
+		if err == nil {
+			log.Info("step finished", "outcome", req.Outcome)
+			return
+		}
+		switch {
+		case refused(err):
+			// 409 of Magi: the claim is not current, for example because an
+			// earlier try of this call got through.
+			log.Error("complete refused", "err", err)
+			return
+		case ctx.Err() != nil:
+			// The runner stops with a result in its hands. One try with its
+			// own time: without it the next worker does the step again.
+			bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
+			_, err := r.Magi.Complete(bctx, req)
+			done()
+			log.Warn("the runner stops; sent the result one more time", "outcome", req.Outcome, "err", err)
+			return
+		case hctx.Err() != nil:
+			log.Warn("the claim was lost before Magi got the result", "outcome", req.Outcome)
+			return
+		case time.Since(start) > completeFor:
+			log.Error("gave the result up: Magi did not take it", "outcome", req.Outcome, "after", completeFor, "err", err)
+			return
+		}
+		log.Warn("complete failed; trying again", "err", err)
+		sleep(hctx, wait)
 	}
-	log.Info("step finished", "outcome", req.Outcome)
+}
+
+// refused tells if err is an answer that the same request gets each time:
+// a 4xx of Magi itself, or a 4xx of a gateway (a body that is too large,
+// a token that is not good). The 404, 408 and 429 of a gateway pass: Magi
+// was not there, or the gateway was busy.
+func refused(err error) bool {
+	c := rpc.CodeOf(err)
+	if c < 400 || c >= 500 {
+		return false
+	}
+	return rpc.FromService(err) || (c != 404 && c != 408 && c != 429)
+}
+
+// noAnswer marks the error of a call that got no answer of Magi that
+// settles it: no connection, a connection that broke, the answer of a
+// gateway, or an error of Magi that is not about the request (5xx).
+type noAnswer struct{ err error }
+
+func (e *noAnswer) Error() string { return e.err.Error() }
+func (e *noAnswer) Unwrap() error { return e.err }
+
+// notReached tells if err is such a call. A step that ends with it did
+// not fail: Magi or a part behind Magi was away.
+func notReached(err error) bool {
+	var e *noAnswer
+	return errors.As(err, &e)
+}
+
+// magiWait is how long a call of a step waits for Magi.
+var magiWait = 10 * time.Minute
+
+// again are the operations that a step can send two times with no harm:
+// they read, or they write a thing that has its own identity (an artifact
+// by its digest, a note). The loops of the runner send the other
+// operations again in their own way (claim, heartbeat, complete).
+var again = map[string]bool{"progress": true, "put-artifact": true, "get-artifact": true, "post": true,
+	"run-status": true, "egress-access": true, "get-package": true}
+
+// Transport is the connection of a runner to Magi. Magi starts again at
+// each release of itself, and the parts behind it start again too. A call
+// of a step waits for that: the step must not fail because of it. An error
+// that stays is marked (notReached), so that the step is given back.
+type Transport struct{ Client *rpc.Client }
+
+func (t Transport) Call(ctx context.Context, service, op string, req []byte) ([]byte, error) {
+	start := time.Now()
+	for wait := 500 * time.Millisecond; ; wait = min(2*wait, 10*time.Second) {
+		body, err := t.Client.Call(ctx, service, op, req)
+		if err == nil || ctx.Err() != nil || refused(err) {
+			return body, err
+		}
+		if !again[op] || time.Since(start)+wait > magiWait {
+			return nil, &noAnswer{err}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, &noAnswer{err}
+		case <-time.After(wait):
+		}
+	}
+}
+
+// claimGone tells if err says that the claim of a step is not current (the
+// run ended, or a different worker has the step). Only Magi itself can say
+// that: a gateway answers 404 too while Magi starts.
+func claimGone(err error) bool {
+	c := rpc.CodeOf(err)
+	return rpc.FromService(err) && (c == 409 || c == 404)
 }
 
 func (r *Runner) note(ctx context.Context, st magiapi.RunnerStep, msg string) {
@@ -514,7 +684,9 @@ func (r *Runner) collect(ctx context.Context) {
 		for _, id := range r.Boxes.List() {
 			st, err := r.Magi.RunStatus(ctx, magiapi.RunnerRunStatusRequest{Run: id})
 			switch {
-			case rpc.CodeOf(err) == 404, err == nil && (st.Status == "succeeded" || st.Status == "failed" || st.Status == "cancelled"):
+			// Only Magi itself can say that a run is not there: a gateway
+			// answers 404 too while Magi starts, and the work must stay.
+			case rpc.CodeOf(err) == 404 && rpc.FromService(err), err == nil && (st.Status == "succeeded" || st.Status == "failed" || st.Status == "cancelled"):
 				r.Log.Info("removing environment of an ended run", "run", id)
 				if err := r.removeBox(id); err != nil {
 					r.Log.Warn("remove environment", "run", id, "err", err)

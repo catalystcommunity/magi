@@ -342,15 +342,25 @@ type System struct {
 // AsService and AsCaller), so one client serves users and background work.
 func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 	c := func(base string) *rpc.Client { return rpc.NewClient(base, nil) }
+	// A primitive that starts again has no open port for a moment. A step
+	// of a task that calls it in that moment waits for the port: the
+	// request was not sent, so a second try is safe for each operation.
+	// These are the primitives that the steps of a task use. A call for a
+	// person that waits for an answer (speech, knowledge) fails at once.
+	w := func(base string) *rpc.Client {
+		cl := c(base)
+		cl.Retry = 30 * time.Second
+		return cl
+	}
 	sys := &System{
 		Cfg: cfg, Log: log, Model: m, ReleaseCfg: cfg.ReleaseCfg,
-		Artifacts:    artifactsapi.NewArtifactClient(c(cfg.Artifacts)),
-		Conversation: conversationapi.NewConversationClient(c(cfg.Conversation)),
+		Artifacts:    artifactsapi.NewArtifactClient(w(cfg.Artifacts)),
+		Conversation: conversationapi.NewConversationClient(w(cfg.Conversation)),
 		Execution:    executionapi.NewExecutionClient(c(cfg.Execution)),
 		Knowledge:    knowledgeapi.NewKnowledgeClient(c(cfg.Knowledge)),
-		Source:       sourceapi.NewSourceClient(c(cfg.Source)),
+		Source:       sourceapi.NewSourceClient(w(cfg.Source)),
 		Speech:       speechapi.NewSpeechClient(c(cfg.Speech)),
-		Workflow:     workflowapi.NewWorkflowClient(c(cfg.Workflow)),
+		Workflow:     workflowapi.NewWorkflowClient(w(cfg.Workflow)),
 	}
 	if cfg.Release != "" {
 		sys.Release = releaseapi.NewReleaseClient(c(cfg.Release))

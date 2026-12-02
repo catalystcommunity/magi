@@ -28,7 +28,19 @@ const (
 	StepCancelled = "cancelled"
 
 	DefaultMaxAttempts = 3
+
+	// OutcomeExpired ends an attempt whose lease ended with no heartbeat.
+	OutcomeExpired = "expired"
+	// OutcomeLost ends an attempt that its worker gave back: the worker
+	// stops (a restart, an update) and cannot finish the step.
+	OutcomeLost = "lost"
 )
+
+// MaxLost is how many times one entry of a step can lose its worker before
+// the run fails. A worker that stopped is not a failure of the step: a
+// restart of a part of the system must not use the attempts of the step.
+// The limit stops a step that ends its worker each time. Tests change it.
+var MaxLost uint64 = 10
 
 // Validate checks a definition.
 func Validate(d api.Definition) error {
@@ -220,13 +232,41 @@ func fail(r *api.Run, msg string) {
 	r.WaitingFor, r.WaitUntilMs = nil, nil
 }
 
+// tries counts the attempts of the current entry of the current step: the
+// attempts that the step used, and the attempts that lost their worker.
+// The current attempt has ended and is in the count.
+func tries(r *api.Run) (used, lost uint64) {
+	cur := current(r)
+	for i := len(r.History) - 1; i >= 0; i-- {
+		h := &r.History[i]
+		if h.Step != cur.Step {
+			break
+		}
+		if o := h.Outcome; h.Status == StepFailed && o != nil && (*o == OutcomeExpired || *o == OutcomeLost) {
+			lost++
+		} else {
+			used++
+		}
+		if h.Attempt <= 1 {
+			break
+		}
+	}
+	return used, lost
+}
+
 // retry offers the current task step again, or fails the run when the step
-// has used its attempts.
-func retry(r *api.Run, d *api.Definition, reason string, now uint64) *store.Task {
+// has used its attempts. An attempt that lost its worker (workerLost) has
+// its own, larger limit.
+func retry(r *api.Run, d *api.Definition, reason string, workerLost bool, now uint64) *store.Task {
 	cur := current(r)
 	s := findStep(d, cur.Step)
-	if cur.Attempt >= maxAttempts(s) {
-		fail(r, fmt.Sprintf("step %s: %s after %d attempts", s.Id, reason, cur.Attempt))
+	used, lost := tries(r)
+	switch {
+	case workerLost && lost > MaxLost:
+		fail(r, fmt.Sprintf("step %s: %s, and the step lost its worker %d times", s.Id, reason, lost))
+		return nil
+	case !workerLost && used >= maxAttempts(s):
+		fail(r, fmt.Sprintf("step %s: %s after %d attempts", s.Id, reason, used))
 		return nil
 	}
 	return enter(r, d, s.Id, cur.Attempt+1, now)
@@ -236,12 +276,17 @@ func retry(r *api.Run, d *api.Definition, reason string, now uint64) *store.Task
 func advance(r *api.Run, d *api.Definition, outcome, errText string, now uint64) *store.Task {
 	cur := current(r)
 	s := findStep(d, cur.Step)
+	// A worker that gave its step back did not do the step. That comes
+	// before the map of the step: a definition cannot make it a result.
+	if outcome == OutcomeLost && s.Kind == "task" {
+		return retry(r, d, "the worker gave the step back", true, now)
+	}
 	target, mapped := s.Next[outcome]
 	switch {
 	case mapped:
 		return enter(r, d, target, 1, now)
 	case outcome == "retry" && s.Kind == "task":
-		return retry(r, d, "retry requested", now)
+		return retry(r, d, "retry requested", false, now)
 	case outcome == "fail":
 		msg := "step " + s.Id + " failed"
 		if errText != "" {

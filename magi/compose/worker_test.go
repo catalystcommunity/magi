@@ -61,3 +61,97 @@ func TestWorkerStopsWhenTheClaimIsLost(t *testing.T) {
 		t.Fatalf("the worker reported the step %d times after it lost the claim", n)
 	}
 }
+
+// restartWorkflow is a workflow service that is away for the first results
+// of a step, and keeps the results that it gets.
+type restartWorkflow struct {
+	workflowapi.WorkflowService
+	fails atomic.Int32
+	got   chan workflowapi.CompleteRequest
+}
+
+func (w *restartWorkflow) Heartbeat(context.Context, workflowapi.HeartbeatRequest) (workflowapi.Ack, error) {
+	return workflowapi.Ack{Ok: true}, nil
+}
+
+func (w *restartWorkflow) Complete(_ context.Context, req workflowapi.CompleteRequest) (workflowapi.Run, error) {
+	if w.fails.Add(-1) >= 0 {
+		return workflowapi.Run{}, rpc.Errorf(500, "the database is starting up")
+	}
+	w.got <- req
+	return workflowapi.Run{}, nil
+}
+
+func restartWorker(t *testing.T, fails int32) (*System, *restartWorkflow, workflowapi.Assignment) {
+	t.Helper()
+	old := heartbeatEvery
+	heartbeatEvery = 10 * time.Millisecond
+	t.Cleanup(func() { heartbeatEvery = old })
+	wf := &restartWorkflow{got: make(chan workflowapi.CompleteRequest, 4)}
+	wf.fails.Store(fails)
+	sys, _, _ := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"WorkflowService": safeOps(workflowapi.WorkflowServiceOps(wf)),
+	})
+	return sys, wf, workflowapi.Assignment{Run: "run_1", Step: "release", Claim: "c1", Owner: turnOwner, Vars: map[string]string{dispatchVar: testDispatch(turnOwner, Assistant)}}
+}
+
+// The result of a step is not thrown away when the workflow service does
+// not take it at that moment: the worker sends it until the service has it.
+func TestWorkerSendsTheResultUntilItLands(t *testing.T) {
+	sys, wf, a := restartWorker(t, 2)
+	go sys.run(sys.AsService(context.Background()), a, func(context.Context, workflowapi.Assignment, func(string)) (Result, error) {
+		return Result{Outcome: "done", Outputs: map[string]string{"release": "rel_1"}}, nil
+	})
+	select {
+	case req := <-wf.got:
+		if req.Outcome != "done" || req.Outputs["release"] != "rel_1" {
+			t.Fatalf("result = %+v", req)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the result did not get to the workflow service")
+	}
+}
+
+// Magi stops in the middle of a step (a release of Magi itself): the
+// worker gives the step back, so that the next Magi gets it at once and
+// the step keeps its attempts.
+func TestWorkerThatStopsGivesTheStepBack(t *testing.T) {
+	sys, wf, a := restartWorker(t, 0)
+	ctx, stop := context.WithCancel(sys.AsService(context.Background()))
+	started := make(chan struct{})
+	go sys.run(ctx, a, func(ctx context.Context, _ workflowapi.Assignment, _ func(string)) (Result, error) {
+		close(started)
+		<-ctx.Done()
+		return Result{}, ctx.Err()
+	})
+	<-started
+	stop()
+	select {
+	case req := <-wf.got:
+		if req.Outcome != stepGivenBack || req.Error != nil {
+			t.Fatalf("result of a step of a Magi that stops = %+v", req)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not give the step back")
+	}
+}
+
+// Magi stops while a worker sends a result: the worker sends it one more
+// time with its own time.
+func TestWorkerThatStopsStillSendsItsResult(t *testing.T) {
+	sys, wf, a := restartWorker(t, 1)
+	ctx, stop := context.WithCancel(sys.AsService(context.Background()))
+	go sys.run(ctx, a, func(context.Context, workflowapi.Assignment, func(string)) (Result, error) {
+		return Result{Outcome: "done"}, nil
+	})
+	time.Sleep(300 * time.Millisecond) // the first try failed; the worker waits
+	stop()
+	select {
+	case req := <-wf.got:
+		if req.Outcome != "done" {
+			t.Fatalf("result = %+v", req)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the result of a worker that stops did not get to the workflow service")
+	}
+}

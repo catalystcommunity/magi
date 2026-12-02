@@ -263,6 +263,10 @@ A service with a volume (`artifacts`, `source`, `release`, `corndogs`) uses
 `Recreate`, because its volume is ReadWriteOnce. Calls to it fail while its
 pod restarts.
 
+A task must live through a restart of each other part. Record 0020
+(`docs/decisions/0020-restarts.md`) has the rules and what is not done
+yet.
+
 ## Release order and checks
 
 Apply a service before the services that call it, also by hand. A client
