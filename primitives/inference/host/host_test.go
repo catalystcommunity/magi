@@ -95,6 +95,7 @@ type env struct {
 	stop      context.CancelFunc
 	releaseMu sync.Mutex
 	releaseCh map[string]chan struct{}
+	releaseN  int
 }
 
 func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
@@ -122,8 +123,9 @@ func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
 	go func() { e.h.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; time.Sleep(100 * time.Millisecond) })
 	e.releaseCh = make(map[string]chan struct{})
+	openAI := e.h.OpenAI()
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.h.OpenAI().ServeHTTP(w, r)
+		openAI.ServeHTTP(w, r)
 		key := r.Header.Get("X-Release-Key")
 		if key != "" {
 			e.releaseMu.Lock()
@@ -151,9 +153,11 @@ func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
 // channel after reading the response body.
 func (e *env) releaseSignal(t *testing.T) (key string, done chan struct{}) {
 	t.Helper()
-	key = fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
 	done = make(chan struct{})
 	e.releaseMu.Lock()
+	// A count, not a time: two requests can start in the same moment.
+	e.releaseN++
+	key = fmt.Sprint(e.releaseN)
 	e.releaseCh[key] = done
 	e.releaseMu.Unlock()
 	return key, done
@@ -178,7 +182,9 @@ func (e *env) chat(t *testing.T, tok string) (int, string, string) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("chat: handler did not release within 2 seconds")
+		// Errorf, not Fatal: a test calls the helpers from a second
+		// goroutine too, and Fatal must come from the goroutine of the test.
+		t.Errorf("chat: the handler did not end its request within 2 seconds")
 	}
 	var out struct {
 		Error struct{ Type string } `json:"error"`

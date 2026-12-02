@@ -49,7 +49,9 @@ func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("ask: handler did not release within 2 seconds")
+		// Errorf, not Fatal: TestLoadWaitsForARequestInFlight calls ask from
+		// a second goroutine, which must still give its answer.
+		t.Errorf("ask: the handler did not end its request within 2 seconds")
 	}
 	var out struct {
 		Model string
