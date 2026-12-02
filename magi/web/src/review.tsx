@@ -141,7 +141,7 @@ export function Injections() {
 
 function InjectionItem(props: { r: InjectionDetection; done: (id: string) => void }) {
   const r = props.r;
-  return <article class="item">
+  return <article class="item injection-item">
     <p class="item-title">Score: {r.score.toFixed(3)} <span class="quiet">at {new Date(r.atMs).toLocaleString()}</span></p>
     {r.host ? <p class="quiet">From {r.host}</p> : ""}
     {r.task ? <p class="quiet">Task {r.task}</p> : ""}
