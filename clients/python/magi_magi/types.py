@@ -5248,6 +5248,7 @@ class InjectionDetection:
     at_ms: int
     host: Optional[str] = None
     task: Optional[str] = None
+    by: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -5263,12 +5264,14 @@ class InjectionDetection:
             result['host'] = self.host
         if hasattr(self, 'task') and self.task is not None:
             result['task'] = self.task
+        if hasattr(self, 'by') and self.by is not None:
+            result['by'] = self.by
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'InjectionDetection':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), text=data.get('text'), score=data.get('score'), at_ms=data.get('at_ms'), host=data.get('host'), task=data.get('task'))
+        return cls(id=data.get('id'), text=data.get('text'), score=data.get('score'), at_ms=data.get('at_ms'), host=data.get('host'), task=data.get('task'), by=data.get('by'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

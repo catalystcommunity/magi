@@ -295,7 +295,7 @@ func (s *System) gated(ctx context.Context, t *toolTurn, name string, args map[s
 		}()
 	}
 	var ok bool
-	if out, ok = s.webTool(ctx, t.utt.Text, t.ts, name, args); ok {
+	if out, ok = s.webTool(ctx, t.utt.Text, t.ts, name, args, t.a.Owner); ok {
 		return out, nil, false
 	}
 	if out, ref, ok = s.extraTool(ctx, t.a, t.as, t.utt, t.ts, name, args); ok {

@@ -1255,6 +1255,7 @@ type InjectionDetection struct {
 	AtMs  uint64  `json:"at_ms" yaml:"at_ms"`
 	Host  *string `json:"host,omitempty" yaml:"host,omitempty"`
 	Task  *string `json:"task,omitempty" yaml:"task,omitempty"`
+	By    *string `json:"by,omitempty" yaml:"by,omitempty"`
 }
 
 // ListInjectionDetectionsRequest represents a structured data type

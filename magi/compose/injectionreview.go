@@ -22,16 +22,17 @@ type injectionRecord struct {
 	Task  string  `json:"task"`
 	Score float64 `json:"score"`
 	Ms    uint64  `json:"ms"`
+	By    string  `json:"by"`
 }
 
 // recordInjection records a prompt injection detection as a record in the
 // artifact store. It returns early when owner is empty. On error it logs
 // a warning but does not fail.
-func (s *System) recordInjection(ctx context.Context, owner, text, host, task string, score float64) {
+func (s *System) recordInjection(ctx context.Context, owner, text, host, task string, score float64, by string) {
 	if owner == "" {
 		return
 	}
-	rec := injectionRecord{Owner: owner, Text: text, Host: host, Task: task, Score: score, Ms: nowMs()}
+	rec := injectionRecord{Owner: owner, Text: text, Host: host, Task: task, Score: score, Ms: nowMs(), By: by}
 	key := owner
 	if err := putRecord(ctx, s, injectionKind, key, rec); err != nil {
 		s.Log.Warn("injection review: could not record detection", "owner", owner, "err", err)
@@ -48,6 +49,7 @@ func injectionToAPI(digest string, rec injectionRecord) magiapi.InjectionDetecti
 		AtMs:  rec.Ms,
 		Host:  optional(rec.Host),
 		Task:  optional(rec.Task),
+		By:    optional(rec.By),
 	}
 }
 
