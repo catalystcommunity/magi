@@ -333,6 +333,9 @@ type System struct {
 	// stallStop has the steps that the stall check asked a runner to end,
 	// by the id of the run.
 	stallStop map[string]stallStop
+	// failedTold has the failed tasks that the check told in this process
+	// (stall.go), so that it does not post for a run each minute.
+	failedTold map[string]bool
 }
 
 // New creates clients. Each call uses the token in its context (see

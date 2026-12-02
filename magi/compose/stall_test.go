@@ -241,3 +241,66 @@ func TestStallCheckAsksTheRunnerFirst(t *testing.T) {
 		t.Fatalf("the task whose runner ended the step: %s", ends.Status)
 	}
 }
+
+// A run that failed on an error of a step sent no report: the check tells
+// the owner one time, with the step and the error. A restart of Magi does
+// not tell it again. An old failure stays quiet.
+func TestFailedCheckTellsThePerson(t *testing.T) {
+	sys, w, wf := eventEnv(t, nil)
+	w.notices = &[]string{}
+	old := repeatMargin
+	repeatMargin = 50 * time.Millisecond
+	defer func() { repeatMargin = old }()
+	now := time.Now()
+	failed := func(id string, at time.Time) *workflowapi.Run {
+		run := working(sys, wf, id, at)
+		run.Status, run.CurrentStep, run.UpdatedMs = "failed", "", uint64(at.UnixMilli())
+		run.Error = ptr("step work: attempt 3: vsock connect: i/o timeout.")
+		run.Vars["branch"] = "task/" + id
+		return run
+	}
+	failed("run_dead", now.Add(-2*time.Minute))
+	failed("run_old", now.Add(-3*24*time.Hour))
+	working(sys, wf, "run_fine", now, "step 3, 6 tool calls: edit a.go")
+
+	told := sys.checkFailed(context.Background(), now)
+	if len(told) != 1 || told[0] != "run_dead" {
+		t.Fatalf("told %v", told)
+	}
+	if len(*w.notices) != 1 || (*w.notices)[0] != "normal" {
+		t.Fatalf("notices: %v", *w.notices)
+	}
+	var text string
+	for _, u := range w.utts {
+		if u.Modality == "notice" {
+			text = u.Text
+		}
+	}
+	for _, want := range []string{`The task "Fix the worker" failed at the step work`, "vsock connect: i/o timeout. Magi does not try it again", "The branch task/run_dead stays"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the notice has no %q: %q", want, text)
+		}
+	}
+	// The person decides about a new try: no turn of the persona starts.
+	if ev := wf.events(); len(ev) != 0 {
+		t.Fatalf("events: %+v", ev)
+	}
+	// The next look, and the first look after a restart, tell nothing new.
+	time.Sleep(60 * time.Millisecond)
+	if told := sys.checkFailed(context.Background(), now); len(told) != 0 {
+		t.Fatalf("the second look told %v", told)
+	}
+	sys.failedTold = nil
+	sys.checkFailed(context.Background(), now)
+	if len(*w.notices) != 1 {
+		t.Fatalf("after a restart: notices %v", *w.notices)
+	}
+}
+
+// The reason of a queue that stopped has the error of the code change.
+func TestQueueChildTellsTheError(t *testing.T) {
+	state, why := queueChild(workflowapi.Run{Id: "run_c", Status: "failed", Error: ptr("step publish: no runner.")})
+	if state != "failed" || why != "the code change run_c is failed (step publish: no runner)." {
+		t.Fatalf("%s: %q", state, why)
+	}
+}

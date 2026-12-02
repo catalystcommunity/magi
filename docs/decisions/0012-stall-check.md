@@ -66,10 +66,28 @@ them:
 A stalled question is cancelled at once. The person gets "I stopped the
 question ...: there is no answer", with the reason.
 
+## A task that failed
+
+A run fails when a step gives an error on each of its attempts. No step
+sends a report then. Before 2026-12-02 the person got no message: a code
+change failed after three errors of the sandbox, and the person waited
+for it.
+
+The same loop looks at the failed tasks (a code change, a question, a
+task queue) each minute. For each failure of the last 24 hours, code
+sends one notice "Task failed" with the step and the error of the run.
+The key of the notice makes it one notice for each run, also after a
+restart of Magi. The notice is in the stream of the task. No event starts
+a turn of the persona: the person decides whether Magi tries again.
+
+A task queue that stops at a failed code change tells the error of the
+code change.
+
 Tests: `TestStallCheckStopsATaskThatRepeats`,
 `TestStallCheckStopsAQuietTask`, `TestStallCheckStopsAQuestion`,
-`TestStallCheckAsksTheRunnerFirst`, and
-`TestStopRequestEndsTheApprenticeAndCompletesTheStep` (the runner).
+`TestStallCheckAsksTheRunnerFirst`,
+`TestStopRequestEndsTheApprenticeAndCompletesTheStep` (the runner),
+`TestFailedCheckTellsThePerson`, and `TestQueueChildTellsTheError`.
 
 Open: no request sets `stall_ms` or `stall_repeat` of one task yet. The
 settings of the installation apply to all tasks.

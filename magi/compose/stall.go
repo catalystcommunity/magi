@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
@@ -276,7 +277,98 @@ func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 	return stopped
 }
 
-// StallCheck runs the stall check until ctx ends.
+// failedWindow is the age of a failure that the check still tells. An
+// older failure is from before a long stop of Magi: the task list shows it.
+const failedWindow = 24 * time.Hour
+
+// checkFailed tells the owner of each task that failed, and gives the ids
+// of the tasks that it told. A run fails when a step gave an error on each
+// of its attempts, or gave an outcome that the definition does not have.
+// Then no step sent a report, and the person waits for a task that is
+// dead. The key of the notice makes one notice for each run, also after a
+// restart of Magi. The notice is in the stream of the task, so the persona
+// reads it when the person speaks next. No event starts a turn: the person
+// decides whether Magi tries again, not the persona.
+func (s *System) checkFailed(ctx context.Context, now time.Time) []string {
+	ctx = s.AsService(ctx)
+	var told []string
+	listed := map[string]bool{}
+	for _, def := range taskKinds {
+		res, err := s.Workflow.ListRuns(ctx, workflowapi.ListRunsRequest{Definition: ptr(def), Status: ptr("failed"), Limit: ptr(uint64(50))})
+		if err != nil {
+			s.Log.Warn("failed check: list", "definition", def, "err", err)
+			continue
+		}
+		for _, run := range res.Runs {
+			if now.Sub(time.UnixMilli(int64(run.UpdatedMs))) > failedWindow {
+				continue
+			}
+			listed[run.Id] = true
+			s.stallMu.Lock()
+			done := s.failedTold[run.Id]
+			s.stallMu.Unlock()
+			if done {
+				continue
+			}
+			title := "Task failed"
+			if t := run.Vars["title"]; t != "" {
+				title += ": " + clip(t, 100)
+			}
+			n, err := s.sendNotice(ctx, noticeReq{owner: run.Owner, persona: firstNonEmpty(run.Vars["persona"], Persona), stream: run.Vars["stream"],
+				title: title, text: failedText(run), urgency: "normal", key: "run-failed:" + run.Id,
+				refs: []conversationapi.Ref{{Kind: "workflow-run", Ref: run.Id, Title: optional(run.Vars["title"])}}})
+			if err != nil {
+				// The next look tries again.
+				s.Log.Warn("failed check: notice", "run", run.Id, "err", err)
+				continue
+			}
+			// A notice with no id is the notice of an earlier process.
+			if n.Id != "" {
+				s.Log.Warn("task failed", "run", run.Id, "error", deref(run.Error))
+				told = append(told, run.Id)
+			}
+			s.stallMu.Lock()
+			if s.failedTold == nil {
+				s.failedTold = map[string]bool{}
+			}
+			s.failedTold[run.Id] = true
+			s.stallMu.Unlock()
+		}
+	}
+	s.stallMu.Lock()
+	for id := range s.failedTold {
+		if !listed[id] {
+			delete(s.failedTold, id)
+		}
+	}
+	s.stallMu.Unlock()
+	return told
+}
+
+// failedText tells the person that a task failed, with the step and the
+// error of the run.
+func failedText(run workflowapi.Run) string {
+	what := "task"
+	switch run.Definition {
+	case Investigation:
+		what = "question"
+	case TaskQueue:
+		what = "queue"
+	}
+	at := ""
+	if n := len(run.History); n > 0 {
+		at = " at the step " + run.History[n-1].Step
+	}
+	text := fmt.Sprintf("The %s %q failed%s: %s. Magi does not try it again.", what, clip(run.Vars["title"], 100), at,
+		strings.TrimRight(clip(firstNonEmpty(deref(run.Error), "no error text"), 400), "."))
+	if run.Definition == CodeChange && run.Vars["branch"] != "" {
+		text += " The branch " + run.Vars["branch"] + " stays for reference."
+	}
+	return text + " Tell me to start it again if you still want it."
+}
+
+// StallCheck runs the stall check and the check of failed tasks until ctx
+// ends.
 func (s *System) StallCheck(ctx context.Context) {
 	t := time.NewTicker(s.stallLimits().Every)
 	defer t.Stop()
@@ -286,6 +378,7 @@ func (s *System) StallCheck(ctx context.Context) {
 			return
 		case now := <-t.C:
 			s.checkStalls(ctx, now)
+			s.checkFailed(ctx, now)
 		}
 	}
 }

@@ -411,7 +411,11 @@ func queueChild(run workflowapi.Run) (state, why string) {
 		}
 		return "failed", fmt.Sprintf("the code change %s ended with no merge (%s).", run.Id, firstNonEmpty(run.Vars["task.result"], "no result"))
 	}
-	return "failed", fmt.Sprintf("the code change %s is %s.", run.Id, run.Status)
+	why = fmt.Sprintf("the code change %s is %s", run.Id, run.Status)
+	if e := deref(run.Error); e != "" {
+		why += " (" + strings.TrimRight(clip(neutralize(e), 300), ".") + ")"
+	}
+	return "failed", why + "."
 }
 
 // queueFinish tells the person the result of the queue.
