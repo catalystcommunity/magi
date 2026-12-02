@@ -127,7 +127,7 @@ func checkWithChecker(t *testing.T, result string, rounds string) (Result, strin
 	t.Helper()
 	more := map[string]string{}
 	if rounds != "" {
-		more["checker.rounds"] = rounds
+		more["checker.rounds"], more["checker.for"] = rounds, "none"
 	}
 	return checkWithVars(t, result, more)
 }
@@ -372,5 +372,21 @@ func TestParseCheckerResult(t *testing.T) {
 	}
 	if _, err := parseCheckerResult([]byte("I checked the change.")); err == nil {
 		t.Fatal("text is not a result")
+	}
+}
+
+// A review comment of a person starts a new round of the checker: when
+// the apprentice did not do the items of the comment, the checker sends
+// the change back one time, and the next pass goes to the person.
+func TestCheckerGetsANewRoundAfterAReviewComment(t *testing.T) {
+	comment := map[string]string{"review.comment": "Keep the name in the greeting."}
+	mark := commentMark(comment)
+	res, _, _ := checkWithVars(t, checkerRevise, map[string]string{"checker.rounds": "1", "checker.for": "none", "review.comment": comment["review.comment"]})
+	if res.Outcome != "fail-checks" || res.Outputs["checker.for"] != mark || mark == "none" {
+		t.Fatalf("after a comment: %s, for %q (mark %q)", res.Outcome, res.Outputs["checker.for"], mark)
+	}
+	res, _, _ = checkWithVars(t, checkerRevise, map[string]string{"checker.rounds": "1", "checker.for": mark, "review.comment": comment["review.comment"]})
+	if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "revise" {
+		t.Fatalf("the second pass after the comment: %s, verdict %q", res.Outcome, res.Outputs["checker.verdict"])
 	}
 }

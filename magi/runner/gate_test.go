@@ -84,7 +84,7 @@ func TestCheckWithTheChecksAsTheGate(t *testing.T) {
 // The checks of a pull request do not read the change. When the checker
 // still finds a defect, or fails, a person reviews the pull request.
 func TestCheckWithTheChecksAsTheGateNeedsTheChecker(t *testing.T) {
-	res, _, fake := checkWith(t, checkerRevise, map[string]string{"base": "-", "gate": GateCI, "checker.rounds": "1"}, nil)
+	res, _, fake := checkWith(t, checkerRevise, map[string]string{"base": "-", "gate": GateCI, "checker.rounds": "1", "checker.for": "none"}, nil)
 	if res.Outcome != "gated" || res.Outputs["gate"] != GateReview || !strings.Contains(res.Outputs["gate.findings"], "The greeting has no name.") {
 		t.Fatalf("result = %+v", res)
 	}
@@ -100,7 +100,7 @@ func TestCheckWithTheChecksAsTheGateNeedsTheChecker(t *testing.T) {
 // A review on GitHub needs no approval of the checker. The gate "task"
 // and an eval run end at the review step of the task.
 func TestCheckWithOtherGates(t *testing.T) {
-	res, _, _ := checkWith(t, checkerRevise, map[string]string{"base": "-", "gate": GateReview, "checker.rounds": "1"}, nil)
+	res, _, _ := checkWith(t, checkerRevise, map[string]string{"base": "-", "gate": GateReview, "checker.rounds": "1", "checker.for": "none"}, nil)
 	if res.Outcome != "gated" || res.Outputs["gate"] != GateReview {
 		t.Fatalf("review: %+v", res)
 	}

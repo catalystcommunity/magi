@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -639,6 +640,18 @@ func roundComment(vars map[string]string) string {
 	return vars["review.comment"]
 }
 
+// commentMark names the review comment of a person for which the checker
+// sent its findings back to the apprentice: a short digest of the comment,
+// and "none" for the first pass of a task.
+func commentMark(vars map[string]string) string {
+	c := vars["review.comment"]
+	if c == "" {
+		return "none"
+	}
+	h := sha256.Sum256([]byte(c))
+	return hex.EncodeToString(h[:6])
+}
+
 func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	env, workdir, branch, name := a.Vars["environment"], a.Vars["workdir"], a.Vars["branch"], a.Vars["repo"]
 	command := firstNonEmpty(r.Cfg.Repos[name].CheckCommand, a.Vars["check_command"], "./tools/check.sh")
@@ -750,10 +763,13 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		case must == "":
 			out["checker.verdict"] = "approve"
 			hint = "\n\nThe checker found no defect in the requirements of the task." + edge
-		case a.Vars["checker.rounds"] == "":
-			// The apprentice gets the findings one time. The count is kept, so
-			// the next pass goes to the review of a person.
-			out["checker.verdict"], out["checker.rounds"] = "revise", "1"
+		case a.Vars["checker.rounds"] == "" || a.Vars["checker.for"] != commentMark(a.Vars):
+			// The apprentice gets the findings one time for each comment of
+			// a person. The mark is kept, so the next pass goes to the review
+			// of a person. A new review comment starts a new round: without
+			// it, the person who sent the change back must also find that
+			// the apprentice did not do the items of the comment.
+			out["checker.verdict"], out["checker.rounds"], out["checker.for"] = "revise", "1", commentMark(a.Vars)
 			out["check_output"] = "The check command passed. A checker then read the change and ran tests of its own on it. " +
 				"It found these defects. Correct each one and add a test for it. If a finding is wrong, " +
 				"tell why in the finish summary.\n\n" + must

@@ -456,6 +456,12 @@ Set the command in the configuration of the runner:
   a weak test, a setting of one host).
 - The first `requirement` findings go back to the apprentice as the output
   of a failed check, one time. This does not count as a failed check.
+- Each review comment of a person (the decision revise, or a review of the
+  pull request) starts one new round. The checker reads the comment, and
+  when an item of the comment is not done, the change goes back to the
+  apprentice and not to the person again (2026-12-02: a change came back
+  to its reviewer with five of six items not done, and the findings of
+  the checker named them).
 - After that round, the findings are a hint in the review request. The
   `edge` findings are always only a hint: on fixed changes that a person
   approved (2026-11-22), a coding agent as checker named 4 to 6 findings
