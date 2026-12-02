@@ -407,6 +407,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	defer stopExec()
 	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "check": r.check,
 		"merge": r.merge, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "cleanup": r.cleanup}
+	// The list is made before a loop starts: the steps of this process get
+	// their files after it.
+	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
+	go r.giveBackOld(ctx, old)
 	for _, step := range Steps {
 		r.loops.Add(1)
 		go func() {
@@ -477,6 +481,11 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	defer r.busy.Add(-1)
 	log := r.Log.With("run", a.Run, "step", a.Step, "attempt", a.Attempt)
 	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
+	// The claim is on the disk while the step runs: a process that ends
+	// with no word (a kill, a power loss) leaves it, and the next process
+	// gives the step back at once (giveBackOld).
+	forget := r.keepClaim(st)
+	defer forget()
 	hctx, stop := context.WithCancel(ctx)
 	defer stop()
 	hctx, asked := withStopAsk(hctx)
@@ -543,6 +552,61 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 		req.Outcome, req.Error = "fail", ptr(err.Error())
 	}
 	r.complete(ctx, hctx, log, req)
+}
+
+// claimsDir has one file for each step that this runner works on now.
+func (r *Runner) claimsDir() string { return filepath.Join(r.Cfg.StateDir, "claims") }
+
+// keepClaim writes the claim of a step to the disk. The function that it
+// gives removes the file.
+func (r *Runner) keepClaim(st magiapi.RunnerStep) func() {
+	if err := os.MkdirAll(r.claimsDir(), 0o700); err != nil {
+		r.Log.Warn("keep claim", "err", err)
+		return func() {}
+	}
+	f, err := os.CreateTemp(r.claimsDir(), "claim-*.json")
+	if err != nil {
+		r.Log.Warn("keep claim", "err", err)
+		return func() {}
+	}
+	b, _ := json.Marshal(st)
+	f.Write(b)
+	f.Close()
+	return func() { os.Remove(f.Name()) }
+}
+
+// giveBackOld gives back the steps that an earlier process of this runner
+// had when it ended with no word. Without it each such step waits for the
+// end of its lease, and the runner sits there with no work. A claim that
+// Magi refuses is not current (the step ended, or its lease is over): the
+// file goes. With no answer of Magi the file stays for the next try.
+func (r *Runner) giveBackOld(ctx context.Context, files []string) {
+	for wait := 2 * time.Second; len(files) > 0 && ctx.Err() == nil; wait = min(2*wait, time.Minute) {
+		var left []string
+		for _, f := range files {
+			var st magiapi.RunnerStep
+			b, err := os.ReadFile(f)
+			if err != nil || json.Unmarshal(b, &st) != nil || st.Claim == "" {
+				os.Remove(f)
+				continue
+			}
+			cctx, done := context.WithTimeout(ctx, 30*time.Second)
+			_, err = r.Magi.Complete(cctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack})
+			done()
+			switch {
+			case err == nil:
+				r.Log.Warn("gave back a step of an earlier process of this runner", "run", st.Run, "step", st.Step)
+				os.Remove(f)
+			case rpc.Refused(err):
+				os.Remove(f)
+			default:
+				left = append(left, f)
+			}
+		}
+		if files = left; len(files) > 0 {
+			sleep(ctx, wait)
+		}
+	}
 }
 
 // completeFor is how long a runner sends the result of a step. A result

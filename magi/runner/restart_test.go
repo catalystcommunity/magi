@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,8 +33,10 @@ type restartMagi struct {
 	done      chan magiapi.RunnerCompleteRequest
 	beat      func() error
 	put       func() error
-	claiming  chan struct{}
-	claim     func(context.Context) *magiapi.RunnerAssignment
+	// completeErr, when set, can refuse a result.
+	completeErr func(magiapi.RunnerCompleteRequest) error
+	claiming    chan struct{}
+	claim       func(context.Context) *magiapi.RunnerAssignment
 }
 
 func (f *restartMagi) setAway(op string, status int) {
@@ -56,6 +59,11 @@ func (f *restartMagi) Heartbeat(context.Context, magiapi.RunnerStep) (magiapi.Ru
 }
 
 func (f *restartMagi) Complete(_ context.Context, req magiapi.RunnerCompleteRequest) (magiapi.RunnerAck, error) {
+	if f.completeErr != nil {
+		if err := f.completeErr(req); err != nil {
+			return magiapi.RunnerAck{}, err
+		}
+	}
 	f.mu.Lock()
 	f.completes = append(f.completes, req)
 	f.mu.Unlock()
@@ -372,5 +380,62 @@ func TestUpdateWaitsForAClaimInFlight(t *testing.T) {
 	// While the update is in work, a loop claims nothing.
 	if r.claimAndRun(context.Background(), "runner.test.check", nil) {
 		t.Fatal("a claim during an update")
+	}
+}
+
+// A runner that ends with no word (a kill, a power loss) leaves the claims
+// of its steps on the disk. The next process gives those steps back at
+// once: they do not wait for the end of their leases. A step that ends in
+// the normal way leaves no file.
+func TestNewProcessGivesBackTheStepsOfTheOldOne(t *testing.T) {
+	r, fake := restartRunner(t)
+	// The old process: a step that runs when the process is killed.
+	forget := r.keepClaim(magiapi.RunnerStep{Run: "run_old", Step: "work", Claim: "c-old"})
+	_ = forget // a killed process does not call it
+	// A claim that is not current: Magi refuses it.
+	r.keepClaim(magiapi.RunnerStep{Run: "run_done", Step: "check", Claim: "c-done"})
+	fake.completeErr = func(req magiapi.RunnerCompleteRequest) error {
+		if req.Step.Claim == "c-done" {
+			return rpc.Conflict("claim is not current")
+		}
+		return nil
+	}
+	// Magi is away at the start of the new process, then it is back.
+	fake.setAway("complete", http.StatusServiceUnavailable)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan struct{})
+	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
+	if len(old) != 2 {
+		t.Fatalf("%d claim files of the old process", len(old))
+	}
+	go func() { r.giveBackOld(ctx, old); close(done) }()
+	select {
+	case <-fake.refusals:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the new process did not try to give the step back")
+	}
+	fake.setAway("complete", 0)
+	if req := waitComplete(t, fake); req.Step.Run != "run_old" || req.Step.Claim != "c-old" || req.Outcome != gaveBack {
+		t.Fatalf("the step that the new process gave back: %+v", req)
+	}
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("giveBackOld did not end")
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "*")); len(left) != 0 {
+		t.Fatalf("claim files stay: %v", left)
+	}
+	// A step that ends in the normal way leaves no file.
+	fake.completeErr = nil
+	r.handle(context.Background(), testStep, func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		if files, _ := filepath.Glob(filepath.Join(r.claimsDir(), "*")); len(files) != 1 {
+			t.Errorf("%d claim files while the step runs", len(files))
+		}
+		return Result{Outcome: "pass"}, nil
+	})
+	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "*")); len(left) != 0 {
+		t.Fatalf("a claim file stays after the step: %v", left)
 	}
 }
