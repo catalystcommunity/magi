@@ -70,7 +70,7 @@ func (r *Runner) runPlanner(ctx context.Context, a magiapi.RunnerAssignment, tre
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = work, env
-	cmd.Stdin = strings.NewReader(plannerPrompt + "\n" + strings.TrimSpace(a.Vars["title"]+"\n\n"+a.Vars["instructions"]) + "\n")
+	cmd.Stdin = strings.NewReader(plannerPrompt + "\n" + taskText(a.Vars) + "\n")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

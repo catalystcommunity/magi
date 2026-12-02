@@ -81,7 +81,17 @@ func (m *Service) StartTask(ctx context.Context, req magiapi.StartTaskRequest) (
 // repeat: a second start with the key returns the first run.
 // dispatch is the authority of the run (dispatch.go); a run does not start
 // without it.
-type origin struct{ stream, utterance, persona, key, dispatch string }
+type origin struct {
+	stream, utterance, persona, key, dispatch string
+	// request has the words of the person that the task comes from: the
+	// message of the turn, or the text of the Longhouse task. The persona
+	// writes the instructions from them and can lose a fact; the planner
+	// and the checker of the task read both.
+	request string
+}
+
+// maxRequest limits the words of the person in the data of a task.
+const maxRequest = 8000
 
 // startCodeChange starts a code-change run owned by owner. ctx must carry
 // the service token. The run reports to the stream of from. model is the
@@ -120,6 +130,9 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 	}
 	vars := map[string]string{"title": title, "instructions": instructions, "repo": repo, "check_command": s.Cfg.CheckCommand,
 		"runner": runner, "publisher": publisher, "stream": from.stream, "utterance": from.utterance, "persona": from.persona, dispatchVar: from.dispatch}
+	if r := strings.TrimSpace(from.request); r != "" {
+		vars["request"] = clip(r, maxRequest)
+	}
 	if model != "" {
 		vars["model"] = model
 	}

@@ -67,6 +67,20 @@ func TestPlannerWritesThePlan(t *testing.T) {
 	}
 }
 
+// The planner gets the words of the person after the instructions of the
+// persona, and the rule that the words win. A task with no such words has
+// only the instructions.
+func TestPlannerGetsTheWordsOfThePerson(t *testing.T) {
+	_, _, seen, _ := planWith(t, "Acceptance checks\n1. x", 0, map[string]string{"request": "  The greeting must be hello, not hi.  "})
+	task, _ := os.ReadFile(seen + ".task")
+	if !strings.Contains(string(task), "Write the greeting.\n\nTHE WORDS OF THE PERSON") || !strings.Contains(string(task), "this message is right: each such fact is a requirement.\nThe greeting must be hello, not hi.\n") {
+		t.Fatalf("the planner got: %s", task)
+	}
+	if got := taskText(map[string]string{"title": "Say hello", "instructions": "Write the greeting.", "request": " \n"}); got != "Say hello\n\nWrite the greeting." {
+		t.Fatalf("a task with no words of the person: %q", got)
+	}
+}
+
 // A planner that fails gives no plan and does not run again. A later round
 // gets the plan of the first round and starts no planner.
 func TestPlannerFailureAndLaterRounds(t *testing.T) {

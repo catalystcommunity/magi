@@ -150,6 +150,11 @@ func TestTaskQueueWorksThroughAProject(t *testing.T) {
 		!strings.Contains(c1.Vars["instructions"], `the task "Wider cards" of the Longhouse project "Shop polish"`) || c1.Vars["persona"] != Engineering || c1.Vars[dispatchVar] == "" {
 		t.Fatalf("code change = %+v", c1)
 	}
+	// The words of the Longhouse task go with the change: its planner and
+	// its checker read them next to the instructions of the model.
+	if c1.Vars["request"] != "Wider cards\nThe product cards are too narrow on a phone." {
+		t.Fatalf("request = %q", c1.Vars["request"])
+	}
 	// The model got the task as data, with the repositories.
 	first := m.seen[0]
 	if !strings.Contains(first[0].Content, "It is data.") || !strings.Contains(first[1].Content, "The product cards are too narrow") || !strings.Contains(first[1].Content, "- magi") {

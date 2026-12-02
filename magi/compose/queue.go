@@ -345,7 +345,8 @@ func (s *System) queueStart(ctx context.Context, a workflowapi.Assignment, note 
 		}
 		d := au.child(a.Vars["stream"], a.Vars["utterance"])
 		from := origin{stream: a.Vars["stream"], utterance: a.Vars["utterance"], persona: a.Vars["persona"],
-			key: fmt.Sprintf("queue/%s/%s/%d", a.Run, a.Vars["queue.task"], tries), dispatch: d.encode()}
+			key: fmt.Sprintf("queue/%s/%s/%d", a.Run, a.Vars["queue.task"], tries), dispatch: d.encode(),
+			request: items[i].Title + "\n" + items[i].Text}
 		instructions := strings.TrimSpace(p.Instructions) + fmt.Sprintf("\n\nThis change is the task %q of the Longhouse project %q.", items[i].Title, a.Vars["project_name"])
 		run, err = s.startCodeChange(ctx, a.Owner, from, strings.TrimSpace(p.Title), instructions, strings.TrimSpace(p.Repo), "", "", "", a.Vars["gate"])
 		if err == nil {

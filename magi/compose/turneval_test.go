@@ -924,6 +924,7 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 	call := func(approval string) model.Message {
 		return toolCall("start_code_change", `{"title":"fix: correct the footer","instructions":"Correct the typo in the footer of the shop page.","repo":"widgets"`+approval+`}`)
 	}
+	var requests []string
 	gates := func(s *System) []string {
 		t.Helper()
 		runs, err := s.Workflow.ListRuns(s.AsService(context.Background()), workflowapi.ListRunsRequest{Definition: ptr(CodeChange), Limit: ptr(uint64(50))})
@@ -931,9 +932,11 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out []string
+		requests = nil
 		for _, r := range runs.Runs {
 			if r.Vars["repo"] == "widgets" {
 				out = append(out, r.Vars["gate"])
+				requests = append(requests, r.Vars["request"])
 			}
 		}
 		return out
@@ -967,6 +970,11 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 	}
 	if g := gates(s); !said || !told || !slices.Equal(g, []string{"review"}) {
 		t.Fatalf("refusal %v, result with the gate %v, gates of the tasks %v", said, told, g)
+	}
+	// The task has the words of the person, and not only the instructions
+	// that the model wrote from them.
+	if !slices.Equal(requests, []string{"Fix the typo in the footer of the widgets shop."}) {
+		t.Fatalf("the words of the person in the task: %q", requests)
 	}
 
 	// The person says it: the checks are the gate of this task.

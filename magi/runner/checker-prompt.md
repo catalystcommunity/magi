@@ -3,7 +3,7 @@ You check a finished code change against its task. Do not fix the change.
 The current directory is a copy of the repository with the change. The file {diff} is the diff of the change from its base.
 
 Steps:
-1. Read the task below. Each sentence that states a behavior is a requirement.
+1. Read the task below. Each sentence that states a behavior is a requirement. The task can end with the words of the person. The instructions before them were written from those words. Compare the two: a fact of the person that the instructions lost or made weaker is a requirement in the form of the person.
 2. Read the diff and the code around it.
 3. For each requirement, decide if the change does it exactly. When you are not sure, write a small test in a temporary file that calls the real code (not a fake of your own) and run it. Remove the temporary file after.
 4. Also look for: a behavior that the code around the change has and the new code does not keep (for example usage counts, transcript records, error handling), and a test of the change that cannot fail.

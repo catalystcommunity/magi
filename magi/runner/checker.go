@@ -128,7 +128,7 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 	if err := os.WriteFile(schema, []byte(checkerSchema), 0o600); err != nil {
 		return res, err
 	}
-	task := strings.TrimSpace(a.Vars["title"] + "\n\n" + a.Vars["instructions"])
+	task := taskText(a.Vars)
 	if c := roundComment(a.Vars); c != "" {
 		task += "\n\nThe review comment of the earlier round (each item must be done):\n" + c
 	}
@@ -171,4 +171,18 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 		return res, fmt.Errorf("the checker gave the verdict %q", res.Verdict)
 	}
 	return res, nil
+}
+
+// taskText is the task for the planner and the checker: the title, the
+// instructions that the persona wrote, and the words of the person when
+// the task has them. The persona can lose or change a fact of the person
+// (a value became "this value or none"); a reader that sees only the
+// instructions then approves a change that the person did not ask for.
+func taskText(vars map[string]string) string {
+	task := strings.TrimSpace(vars["title"] + "\n\n" + vars["instructions"])
+	if r := strings.TrimSpace(vars["request"]); r != "" {
+		task += "\n\nTHE WORDS OF THE PERSON (the task above was written from this message; it can be the full request or only one answer in a conversation). " +
+			"When this message states a fact of the task (a name, a value, a behavior) and the task above lost or changed that fact, this message is right: each such fact is a requirement.\n" + r
+	}
+	return task
 }
