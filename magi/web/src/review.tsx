@@ -1,7 +1,7 @@
 // Questions of the librarian, and network reviews of the egress proxy.
 import { createSignal } from "solid-js";
 import { For, Show, aria } from "./flow.ts";
-import type { ReviewItem, EgressReview } from "../../../clients/typescript/magi/types.gen.ts";
+import type { ReviewItem, EgressReview, InjectionDetection } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, refreshCounts, setQuestionCount, setNetworkCount, fail, errText, notify, who } from "./api.ts";
 import { MessageView } from "./conversation.tsx";
 
@@ -116,5 +116,38 @@ function NetReview(props: { r: EgressReview; done: (id: string) => void }) {
           <p class="decided">Decided: {r.decision}, by {who(r.decidedBy ?? "")}{r.note ? `. ${r.note}` : ""}</p>
           {r.decision !== "dismiss" ? <div class="actions"><button onClick={() => decide("dismiss")}>Remove the rule</button></div> : ""}
         </>}
+  </article>;
+}
+
+// Prompt injection detections that Magi flagged. The person reviews them
+// and dismisses each one when they are done with it.
+export function Injections() {
+  const [items, setItems] = createSignal<InjectionDetection[] | null>(null);
+  const [error, setError] = createSignal("");
+  const load = () => magi.listInjectionDetections({}).then((r) => setItems(r.detections), (e) => setError(errText(e)));
+  load();
+  const dismiss = (id: string) => magi.dismissInjectionDetection({ id }).then(() => setItems(items()!.filter((r) => r.id !== id)), fail("Could not dismiss"));
+  return <section class="page">
+    <h1>Prompt injection review</h1>
+    <p class="lede">Magi flagged these texts as possible prompt injections. Read the items and dismiss each one when you are done with it.</p>
+    <Show when={error}><p class="error">Could not read the detections: {error}</p></Show>
+    <Show when={items} fallback={<p class="quiet">Loading.</p>}>
+      <Show when={() => items()!.length} fallback={<p class="empty">No prompt injection detections.</p>}>
+        <div class="items"><For each={() => items()!}>{(r: InjectionDetection) => <InjectionItem r={r} done={dismiss} />}</For></div>
+      </Show>
+    </Show>
+  </section>;
+}
+
+function InjectionItem(props: { r: InjectionDetection; done: (id: string) => void }) {
+  const r = props.r;
+  return <article class="item injection-item">
+    <p class="item-title">Score: {r.score.toFixed(3)} <span class="quiet">at {new Date(r.atMs).toLocaleString()}</span></p>
+    {r.host ? <p class="quiet">From {r.host}</p> : ""}
+    {r.task ? <p class="quiet">Task {r.task}</p> : ""}
+    <pre class="mono-wrap">{r.text}</pre>
+    <div class="actions">
+      <button class="danger" onClick={() => props.done(r.id)}>Dismiss</button>
+    </div>
   </article>;
 }

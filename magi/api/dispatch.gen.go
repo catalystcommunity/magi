@@ -838,6 +838,28 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeDecideEgressReviewResponse(resp)
 		},
+		"list-injection-detections": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeListInjectionDetectionsRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.ListInjectionDetections(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeListInjectionDetectionsResponse(resp)
+		},
+		"dismiss-injection-detection": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeDismissInjectionDetectionRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.DismissInjectionDetection(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeInjectionDetection(resp)
+		},
 		"connect": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeConnectRequest(b)
 			if err != nil {

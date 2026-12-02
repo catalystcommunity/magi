@@ -4474,6 +4474,86 @@ fun decisionResponseFromCborValue(cbor: CborValue): DecisionResponse {
 /** Decode CSIL CBOR bytes into a DecisionResponse. */
 fun decisionResponseFromCbor(bytes: ByteArray): DecisionResponse = decisionResponseFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a InjectionDetection (deep, canonical key order). */
+fun InjectionDetection.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    csilEntries.add(CborValue.CText("text") to CborValue.CText(this.text))
+    csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
+    csilEntries.add(CborValue.CText("score") to CborValue.CFloat(this.score))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a InjectionDetection to canonical CSIL CBOR bytes. */
+fun InjectionDetection.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a InjectionDetection from a decoded CBOR value tree. */
+fun injectionDetectionFromCborValue(cbor: CborValue): InjectionDetection {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val text = CsilCbor.asText(CsilCbor.require(cbor, "text"))
+    val score = CsilCbor.asDouble(CsilCbor.require(cbor, "score"))
+    val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
+    return InjectionDetection(id = id, text = text, score = score, atMs = atMs)
+}
+
+/** Decode CSIL CBOR bytes into a InjectionDetection. */
+fun injectionDetectionFromCbor(bytes: ByteArray): InjectionDetection = injectionDetectionFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ListInjectionDetectionsRequest (deep, canonical key order). */
+fun ListInjectionDetectionsRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ListInjectionDetectionsRequest to canonical CSIL CBOR bytes. */
+fun ListInjectionDetectionsRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ListInjectionDetectionsRequest from a decoded CBOR value tree. */
+fun listInjectionDetectionsRequestFromCborValue(cbor: CborValue): ListInjectionDetectionsRequest {
+    return ListInjectionDetectionsRequest()
+}
+
+/** Decode CSIL CBOR bytes into a ListInjectionDetectionsRequest. */
+fun listInjectionDetectionsRequestFromCbor(bytes: ByteArray): ListInjectionDetectionsRequest = listInjectionDetectionsRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ListInjectionDetectionsResponse (deep, canonical key order). */
+fun ListInjectionDetectionsResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("detections") to CborValue.CArray((this.detections).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ListInjectionDetectionsResponse to canonical CSIL CBOR bytes. */
+fun ListInjectionDetectionsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ListInjectionDetectionsResponse from a decoded CBOR value tree. */
+fun listInjectionDetectionsResponseFromCborValue(cbor: CborValue): ListInjectionDetectionsResponse {
+    val detections = CsilCbor.asArray(CsilCbor.require(cbor, "detections")).map { csilE -> injectionDetectionFromCborValue(csilE) }
+    return ListInjectionDetectionsResponse(detections = detections)
+}
+
+/** Decode CSIL CBOR bytes into a ListInjectionDetectionsResponse. */
+fun listInjectionDetectionsResponseFromCbor(bytes: ByteArray): ListInjectionDetectionsResponse = listInjectionDetectionsResponseFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a DismissInjectionDetectionRequest (deep, canonical key order). */
+fun DismissInjectionDetectionRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a DismissInjectionDetectionRequest to canonical CSIL CBOR bytes. */
+fun DismissInjectionDetectionRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a DismissInjectionDetectionRequest from a decoded CBOR value tree. */
+fun dismissInjectionDetectionRequestFromCborValue(cbor: CborValue): DismissInjectionDetectionRequest {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    return DismissInjectionDetectionRequest(id = id)
+}
+
+/** Decode CSIL CBOR bytes into a DismissInjectionDetectionRequest. */
+fun dismissInjectionDetectionRequestFromCbor(bytes: ByteArray): DismissInjectionDetectionRequest = dismissInjectionDetectionRequestFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a RunnerClaimRequest (deep, canonical key order). */
 fun RunnerClaimRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -5510,6 +5590,10 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is DecideLessonRequest -> value.toCborValue()
     is DecisionAnswer -> value.toCborValue()
     is DecisionResponse -> value.toCborValue()
+    is InjectionDetection -> value.toCborValue()
+    is ListInjectionDetectionsRequest -> value.toCborValue()
+    is ListInjectionDetectionsResponse -> value.toCborValue()
+    is DismissInjectionDetectionRequest -> value.toCborValue()
     is RunnerClaimRequest -> value.toCborValue()
     is RunnerAssignment -> value.toCborValue()
     is RunnerClaimResponse -> value.toCborValue()
@@ -5721,6 +5805,10 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     DecideLessonRequest::class -> decideLessonRequestFromCborValue(cbor)
     DecisionAnswer::class -> decisionAnswerFromCborValue(cbor)
     DecisionResponse::class -> decisionResponseFromCborValue(cbor)
+    InjectionDetection::class -> injectionDetectionFromCborValue(cbor)
+    ListInjectionDetectionsRequest::class -> listInjectionDetectionsRequestFromCborValue(cbor)
+    ListInjectionDetectionsResponse::class -> listInjectionDetectionsResponseFromCborValue(cbor)
+    DismissInjectionDetectionRequest::class -> dismissInjectionDetectionRequestFromCborValue(cbor)
     RunnerClaimRequest::class -> runnerClaimRequestFromCborValue(cbor)
     RunnerAssignment::class -> runnerAssignmentFromCborValue(cbor)
     RunnerClaimResponse::class -> runnerClaimResponseFromCborValue(cbor)

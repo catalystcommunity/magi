@@ -1552,6 +1552,29 @@ export interface DecisionResponse {
 }
 
 /**
+ * InjectionDetection is a detected prompt injection for review.
+ */
+export interface InjectionDetection {
+  id: string;
+  text: string;
+  score: number;
+  atMs: number;
+  host?: string;
+  task?: string;
+}
+
+export interface ListInjectionDetectionsRequest {
+}
+
+export interface ListInjectionDetectionsResponse {
+  detections: InjectionDetection[];
+}
+
+export interface DismissInjectionDetectionRequest {
+  id: string;
+}
+
+/**
  * RunnerService is for runners: programs on other machines that connect
  * to Magi, claim workflow steps from their own queues, and run them there.
  * A runner never listens on the network. A runner token has the scope

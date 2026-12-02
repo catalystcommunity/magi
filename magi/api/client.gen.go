@@ -940,6 +940,32 @@ func (c *MagiClient) DecideEgressReview(ctx context.Context, req DecideEgressRev
 	return DecodeDecideEgressReviewResponse(csilResp)
 }
 
+func (c *MagiClient) ListInjectionDetections(ctx context.Context, req ListInjectionDetectionsRequest) (ListInjectionDetectionsResponse, error) {
+	var csilZero ListInjectionDetectionsResponse
+	csilReq, csilErr := EncodeListInjectionDetectionsRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "list-injection-detections", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeListInjectionDetectionsResponse(csilResp)
+}
+
+func (c *MagiClient) DismissInjectionDetection(ctx context.Context, req DismissInjectionDetectionRequest) (InjectionDetection, error) {
+	var csilZero InjectionDetection
+	csilReq, csilErr := EncodeDismissInjectionDetectionRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "dismiss-injection-detection", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeInjectionDetection(csilResp)
+}
+
 func (c *MagiClient) Connect(ctx context.Context, req ConnectRequest) (ConnectResponse, error) {
 	var csilZero ConnectResponse
 	csilReq, csilErr := EncodeConnectRequest(req)

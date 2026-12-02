@@ -223,6 +223,12 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun decideEgressReview(request: DecideEgressReviewRequest): DecideEgressReviewResponse {
         return decode<DecideEgressReviewResponse>(transport.call("MagiService", "decide-egress-review", encode(request)))
     }
+    suspend fun listInjectionDetections(request: ListInjectionDetectionsRequest): ListInjectionDetectionsResponse {
+        return decode<ListInjectionDetectionsResponse>(transport.call("MagiService", "list-injection-detections", encode(request)))
+    }
+    suspend fun dismissInjectionDetection(request: DismissInjectionDetectionRequest): InjectionDetection {
+        return decode<InjectionDetection>(transport.call("MagiService", "dismiss-injection-detection", encode(request)))
+    }
     suspend fun connect(request: ConnectRequest): ConnectResponse {
         return decode<ConnectResponse>(transport.call("MagiService", "connect", encode(request)))
     }

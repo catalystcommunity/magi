@@ -5486,6 +5486,101 @@ def _decision_response_from_cbor(data: bytes) -> "DecisionResponse":
 DecisionResponse.to_cbor = _decision_response_to_cbor
 DecisionResponse.from_cbor = staticmethod(_decision_response_from_cbor)
 
+def _encode_injection_detection_value(v: "InjectionDetection") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_m["text"] = v.text
+    csil_m["at_ms"] = v.at_ms
+    csil_m["score"] = v.score
+    return csil_m
+
+def _decode_injection_detection_value(tree: Any) -> "InjectionDetection":
+    tree = _csil_expect_map(tree)
+    return InjectionDetection(
+        id=_csil_expect_text(tree["id"]),
+        text=_csil_expect_text(tree["text"]),
+        score=_csil_expect_float(tree["score"]),
+        at_ms=_csil_expect_uint(tree["at_ms"]),
+    )
+
+
+def _injection_detection_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_injection_detection_value(self))
+
+
+def _injection_detection_from_cbor(data: bytes) -> "InjectionDetection":
+    return _decode_injection_detection_value(cbor_decode(data))
+
+
+InjectionDetection.to_cbor = _injection_detection_to_cbor
+InjectionDetection.from_cbor = staticmethod(_injection_detection_from_cbor)
+
+def _encode_list_injection_detections_request_value(v: "ListInjectionDetectionsRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    return csil_m
+
+def _decode_list_injection_detections_request_value(tree: Any) -> "ListInjectionDetectionsRequest":
+    tree = _csil_expect_map(tree)
+    return ListInjectionDetectionsRequest()
+
+
+def _list_injection_detections_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_list_injection_detections_request_value(self))
+
+
+def _list_injection_detections_request_from_cbor(data: bytes) -> "ListInjectionDetectionsRequest":
+    return _decode_list_injection_detections_request_value(cbor_decode(data))
+
+
+ListInjectionDetectionsRequest.to_cbor = _list_injection_detections_request_to_cbor
+ListInjectionDetectionsRequest.from_cbor = staticmethod(_list_injection_detections_request_from_cbor)
+
+def _encode_list_injection_detections_response_value(v: "ListInjectionDetectionsResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["detections"] = [_encode_injection_detection_value(csil_e) for csil_e in v.detections]
+    return csil_m
+
+def _decode_list_injection_detections_response_value(tree: Any) -> "ListInjectionDetectionsResponse":
+    tree = _csil_expect_map(tree)
+    return ListInjectionDetectionsResponse(
+        detections=[_decode_injection_detection_value(csil_e) for csil_e in _csil_expect_array(tree["detections"])],
+    )
+
+
+def _list_injection_detections_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_list_injection_detections_response_value(self))
+
+
+def _list_injection_detections_response_from_cbor(data: bytes) -> "ListInjectionDetectionsResponse":
+    return _decode_list_injection_detections_response_value(cbor_decode(data))
+
+
+ListInjectionDetectionsResponse.to_cbor = _list_injection_detections_response_to_cbor
+ListInjectionDetectionsResponse.from_cbor = staticmethod(_list_injection_detections_response_from_cbor)
+
+def _encode_dismiss_injection_detection_request_value(v: "DismissInjectionDetectionRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    return csil_m
+
+def _decode_dismiss_injection_detection_request_value(tree: Any) -> "DismissInjectionDetectionRequest":
+    tree = _csil_expect_map(tree)
+    return DismissInjectionDetectionRequest(
+        id=_csil_expect_text(tree["id"]),
+    )
+
+
+def _dismiss_injection_detection_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_dismiss_injection_detection_request_value(self))
+
+
+def _dismiss_injection_detection_request_from_cbor(data: bytes) -> "DismissInjectionDetectionRequest":
+    return _decode_dismiss_injection_detection_request_value(cbor_decode(data))
+
+
+DismissInjectionDetectionRequest.to_cbor = _dismiss_injection_detection_request_to_cbor
+DismissInjectionDetectionRequest.from_cbor = staticmethod(_dismiss_injection_detection_request_from_cbor)
+
 def _encode_runner_claim_request_value(v: "RunnerClaimRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["queue"] = v.queue

@@ -12193,6 +12193,203 @@ func DecodeDecisionResponse(csilData []byte) (DecisionResponse, error) {
 	return csilDecDecisionResponse(csilRoot)
 }
 
+// csilEncInjectionDetection builds the canonical CBOR value tree for a InjectionDetection.
+func csilEncInjectionDetection(csilV InjectionDetection, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText(csilV.Text)})
+	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
+	csilEntries = append(csilEntries, cborEntry{cborText("score"), cborFloat(csilV.Score)})
+	return csilEntries, nil
+}
+
+// csilDecInjectionDetection reconstructs a InjectionDetection from a decoded CBOR value tree.
+func csilDecInjectionDetection(csilRoot cborValue) (InjectionDetection, error) {
+	var csilOut InjectionDetection
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "text")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Text = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "score")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Score = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "at_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AtMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeInjectionDetection encodes a InjectionDetection to canonical CSIL CBOR bytes.
+func EncodeInjectionDetection(csilV InjectionDetection) ([]byte, error) {
+	return cborEncodeE(csilEncInjectionDetection(csilV, 0))
+}
+
+// DecodeInjectionDetection decodes canonical CSIL CBOR bytes into a InjectionDetection.
+func DecodeInjectionDetection(csilData []byte) (InjectionDetection, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero InjectionDetection
+		return csilZero, csilErr
+	}
+	return csilDecInjectionDetection(csilRoot)
+}
+
+// csilEncListInjectionDetectionsRequest builds the canonical CBOR value tree for a ListInjectionDetectionsRequest.
+func csilEncListInjectionDetectionsRequest(csilV ListInjectionDetectionsRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 0)
+	return csilEntries, nil
+}
+
+// csilDecListInjectionDetectionsRequest reconstructs a ListInjectionDetectionsRequest from a decoded CBOR value tree.
+func csilDecListInjectionDetectionsRequest(csilRoot cborValue) (ListInjectionDetectionsRequest, error) {
+	var csilOut ListInjectionDetectionsRequest
+	return csilOut, nil
+}
+
+// EncodeListInjectionDetectionsRequest encodes a ListInjectionDetectionsRequest to canonical CSIL CBOR bytes.
+func EncodeListInjectionDetectionsRequest(csilV ListInjectionDetectionsRequest) ([]byte, error) {
+	return cborEncodeE(csilEncListInjectionDetectionsRequest(csilV, 0))
+}
+
+// DecodeListInjectionDetectionsRequest decodes canonical CSIL CBOR bytes into a ListInjectionDetectionsRequest.
+func DecodeListInjectionDetectionsRequest(csilData []byte) (ListInjectionDetectionsRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ListInjectionDetectionsRequest
+		return csilZero, csilErr
+	}
+	return csilDecListInjectionDetectionsRequest(csilRoot)
+}
+
+// csilEncListInjectionDetectionsResponse builds the canonical CBOR value tree for a ListInjectionDetectionsResponse.
+func csilEncListInjectionDetectionsResponse(csilV ListInjectionDetectionsResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("detections"), csilE.val(cborEncArray(csilV.Detections, func(csilElem InjectionDetection) (cborValue, error) {
+		return csilEncInjectionDetection(csilElem, csilDepth+1)
+	}))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecListInjectionDetectionsResponse reconstructs a ListInjectionDetectionsResponse from a decoded CBOR value tree.
+func csilDecListInjectionDetectionsResponse(csilRoot cborValue) (ListInjectionDetectionsResponse, error) {
+	var csilOut ListInjectionDetectionsResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "detections")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]InjectionDetection, error) {
+			return cborDecArray(csilV, csilDecInjectionDetection)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Detections = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeListInjectionDetectionsResponse encodes a ListInjectionDetectionsResponse to canonical CSIL CBOR bytes.
+func EncodeListInjectionDetectionsResponse(csilV ListInjectionDetectionsResponse) ([]byte, error) {
+	return cborEncodeE(csilEncListInjectionDetectionsResponse(csilV, 0))
+}
+
+// DecodeListInjectionDetectionsResponse decodes canonical CSIL CBOR bytes into a ListInjectionDetectionsResponse.
+func DecodeListInjectionDetectionsResponse(csilData []byte) (ListInjectionDetectionsResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ListInjectionDetectionsResponse
+		return csilZero, csilErr
+	}
+	return csilDecListInjectionDetectionsResponse(csilRoot)
+}
+
+// csilEncDismissInjectionDetectionRequest builds the canonical CBOR value tree for a DismissInjectionDetectionRequest.
+func csilEncDismissInjectionDetectionRequest(csilV DismissInjectionDetectionRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	return csilEntries, nil
+}
+
+// csilDecDismissInjectionDetectionRequest reconstructs a DismissInjectionDetectionRequest from a decoded CBOR value tree.
+func csilDecDismissInjectionDetectionRequest(csilRoot cborValue) (DismissInjectionDetectionRequest, error) {
+	var csilOut DismissInjectionDetectionRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeDismissInjectionDetectionRequest encodes a DismissInjectionDetectionRequest to canonical CSIL CBOR bytes.
+func EncodeDismissInjectionDetectionRequest(csilV DismissInjectionDetectionRequest) ([]byte, error) {
+	return cborEncodeE(csilEncDismissInjectionDetectionRequest(csilV, 0))
+}
+
+// DecodeDismissInjectionDetectionRequest decodes canonical CSIL CBOR bytes into a DismissInjectionDetectionRequest.
+func DecodeDismissInjectionDetectionRequest(csilData []byte) (DismissInjectionDetectionRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero DismissInjectionDetectionRequest
+		return csilZero, csilErr
+	}
+	return csilDecDismissInjectionDetectionRequest(csilRoot)
+}
+
 // csilEncRunnerClaimRequest builds the canonical CBOR value tree for a RunnerClaimRequest.
 func csilEncRunnerClaimRequest(csilV RunnerClaimRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

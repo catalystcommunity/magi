@@ -201,6 +201,23 @@ func (f *fakeArtifacts) List(_ context.Context, r artifactsapi.ListRequest) (art
 	return out, nil
 }
 
+func (f *fakeArtifacts) Label(_ context.Context, r artifactsapi.LabelRequest) (artifactsapi.Artifact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.list {
+		if f.list[i].Digest == r.Digest {
+			if f.list[i].Labels == nil {
+				f.list[i].Labels = map[string]string{}
+			}
+			for k, v := range r.Labels {
+				f.list[i].Labels[k] = v
+			}
+			return f.list[i], nil
+		}
+	}
+	return artifactsapi.Artifact{}, rpc.NotFound("no artifact")
+}
+
 func TestEgressTransport(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}

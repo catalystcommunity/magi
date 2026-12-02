@@ -675,6 +675,8 @@ export function toSayRequestCborValue(v) {
         csilMap.set("voice", v.voice);
     if (v.persona !== undefined)
         csilMap.set("persona", v.persona);
+    if (v.speaker !== undefined)
+        csilMap.set("speaker", toSpeakerCheckCborValue(v.speaker));
     if (v.wakeWord !== undefined)
         csilMap.set("wake_word", v.wakeWord);
     if (v.audioType !== undefined)
@@ -693,6 +695,7 @@ export function fromSayRequestCborValue(value) {
         voice: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "voice")),
         wakeWord: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "wake_word")),
         model: ((csilV) => csilV === undefined ? undefined : fromModelSelectorCborValue(csilV))(mapGet(value, "model")),
+        speaker: ((csilV) => csilV === undefined ? undefined : fromSpeakerCheckCborValue(csilV))(mapGet(value, "speaker")),
     };
 }
 export function toSayRequestCbor(v) {
@@ -700,6 +703,145 @@ export function toSayRequestCbor(v) {
 }
 export function fromSayRequestCbor(bytes) {
     return fromSayRequestCborValue(decode(bytes));
+}
+export function toSpeakerCheckCborValue(v) {
+    const csilMap = new Map();
+    if (v.wake !== undefined)
+        csilMap.set("wake", v.wake);
+    csilMap.set("model", v.model);
+    csilMap.set("score", v.score);
+    csilMap.set("state", v.state);
+    return csilMap;
+}
+export function fromSpeakerCheckCborValue(value) {
+    return {
+        state: asString(requireKey(value, "state")),
+        score: asNumber(requireKey(value, "score")),
+        model: asString(requireKey(value, "model")),
+        wake: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "wake")),
+    };
+}
+export function toSpeakerCheckCbor(v) {
+    return encodeValue(toSpeakerCheckCborValue(v));
+}
+export function fromSpeakerCheckCbor(bytes) {
+    return fromSpeakerCheckCborValue(decode(bytes));
+}
+export function toVoicePrintCborValue(v) {
+    const csilMap = new Map();
+    if (v.source !== undefined)
+        csilMap.set("source", v.source);
+    csilMap.set("vector", v.vector);
+    csilMap.set("created_ms", v.createdMs);
+    return csilMap;
+}
+export function fromVoicePrintCborValue(value) {
+    return {
+        vector: asBytes(requireKey(value, "vector")),
+        source: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "source")),
+        createdMs: asNumber(requireKey(value, "created_ms")),
+    };
+}
+export function toVoicePrintCbor(v) {
+    return encodeValue(toVoicePrintCborValue(v));
+}
+export function fromVoicePrintCbor(bytes) {
+    return fromVoicePrintCborValue(decode(bytes));
+}
+export function toVoiceProfileCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("model", v.model);
+    csilMap.set("prints", v.prints.map((csilE) => toVoicePrintCborValue(csilE)));
+    csilMap.set("has_sample", v.hasSample);
+    csilMap.set("updated_ms", v.updatedMs);
+    return csilMap;
+}
+export function fromVoiceProfileCborValue(value) {
+    return {
+        model: asString(requireKey(value, "model")),
+        prints: asArray(requireKey(value, "prints")).map((csilE) => fromVoicePrintCborValue(csilE)),
+        hasSample: asBool(requireKey(value, "has_sample")),
+        updatedMs: asNumber(requireKey(value, "updated_ms")),
+    };
+}
+export function toVoiceProfileCbor(v) {
+    return encodeValue(toVoiceProfileCborValue(v));
+}
+export function fromVoiceProfileCbor(bytes) {
+    return fromVoiceProfileCborValue(decode(bytes));
+}
+export function toGetVoiceProfileRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("model", v.model);
+    return csilMap;
+}
+export function fromGetVoiceProfileRequestCborValue(value) {
+    return {
+        model: asString(requireKey(value, "model")),
+    };
+}
+export function toGetVoiceProfileRequestCbor(v) {
+    return encodeValue(toGetVoiceProfileRequestCborValue(v));
+}
+export function fromGetVoiceProfileRequestCbor(bytes) {
+    return fromGetVoiceProfileRequestCborValue(decode(bytes));
+}
+export function toPutVoiceProfileRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("model", v.model);
+    csilMap.set("prints", v.prints.map((csilE) => toVoicePrintCborValue(csilE)));
+    if (v.sample !== undefined)
+        csilMap.set("sample", v.sample);
+    if (v.sampleType !== undefined)
+        csilMap.set("sample_type", v.sampleType);
+    return csilMap;
+}
+export function fromPutVoiceProfileRequestCborValue(value) {
+    return {
+        model: asString(requireKey(value, "model")),
+        prints: asArray(requireKey(value, "prints")).map((csilE) => fromVoicePrintCborValue(csilE)),
+        sample: ((csilV) => csilV === undefined ? undefined : asBytes(csilV))(mapGet(value, "sample")),
+        sampleType: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "sample_type")),
+    };
+}
+export function toPutVoiceProfileRequestCbor(v) {
+    return encodeValue(toPutVoiceProfileRequestCborValue(v));
+}
+export function fromPutVoiceProfileRequestCbor(bytes) {
+    return fromPutVoiceProfileRequestCborValue(decode(bytes));
+}
+export function toDeleteVoiceProfileRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.model !== undefined)
+        csilMap.set("model", v.model);
+    return csilMap;
+}
+export function fromDeleteVoiceProfileRequestCborValue(value) {
+    return {
+        model: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "model")),
+    };
+}
+export function toDeleteVoiceProfileRequestCbor(v) {
+    return encodeValue(toDeleteVoiceProfileRequestCborValue(v));
+}
+export function fromDeleteVoiceProfileRequestCbor(bytes) {
+    return fromDeleteVoiceProfileRequestCborValue(decode(bytes));
+}
+export function toDeleteVoiceProfileResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("deleted", v.deleted);
+    return csilMap;
+}
+export function fromDeleteVoiceProfileResponseCborValue(value) {
+    return {
+        deleted: asNumber(requireKey(value, "deleted")),
+    };
+}
+export function toDeleteVoiceProfileResponseCbor(v) {
+    return encodeValue(toDeleteVoiceProfileResponseCborValue(v));
+}
+export function fromDeleteVoiceProfileResponseCbor(bytes) {
+    return fromDeleteVoiceProfileResponseCborValue(decode(bytes));
 }
 export function toModelSelectorCborValue(v) {
     const csilMap = new Map();
@@ -1372,6 +1514,8 @@ export function toDeviceCborValue(v) {
     csilMap.set("kind", v.kind);
     csilMap.set("name", v.name);
     csilMap.set("active", v.active);
+    if (v.health !== undefined)
+        csilMap.set("health", toDeviceHealthCborValue(v.health));
     csilMap.set("seen_ms", v.seenMs);
     if (v.appBuild !== undefined)
         csilMap.set("app_build", v.appBuild);
@@ -1394,6 +1538,7 @@ export function fromDeviceCborValue(value) {
         appVersion: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "app_version")),
         appBuild: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "app_build")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        health: ((csilV) => csilV === undefined ? undefined : fromDeviceHealthCborValue(csilV))(mapGet(value, "health")),
     };
 }
 export function toDeviceCbor(v) {
@@ -1401,6 +1546,44 @@ export function toDeviceCbor(v) {
 }
 export function fromDeviceCbor(bytes) {
     return fromDeviceCborValue(decode(bytes));
+}
+export function toDeviceHealthCborValue(v) {
+    const csilMap = new Map();
+    if (v.turns !== undefined)
+        csilMap.set("turns", v.turns);
+    if (v.wakes !== undefined)
+        csilMap.set("wakes", v.wakes);
+    if (v.battery !== undefined)
+        csilMap.set("battery", v.battery);
+    if (v.dropped !== undefined)
+        csilMap.set("dropped", v.dropped);
+    if (v.soundS !== undefined)
+        csilMap.set("sound_s", v.soundS);
+    if (v.charging !== undefined)
+        csilMap.set("charging", v.charging);
+    if (v.listenS !== undefined)
+        csilMap.set("listen_s", v.listenS);
+    if (v.windowS !== undefined)
+        csilMap.set("window_s", v.windowS);
+    return csilMap;
+}
+export function fromDeviceHealthCborValue(value) {
+    return {
+        battery: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "battery")),
+        charging: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "charging")),
+        windowS: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "window_s")),
+        listenS: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "listen_s")),
+        soundS: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "sound_s")),
+        wakes: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "wakes")),
+        turns: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "turns")),
+        dropped: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "dropped")),
+    };
+}
+export function toDeviceHealthCbor(v) {
+    return encodeValue(toDeviceHealthCborValue(v));
+}
+export function fromDeviceHealthCbor(bytes) {
+    return fromDeviceHealthCborValue(decode(bytes));
 }
 export function toPutDeviceRequestCborValue(v) {
     const csilMap = new Map();
@@ -1411,6 +1594,8 @@ export function toPutDeviceRequestCborValue(v) {
     csilMap.set("name", v.name);
     if (v.active !== undefined)
         csilMap.set("active", v.active);
+    if (v.health !== undefined)
+        csilMap.set("health", toDeviceHealthCborValue(v.health));
     if (v.appBuild !== undefined)
         csilMap.set("app_build", v.appBuild);
     if (v.handsFree !== undefined)
@@ -1432,6 +1617,7 @@ export function fromPutDeviceRequestCborValue(value) {
         appVersion: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "app_version")),
         appBuild: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "app_build")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        health: ((csilV) => csilV === undefined ? undefined : fromDeviceHealthCborValue(csilV))(mapGet(value, "health")),
     };
 }
 export function toPutDeviceRequestCbor(v) {
@@ -1520,6 +1706,8 @@ export function toNoticeCborValue(v) {
         csilMap.set("acked_ms", v.ackedMs);
     csilMap.set("created_ms", v.createdMs);
     csilMap.set("deliveries", v.deliveries.map((csilE) => toNoticeDeliveryCborValue(csilE)));
+    if (v.deliverAfterMs !== undefined)
+        csilMap.set("deliver_after_ms", v.deliverAfterMs);
     return csilMap;
 }
 export function fromNoticeCborValue(value) {
@@ -1534,6 +1722,7 @@ export function fromNoticeCborValue(value) {
         createdMs: asNumber(requireKey(value, "created_ms")),
         ackedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "acked_ms")),
         deliveries: asArray(requireKey(value, "deliveries")).map((csilE) => fromNoticeDeliveryCborValue(csilE)),
+        deliverAfterMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "deliver_after_ms")),
     };
 }
 export function toNoticeCbor(v) {
@@ -1541,6 +1730,86 @@ export function toNoticeCbor(v) {
 }
 export function fromNoticeCbor(bytes) {
     return fromNoticeCborValue(decode(bytes));
+}
+export function toAttentionHoursCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("end", v.end);
+    csilMap.set("start", v.start);
+    csilMap.set("urgency", v.urgency);
+    return csilMap;
+}
+export function fromAttentionHoursCborValue(value) {
+    return {
+        urgency: asString(requireKey(value, "urgency")),
+        start: asString(requireKey(value, "start")),
+        end: asString(requireKey(value, "end")),
+    };
+}
+export function toAttentionHoursCbor(v) {
+    return encodeValue(toAttentionHoursCborValue(v));
+}
+export function fromAttentionHoursCbor(bytes) {
+    return fromAttentionHoursCborValue(decode(bytes));
+}
+export function toAttentionCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("zone", v.zone);
+    csilMap.set("hours", v.hours.map((csilE) => toAttentionHoursCborValue(csilE)));
+    csilMap.set("updated_ms", v.updatedMs);
+    if (v.quietUntilMs !== undefined)
+        csilMap.set("quiet_until_ms", v.quietUntilMs);
+    return csilMap;
+}
+export function fromAttentionCborValue(value) {
+    return {
+        quietUntilMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+        zone: asString(requireKey(value, "zone")),
+        hours: asArray(requireKey(value, "hours")).map((csilE) => fromAttentionHoursCborValue(csilE)),
+        updatedMs: asNumber(requireKey(value, "updated_ms")),
+    };
+}
+export function toAttentionCbor(v) {
+    return encodeValue(toAttentionCborValue(v));
+}
+export function fromAttentionCbor(bytes) {
+    return fromAttentionCborValue(decode(bytes));
+}
+export function toGetAttentionRequestCborValue(v) {
+    const csilMap = new Map();
+    return csilMap;
+}
+export function fromGetAttentionRequestCborValue(value) {
+    void value;
+    return {};
+}
+export function toGetAttentionRequestCbor(v) {
+    return encodeValue(toGetAttentionRequestCborValue(v));
+}
+export function fromGetAttentionRequestCbor(bytes) {
+    return fromGetAttentionRequestCborValue(decode(bytes));
+}
+export function toPutAttentionRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.zone !== undefined)
+        csilMap.set("zone", v.zone);
+    if (v.hours !== undefined)
+        csilMap.set("hours", v.hours.map((csilE) => toAttentionHoursCborValue(csilE)));
+    if (v.quietUntilMs !== undefined)
+        csilMap.set("quiet_until_ms", v.quietUntilMs);
+    return csilMap;
+}
+export function fromPutAttentionRequestCborValue(value) {
+    return {
+        quietUntilMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "quiet_until_ms")),
+        zone: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "zone")),
+        hours: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromAttentionHoursCborValue(csilE)))(mapGet(value, "hours")),
+    };
+}
+export function toPutAttentionRequestCbor(v) {
+    return encodeValue(toPutAttentionRequestCborValue(v));
+}
+export function fromPutAttentionRequestCbor(bytes) {
+    return fromPutAttentionRequestCborValue(decode(bytes));
 }
 export function toWaitNoticesRequestCborValue(v) {
     const csilMap = new Map();
@@ -1744,6 +2013,8 @@ export function toStartTaskRequestCborValue(v) {
     const csilMap = new Map();
     if (v.base !== undefined)
         csilMap.set("base", v.base);
+    if (v.gate !== undefined)
+        csilMap.set("gate", v.gate);
     csilMap.set("kind", v.kind);
     if (v.repo !== undefined)
         csilMap.set("repo", v.repo);
@@ -1765,6 +2036,7 @@ export function fromStartTaskRequestCborValue(value) {
         runner: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "runner")),
         model: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "model")),
         base: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "base")),
+        gate: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "gate")),
     };
 }
 export function toStartTaskRequestCbor(v) {
@@ -1942,6 +2214,8 @@ export function toTaskDiffCborValue(v) {
     csilMap.set("task", v.task);
     csilMap.set("files", v.files.map((csilE) => toFileChangeCborValue(csilE)));
     csilMap.set("patch", v.patch);
+    if (v.partial !== undefined)
+        csilMap.set("partial", v.partial);
     csilMap.set("truncated", v.truncated);
     return csilMap;
 }
@@ -1951,6 +2225,7 @@ export function fromTaskDiffCborValue(value) {
         patch: asString(requireKey(value, "patch")),
         files: asArray(requireKey(value, "files")).map((csilE) => fromFileChangeCborValue(csilE)),
         truncated: asBool(requireKey(value, "truncated")),
+        partial: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "partial")),
     };
 }
 export function toTaskDiffCbor(v) {
@@ -2634,6 +2909,37 @@ export function toSpeakResponseCbor(v) {
 export function fromSpeakResponseCbor(bytes) {
     return fromSpeakResponseCborValue(decode(bytes));
 }
+export function toRepoFactsCborValue(v) {
+    const csilMap = new Map();
+    if (v.gate !== undefined)
+        csilMap.set("gate", v.gate);
+    csilMap.set("name", v.name);
+    if (v.gates !== undefined)
+        csilMap.set("gates", v.gates);
+    if (v.titleRule !== undefined)
+        csilMap.set("title_rule", v.titleRule);
+    if (v.description !== undefined)
+        csilMap.set("description", v.description);
+    if (v.titlePattern !== undefined)
+        csilMap.set("title_pattern", v.titlePattern);
+    return csilMap;
+}
+export function fromRepoFactsCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        description: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "description")),
+        titlePattern: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "title_pattern")),
+        titleRule: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "title_rule")),
+        gate: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "gate")),
+        gates: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "gates")),
+    };
+}
+export function toRepoFactsCbor(v) {
+    return encodeValue(toRepoFactsCborValue(v));
+}
+export function fromRepoFactsCbor(bytes) {
+    return fromRepoFactsCborValue(decode(bytes));
+}
 export function toRunnerInfoCborValue(v) {
     const csilMap = new Map();
     csilMap.set("os", v.os);
@@ -2644,6 +2950,8 @@ export function toRunnerInfoCborValue(v) {
     csilMap.set("seen_ms", v.seenMs);
     csilMap.set("version", v.version);
     csilMap.set("publishes", v.publishes);
+    if (v.repoFacts !== undefined)
+        csilMap.set("repo_facts", v.repoFacts.map((csilE) => toRepoFactsCborValue(csilE)));
     if (v.updateError !== undefined)
         csilMap.set("update_error", v.updateError);
     return csilMap;
@@ -2659,6 +2967,7 @@ export function fromRunnerInfoCborValue(value) {
         busy: asBool(requireKey(value, "busy")),
         seenMs: asNumber(requireKey(value, "seen_ms")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        repoFacts: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
     };
 }
 export function toRunnerInfoCbor(v) {
@@ -3850,6 +4159,74 @@ export function toDecisionResponseCbor(v) {
 export function fromDecisionResponseCbor(bytes) {
     return fromDecisionResponseCborValue(decode(bytes));
 }
+export function toInjectionDetectionCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    csilMap.set("text", v.text);
+    csilMap.set("at_ms", v.atMs);
+    csilMap.set("score", v.score);
+    return csilMap;
+}
+export function fromInjectionDetectionCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        text: asString(requireKey(value, "text")),
+        score: asNumber(requireKey(value, "score")),
+        atMs: asNumber(requireKey(value, "at_ms")),
+    };
+}
+export function toInjectionDetectionCbor(v) {
+    return encodeValue(toInjectionDetectionCborValue(v));
+}
+export function fromInjectionDetectionCbor(bytes) {
+    return fromInjectionDetectionCborValue(decode(bytes));
+}
+export function toListInjectionDetectionsRequestCborValue(v) {
+    const csilMap = new Map();
+    return csilMap;
+}
+export function fromListInjectionDetectionsRequestCborValue(value) {
+    void value;
+    return {};
+}
+export function toListInjectionDetectionsRequestCbor(v) {
+    return encodeValue(toListInjectionDetectionsRequestCborValue(v));
+}
+export function fromListInjectionDetectionsRequestCbor(bytes) {
+    return fromListInjectionDetectionsRequestCborValue(decode(bytes));
+}
+export function toListInjectionDetectionsResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("detections", v.detections.map((csilE) => toInjectionDetectionCborValue(csilE)));
+    return csilMap;
+}
+export function fromListInjectionDetectionsResponseCborValue(value) {
+    return {
+        detections: asArray(requireKey(value, "detections")).map((csilE) => fromInjectionDetectionCborValue(csilE)),
+    };
+}
+export function toListInjectionDetectionsResponseCbor(v) {
+    return encodeValue(toListInjectionDetectionsResponseCborValue(v));
+}
+export function fromListInjectionDetectionsResponseCbor(bytes) {
+    return fromListInjectionDetectionsResponseCborValue(decode(bytes));
+}
+export function toDismissInjectionDetectionRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    return csilMap;
+}
+export function fromDismissInjectionDetectionRequestCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+    };
+}
+export function toDismissInjectionDetectionRequestCbor(v) {
+    return encodeValue(toDismissInjectionDetectionRequestCborValue(v));
+}
+export function fromDismissInjectionDetectionRequestCbor(bytes) {
+    return fromDismissInjectionDetectionRequestCborValue(decode(bytes));
+}
 export function toRunnerClaimRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("queue", v.queue);
@@ -4075,11 +4452,14 @@ export function fromRunnerRunStatusResponseCbor(bytes) {
 export function toRunnerAckCborValue(v) {
     const csilMap = new Map();
     csilMap.set("ok", v.ok);
+    if (v.stop !== undefined)
+        csilMap.set("stop", v.stop);
     return csilMap;
 }
 export function fromRunnerAckCborValue(value) {
     return {
         ok: asBool(requireKey(value, "ok")),
+        stop: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "stop")),
     };
 }
 export function toRunnerAckCbor(v) {
@@ -4096,6 +4476,8 @@ export function toRunnerHelloRequestCborValue(v) {
     csilMap.set("repos", v.repos);
     csilMap.set("version", v.version);
     csilMap.set("publishes", v.publishes);
+    if (v.repoFacts !== undefined)
+        csilMap.set("repo_facts", v.repoFacts.map((csilE) => toRepoFactsCborValue(csilE)));
     if (v.updateError !== undefined)
         csilMap.set("update_error", v.updateError);
     return csilMap;
@@ -4109,6 +4491,7 @@ export function fromRunnerHelloRequestCborValue(value) {
         publishes: asArray(requireKey(value, "publishes")).map((csilE) => asString(csilE)),
         busy: asBool(requireKey(value, "busy")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        repoFacts: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
     };
 }
 export function toRunnerHelloRequestCbor(v) {

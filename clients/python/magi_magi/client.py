@@ -307,6 +307,14 @@ class MagiClient:
         """decide-egress-review"""
         return DecideEgressReviewResponse.from_cbor(self._transport.call("MagiService", "decide-egress-review", req.to_cbor()))
 
+    def list_injection_detections(self, req: ListInjectionDetectionsRequest) -> ListInjectionDetectionsResponse:
+        """list-injection-detections"""
+        return ListInjectionDetectionsResponse.from_cbor(self._transport.call("MagiService", "list-injection-detections", req.to_cbor()))
+
+    def dismiss_injection_detection(self, req: DismissInjectionDetectionRequest) -> InjectionDetection:
+        """dismiss-injection-detection"""
+        return InjectionDetection.from_cbor(self._transport.call("MagiService", "dismiss-injection-detection", req.to_cbor()))
+
     def connect(self, req: ConnectRequest) -> ConnectResponse:
         """connect"""
         return ConnectResponse.from_cbor(self._transport.call("MagiService", "connect", req.to_cbor()))

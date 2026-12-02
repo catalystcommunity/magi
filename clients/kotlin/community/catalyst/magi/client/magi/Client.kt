@@ -233,6 +233,12 @@ class MagiClient(private val transport: Transport) {
     fun decideEgressReview(request: DecideEgressReviewRequest): DecideEgressReviewResponse {
         return decode<DecideEgressReviewResponse>(transport.call("MagiService", "decide-egress-review", encode(request)))
     }
+    fun listInjectionDetections(request: ListInjectionDetectionsRequest): ListInjectionDetectionsResponse {
+        return decode<ListInjectionDetectionsResponse>(transport.call("MagiService", "list-injection-detections", encode(request)))
+    }
+    fun dismissInjectionDetection(request: DismissInjectionDetectionRequest): InjectionDetection {
+        return decode<InjectionDetection>(transport.call("MagiService", "dismiss-injection-detection", encode(request)))
+    }
     fun connect(request: ConnectRequest): ConnectResponse {
         return decode<ConnectResponse>(transport.call("MagiService", "connect", encode(request)))
     }
