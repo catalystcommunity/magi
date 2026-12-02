@@ -5488,6 +5488,9 @@ DecisionResponse.from_cbor = staticmethod(_decision_response_from_cbor)
 
 def _encode_injection_detection_value(v: "InjectionDetection") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.by
+    if csil_x is not None:
+        csil_m["by"] = csil_x
     csil_m["id"] = v.id
     csil_x = v.host
     if csil_x is not None:
@@ -5509,6 +5512,7 @@ def _decode_injection_detection_value(tree: Any) -> "InjectionDetection":
         at_ms=_csil_expect_uint(tree["at_ms"]),
         host=(None if tree.get("host") is None else _csil_expect_text(tree["host"])),
         task=(None if tree.get("task") is None else _csil_expect_text(tree["task"])),
+        by=(None if tree.get("by") is None else _csil_expect_text(tree["by"])),
     )
 
 
