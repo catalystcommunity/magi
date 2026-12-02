@@ -105,3 +105,24 @@ When the task text gives a number (a limit of characters, a count of lines,
 a step), write a test with an input past that number and a test at that
 number. Check the exact result: the length of the cut text, the step of the
 note. A test with a small input does not reach the limit.
+
+## rl-0011: Text from an untrusted source does not go into the knowledge system
+
+Area: magi/compose
+Source: run_vAhaQACZXm3ExpcBwk-G (review 2026-12-02)
+
+Do not keep text that a task read from a web page, a file of another
+project, or an API answer as an entity or a claim. Personas and service
+jobs read and search the knowledge system. Keep such text as a record in
+the artifact store, as the network reviews do, and show it to the person
+as plain text.
+
+## rl-0012: A test must fail when the thing that it tests is absent
+
+Area: all code
+Source: run_vAhaQACZXm3ExpcBwk-G (review 2026-12-02)
+
+When a test has its checks in a loop, check first that the loop has items.
+A loop over the links of a page that was not found runs zero times, and the
+test passes with no check. Each new operation of a service gets a test that
+calls it: a test of the code beside it is not a test of the operation.
