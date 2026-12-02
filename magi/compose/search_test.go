@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,8 +15,8 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
-	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 )
 
 // schemaFake answers each schema call with the answer of the first rule
@@ -165,26 +163,7 @@ func TestWebSearchRecordsInjection(t *testing.T) {
 	}))
 	defer searx.Close()
 	fa := &fakeArtifacts{body: map[string][]byte{}}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
-	tok := func(sub, kind string, scopes ...string) string {
-		s, err := iss.Issue(authn.Principal{Subject: sub, Kind: kind, Scopes: scopes}, time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	serve := func(name string, ops map[string]func(context.Context, []byte) ([]byte, error)) string {
-		srv := &rpc.Server{Verifier: ver, Log: log}
-		srv.Register(name, ops)
-		h := httptest.NewServer(rpc.Mux(srv, nil))
-		t.Cleanup(h.Close)
-		return h.URL
-	}
-	sys := New(Config{Artifacts: serve("ArtifactService", artifactsapi.ArtifactServiceOps(fa)),
-		ServiceToken: tok("service:magi", authn.KindService)}, nil, log)
+	sys, magiClient, _, tok := detectSystem(t, fa, "review", 0.999)
 	sys.LibrarianModel = &schemaFake{answers: map[string]string{
 		"You decide": `{"allow": true, "query": "Phoenix Art Museum opening hours", "reason": "public place"}`,
 		"You check":  `{"keep": [1], "injection": [2, 2, 9]}`,
@@ -227,6 +206,26 @@ func TestWebSearchRecordsInjection(t *testing.T) {
 	}
 	if r.By != "search check" {
 		t.Fatalf("by: %s", r.By)
+	}
+
+	// Check By, host, and score through the HTTP transport.
+	aTok := tok("user:a@example.local", authn.KindUser)
+	dets, err := magiClient.ListInjectionDetections(rpc.WithToken(context.Background(), aTok), magiapi.ListInjectionDetectionsRequest{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(dets.Detections) != 1 {
+		t.Fatalf("detections: %d", len(dets.Detections))
+	}
+	d := dets.Detections[0]
+	if d.By == nil || *d.By != "search check" {
+		t.Fatalf("by: %v", d.By)
+	}
+	if d.Host == nil || *d.Host != "bad.example.org" {
+		t.Fatalf("host: %v", d.Host)
+	}
+	if d.Score != 0 {
+		t.Fatalf("score: %f", d.Score)
 	}
 
 	// Test that filterResults returns dropped results correctly.

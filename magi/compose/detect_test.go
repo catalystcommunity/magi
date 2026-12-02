@@ -651,7 +651,7 @@ func TestDetectRecordsEachFlaggedText(t *testing.T) {
 		t.Fatalf("docs score: %f", docsRec.Score)
 	}
 
-	// Both records should have empty By field (detector).
+	// Both records should have By "detector" through the HTTP transport.
 	aTok := tok("user:a@example.local", authn.KindUser)
 	dets, err := magiClient.ListInjectionDetections(rpc.WithToken(context.Background(), aTok), magiapi.ListInjectionDetectionsRequest{})
 	if err != nil {
@@ -661,8 +661,8 @@ func TestDetectRecordsEachFlaggedText(t *testing.T) {
 		t.Fatalf("detections: %d", len(dets.Detections))
 	}
 	for _, d := range dets.Detections {
-		if d.By != nil && *d.By != "" {
-			t.Fatalf("by for %q: %q", d.Text, *d.By)
+		if d.By == nil || *d.By != "detector" {
+			t.Fatalf("by for %q: %v", d.Text, d.By)
 		}
 	}
 }

@@ -166,7 +166,7 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 			task, _ := e.envLookup(ctx, req.Flow.Environment)
 			for i, sc := range scores {
 				if sc >= d.Threshold && strings.TrimSpace(texts[i]) != "" {
-					e.S.recordInjection(ctx, req.Flow.Owner, texts[i], safePlace(req.Flow.Url), task, sc, "")
+					e.S.recordInjection(ctx, req.Flow.Owner, texts[i], safePlace(req.Flow.Url), task, sc, "detector")
 				}
 			}
 			return magiapi.EgressVerdict{Verdict: "review", Reason: fmt.Sprintf("possible prompt injection (score %.3f)", best), By: engine}, nil
@@ -219,7 +219,7 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		task, _ := e.envLookup(bctx, flow.Environment)
 		for i, sc := range scores {
 			if sc >= d.Threshold && texts[i] != "" {
-				e.S.recordInjection(bctx, flow.Owner, texts[i], host, task, sc, "")
+				e.S.recordInjection(bctx, flow.Owner, texts[i], host, task, sc, "detector")
 			}
 		}
 		e.S.Log.Warn("possible prompt injection", "environment", flow.Environment, "owner", flow.Owner, "url", flow.Url, "score", best, "engine", engine)
