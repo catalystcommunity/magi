@@ -86,13 +86,15 @@ func freePort(t *testing.T) int {
 }
 
 type env struct {
-	h    *Host
-	s    *fakeSampler
-	srv  *httptest.Server
-	tok  func(scopes ...string) string
-	now  time.Time
-	mu   sync.Mutex
-	stop context.CancelFunc
+	h         *Host
+	s         *fakeSampler
+	srv       *httptest.Server
+	tok       func(scopes ...string) string
+	now       time.Time
+	mu        sync.Mutex
+	stop      context.CancelFunc
+	releaseMu sync.Mutex
+	releaseCh map[string]chan struct{}
 }
 
 func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
@@ -119,7 +121,20 @@ func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
 	done := make(chan struct{})
 	go func() { e.h.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; time.Sleep(100 * time.Millisecond) })
-	e.srv = httptest.NewServer(e.h.OpenAI())
+	e.releaseCh = make(map[string]chan struct{})
+	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.h.OpenAI().ServeHTTP(w, r)
+		key := r.Header.Get("X-Release-Key")
+		if key != "" {
+			e.releaseMu.Lock()
+			done := e.releaseCh[key]
+			delete(e.releaseCh, key)
+			e.releaseMu.Unlock()
+			if done != nil {
+				close(done)
+			}
+		}
+	}))
 	t.Cleanup(e.srv.Close)
 	e.tok = func(scopes ...string) string {
 		tok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: scopes}, time.Hour)
@@ -131,25 +146,39 @@ func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
 	return e
 }
 
+// releaseSignal creates a per-request release signal. The caller sets the
+// X-Release-Key header to the returned key, and waits on the returned
+// channel after reading the response body.
+func (e *env) releaseSignal(t *testing.T) (key string, done chan struct{}) {
+	t.Helper()
+	key = fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
+	done = make(chan struct{})
+	e.releaseMu.Lock()
+	e.releaseCh[key] = done
+	e.releaseMu.Unlock()
+	return key, done
+}
+
 func (e *env) advance(d time.Duration) { e.mu.Lock(); e.now = e.now.Add(d); e.mu.Unlock() }
 
 func (e *env) chat(t *testing.T, tok string) (int, string, string) {
 	t.Helper()
+	key, done := e.releaseSignal(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"local"}`))
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	req.Header.Set("X-Release-Key", key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	// The handler releases the request (inFlight) after it writes the
-	// answer, so on a loaded machine the client can read the answer first.
-	// A check in that time sees a request in flight and keeps the engine.
-	for i := 0; i < 200 && e.inFlight() > 0; i++ {
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("chat: handler did not release within 2 seconds")
 	}
 	var out struct {
 		Error struct{ Type string } `json:"error"`

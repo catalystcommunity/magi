@@ -36,14 +36,21 @@ func twoEngines(t *testing.T, opts ...func(*Config)) (*env, *api.InferenceClient
 // and the model name of the answer.
 func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	t.Helper()
+	key, done := e.releaseSignal(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"note":%q}`, model, extra)))
 	req.Header.Set("Authorization", "Bearer "+e.tok(Scope))
+	req.Header.Set("X-Release-Key", key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ask: handler did not release within 2 seconds")
+	}
 	var out struct {
 		Model string
 		Error struct{ Type string }
