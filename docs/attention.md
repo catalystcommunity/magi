@@ -44,7 +44,14 @@ keeps it. The notice has:
   - `page`: interrupt the person on each device until the person
     acknowledges the notice. A phone sounds an alarm also in its
     do-not-disturb mode. Use it only when the person must act now, for
-    example when customers feel a failure.
+    example when customers feel a failure. The phone app plays the alarm
+    (`android/.../PageAlarm.kt`): its own sound, on the alarm volume of
+    the phone. The app sets the alarm volume to 70 % of the highest when
+    it is lower, and gives the old volume back when the alarm stops. The
+    silent mode and the vibrate mode do not stop the alarm. The alarm
+    stops when the person acknowledges the page, and after 10 minutes;
+    the notification stays. A phone that the person set to stop alarms
+    too (the do-not-disturb mode with no alarms) makes no sound.
 - `device`: the device that the notice is for. Without it, all devices of
   the person get the notice.
 

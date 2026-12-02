@@ -34,6 +34,8 @@ object Attention {
     const val EXTRA_PERSONA = "community.catalyst.magi.PERSONA"
     /** The notice of the intent is a page: opening the app does not acknowledge it. */
     const val EXTRA_PAGE = "community.catalyst.magi.PAGE"
+    /** The notification channel of pages. */
+    const val PAGES = "pages"
 
     private var lastHealth = 0L
 
@@ -102,6 +104,8 @@ object Attention {
     }
 
     fun ack(context: Context, client: HttpCarrier, id: String) {
+        // The alarm of a page stops at the touch, before the call to Magi.
+        PageAlarm.stop(id)
         runCatching { client.magi.ackNotice(AckNoticeRequest(id = id, device = deviceId(context))) }
         context.getSystemService(NotificationManager::class.java).cancel(id, 0)
     }
@@ -124,20 +128,22 @@ object Attention {
     }
 
     internal fun channels(nm: NotificationManager) {
-        // A page: the sound of an alarm, on the alarm stream, again and
-        // again until the person answers. Android applies the bypass of
+        // A page: the notification vibrates and comes over the lock screen,
+        // again and again until the person answers. It has no sound: the
+        // app plays the alarm (PageAlarm). Android applies the bypass of
         // do-not-disturb only when the person gave the access; the service
         // makes the channels at each start, so the bypass comes on after
-        // the person gives it.
-        val page = NotificationChannel("notices-page", "Pages", NotificationManager.IMPORTANCE_HIGH)
+        // the person gives it. Android does not let an app change the sound
+        // of a channel, so the channel with the sound goes and this one has
+        // a new id.
+        nm.deleteNotificationChannel("notices-page")
+        val page = NotificationChannel(PAGES, "Pages", NotificationManager.IMPORTANCE_HIGH)
         page.description = "Something needs you now. A page sounds until you acknowledge it."
         page.setBypassDnd(true)
         page.enableVibration(true)
         page.vibrationPattern = longArrayOf(0, 800, 400, 800, 400, 800)
         page.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        page.setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
-            android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        page.setSound(null, null)
         nm.createNotificationChannel(page)
         nm.createNotificationChannel(NotificationChannel("notices-high", "Urgent notices", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel("notices", "Notices", NotificationManager.IMPORTANCE_DEFAULT))
@@ -156,7 +162,7 @@ object Attention {
         val swipe = PendingIntent.getBroadcast(context, code, Intent(context, NoticeAckReceiver::class.java).putExtra(EXTRA_NOTICE, n.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val page = n.urgency == "page"
-        val channel = when (n.urgency) { "page" -> "notices-page"; "high" -> "notices-high"; "low" -> "notices-low"; else -> "notices" }
+        val channel = when (n.urgency) { "page" -> PAGES; "high" -> "notices-high"; "low" -> "notices-low"; else -> "notices" }
         val b = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(n.title)
@@ -169,8 +175,8 @@ object Attention {
             .setShowWhen(true)
         if (page) {
             // A page stays until the person acknowledges it: it cannot be
-            // swiped away, it comes over the lock screen, and its sound
-            // repeats (FLAG_INSISTENT).
+            // swiped away, it comes over the lock screen, and its vibration
+            // repeats (FLAG_INSISTENT). The app plays its alarm.
             b.setCategory(Notification.CATEGORY_ALARM)
                 .setOngoing(true)
                 .setAutoCancel(false)
@@ -181,6 +187,7 @@ object Attention {
         val note = b.build()
         if (page) note.flags = note.flags or Notification.FLAG_INSISTENT
         nm.notify(n.id, 0, note)
+        if (page) PageAlarm.start(context, n.id)
     }
 }
 
@@ -212,6 +219,12 @@ class NoticeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Attention.channels(getSystemService(NotificationManager::class.java))
+        // Android started the app again with a page that nobody acknowledged
+        // (its notification is there): its alarm goes on.
+        runCatching {
+            getSystemService(NotificationManager::class.java).activeNotifications
+                .filter { it.notification.channelId == Attention.PAGES && it.tag != null }.forEach { PageAlarm.start(this, it.tag) }
+        }
         // A start for another reason (the phone started, a page opened) keeps
         // the microphone type while the microphone is on.
         val mic = intent?.getBooleanExtra(Attention.EXTRA_MIC, false) == true || Talk.on
@@ -293,7 +306,7 @@ class NoticeService : Service() {
                 }
                 if (r.closed.isNotEmpty()) {
                     val nm = getSystemService(NotificationManager::class.java)
-                    r.closed.forEach { nm.cancel(it, 0) }
+                    r.closed.forEach { nm.cancel(it, 0); PageAlarm.stop(it) }
                     Talk.view?.let { v -> android.os.Handler(android.os.Looper.getMainLooper()).post { r.closed.forEach { v.noticeClosed(it) } } }
                 }
                 for (n in r.notices) {

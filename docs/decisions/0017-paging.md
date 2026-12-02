@@ -54,6 +54,10 @@ has customers, and the person knows their hours.
 - A person sets quiet mode and the hours with the command line and with a
   persona. Done: `magi quiet`, `magi attention`, the tool `quiet_mode`.
 - The phone app sounds an alarm for a page through do-not-disturb, with
-  the permission of the person, until the person acknowledges it. Open.
+  the permission of the person, until the person acknowledges it. Done:
+  `android/app/src/main/java/community/catalyst/magi/PageAlarm.kt`. The
+  app plays the alarm and sets its volume. The first build used the sound
+  of the notification, and a page on a real phone only vibrated: that
+  sound depends on the alarm sound and the alarm volume of the phone.
 - The web app shows a page above the conversation until the person
   acknowledges it. Open.
