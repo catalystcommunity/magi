@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -373,6 +374,33 @@ func (m *Service) ListVoices(ctx context.Context, req magiapi.ListVoicesRequest)
 	return out, nil
 }
 
+// stepVar is a reference to a variable of the run in the prompt of a step.
+var stepVar = regexp.MustCompile(`\$\{[a-z0-9_.]+\}`)
+
+// waitStep gives the step of a person at which a task waits, from the
+// definition of the kind of the task. A task that waits for a time only
+// (no step of a person) gives nil.
+func waitStep(r workflowapi.Run) *workflowapi.Step {
+	if r.Status != "waiting" {
+		return nil
+	}
+	var d workflowapi.Definition
+	switch r.Definition {
+	case CodeChange:
+		d = codeChangeDefinition(false)
+	case Investigation:
+		d = investigationDefinition(false)
+	case TaskQueue:
+		d = taskQueueDefinition()
+	}
+	for i, st := range d.Steps {
+		if st.Id == r.CurrentStep && st.Kind == "human" {
+			return &d.Steps[i]
+		}
+	}
+	return nil
+}
+
 func task(r workflowapi.Run) magiapi.Task {
 	t := magiapi.Task{Id: r.Id, Kind: r.Definition, Title: r.Vars["title"], Status: r.Status, CurrentStep: r.CurrentStep,
 		Branch: optional(r.Vars["branch"]), Repo: optional(r.Vars["repo"]),
@@ -383,9 +411,8 @@ func task(r workflowapi.Run) magiapi.Task {
 	if terminalOpen(r) {
 		t.Terminal = ptr(true)
 	}
-	if r.Status == "waiting" {
-		t.WaitingFor = codeChangeDefinition(false).Steps[3].Prompt
-		t.Decisions = codeChangeDefinition(false).Steps[3].Outcomes
+	if st := waitStep(r); st != nil {
+		t.WaitingFor, t.Decisions = ptr(stepVar.ReplaceAllStringFunc(deref(st.Prompt), func(m string) string { return r.Vars[m[2:len(m)-1]] })), st.Outcomes
 	}
 	t.Steps = taskSteps(r)
 	for _, k := range []string{"check.output", "apprentice.transcript"} {

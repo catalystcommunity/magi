@@ -7,12 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
 // startTaskSystem starts a System with a MagiService on the real HTTP
@@ -98,5 +100,31 @@ func TestStartTaskBase(t *testing.T) {
 	}
 	if v, ok := wf.last().Vars["base"]; ok {
 		t.Fatalf("base var = %q, want none", v)
+	}
+}
+
+// The view of a task that waits has the prompt and the decisions of the
+// step at which it waits, not of a fixed step of the definition. A task
+// that does not wait for a person has none.
+func TestTaskViewHasTheDecisionsOfItsStep(t *testing.T) {
+	view := func(def, step, status string, vars map[string]string) magiapi.Task {
+		return task(workflowapi.Run{Id: "run_1", Definition: def, Status: status, CurrentStep: step, Vars: vars})
+	}
+	for _, c := range []struct {
+		def, step string
+		decisions string
+		prompt    string
+	}{
+		{CodeChange, "review", "approve revise reject", "Approve to merge"},
+		{CodeChange, "blocked", "resume check reject", "The apprentice stopped"},
+		{TaskQueue, "stopped", "retry skip stop", `The queue stopped at the task "Fix the docs": the code change failed.`},
+	} {
+		got := view(c.def, c.step, "waiting", map[string]string{"queue.title": "Fix the docs", "queue.why": "the code change failed."})
+		if strings.Join(got.Decisions, " ") != c.decisions || !strings.Contains(deref(got.WaitingFor), c.prompt) {
+			t.Fatalf("%s at %s: decisions %v, prompt %q", c.def, c.step, got.Decisions, deref(got.WaitingFor))
+		}
+	}
+	if got := view(CodeChange, "work", "running", nil); got.WaitingFor != nil || len(got.Decisions) != 0 {
+		t.Fatalf("a task that works: %+v", got)
 	}
 }
