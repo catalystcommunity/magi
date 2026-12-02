@@ -786,8 +786,11 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	if r.reviewModel(a.Vars) != "" {
 		r.note(ctx, st, "Checks passed. The model review started.")
 		verdict, sum := r.modelReview(ctx, a)
-		out["review.model_verdict"], hint = verdict, "\n\n"+sum
-		reviewed = verdict == "approve"
+		// The findings of the checker stay in the review request, and its
+		// verdict stays in force: the model review adds to them.
+		out["review.model_verdict"] = verdict
+		hint += "\n\n" + sum
+		reviewed = reviewed && verdict == "approve"
 	}
 	gate, why := gateOf(a.Vars), ""
 	if gate == GateCI && !reviewed {

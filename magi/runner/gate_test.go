@@ -343,3 +343,21 @@ func TestWorkAfterAReviewIsOnTheTaskBranch(t *testing.T) {
 		t.Fatalf("after a merge: %v, head %s, want %s", err, head(), out["branch"])
 	}
 }
+
+// A model review that approves does not replace the checker: the findings
+// of the checker stay in the review request, and with the checks as the
+// gate a person still reviews the change.
+func TestCheckKeepsTheCheckerWithAModelReview(t *testing.T) {
+	python, path := fakeApprentice(t, `{"verdict": "approve", "summary": "The model review found no blocker."}`)
+	res, _, _ := checkWith(t, checkerRevise, map[string]string{"base": "-", "gate": GateCI, "checker.rounds": "1", "checker.for": "none"}, func(r *Runner) {
+		r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
+	})
+	if res.Outcome != "gated" || res.Outputs["gate"] != GateReview || res.Outputs["review.model_verdict"] != "approve" {
+		t.Fatalf("result = %+v", res)
+	}
+	for _, want := range []string{"The greeting has no name.", "The model review found no blocker."} {
+		if !strings.Contains(res.Outputs["gate.findings"], want) {
+			t.Fatalf("the findings have no %q: %q", want, res.Outputs["gate.findings"])
+		}
+	}
+}
