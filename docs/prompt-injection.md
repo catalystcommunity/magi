@@ -302,6 +302,13 @@ untrusted page aloud lets its author speak with the voice of Magi.
    passes the response and tells the person of the task later. The mode
    "review" blocks a finding for an admin review. The message names only
    the host, because the path and the query can carry the attack.
+   **Review list:** when the detector flags text, Magi stores the text,
+   the detector score, the host, and the task id as a record in the
+   artifact store. The person reviews them on the "Injections" page in
+   the web UI. The person dismisses each one when they are done with it.
+   A dismissed record does not come back in the list. Magi does not
+   learn from or act on the flagged text. *Why:* the person decides
+   whether the text is an attack.
 10. **Prompt hygiene.** Untrusted text in the tool role. Destyle it. Repeat
     the task after it. *Why:* almost free, and it cuts fixed attacks.
 11. **Hardened models.** Test SecOPD on larger hardware or on the remote
