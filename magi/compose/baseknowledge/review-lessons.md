@@ -126,3 +126,13 @@ When a test has its checks in a loop, check first that the loop has items.
 A loop over the links of a page that was not found runs zero times, and the
 test passes with no check. Each new operation of a service gets a test that
 calls it: a test of the code beside it is not a test of the operation.
+
+## rl-0013: Keep the checks of a test that was there before
+
+Area: all code
+Source: run_vAhaQACZXm3ExpcBwk-G (review 2026-12-02)
+
+Do not write an old test again when you add a helper or a new test. Add
+the new test beside it. Change a line of an old test only when the task
+changes the behavior that the line tests. A check of an exact value must
+not become a check that a value is there, and a case must not go away.
