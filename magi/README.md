@@ -268,10 +268,19 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     writes a helper for Git (`git-askpass.sh` in its state directory) that
     has the path of the token file, not the token. The helper answers
     only for the exact address of a forge of the runner.
-  - `grant` names the variable of an egress secret rule. `pr-merge`
-    merges only for a task whose dispatch has that grant (Magi gives the
-    variables of the grants with the egress access of the task). The rule
-    needs no host: it is the permission, and the token stays on the
+  - `grant` names the variable of a grant rule in the egress rules of
+    Magi. A grant rule is a permission with no secret: its placeholder
+    starts with `magi-grant-`, and it has `env` and can have `personas`
+    and `owners`, but no secret, host, or place:
+
+    ```json
+    {"placeholder": "magi-grant-vcsstar", "personas": ["persona:engineering"], "env": "VCSSTAR_TOKEN"}
+    ```
+
+    The tasks of those personas get the grant in their dispatch, as for a
+    secret rule, and the egress proxy puts nothing in. `pr-merge` merges
+    only for a task that has the grant (Magi gives the variables of the
+    grants with the egress access of the task). The token stays on the
     runner. With no `grant`, no task merges. The runner merges only the
     pull request of the task: in its repository, from the branch
     `magi/<task>`, into the default branch, and only when it read the

@@ -278,3 +278,48 @@ func TestTurnUsesAndPassesItsDispatch(t *testing.T) {
 		t.Fatal("a turn used a tool that its dispatch does not have")
 	}
 }
+
+// A grant rule is a permission with no secret: the tasks of its persona
+// get the grant and its variable, and the proxy gets no rule for it. A
+// runner reads the variable to know if a task may use a credential that
+// the runner has (the token of a forge).
+func TestGrantRuleIsAPermissionWithNoSecret(t *testing.T) {
+	const rules = `{"secrets": [
+  {"placeholder": "magi-secret-github", "secret": "gh", "hosts": ["api.example.local"], "place": "header:authorization", "personas": ["persona:engineering"], "env": "GH_TOKEN"},
+  {"placeholder": "magi-grant-forge", "personas": ["persona:engineering"], "env": "FORGE_TOKEN"}
+], "rules": [], "default": "block"}`
+	r := loadRules(t, rules)
+	s := &System{EgressRules: r}
+	if got := s.grantsNow(turnOwner, Engineering); !slices.Equal(got, []string{"magi-grant-forge", "magi-secret-github"}) {
+		t.Fatalf("the grants of the engineering persona: %v", got)
+	}
+	if got := s.grantsNow(turnOwner, Assistant); len(got) != 0 {
+		t.Fatalf("the grants of a different persona: %v", got)
+	}
+	// The task of a turn with the grant has the variable; the dispatch of a
+	// different persona does not.
+	with := map[string]string{"persona": Engineering, dispatchVar: s.newDispatch(turnOwner, Engineering, "", "").encode()}
+	if env := s.taskEnv(turnOwner, with, map[string]string{}); env["FORGE_TOKEN"] != "magi-grant-forge" || env["GH_TOKEN"] != "magi-secret-github" {
+		t.Fatalf("the variables of a task with the grant: %v", env)
+	}
+	none := map[string]string{"persona": Assistant, dispatchVar: s.newDispatch(turnOwner, Assistant, "", "").encode()}
+	if env := s.taskEnv(turnOwner, none, map[string]string{}); len(env) != 0 {
+		t.Fatalf("the variables of a task with no grant: %v", env)
+	}
+	// The proxy gets the secret rule only.
+	got := r.secretRules(flowOf(turnOwner, "GET", "https://api.example.local/x"), func() string { return Engineering })
+	if len(got) != 1 || got[0].Placeholder != "magi-secret-github" {
+		t.Fatalf("the rules for the proxy: %+v", got)
+	}
+	// A grant with a secret, a host, or no variable is not a grant.
+	for _, bad := range []string{
+		`{"placeholder": "magi-grant-forge", "secret": "x", "env": "FORGE_TOKEN"}`,
+		`{"placeholder": "magi-grant-forge", "hosts": ["forge.example.local"], "env": "FORGE_TOKEN"}`,
+		`{"placeholder": "magi-grant-forge", "place": "header:authorization", "env": "FORGE_TOKEN"}`,
+		`{"placeholder": "magi-grant-forge"}`,
+	} {
+		if _, err := LoadEgressRules(rulesFile(t, `{"secrets": [`+bad+`], "rules": [], "default": "block"}`)); err == nil || !strings.Contains(err.Error(), "a grant (magi-grant-...)") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

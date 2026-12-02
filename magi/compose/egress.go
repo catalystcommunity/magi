@@ -54,6 +54,13 @@ type EgressSecretRule struct {
 	Env string `json:"env,omitempty"`
 }
 
+// grant tells if the rule is a permission with no secret: its placeholder
+// starts with "magi-grant-". The tasks of its owners and personas get the
+// grant in their dispatch and the variable Env, as for a secret, but the
+// egress proxy puts nothing in. A runner reads it to know if a task may
+// use a credential that the runner itself has (the token of a forge).
+func (s EgressSecretRule) grant() bool { return strings.HasPrefix(s.Placeholder, "magi-grant-") }
+
 type EgressRule struct {
 	Hosts   []string `json:"hosts"`
 	Methods []string `json:"methods,omitempty"`
@@ -103,6 +110,14 @@ func (r *EgressRules) check() error {
 		}
 	}
 	for i, s := range r.Secrets {
+		if s.grant() {
+			// A permission and no secret: the task gets the variable, and
+			// the proxy gets nothing to put in.
+			if s.Secret != "" || len(s.Hosts) != 0 || s.Place != "" || s.Path != "" || !envName.MatchString(s.Env) {
+				return fmt.Errorf("egress secret rule %d: a grant (magi-grant-...) has env and no secret, hosts, place, or path", i)
+			}
+			continue
+		}
 		if !strings.HasPrefix(s.Placeholder, "magi-secret-") || s.Secret == "" || len(s.Hosts) == 0 || s.Place == "" {
 			return fmt.Errorf("egress secret rule %d: placeholder (magi-secret-...), secret, hosts, and place are necessary", i)
 		}
@@ -181,7 +196,7 @@ func (r *EgressRules) SecretRules(f magiapi.EgressFlow) []magiapi.EgressSecretRu
 func (r *EgressRules) secretRules(f magiapi.EgressFlow, persona func() string) []magiapi.EgressSecretRule {
 	out := []magiapi.EgressSecretRule{}
 	for _, s := range r.Secrets {
-		if len(s.Owners) > 0 && !slices.Contains(s.Owners, f.Owner) {
+		if s.grant() || (len(s.Owners) > 0 && !slices.Contains(s.Owners, f.Owner)) {
 			continue
 		}
 		if len(s.Personas) > 0 && !slices.Contains(s.Personas, persona()) {
