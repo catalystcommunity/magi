@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
-	"strings"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -33,12 +32,7 @@ func (s *System) recordInjection(ctx context.Context, owner, text, host, task st
 		return
 	}
 	rec := injectionRecord{Owner: owner, Text: text, Host: host, Task: task, Score: score, Ms: nowMs()}
-	key := owner + "-"
-	if len(text) > 40 {
-		key += string([]rune(text)[:40])
-	} else {
-		key += text
-	}
+	key := owner
 	if err := putRecord(ctx, s, injectionKind, key, rec); err != nil {
 		s.Log.Warn("injection review: could not record detection", "owner", owner, "err", err)
 	}
@@ -106,11 +100,6 @@ func (m *Service) DismissInjectionDetection(ctx context.Context, req magiapi.Dis
 	}
 	// Check the kind label and the owner of the body.
 	if resp.Artifact.Labels == nil || resp.Artifact.Labels["magi.kind"] != injectionKind {
-		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
-	}
-	// The magi.review label starts with the owner.
-	reviewKey := resp.Artifact.Labels["magi.review"]
-	if !strings.HasPrefix(reviewKey, caller.Subject+"-") {
 		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
 	}
 	// Already dismissed: treat as not found.

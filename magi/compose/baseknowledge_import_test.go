@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +27,6 @@ type fakeKnowledge struct {
 	knowledgeapi.KnowledgeService
 	mu        sync.Mutex
 	ents      []knowledgeapi.Entity
-	claims    []knowledgeapi.Claim
 	changes   []knowledgeapi.ChangeRequest
 	retracted []string
 	searches  int
@@ -103,53 +101,8 @@ func (f *fakeKnowledge) Search(_ context.Context, r knowledgeapi.SearchRequest) 
 	return out, nil
 }
 
-func (f *fakeKnowledge) Assert(_ context.Context, r knowledgeapi.AssertRequest) (knowledgeapi.Claim, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	// Check if a claim with the same subject, relation, and value already exists.
-	for i := range f.claims {
-		c := &f.claims[i]
-		if c.Subject == r.Subject && c.Relation == r.Relation && c.Value != nil && *c.Value == *r.Value {
-			return *c, nil
-		}
-	}
-	// Create a new claim.
-	n := len(f.claims) + 1
-	c := knowledgeapi.Claim{Id: "clm_" + strconv.Itoa(n), Subject: r.Subject, Relation: r.Relation,
-		Value: r.Value, Confidence: deref(r.Confidence), Owners: r.Owners, Status: "current", CreatedMs: uint64(n), UpdatedMs: uint64(n)}
-	f.claims = append(f.claims, c)
-	return c, nil
-}
-
-func (f *fakeKnowledge) About(_ context.Context, r knowledgeapi.AboutRequest) (knowledgeapi.AboutResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, e := range f.ents {
-		if e.Id == r.Id {
-			var claims []knowledgeapi.Claim
-			for _, c := range f.claims {
-				if c.Subject == r.Id && c.Status == "current" {
-					claims = append(claims, c)
-				}
-			}
-			return knowledgeapi.AboutResponse{Entity: e, Claims: claims}, nil
-		}
-	}
-	return knowledgeapi.AboutResponse{}, rpc.NotFound("entity %s not found", r.Id)
-}
-
-func (f *fakeKnowledge) Get(_ context.Context, r knowledgeapi.GetRequest) (knowledgeapi.GetResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, c := range f.claims {
-		if c.Id == r.Id {
-			return knowledgeapi.GetResponse{Claim: &c}, nil
-		}
-	}
-	return knowledgeapi.GetResponse{}, rpc.NotFound("claim %s not found", r.Id)
-}
-
 // lessonRepoSystem starts a System with a fake KnowledgeService on the real HTTP
+// transport, and a client that speaks for the magi service. The log goes to
 // buf as JSON, as in magi-server, so that a test can read the counts of the
 // import.
 func lessonRepoSystem(t *testing.T, f *fakeKnowledge, buf *strings.Builder) *System {
