@@ -341,6 +341,8 @@ type System struct {
 	unattendedTold map[string]bool
 	// checksFrom is when the checks of the tasks started in this process.
 	checksFrom time.Time
+	// steps counts the steps that this process works on (worker.go).
+	steps sync.WaitGroup
 }
 
 // New creates clients. Each call uses the token in its context (see

@@ -27,6 +27,7 @@ type restartMagi struct {
 	*fakeMagi
 	mu        sync.Mutex
 	away      map[string]int // operation: the status of the gateway
+	refusals  chan string    // each answer of the gateway, by operation
 	completes []magiapi.RunnerCompleteRequest
 	done      chan magiapi.RunnerCompleteRequest
 	beat      func() error
@@ -87,7 +88,7 @@ func restartRunner(t *testing.T) (*Runner, *restartMagi) {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	fake := &restartMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}, away: map[string]int{}, done: make(chan magiapi.RunnerCompleteRequest, 8)}
+	fake := &restartMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}, away: map[string]int{}, done: make(chan magiapi.RunnerCompleteRequest, 8), refusals: make(chan string, 64)}
 	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	mux := rpc.Mux(srv, nil)
@@ -98,6 +99,10 @@ func restartRunner(t *testing.T) (*Runner, *restartMagi) {
 		fake.mu.Unlock()
 		if status != 0 {
 			http.Error(w, "no healthy upstream", status)
+			select {
+			case fake.refusals <- op:
+			default:
+			}
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -267,11 +272,38 @@ func TestRunnerThatStopsStillSendsItsResult(t *testing.T) {
 	go r.handle(ctx, testStep, func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
 		return Result{Outcome: "pass"}, nil
 	})
-	time.Sleep(300 * time.Millisecond) // the runner waits between two tries
+	// The first try failed: the runner waits a second before the next one.
+	// Magi is back, and the runner stops in that second.
+	select {
+	case <-fake.refusals:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not send the result")
+	}
 	fake.setAway("complete", 0)
 	stop()
 	if req := waitComplete(t, fake); req.Outcome != "pass" {
 		t.Fatalf("the result of a runner that stops: %+v", req)
+	}
+}
+
+// A gateway that answers 404 or 409 to a result does not make the runner
+// throw the result away: only Magi can refuse it.
+func TestGatewayDoesNotRefuseAResult(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests} {
+		r, fake := restartRunner(t)
+		fake.setAway("complete", status)
+		go r.handle(context.Background(), testStep, func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+			return Result{Outcome: "pass"}, nil
+		})
+		select {
+		case <-fake.refusals:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the runner did not send the result")
+		}
+		fake.setAway("complete", 0)
+		if req := waitComplete(t, fake); req.Outcome != "pass" {
+			t.Fatalf("after a gateway answered %d: %+v", status, req)
+		}
 	}
 }
 
@@ -330,7 +362,13 @@ func TestUpdateWaitsForAClaimInFlight(t *testing.T) {
 	if end := stepEnded.Load(); end == 0 || at < end {
 		t.Fatalf("the update went on before the step ended (step end %d, update %d)", end, at)
 	}
-	waitComplete(t, fake)
+	// The result is with Magi before the update goes on: the gate is held
+	// to the end of the send.
+	select {
+	case <-fake.done:
+	default:
+		t.Fatal("the update went on before Magi had the result of the step")
+	}
 	// While the update is in work, a loop claims nothing.
 	if r.claimAndRun(context.Background(), "runner.test.check", nil) {
 		t.Fatal("a claim during an update")

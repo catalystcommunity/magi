@@ -66,8 +66,9 @@ func TestWorkerStopsWhenTheClaimIsLost(t *testing.T) {
 // of a step, and keeps the results that it gets.
 type restartWorkflow struct {
 	workflowapi.WorkflowService
-	fails atomic.Int32
-	got   chan workflowapi.CompleteRequest
+	fails  atomic.Int32
+	got    chan workflowapi.CompleteRequest
+	failed chan struct{} // one signal for each result that it did not take
 }
 
 func (w *restartWorkflow) Heartbeat(context.Context, workflowapi.HeartbeatRequest) (workflowapi.Ack, error) {
@@ -76,6 +77,10 @@ func (w *restartWorkflow) Heartbeat(context.Context, workflowapi.HeartbeatReques
 
 func (w *restartWorkflow) Complete(_ context.Context, req workflowapi.CompleteRequest) (workflowapi.Run, error) {
 	if w.fails.Add(-1) >= 0 {
+		select {
+		case w.failed <- struct{}{}:
+		default:
+		}
 		return workflowapi.Run{}, rpc.Errorf(500, "the database is starting up")
 	}
 	w.got <- req
@@ -86,11 +91,16 @@ func restartWorker(t *testing.T, fails int32) (*System, *restartWorkflow, workfl
 	t.Helper()
 	old := heartbeatEvery
 	heartbeatEvery = 10 * time.Millisecond
-	t.Cleanup(func() { heartbeatEvery = old })
-	wf := &restartWorkflow{got: make(chan workflowapi.CompleteRequest, 4)}
+	wf := &restartWorkflow{got: make(chan workflowapi.CompleteRequest, 4), failed: make(chan struct{}, 8)}
 	wf.fails.Store(fails)
 	sys, _, _ := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
 		"WorkflowService": safeOps(workflowapi.WorkflowServiceOps(wf)),
+	})
+	// The step of the test ends before the time between heartbeats goes
+	// back: the step reads it.
+	t.Cleanup(func() {
+		sys.WaitSteps(10 * time.Second)
+		heartbeatEvery = old
 	})
 	return sys, wf, workflowapi.Assignment{Run: "run_1", Step: "release", Claim: "c1", Owner: turnOwner, Vars: map[string]string{dispatchVar: testDispatch(turnOwner, Assistant)}}
 }
@@ -144,7 +154,13 @@ func TestWorkerThatStopsStillSendsItsResult(t *testing.T) {
 	go sys.run(ctx, a, func(context.Context, workflowapi.Assignment, func(string)) (Result, error) {
 		return Result{Outcome: "done"}, nil
 	})
-	time.Sleep(300 * time.Millisecond) // the first try failed; the worker waits
+	// The first try failed: the worker waits a second before the next one,
+	// and Magi stops in that second.
+	select {
+	case <-wf.failed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not send the result")
+	}
 	stop()
 	select {
 	case req := <-wf.got:

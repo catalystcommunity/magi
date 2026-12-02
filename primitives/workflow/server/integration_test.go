@@ -444,23 +444,26 @@ func TestSweepThatWaitedEndsNoLease(t *testing.T) {
 		defer stop()
 		e, alice, w := setup(t, q(t))
 		oldEvery, oldGrace, oldBlind := sweepEvery, expireGrace, blindAfter
-		sweepEvery, expireGrace, blindAfter = 20*time.Millisecond, 0, 300*time.Millisecond
+		sweepEvery, expireGrace, blindAfter = 20*time.Millisecond, 1500*time.Millisecond, 300*time.Millisecond
 		var slow atomic.Bool
 		sweepHook = func() {
 			if slow.Load() {
 				time.Sleep(400 * time.Millisecond)
 			}
 		}
-		t.Cleanup(func() { sweepEvery, expireGrace, blindAfter, sweepHook = oldEvery, oldGrace, oldBlind, nil })
+		done := make(chan struct{})
+		t.Cleanup(func() {
+			stop()
+			<-done
+			sweepEvery, expireGrace, blindAfter, sweepHook = oldEvery, oldGrace, oldBlind, nil
+		})
 		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
 		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
-		a := claim(t, w, "builds", 1000)
-		done := make(chan struct{})
 		go func() { e.svc.Sweep(ctx); close(done) }()
-		time.Sleep(100 * time.Millisecond)
-		slow.Store(true) // the database is slow from now
-		expireGrace = 1500 * time.Millisecond
-		time.Sleep(1200 * time.Millisecond) // the lease is over, and each pass waited
+		time.Sleep(1600 * time.Millisecond) // the grace time of the start is over
+		a := claim(t, w, "builds", 1000)
+		slow.Store(true)                    // the database is slow from now
+		time.Sleep(1300 * time.Millisecond) // the lease is over, and each pass waited
 		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
 		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
 			t.Fatalf("a pass that waited ended a lease: %+v", r.History)
@@ -473,8 +476,49 @@ func TestSweepThatWaitedEndsNoLease(t *testing.T) {
 		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
 			t.Fatalf("after the database came back, with a heartbeat in the grace time: %+v", r.History)
 		}
-		stop()
-		<-done
+	})
+}
+
+// The database can also make the sweep wait at the lock of one run. The
+// sweep then leaves that lease: the heartbeat of the worker waited too.
+func TestExpireThatWaitedForTheRunEndsNoLease(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		e, alice, w := setup(t, q(t))
+		old := blindAfter
+		blindAfter = 300 * time.Millisecond
+		t.Cleanup(func() { blindAfter = old })
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		a := claim(t, w, "builds", 1000)
+		time.Sleep(1100 * time.Millisecond)
+		// A different connection holds the run for longer than blindAfter.
+		tx, err := e.st.DB.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id=$1 FOR UPDATE`, a.Run); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			tx.Rollback(ctx)
+		}()
+		if e.svc.sweep(ctx, true) {
+			t.Fatal("a pass that waited for the lock of a run is a good pass")
+		}
+		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 1 || r.History[0].Status != StepClaimed {
+			t.Fatalf("an expiry that waited ended the lease: %+v", r.History)
+		}
+		// With no wait, the lease ends.
+		if !e.svc.sweep(ctx, true) {
+			t.Fatal("the next pass is not good")
+		}
+		r = must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: a.Run}))
+		if len(r.History) != 2 || *r.History[0].Outcome != OutcomeExpired {
+			t.Fatalf("the next pass did not end the lease: %+v", r.History)
+		}
 	})
 }
 

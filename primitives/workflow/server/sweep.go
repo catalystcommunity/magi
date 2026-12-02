@@ -82,13 +82,21 @@ func (s *Service) work(ctx context.Context, key string) {
 	}
 }
 
-// expire ends a claim whose lease is over and offers the step again.
-func (s *Service) expire(ctx context.Context, key, runID string) {
+// expire ends a claim whose lease is over and offers the step again. It
+// gives false when the database made it wait before it had the task: a
+// database that is that slow kept the heartbeats of the workers out too,
+// so the claim stays.
+func (s *Service) expire(ctx context.Context, key, runID string) bool {
 	var tasks []store.Task
+	start, waited := time.Now(), false
 	_, _, err := s.Store.UpdateRun(ctx, runID, func(tx *store.RunTx, r *api.Run) error {
 		t, err := tx.Task(key, "")
 		if err != nil || t == nil || t.State != store.TaskClaimed || t.LeaseUntil >= store.Now() {
 			return errorOr(err, store.ErrSkip)
+		}
+		if time.Since(start) > blindAfter {
+			waited = true
+			return store.ErrSkip
 		}
 		def, err := s.definition(ctx, r.Definition, r.Revision)
 		if err != nil {
@@ -112,6 +120,7 @@ func (s *Service) expire(ctx context.Context, key, runID string) {
 		s.Log.Warn("expire claim", "key", key, "err", err)
 	}
 	s.flush(ctx, tasks)
+	return !waited
 }
 
 func errorOr(err, def error) error {
@@ -152,8 +161,9 @@ func (s *Service) Sweep(ctx context.Context) {
 func (s *Service) SweepOnce(ctx context.Context) { s.sweep(ctx, true) }
 
 // sweep does one pass. It tells if the pass was good: it could read the
-// tasks, and the database did not make it wait. With expire false it
-// leaves the leases that are over.
+// tasks, and the database did not make it wait. Only the time of the
+// database counts: a queue that is slow says nothing about the heartbeats
+// of the workers. With expire false it leaves the leases that are over.
 func (s *Service) sweep(ctx context.Context, expire bool) bool {
 	start := time.Now()
 	due, err := s.Store.Due(ctx, settleMs, staleMs, 64, expire)
@@ -170,12 +180,12 @@ func (s *Service) sweep(ctx context.Context, expire bool) bool {
 	// too: the list of leases that are over is from before their next
 	// heartbeats. A pass that waited ends no lease, and it is not a good
 	// pass, also when it had nothing to do.
-	waited := func() bool { return time.Since(start) > blindAfter }
+	good := time.Since(start) <= blindAfter
 	for _, t := range due {
 		if t.State != store.TaskClaimed {
 			s.work(ctx, t.Key)
-		} else if !waited() {
-			s.expire(ctx, t.Key, t.Run)
+		} else if good {
+			good = s.expire(ctx, t.Key, t.Run)
 		}
 	}
 	over, err := s.Store.WaitOver(ctx, 64)
@@ -188,7 +198,7 @@ func (s *Service) sweep(ctx context.Context, expire bool) bool {
 	for _, id := range over {
 		s.timeout(ctx, id)
 	}
-	return !waited()
+	return good
 }
 
 // timeout ends a human step whose wait is over with its timeout outcome.

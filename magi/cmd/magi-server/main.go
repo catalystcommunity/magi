@@ -216,7 +216,11 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	context.AfterFunc(ctx, hosts.Close)
 	mux.Handle("/", web.Handler())
 	log.Info("listening", "addr", listen)
-	return rpc.ListenAndServe(ctx, listen, mux)
+	err = rpc.ListenAndServe(ctx, listen, mux)
+	// The steps of this process stopped with ctx. Each one gives itself
+	// back; do not end before that is out.
+	sys.WaitSteps(15 * time.Second)
+	return err
 }
 
 // preflight reads the configuration as the server does, and calls one read

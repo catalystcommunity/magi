@@ -515,7 +515,9 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	res, err := h(hctx, a, st)
 	if ctx.Err() != nil {
 		// The runner stops. The step is not done and did not fail: give it
-		// back, so that the next start of the runner gets it at once.
+		// back, so that the next start of the runner gets it at once. A
+		// step that ends at this same moment is given back too: what it
+		// gives can be the result of the stop and not of the work.
 		bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
 		defer done()
 		if _, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack}); err != nil {
@@ -563,7 +565,7 @@ func (r *Runner) complete(ctx, hctx context.Context, log *slog.Logger, req magia
 			return
 		}
 		switch {
-		case refused(err):
+		case rpc.Refused(err):
 			// 409 of Magi: the claim is not current, for example because an
 			// earlier try of this call got through.
 			log.Error("complete refused", "err", err)
@@ -588,18 +590,6 @@ func (r *Runner) complete(ctx, hctx context.Context, log *slog.Logger, req magia
 	}
 }
 
-// refused tells if err is an answer that the same request gets each time:
-// a 4xx of Magi itself, or a 4xx of a gateway (a body that is too large,
-// a token that is not good). The 404, 408 and 429 of a gateway pass: Magi
-// was not there, or the gateway was busy.
-func refused(err error) bool {
-	c := rpc.CodeOf(err)
-	if c < 400 || c >= 500 {
-		return false
-	}
-	return rpc.FromService(err) || (c != 404 && c != 408 && c != 429)
-}
-
 // noAnswer marks the error of a call that got no answer of Magi that
 // settles it: no connection, a connection that broke, the answer of a
 // gateway, or an error of Magi that is not about the request (5xx).
@@ -620,10 +610,12 @@ var magiWait = 10 * time.Minute
 
 // again are the operations that a step can send two times with no harm:
 // they read, or they write a thing that has its own identity (an artifact
-// by its digest, a note). The loops of the runner send the other
-// operations again in their own way (claim, heartbeat, complete).
-var again = map[string]bool{"progress": true, "put-artifact": true, "get-artifact": true, "post": true,
-	"run-status": true, "egress-access": true, "get-package": true}
+// by its digest). A status line and a message are not in the list: Magi
+// can have them from the first try, and a second one is a second line or
+// a second message. They are lost while Magi is away. The loops of the
+// runner send the other operations again in their own way (claim,
+// heartbeat, complete).
+var again = map[string]bool{"put-artifact": true, "get-artifact": true, "run-status": true, "egress-access": true, "get-package": true}
 
 // Transport is the connection of a runner to Magi. Magi starts again at
 // each release of itself, and the parts behind it start again too. A call
@@ -635,7 +627,7 @@ func (t Transport) Call(ctx context.Context, service, op string, req []byte) ([]
 	start := time.Now()
 	for wait := 500 * time.Millisecond; ; wait = min(2*wait, 10*time.Second) {
 		body, err := t.Client.Call(ctx, service, op, req)
-		if err == nil || ctx.Err() != nil || refused(err) {
+		if err == nil || ctx.Err() != nil || rpc.Refused(err) {
 			return body, err
 		}
 		if !again[op] || time.Since(start)+wait > magiWait {

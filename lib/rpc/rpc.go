@@ -41,6 +41,27 @@ func FromService(err error) bool {
 
 func (e *Error) Error() string { return fmt.Sprintf("rpc %d: %s", e.Code, e.Message) }
 
+// Refused tells if err is an answer that the same request gets each time,
+// so that a second try has no use: a 4xx of the service itself, or a 4xx
+// of a gateway that is about the request (its form, its size, its token).
+// The other 4xx of a gateway pass (404, 408, 409, 429): the service was
+// not there, or the gateway was busy.
+func Refused(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) || e.Code < 400 || e.Code >= 500 {
+		return false
+	}
+	if !e.gateway {
+		return true
+	}
+	switch e.Code {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge,
+		http.StatusRequestURITooLong, http.StatusRequestHeaderFieldsTooLarge:
+		return true
+	}
+	return false
+}
+
 func Errorf(code int, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
@@ -270,8 +291,9 @@ func (c *Client) call(ctx context.Context, service, op string, req []byte) (_ []
 	}
 	if resp.StatusCode != http.StatusOK {
 		e := &Error{}
-		if json.Unmarshal(body, e) != nil || e.Code == 0 {
-			// Not an error of the service: a gateway in front of it answered.
+		if json.Unmarshal(body, e) != nil || e.Code != resp.StatusCode {
+			// Not an error of the service (its form: JSON with the code of
+			// the status): a gateway in front of it answered.
 			e = Errorf(resp.StatusCode, "%s", strings.TrimSpace(string(body)))
 			e.gateway = true
 		}

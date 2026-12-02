@@ -277,7 +277,7 @@ func putTasks(ctx context.Context, tx pgx.Tx, tasks []Task) error {
 	return nil
 }
 
-// Heartbeat extends the lease of an unexpired claim.
+// Heartbeat extends the lease of a claim that the sweep did not end.
 func (s *Store) Heartbeat(ctx context.Context, run, step, claim string, until int64) (bool, error) {
 	// A lease that is over is not a lost claim: the claim holds until the
 	// sweep ends it. A worker that could not reach the service for some

@@ -48,7 +48,22 @@ func (s *System) Work(ctx context.Context, queue string, h Handler) {
 	}
 }
 
+// WaitSteps waits until the steps that this process works on ended, for
+// d at most. A Magi that stops calls it before it ends: a step gives
+// itself back, or sends its result one more time, and that must get out.
+func (s *System) WaitSteps(d time.Duration) {
+	done := make(chan struct{})
+	go func() { s.steps.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		s.Log.Warn("a step did not end in time; its lease will expire")
+	}
+}
+
 func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
+	s.steps.Add(1)
+	defer s.steps.Done()
 	log := s.Log.With("run", a.Run, "step", a.Step, "attempt", a.Attempt)
 	// Work that continues runs with its dispatch, or not at all
 	// (docs/decisions/0007).
@@ -58,8 +73,9 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 	hctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var lost atomic.Bool
+	every := heartbeatEvery
 	go func() {
-		t := time.NewTicker(heartbeatEvery)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -67,7 +83,7 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 				return
 			case <-t.C:
 				// A heartbeat that hangs must not stop the next ones.
-				bctx, done := context.WithTimeout(ctx, max(heartbeatEvery, 5*time.Second))
+				bctx, done := context.WithTimeout(ctx, max(every, 5*time.Second))
 				_, err := s.Workflow.Heartbeat(bctx, workflowapi.HeartbeatRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, LeaseMs: ptr(uint64(lease.Milliseconds()))})
 				done()
 				if err != nil {
@@ -124,9 +140,8 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 			log.Info("step finished", "outcome", req.Outcome)
 			return
 		}
-		c := rpc.CodeOf(err)
 		switch {
-		case c >= 400 && c < 500:
+		case rpc.Refused(err):
 			log.Error("complete refused", "err", err)
 			return
 		case ctx.Err() != nil:
