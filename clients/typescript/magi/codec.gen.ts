@@ -1664,14 +1664,20 @@ export function fromDeviceCbor(bytes: Uint8Array): Device {
 
 export function toDeviceHealthCborValue(v: DeviceHealth): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.dnd !== undefined) csilMap.set("dnd", v.dnd);
   if (v.turns !== undefined) csilMap.set("turns", v.turns);
   if (v.wakes !== undefined) csilMap.set("wakes", v.wakes);
+  if (v.notify !== undefined) csilMap.set("notify", v.notify);
+  if (v.ringer !== undefined) csilMap.set("ringer", v.ringer);
   if (v.battery !== undefined) csilMap.set("battery", v.battery);
   if (v.dropped !== undefined) csilMap.set("dropped", v.dropped);
   if (v.soundS !== undefined) csilMap.set("sound_s", v.soundS);
   if (v.charging !== undefined) csilMap.set("charging", v.charging);
   if (v.listenS !== undefined) csilMap.set("listen_s", v.listenS);
   if (v.windowS !== undefined) csilMap.set("window_s", v.windowS);
+  if (v.alarmMax !== undefined) csilMap.set("alarm_max", v.alarmMax);
+  if (v.dndAccess !== undefined) csilMap.set("dnd_access", v.dndAccess);
+  if (v.alarmVolume !== undefined) csilMap.set("alarm_volume", v.alarmVolume);
   return csilMap;
 }
 
@@ -1685,6 +1691,12 @@ export function fromDeviceHealthCborValue(value: CborValue): DeviceHealth {
     wakes: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "wakes")),
     turns: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "turns")),
     dropped: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "dropped")),
+    alarmVolume: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "alarm_volume")),
+    alarmMax: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "alarm_max")),
+    ringer: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ringer")),
+    dnd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "dnd")),
+    dndAccess: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "dnd_access")),
+    notify: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "notify")),
   };
 }
 

@@ -19,12 +19,33 @@ import (
 // proxies between a client and Magi.
 const maxNoticeWait = 25 * time.Second
 
+// silentPage returns the reason that pages cannot sound on a device, or
+// "" when the device can sound. It checks only the new fields.
+func silentPage(h *conversationapi.DeviceHealth) string {
+	if h == nil {
+		return ""
+	}
+	notify := deref(h.Notify)
+	dnd := deref(h.Dnd)
+	if !notify {
+		if dnd == "none" {
+			return "The app cannot show notifications on this phone. The do-not-disturb mode of this phone stops alarms too."
+		}
+		return "The app cannot show notifications on this phone."
+	}
+	if dnd == "none" {
+		return "The do-not-disturb mode of this phone stops alarms too."
+	}
+	return ""
+}
+
 func device(d conversationapi.Device) magiapi.Device {
 	out := magiapi.Device{Id: d.Id, Kind: d.Kind, Name: d.Name, Can: d.Can, Active: d.Active, HandsFree: d.HandsFree, SeenMs: d.SeenMs,
 		AppVersion: d.AppVersion, AppBuild: d.AppBuild, UpdateError: d.UpdateError}
 	if h := d.Health; h != nil {
 		out.Health = &magiapi.DeviceHealth{Battery: h.Battery, Charging: h.Charging, WindowS: h.WindowS, ListenS: h.ListenS,
-			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped}
+			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped,
+			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
 	}
 	return out
 }
@@ -58,18 +79,46 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 			}
 		}
 	}
+	// Also read before when the health changed, for the silent-page notice.
+	var listOk bool
+	if req.Health != nil {
+		if res, err := m.S.Conversation.ListDevices(AsCaller(ctx), conversationapi.ListDevicesRequest{}); err == nil {
+			listOk = true
+			for _, d := range res.Devices {
+				if d.Id == req.Id {
+					before = &d
+				}
+			}
+		}
+	}
 	in := conversationapi.PutDeviceRequest{Id: req.Id, Kind: req.Kind, Name: req.Name,
 		Can: req.Can, Active: req.Active, HandsFree: req.HandsFree, AppVersion: req.AppVersion, AppBuild: req.AppBuild, UpdateError: req.UpdateError}
 	if h := req.Health; h != nil {
 		// The device reports about itself: the conversation service keeps
 		// the reports, and code reads them (devicehealth.go).
 		in.Health = &conversationapi.DeviceHealth{Battery: h.Battery, Charging: h.Charging, WindowS: h.WindowS, ListenS: h.ListenS,
-			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped}
+			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped,
+			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
 	}
 	d, err := m.S.Conversation.PutDevice(AsCaller(ctx), in)
 	if err == nil && before != nil {
 		// The client does not wait for the turn of the persona.
 		go m.S.appUpdated(context.WithoutCancel(ctx), *before, d)
+	}
+	// Send a silent-page notice when the device is a phone and the new
+	// health makes pages silent.
+	if err == nil && in.Health != nil && listOk && d.Kind == "phone" {
+		reason := silentPage(in.Health)
+		if reason != "" {
+			beforeReason := ""
+			if before != nil && before.Health != nil {
+				beforeReason = silentPage(before.Health)
+			}
+			if reason != beforeReason {
+				m.S.sendNotice(ctx, noticeReq{owner: d.Person, system: true, urgency: "high",
+					title: "Pages cannot sound on " + d.Name, text: reason})
+			}
+		}
 	}
 	return device(d), err
 }

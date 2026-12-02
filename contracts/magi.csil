@@ -324,6 +324,12 @@ DeviceHealth = {
   ? wakes: uint,
   ? turns: uint,
   ? dropped: uint,
+  ? alarm_volume: uint,
+  ? alarm_max: uint,
+  ? ringer: text,
+  ? dnd: text,
+  ? dnd_access: bool,
+  ? notify: bool,
 }
 ;;; app_version and app_build: the version name and the version code of
 ;;; the client app. update_error: why the last update of the app did not

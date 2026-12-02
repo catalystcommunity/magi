@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -69,11 +70,21 @@ func TestBatteryUse(t *testing.T) {
 // it keeps the last put-device.
 type healthConversation struct {
 	conversationapi.ConversationService
-	mu      sync.Mutex
-	devices []conversationapi.Device
-	reports map[string][]conversationapi.DeviceReport
-	asked   []conversationapi.ListDeviceReportsRequest
-	put     *conversationapi.PutDeviceRequest
+	mu         sync.Mutex
+	devices    []conversationapi.Device
+	reports    map[string][]conversationapi.DeviceReport
+	asked      []conversationapi.ListDeviceReportsRequest
+	put        *conversationapi.PutDeviceRequest
+	streams    map[string]conversationapi.Stream
+	posts      []conversationapi.PostRequest
+	notices    []conversationapi.NotifyRequest
+	lastNotice *conversationapi.Notice
+}
+
+func newHealthConversation() *healthConversation {
+	return &healthConversation{
+		streams: make(map[string]conversationapi.Stream),
+	}
 }
 
 func (f *healthConversation) ListDevices(context.Context, conversationapi.ListDevicesRequest) (conversationapi.ListDevicesResponse, error) {
@@ -97,7 +108,70 @@ func (f *healthConversation) PutDevice(_ context.Context, r conversationapi.PutD
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.put = &r
-	return conversationapi.Device{Id: r.Id, Kind: r.Kind, Name: r.Name, Can: []string{}, Health: r.Health}, nil
+	// Update the device in the list.
+	for i, d := range f.devices {
+		if d.Id == r.Id {
+			f.devices[i] = conversationapi.Device{Id: r.Id, Kind: r.Kind, Name: r.Name, Can: r.Can, Health: r.Health}
+			return f.devices[i], nil
+		}
+	}
+	d := conversationapi.Device{Id: r.Id, Kind: r.Kind, Name: r.Name, Can: r.Can, Health: r.Health}
+	f.devices = append(f.devices, d)
+	return d, nil
+}
+
+func (f *healthConversation) OpenStream(_ context.Context, r conversationapi.OpenStreamRequest) (conversationapi.Stream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := fmt.Sprintf("stream-%d", len(f.streams))
+	f.streams[id] = conversationapi.Stream{Id: id, Persona: r.Persona, Person: deref(r.Person)}
+	return f.streams[id], nil
+}
+
+func (f *healthConversation) Post(_ context.Context, r conversationapi.PostRequest) (conversationapi.Utterance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.posts = append(f.posts, r)
+	id := fmt.Sprintf("utter-%d", len(f.posts))
+	// When a key is provided, use it as the utterance ID for deduplication.
+	if r.Key != nil {
+		id = *r.Key
+	}
+	return conversationapi.Utterance{Id: id, Stream: r.Stream, CreatedMs: uint64(time.Now().UnixMilli())}, nil
+}
+
+func (f *healthConversation) Notify(_ context.Context, r conversationapi.NotifyRequest) (conversationapi.Notice, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notices = append(f.notices, r)
+	id := fmt.Sprintf("notice-%d", len(f.notices))
+	// Look up the text from the posts by utterance ID.
+	text := r.Utterance
+	for _, p := range f.posts {
+		postID := p.Key
+		if postID == nil {
+			// Find the post by its generated ID.
+			for i, pp := range f.posts {
+				if pp.Key == nil {
+					generatedID := fmt.Sprintf("utter-%d", i+1)
+					if generatedID == r.Utterance {
+						text = pp.Text
+						break
+					}
+				}
+			}
+			break
+		}
+		if *postID == r.Utterance {
+			text = p.Text
+			break
+		}
+	}
+	n := conversationapi.Notice{Id: id, Person: "user:kim@example.local", Persona: "magi", Stream: id,
+		Utterance: r.Utterance, Title: r.Title, Text: text, Urgency: deref(r.Urgency), Device: r.Device,
+		CreatedMs: uint64(time.Now().UnixMilli())}
+	f.lastNotice = &n
+	return n, nil
 }
 
 func TestDescribeDeviceHealth(t *testing.T) {
@@ -166,13 +240,15 @@ func TestDescribeDeviceHealth(t *testing.T) {
 // put-device of Magi gives the report of the device to the conversation
 // service, and the device that comes back has it.
 func TestPutDeviceHealth(t *testing.T) {
-	fc := &healthConversation{}
+	fc := newHealthConversation()
 	_, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
 		"ConversationService": conversationapi.ConversationServiceOps(fc),
 	})
+	av, am := uint64(3), uint64(7)
 	d, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel",
 		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(64)), Charging: ptr(false), WindowS: ptr(uint64(60)), ListenS: ptr(uint64(58)),
-			SoundS: ptr(uint64(4)), Wakes: ptr(uint64(1)), Turns: ptr(uint64(2)), Dropped: ptr(uint64(3))}})
+			SoundS: ptr(uint64(4)), Wakes: ptr(uint64(1)), Turns: ptr(uint64(2)), Dropped: ptr(uint64(3)),
+			AlarmVolume: &av, AlarmMax: &am, Ringer: ptr("vibrate"), Dnd: ptr("priority"), DndAccess: ptr(false), Notify: ptr(true)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +256,171 @@ func TestPutDeviceHealth(t *testing.T) {
 	if h == nil || *h.Battery != 64 || *h.Charging || *h.WindowS != 60 || *h.ListenS != 58 || *h.SoundS != 4 || *h.Wakes != 1 || *h.Turns != 2 || *h.Dropped != 3 {
 		t.Fatalf("the conversation service got %+v", h)
 	}
+	if h.AlarmVolume == nil || *h.AlarmVolume != 3 || h.AlarmMax == nil || *h.AlarmMax != 7 ||
+		h.Ringer == nil || *h.Ringer != "vibrate" || h.Dnd == nil || *h.Dnd != "priority" ||
+		h.DndAccess == nil || *h.DndAccess || h.Notify == nil || !*h.Notify {
+		t.Fatalf("the conversation service got %+v", h)
+	}
 	if d.Health == nil || deref(d.Health.Battery) != 64 || deref(d.Health.Dropped) != 3 {
 		t.Fatalf("device = %+v", d)
+	}
+	if d.Health.AlarmVolume == nil || deref(d.Health.AlarmVolume) != 3 || d.Health.AlarmMax == nil || deref(d.Health.AlarmMax) != 7 ||
+		d.Health.Ringer == nil || deref(d.Health.Ringer) != "vibrate" || d.Health.Dnd == nil || deref(d.Health.Dnd) != "priority" ||
+		d.Health.DndAccess == nil || deref(d.Health.DndAccess) || d.Health.Notify == nil || !*d.Health.Notify {
+		t.Fatalf("device health = %+v", d.Health)
 	}
 	// A hello with no report sends none.
 	if _, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel"}); err != nil || fc.put.Health != nil {
 		t.Fatalf("put with no health sent %+v, %v", fc.put.Health, err)
+	}
+}
+
+// TestSilentPageNotice checks that the notice comes once for a bad state,
+// not again for the same state, and again after a good state.
+func TestSilentPageNotice(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	// Set Speech to nil so that no speech starts.
+	sys.Speech = nil
+
+	// Helper to count notices.
+	countNotices := func() int {
+		fc.mu.Lock()
+		defer fc.mu.Unlock()
+		return len(fc.notices)
+	}
+
+	// 1. Notify false: 1 notice.
+	av, am := uint64(3), uint64(7)
+	_, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after notify false: %d notices, want 1", got)
+	}
+	n := fc.lastNotice
+	if n.Title != "Pages cannot sound on Pixel" || n.Urgency != "high" {
+		t.Fatalf("notice = %+v", n)
+	}
+	if n.Device != nil {
+		t.Fatalf("notice device should be nil, got %s", *n.Device)
+	}
+	if !strings.Contains(n.Text, "The app cannot show notifications on this phone.") {
+		t.Fatalf("notice text = %q", n.Text)
+	}
+
+	// 2. Notify false again: still 1 notice (no repeat for same state).
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after notify false again: %d notices, want 1", got)
+	}
+
+	// 3. Hello with no Health: still 1 notice.
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after hello with no health: %d notices, want 1", got)
+	}
+
+	// 4. Notify true, Dnd "off": still 1 notice (good state, no repeat).
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after notify true, dnd off: %d notices, want 1", got)
+	}
+
+	// 5. Notify false again: 2 notices (new bad state after good state).
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 2 {
+		t.Fatalf("after notify false again: %d notices, want 2", got)
+	}
+
+	// 6. Notify true, Dnd "none": 3 notices (new bad state).
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("none"), DndAccess: ptr(true), Notify: ptr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 3 {
+		t.Fatalf("after notify true, dnd none: %d notices, want 3", got)
+	}
+	n = fc.lastNotice
+	if !strings.Contains(n.Text, "The do-not-disturb mode of this phone stops alarms too.") {
+		t.Fatalf("notice text = %q", n.Text)
+	}
+}
+
+// TestSilentPageNoticeLowAlarm checks that a low alarm volume is not a bad state.
+func TestSilentPageNoticeLowAlarm(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	sys.Speech = nil
+
+	av := uint64(0)
+	am := uint64(7)
+	_, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("silent"), Dnd: ptr("alarms"), DndAccess: ptr(true), Notify: ptr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if len(fc.notices) != 0 {
+		t.Fatalf("low alarm volume should not trigger a notice, got %d", len(fc.notices))
+	}
+}
+
+// TestSilentPageNoticeNonPhone checks that a device of a kind other than phone gets no notice.
+func TestSilentPageNoticeNonPhone(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	sys.Speech = nil
+
+	av, am := uint64(3), uint64(7)
+	_, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "tablet-0001", Kind: "tablet", Name: "Tablet",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+			Ringer: ptr("normal"), Dnd: ptr("none"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if len(fc.notices) != 0 {
+		t.Fatalf("non-phone device should not trigger a notice, got %d", len(fc.notices))
 	}
 }
