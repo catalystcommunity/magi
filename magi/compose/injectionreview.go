@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -32,17 +33,13 @@ func (s *System) recordInjection(ctx context.Context, owner, text, host, task st
 		return
 	}
 	rec := injectionRecord{Owner: owner, Text: text, Host: host, Task: task, Score: score, Ms: nowMs()}
-	b, err := json.Marshal(rec)
-	if err != nil {
-		s.Log.Warn("injection review: marshal", "err", err)
-		return
+	key := owner + "-"
+	if len(text) > 40 {
+		key += string([]rune(text)[:40])
+	} else {
+		key += text
 	}
-	_, err = s.Artifacts.Put(s.AsService(ctx), artifactsapi.PutRequest{
-		MediaType: "application/json",
-		Body:      b,
-		Labels:    map[string]string{injectionKind: owner},
-	})
-	if err != nil {
+	if err := putRecord(ctx, s, injectionKind, key, rec); err != nil {
 		s.Log.Warn("injection review: could not record detection", "owner", owner, "err", err)
 	}
 }
@@ -107,27 +104,32 @@ func (m *Service) DismissInjectionDetection(ctx context.Context, req magiapi.Dis
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
 	}
-	if resp.Artifact.Labels == nil || resp.Artifact.Labels[injectionKind] != caller.Subject {
+	// Check the kind label and the owner of the body.
+	if resp.Artifact.Labels == nil || resp.Artifact.Labels["magi.kind"] != injectionKind {
+		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
+	}
+	// The magi.review label starts with the owner.
+	reviewKey := resp.Artifact.Labels["magi.review"]
+	if !strings.HasPrefix(reviewKey, caller.Subject+"-") {
+		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
+	}
+	// Already dismissed: treat as not found.
+	if resp.Artifact.Labels["dismissed"] == "true" {
+		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
+	}
+	var rec injectionRecord
+	if json.Unmarshal(resp.Body, &rec) != nil {
+		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
+	}
+	if rec.Owner != caller.Subject {
 		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
 	}
 	// Mark as dismissed by adding a label.
-	labels := make(map[string]string, len(resp.Artifact.Labels)+1)
-	for k, v := range resp.Artifact.Labels {
-		labels[k] = v
-	}
-	labels["dismissed"] = "true"
-	_, err = m.S.Artifacts.Put(m.S.AsService(ctx), artifactsapi.PutRequest{
-		MediaType: resp.Artifact.MediaType,
-		Body:      resp.Body,
-		Labels:    labels,
+	_, err = m.S.Artifacts.Label(m.S.AsService(ctx), artifactsapi.LabelRequest{
+		Digest: req.Id, Labels: map[string]string{"dismissed": "true"},
 	})
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
-	}
-	// Parse the record to return it.
-	var rec injectionRecord
-	if json.Unmarshal(resp.Body, &rec) != nil {
-		return magiapi.InjectionDetection{}, nil
 	}
 	return injectionToAPI(req.Id, rec), nil
 }

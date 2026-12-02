@@ -135,6 +135,16 @@ func limitTexts(texts []string) []string {
 	return out
 }
 
+// envLookup returns the environment for a key, and the task from it.
+// It returns an empty task and an error when the environment is not found.
+func (e *Egress) envLookup(ctx context.Context, key string) (string, error) {
+	env, err := e.environment(ctx, magiapi.EgressEnvironmentRequest{Environment: key})
+	if err != nil {
+		return "", err
+	}
+	return deref(env.Task), nil
+}
+
 // Detect answers the injection-detector plugin.
 func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (magiapi.EgressVerdict, error) {
 	if err := egressCaller(ctx); err != nil {
@@ -156,7 +166,8 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		}
 		if score >= d.Threshold {
 			// Record the finding for review.
-			e.S.recordInjection(ctx, req.Flow.Owner, texts[idx], safePlace(req.Flow.Url), "", score)
+			task, _ := e.envLookup(ctx, req.Flow.Environment)
+			e.S.recordInjection(ctx, req.Flow.Owner, texts[idx], safePlace(req.Flow.Url), task, score)
 			return magiapi.EgressVerdict{Verdict: "review", Reason: fmt.Sprintf("possible prompt injection (score %.3f)", score), By: engine}, nil
 		}
 		return magiapi.EgressVerdict{Verdict: "pass", Reason: fmt.Sprintf("score %.3f", score), By: engine}, nil
@@ -204,11 +215,7 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		}
 		// Record the finding for review.
 		host := safePlace(flow.Url)
-		task := ""
-		env, err := e.environment(bctx, magiapi.EgressEnvironmentRequest{Environment: flow.Environment})
-		if err == nil {
-			task = deref(env.Task)
-		}
+		task, _ := e.envLookup(bctx, flow.Environment)
 		e.S.recordInjection(bctx, flow.Owner, texts[idx], host, task, score)
 		e.S.Log.Warn("possible prompt injection", "environment", flow.Environment, "owner", flow.Owner, "url", flow.Url, "score", score, "engine", engine)
 		// One message for each environment and host in an hour: a task
