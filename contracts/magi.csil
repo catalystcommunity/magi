@@ -867,6 +867,12 @@ DecisionAnswer = {
 
 DecisionResponse = { answers: [* DecisionAnswer], model: text, ms: uint }
 
+;;; InjectionDetection is a detected prompt injection for review.
+InjectionDetection = { id: text, text: text, score: float, at_ms: uint }
+ListInjectionDetectionsRequest = { }
+ListInjectionDetectionsResponse = { detections: [* InjectionDetection] }
+DismissInjectionDetectionRequest = { id: text }
+
 service MagiService {
   say: SayRequest -> SayResponse,
   read: ReadRequest -> ReadResponse,
@@ -937,6 +943,8 @@ service MagiService {
   get-app-package: GetAppPackageRequest -> GetAppPackageResponse,
   list-egress-reviews: ListEgressReviewsRequest -> ListEgressReviewsResponse,
   decide-egress-review: DecideEgressReviewRequest -> DecideEgressReviewResponse,
+  list-injection-detections: ListInjectionDetectionsRequest -> ListInjectionDetectionsResponse,
+  dismiss-injection-detection: DismissInjectionDetectionRequest -> InjectionDetection,
   connect: ConnectRequest -> ConnectResponse,
   list-connections: ListConnectionsRequest -> ListConnectionsResponse,
   disconnect: DisconnectRequest -> Connection,

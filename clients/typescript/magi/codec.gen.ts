@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminGetRunOutputRequest, AdminGetRunRequest, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminReadChatRequest, AdminReadChatResponse, AdminRun, AdminRunSummary, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
+import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminGetRunOutputRequest, AdminGetRunRequest, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminReadChatRequest, AdminReadChatResponse, AdminRun, AdminRunSummary, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, DismissInjectionDetectionRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, InjectionDetection, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListInjectionDetectionsRequest, ListInjectionDetectionsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -4608,6 +4608,90 @@ export function toDecisionResponseCbor(v: DecisionResponse): Uint8Array {
 
 export function fromDecisionResponseCbor(bytes: Uint8Array): DecisionResponse {
   return fromDecisionResponseCborValue(decode(bytes));
+}
+
+export function toInjectionDetectionCborValue(v: InjectionDetection): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("id", v.id);
+  csilMap.set("text", v.text);
+  csilMap.set("at_ms", v.atMs);
+  csilMap.set("score", v.score);
+  return csilMap;
+}
+
+export function fromInjectionDetectionCborValue(value: CborValue): InjectionDetection {
+  return {
+    id: asString(requireKey(value, "id")),
+    text: asString(requireKey(value, "text")),
+    score: asNumber(requireKey(value, "score")),
+    atMs: asNumber(requireKey(value, "at_ms")),
+  };
+}
+
+export function toInjectionDetectionCbor(v: InjectionDetection): Uint8Array {
+  return encodeValue(toInjectionDetectionCborValue(v));
+}
+
+export function fromInjectionDetectionCbor(bytes: Uint8Array): InjectionDetection {
+  return fromInjectionDetectionCborValue(decode(bytes));
+}
+
+export function toListInjectionDetectionsRequestCborValue(v: ListInjectionDetectionsRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  return csilMap;
+}
+
+export function fromListInjectionDetectionsRequestCborValue(value: CborValue): ListInjectionDetectionsRequest {
+  void value;
+  return {} as ListInjectionDetectionsRequest;
+}
+
+export function toListInjectionDetectionsRequestCbor(v: ListInjectionDetectionsRequest): Uint8Array {
+  return encodeValue(toListInjectionDetectionsRequestCborValue(v));
+}
+
+export function fromListInjectionDetectionsRequestCbor(bytes: Uint8Array): ListInjectionDetectionsRequest {
+  return fromListInjectionDetectionsRequestCborValue(decode(bytes));
+}
+
+export function toListInjectionDetectionsResponseCborValue(v: ListInjectionDetectionsResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("detections", v.detections.map((csilE): CborValue => toInjectionDetectionCborValue(csilE)));
+  return csilMap;
+}
+
+export function fromListInjectionDetectionsResponseCborValue(value: CborValue): ListInjectionDetectionsResponse {
+  return {
+    detections: asArray(requireKey(value, "detections")).map((csilE) => fromInjectionDetectionCborValue(csilE)),
+  };
+}
+
+export function toListInjectionDetectionsResponseCbor(v: ListInjectionDetectionsResponse): Uint8Array {
+  return encodeValue(toListInjectionDetectionsResponseCborValue(v));
+}
+
+export function fromListInjectionDetectionsResponseCbor(bytes: Uint8Array): ListInjectionDetectionsResponse {
+  return fromListInjectionDetectionsResponseCborValue(decode(bytes));
+}
+
+export function toDismissInjectionDetectionRequestCborValue(v: DismissInjectionDetectionRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("id", v.id);
+  return csilMap;
+}
+
+export function fromDismissInjectionDetectionRequestCborValue(value: CborValue): DismissInjectionDetectionRequest {
+  return {
+    id: asString(requireKey(value, "id")),
+  };
+}
+
+export function toDismissInjectionDetectionRequestCbor(v: DismissInjectionDetectionRequest): Uint8Array {
+  return encodeValue(toDismissInjectionDetectionRequestCborValue(v));
+}
+
+export function fromDismissInjectionDetectionRequestCbor(bytes: Uint8Array): DismissInjectionDetectionRequest {
+  return fromDismissInjectionDetectionRequestCborValue(decode(bytes));
 }
 
 export function toRunnerClaimRequestCborValue(v: RunnerClaimRequest): CborValue {

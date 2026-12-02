@@ -5241,6 +5241,94 @@ class DecisionResponse:
 
 
 @dataclass
+class InjectionDetection:
+    id: str
+    text: str
+    score: float
+    at_ms: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'text') and self.text is not None:
+            result['text'] = self.text
+        if hasattr(self, 'score') and self.score is not None:
+            result['score'] = self.score
+        if hasattr(self, 'at_ms') and self.at_ms is not None:
+            result['at_ms'] = self.at_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'InjectionDetection':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), text=data.get('text'), score=data.get('score'), at_ms=data.get('at_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'InjectionDetection':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ListInjectionDetectionsRequest:
+    pass
+
+@dataclass
+class ListInjectionDetectionsResponse:
+    detections: List[InjectionDetection]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'detections') and self.detections is not None:
+            result['detections'] = [item0.to_dict() for item0 in self.detections]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ListInjectionDetectionsResponse':
+        """Create instance from dictionary."""
+        return cls(detections=(None if data.get('detections') is None else [InjectionDetection.from_dict(item0) for item0 in data['detections']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ListInjectionDetectionsResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class DismissInjectionDetectionRequest:
+    id: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'DismissInjectionDetectionRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'DismissInjectionDetectionRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class RunnerClaimRequest:
     queue: str
     wait_ms: Optional[int] = None

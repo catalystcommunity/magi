@@ -1247,6 +1247,28 @@ type DecisionResponse struct {
 	Ms      uint64           `json:"ms" yaml:"ms"`
 }
 
+// InjectionDetection represents a structured data type
+type InjectionDetection struct {
+	Id    string  `json:"id" yaml:"id"`
+	Text  string  `json:"text" yaml:"text"`
+	Score float64 `json:"score" yaml:"score"`
+	AtMs  uint64  `json:"at_ms" yaml:"at_ms"`
+}
+
+// ListInjectionDetectionsRequest represents a structured data type
+type ListInjectionDetectionsRequest struct {
+}
+
+// ListInjectionDetectionsResponse represents a structured data type
+type ListInjectionDetectionsResponse struct {
+	Detections []InjectionDetection `json:"detections" yaml:"detections"`
+}
+
+// DismissInjectionDetectionRequest represents a structured data type
+type DismissInjectionDetectionRequest struct {
+	Id string `json:"id" yaml:"id"`
+}
+
 // RunnerClaimRequest represents a structured data type
 type RunnerClaimRequest struct {
 	Queue  string  `json:"queue" yaml:"queue"`

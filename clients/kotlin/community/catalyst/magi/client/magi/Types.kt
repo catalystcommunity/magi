@@ -1566,6 +1566,28 @@ data class DecisionResponse(
     val ms: ULong
 )
 
+/** InjectionDetection record. */
+data class InjectionDetection(
+    val id: String,
+    val text: String,
+    val score: Double,
+    // wire key: at_ms
+    val atMs: ULong
+)
+
+/** ListInjectionDetectionsRequest record. */
+class ListInjectionDetectionsRequest
+
+/** ListInjectionDetectionsResponse record. */
+data class ListInjectionDetectionsResponse(
+    val detections: List<InjectionDetection>
+)
+
+/** DismissInjectionDetectionRequest record. */
+data class DismissInjectionDetectionRequest(
+    val id: String
+)
+
 /** RunnerClaimRequest record. */
 data class RunnerClaimRequest(
     val queue: String,

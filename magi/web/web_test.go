@@ -41,3 +41,56 @@ func TestVersionedFiles(t *testing.T) {
 		t.Fatalf("unversioned path %d", rec.Code)
 	}
 }
+
+func TestInjectionPage(t *testing.T) {
+	h := Handler()
+	// app.js should contain the injections tab in the navigation.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/js/magi/web/src/app.js", nil))
+	if rec.Code != 404 {
+		t.Fatalf("app.js %d", rec.Code)
+	}
+	// The versioned app.js should contain the injections tab.
+	for _, f := range regexp.MustCompile(`"(/s/[0-9a-f]{16}/(?:vendor|js)/[^"]+\.js)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", f[1], nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", f[1], rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(f[1], "app.js") {
+			if !strings.Contains(body, `"injections"`) {
+				t.Fatalf("app.js missing injections")
+			}
+			if !strings.Contains(body, "Prompt Injection Review") {
+				t.Fatalf("app.js missing label")
+			}
+		}
+		if strings.Contains(f[1], "review.js") {
+			if !strings.Contains(body, "Prompt Injection Review") {
+				t.Fatalf("review.js missing heading")
+			}
+			if !strings.Contains(body, "listInjectionDetections") {
+				t.Fatalf("review.js missing listInjectionDetections")
+			}
+			if !strings.Contains(body, "dismissInjectionDetection") {
+				t.Fatalf("review.js missing dismissInjectionDetection")
+			}
+		}
+	}
+	// api.js should contain "injections" in the View type and views array.
+	for _, f := range regexp.MustCompile(`"(/s/[0-9a-f]{16}/(?:vendor|js)/[^"]+\.js)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", f[1], nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", f[1], rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(f[1], "api.js") {
+			count := strings.Count(body, `"injections"`)
+			if count < 1 {
+				t.Fatalf("api.js missing injections")
+			}
+		}
+	}
+}

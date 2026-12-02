@@ -4,7 +4,7 @@ import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
 import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, questionCount, networkCount, refreshCounts, errText, personaName, operator, setOperator, type View } from "./api.ts";
 import { Conversation, PersonaList, PersonaOrb, startConversation } from "./conversation.tsx";
-import { Questions, Network } from "./review.tsx";
+import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
 import { PageView } from "./page.tsx";
 import { TerminalView } from "./terminal.tsx";
@@ -116,6 +116,7 @@ const tabs: Tab[] = [
   { view: "knowledge", label: "Knowledge" },
   { view: "words", label: "Words" },
   { view: "admin", label: "Admin" },
+  { view: "injections", label: "Prompt Injection Review" },
 ];
 
 function Shell() {
@@ -150,6 +151,7 @@ function Shell() {
           <Match when={() => route().view === "admin"}><Admin /></Match>
           <Match when={() => route().view === "admin-runs"}><AdminRuns /></Match>
           <Match when={() => route().view === "admin-run"}>{() => <AdminRunView id={route().arg} />}</Match>
+          <Match when={() => route().view === "injections"}><Injections /></Match>
         </Switch>
         {/* The conversation stays mounted, so its long poll and scroll position stay. */}
         <div class="talk-wrap" hidden={() => route().view !== "talk"}><Conversation /></div>
