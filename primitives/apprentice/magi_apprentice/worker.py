@@ -142,7 +142,8 @@ class Worker:
         task = Task(instructions=instructions, workdir=v.get("workdir") or "/work/repo",
                     check_command=v.get("check_command") or self.check_command or None,
                     check_output=v.get("check_output") or None, title=v.get("title") or None,
-                    review_comment=round_comment(v), lessons=v.get("lessons") or None)
+                    review_comment=round_comment(v), lessons=v.get("lessons") or None,
+                    base_commit=v.get("base_commit") or None)
         if v.get("mode") == QUESTION:
             # An investigation: the instructions are a question, and the
             # summary is the answer. The limits fit a person who waits.

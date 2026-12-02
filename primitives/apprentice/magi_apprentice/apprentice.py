@@ -139,6 +139,9 @@ class Task:
     check_output: str | None = None
     title: str | None = None
     review_comment: str | None = None
+    # The commit that the task started from. A later round reads the whole
+    # change of the task from it, not only the change of its own round.
+    base_commit: str | None = None
     # The review lessons that relate to this task, one line for each.
     lessons: str | None = None
     # Set by the harness before the first model call. The text of AGENTS.md
@@ -230,6 +233,12 @@ def build_prompt(task: Task, limits: Limits) -> list[dict]:
     if task.review_comment:
         user.append("The reviewer asked for these changes:\n"
                     + truncate(task.review_comment, limits.tool_output_chars))
+    if task.base_commit and (task.review_comment or task.check_output):
+        # HEAD~1 is the round before, not the start of the task: a round
+        # that restored a file from it kept the change of the first round.
+        user.append(f"The task started from the commit {task.base_commit}. The reviewer reads the whole change of the "
+                    f"task: `git diff {task.base_commit}`. Read it before you call finish. To give a file its state "
+                    f"from before the task: `git checkout {task.base_commit} -- <file>`.")
     return [{"role": "system", "content": SYSTEM_PROMPT.format(workdir=task.workdir)},
             {"role": "user", "content": "\n\n".join(user)}]
 

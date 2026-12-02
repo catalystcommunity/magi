@@ -81,6 +81,18 @@ class LoopTest(unittest.TestCase):
         self.assertIn("The previous attempt failed these checks:\nFAIL: test_x", user)
         self.assertIn("The reviewer asked for these changes:\nrename y", user)
         self.assertIn("Title: Fix", user)
+        self.assertNotIn("git diff", user)
+
+    def test_prompt_of_a_later_round_names_the_base_commit(self):
+        a, model, _, _ = apprentice([reply(call("finish", summary="s"))], limits=Limits(self_review=False))
+        a.run(Task("fix it", review_comment="restore b.py", base_commit="abc1234"))
+        user = model.requests[0][1]["content"]
+        self.assertIn("`git diff abc1234`", user)
+        self.assertIn("`git checkout abc1234 -- <file>`", user)
+        # The first round has no earlier work: no line.
+        a, model, _, _ = apprentice([reply(call("finish", summary="s"))], limits=Limits(self_review=False))
+        a.run(Task("fix it", base_commit="abc1234"))
+        self.assertNotIn("abc1234", model.requests[0][1]["content"])
 
     def test_check_gate_rejects_failed_check(self):
         results = iter([1, 0])

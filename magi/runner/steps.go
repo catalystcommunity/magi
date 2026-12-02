@@ -222,7 +222,8 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	args := []string{"-m", "magi_apprentice", "run", "--environment", a.Vars["environment"], "--workdir", a.Vars["workdir"],
 		"--instructions", "@" + instr, "--transcript", transcript, "--no-upload"}
 	flags := map[string]string{"--check-command": firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]), "--check-output": a.Vars["check_output"],
-		"--title": a.Vars["title"], "--review-comment": roundComment(a.Vars), "--lessons": a.Vars["lessons"], "--model": a.Vars["model"]}
+		"--title": a.Vars["title"], "--review-comment": roundComment(a.Vars), "--lessons": a.Vars["lessons"], "--model": a.Vars["model"],
+		"--base-commit": a.Vars["base_commit"]}
 	if ask {
 		// No check, no review round, no lessons of code reviews.
 		flags = map[string]string{"--title": a.Vars["title"], "--model": a.Vars["model"]}

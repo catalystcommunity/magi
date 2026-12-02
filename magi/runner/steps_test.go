@@ -141,7 +141,7 @@ func TestInvestigateStep(t *testing.T) {
 	if !strings.Contains(args, "--question") || !strings.Contains(args, "--title\nChain limit") {
 		t.Errorf("arguments = %q", args)
 	}
-	for _, flag := range []string{"--check-command", "--lessons", "--supervisor-model", "--review-model", "--tester", "--max-steps", "--review-comment"} {
+	for _, flag := range []string{"--check-command", "--lessons", "--supervisor-model", "--review-model", "--tester", "--max-steps", "--review-comment", "--base-commit"} {
 		if strings.Contains(args, flag) {
 			t.Errorf("a question got %s: %q", flag, args)
 		}
