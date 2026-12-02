@@ -243,12 +243,17 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   fast-forward. If the release rolls back, nothing is pushed. So a runner
   without Git credentials (a Raspberry Pi, a laptop) can do the work.
 - With `"pull_requests": true` on the repository of the publishing runner,
-  `publish` pushes the merge to the branch `magi/<task>` of the GitHub
-  upstream and opens a pull request with the `gh` command of that machine.
+  `publish` pushes the merge to the branch `magi/<task>` of the upstream
+  and opens a pull request on the forge of the upstream: on GitHub with
+  the `gh` command of that machine, or on VCSStar (see the next item).
   `pr-merge` merges the pull request when its checks are green. It tries a
   merge commit first, then a rebase, then a squash, because a repository
   can permit only some of these. When that merge fails (a conflict, a
-  review rule of the repository, no token), the task waits in `pr-wait`.
+  review rule of the repository, no token or grant), the task waits in
+  `pr-wait`.
+- When the upstream of a repository changes in the configuration (the
+  repository moved to a different forge), the runner moves its mirror to
+  the new upstream at its next start. The branches of the mirror stay.
 - A repository can have its pull requests on VCSStar in place of GitHub.
   Name the host of the instance in `"forges"` of the runner
   configuration:
