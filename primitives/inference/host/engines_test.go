@@ -44,6 +44,12 @@ func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
+	// The handler releases the request (inFlight) after it writes the
+	// answer, so on a loaded machine the client can read the answer first.
+	// A check in that time sees a request in flight and keeps the engine.
+	for i := 0; i < 200 && e.inFlight() > 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	var out struct {
 		Model string
 		Error struct{ Type string }
