@@ -1,13 +1,23 @@
 package compose
 
 import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"maps"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -219,5 +229,69 @@ func TestDeployStepFollowsTheRollout(t *testing.T) {
 				t.Errorf("without runners, %s %s goes to deploy, which no worker runs", st.Id, outcome)
 			}
 		}
+	}
+}
+
+// The rollout of a task does not put its runner build over a release that
+// was set after the task built it: that release is from newer code. A
+// task whose build is the newest one makes it the release.
+func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	fa := &fakeArtifacts{body: map[string][]byte{}}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := sys.AsService(context.Background())
+	// The merge step of a task stores its packages as evidence of the run.
+	build := func(version string) workflowapi.Assignment {
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/gzip", Body: []byte("package of " + version)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk, _ := json.Marshal(map[string]string{"linux/amd64": a.Digest})
+		return workflowapi.Assignment{Run: "run_" + version, Vars: map[string]string{"runner.version": version, "runner.packages": string(pk)}}
+	}
+	var notes []string
+	note := func(s string) { notes = append(notes, s) }
+	current := func() string {
+		rel, ok, err := sys.runnerRelease(ctx)
+		if err != nil || !ok {
+			t.Fatalf("no runner release: %v", err)
+		}
+		return rel.Version
+	}
+
+	old := build("aaa111") // a task merges and builds
+	time.Sleep(5 * time.Millisecond)
+	// The operator (or a later task) sets a release from newer code.
+	if _, err := sys.putRunnerPackage(ctx, "bbb222", "linux", "amd64", []byte("package of bbb222")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sys.setRunnerRelease(ctx, "bbb222"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	// The rollout of the first task comes after that: the release stays.
+	res, err := sys.runnerRollout(ctx, old, note)
+	if err != nil || res.Outcome != "skipped" || res.Outputs["rollout.kept"] != "bbb222" || current() != "bbb222" {
+		t.Fatalf("the rollout of an older build: %+v, %v, release %s", res, err, current())
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "was set after this task built its packages") {
+		t.Fatalf("notes = %q", notes)
+	}
+	// A task that builds after the release makes its build the release.
+	fresh := build("ccc333")
+	time.Sleep(5 * time.Millisecond)
+	res, err = sys.runnerRollout(ctx, fresh, note)
+	if err != nil || res.Outcome != "done" || res.Outputs["rollout.version"] != "ccc333" || current() != "ccc333" {
+		t.Fatalf("the rollout of the newest build: %+v, %v, release %s", res, err, current())
+	}
+	// The same step a second time changes nothing.
+	if res, err = sys.runnerRollout(ctx, fresh, note); err != nil || res.Outcome != "skipped" || current() != "ccc333" {
+		t.Fatalf("the rollout a second time: %+v, %v", res, err)
 	}
 }

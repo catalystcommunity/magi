@@ -363,6 +363,8 @@ func (s *System) isOperator(ctx context.Context) error {
 type runnerRelease struct {
 	Version  string            `json:"version"`
 	Packages map[string]string `json:"packages"`
+	// setMs is when the release was set. It is not in the stored record.
+	setMs uint64
 }
 
 // Artifact labels of fleet records. Magi owns these artifacts.
@@ -436,6 +438,7 @@ func (s *System) runnerRelease(ctx context.Context) (runnerRelease, bool, error)
 	if err := json.Unmarshal(g.Body, &rel); err != nil {
 		return runnerRelease{}, false, fmt.Errorf("runner release manifest: %w", err)
 	}
+	rel.setMs = res.Artifacts[0].CreatedMs
 	return rel, true, nil
 }
 

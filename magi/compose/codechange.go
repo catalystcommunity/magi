@@ -591,20 +591,38 @@ func (s *System) runnerRollout(ctx context.Context, a workflowapi.Assignment, no
 	}
 	// The runner stored the packages as evidence of the run. Magi keeps
 	// its own copies as fleet records.
-	pk := map[string]string{}
+	bodies, builtMs := map[string][]byte{}, uint64(0)
 	for p, d := range built {
-		goos, arch, _ := strings.Cut(p, "/")
 		g, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
 		if err != nil {
 			return Result{}, fmt.Errorf("runner package %s: %w", p, err)
 		}
-		if pk[p], err = s.putRunnerPackage(ctx, version, goos, arch, g.Body); err != nil {
+		bodies[p] = g.Body
+		if builtMs == 0 || g.Artifact.CreatedMs < builtMs {
+			builtMs = g.Artifact.CreatedMs
+		}
+	}
+	cur, ok, err := s.runnerRelease(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	if ok && cur.Version != version && cur.setMs > builtMs {
+		// The merge step built these packages, and a different release was
+		// set after that (a different task, or the operator). That release
+		// is from newer code: the build of this task must not go over it,
+		// or the runners lose what the newer release has.
+		note(fmt.Sprintf("The runner release %s was set after this task built its packages (%s). The release stays.", cur.Version, version))
+		s.post(ctx, a, fmt.Sprintf("The runner code changed, but a newer runner release (%s) runs now, so I did not publish the build of this task. The change is in the default branch: the runners get it with the next runner release.", cur.Version))
+		return Result{Outcome: "skipped", Outputs: map[string]string{"rollout.kept": cur.Version}}, nil
+	}
+	pk := map[string]string{}
+	for p, body := range bodies {
+		goos, arch, _ := strings.Cut(p, "/")
+		if pk[p], err = s.putRunnerPackage(ctx, version, goos, arch, body); err != nil {
 			return Result{}, err
 		}
 	}
-	if cur, ok, err := s.runnerRelease(ctx); err != nil {
-		return Result{}, err
-	} else if ok && maps.Equal(cur.Packages, pk) {
+	if ok && maps.Equal(cur.Packages, pk) {
 		note("The runner packages did not change.")
 		return Result{Outcome: "skipped"}, nil
 	}
