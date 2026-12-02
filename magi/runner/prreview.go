@@ -180,7 +180,7 @@ func feedbackOf(head, after string, now time.Time, reviews []prReview, inline, c
 		}
 	}
 	return feedback{State: "revise", By: strings.Join(by, ", "),
-		Comment: "The review of the pull request on GitHub asks for these changes. Do each one.\n\n" + cut(strings.TrimSpace(b.String()), feedbackMax),
+		Comment: "The review of the pull request asks for these changes. Do each one.\n\n" + cut(strings.TrimSpace(b.String()), feedbackMax),
 		At:      newest.UTC().Format(time.RFC3339)}
 }
 
@@ -206,6 +206,9 @@ func ghList[T any](ctx context.Context, path string) ([]T, error) {
 
 // prFeedback reads the reviews and the comments of the pull request.
 func (r *Runner) prFeedback(ctx context.Context, url, after string, now time.Time) (feedback, error) {
+	if star, number, ok := r.vcsOf(url); ok {
+		return star.vcsFeedback(ctx, number, after, now)
+	}
 	m := prURL.FindStringSubmatch(url)
 	if m == nil {
 		return feedback{}, fmt.Errorf("the task has no GitHub pull request URL")

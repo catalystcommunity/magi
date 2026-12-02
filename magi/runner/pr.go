@@ -46,8 +46,9 @@ var gh = func(ctx context.Context, args ...string) ([]byte, error) {
 func (r *Runner) proposePR(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, repo Repo) (Result, error) {
 	name, commit := a.Vars["repo"], a.Vars["merge.commit"]
 	full := githubRepo(repo.Upstream)
-	if full == "" {
-		return Result{}, fmt.Errorf("pull requests need a GitHub upstream; %s is not one", repo.Upstream)
+	star, _, onStar := r.vcsOf(repo.Upstream)
+	if full == "" && !onStar {
+		return Result{}, fmt.Errorf("pull requests need an upstream on GitHub or on a forge of this runner; %s is not one", repo.Upstream)
 	}
 	mb, err := r.Magi.GetArtifact(ctx, magiapi.RunnerGetArtifactRequest{Step: st, Digest: a.Vars["merge.bundle"]})
 	if err != nil {
@@ -66,6 +67,12 @@ func (r *Runner) proposePR(ctx context.Context, a magiapi.RunnerAssignment, st m
 		return Result{Outcome: "rejected", Outputs: map[string]string{"publish.error": deref(p.Message)}}, nil
 	}
 	url := a.Vars["pr.url"]
+	if url == "" && onStar {
+		// It gives the open pull request of an earlier attempt, or a new one.
+		if url, err = star.vcsOpen(ctx, branch, repo.DefaultBranch, prTitle(a.Vars), prBody(a.Vars, st.Run, commit)); err != nil {
+			return Result{}, err
+		}
+	}
 	if url == "" {
 		// An earlier attempt can have opened it already.
 		if out, err := gh(ctx, "pr", "list", "--repo", full, "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url"); err == nil {
@@ -194,9 +201,12 @@ const prCIWaits = 60
 // calls the step again after a wait. A failed check gives "checks-failed":
 // the person learns which checks failed, and the pull request waits.
 func (r *Runner) prMerge(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
+	if star, number, ok := r.vcsOf(a.Vars["pr.url"]); ok {
+		return r.starMerge(ctx, a, st, star, number)
+	}
 	m := prURL.FindStringSubmatch(a.Vars["pr.url"])
 	if m == nil {
-		return Result{}, fmt.Errorf("the task has no GitHub pull request URL")
+		return Result{}, fmt.Errorf("the task has no pull request address of a forge of this runner")
 	}
 	ci, err := r.prCI(ctx, a, m[1], m[2], m[3], r.Cfg.Repos[a.Vars["repo"]].Checks)
 	if err != nil {
@@ -406,11 +416,72 @@ func ciOf(checks []ciCheck, required []string) ciState {
 	return ciState{State: "green"}
 }
 
-// mergeAnswer is the answer of GitHub to a merge of a pull request.
+// mergeAnswer is the answer of a forge to a merge of a pull request.
 type mergeAnswer struct {
 	Merged  bool   `json:"merged"`
 	Sha     string `json:"sha"`
 	Message string `json:"message"`
+	// vcs: the answer is of VCSStar, which has its own words for a refusal.
+	vcs bool
+}
+
+// starMerge merges a pull request on VCSStar when its checks are green.
+// It gives the outcomes of prMerge. Only a task with the grant of the
+// forge merges: the runner has the token for each task, and Magi says
+// which task may use it.
+func (r *Runner) starMerge(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, star vcsRepo, number uint64) (Result, error) {
+	url := a.Vars["pr.url"]
+	if g := star.forge.Grant; g != "" {
+		ok, err := r.hasGrant(ctx, st, g)
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			msg := "this task may not merge on " + star.origin + ": it has no grant of that forge"
+			r.report(ctx, st, "normal", "Merge failed", "I could not merge the pull request "+url+": "+msg)
+			return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg, "pr.ci_waits": "0"}}, nil
+		}
+	}
+	ci, pr, err := star.vcsCI(ctx, number, r.Cfg.Repos[a.Vars["repo"]].Checks)
+	if err != nil {
+		return Result{}, err
+	}
+	switch ci.State {
+	case "merged":
+		r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+url)
+		return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": ci.Sha, "pr.merged": "person"}}, nil
+	case "failed":
+		return r.prChecksFailed(ctx, a, st, ci.Detail), nil
+	case "pending":
+		return r.prChecksPending(ctx, a, st, ci.Detail), nil
+	}
+	v, err := star.vcsMerge(ctx, pr)
+	if err != nil {
+		return Result{}, err
+	}
+	if !v.Merged {
+		switch v.checks() {
+		case "pending":
+			return r.prChecksPending(ctx, a, st, v.Message), nil
+		case "failed":
+			return r.prChecksFailed(ctx, a, st, v.Message), nil
+		}
+		r.report(ctx, st, "normal", "Merge failed", "I could not merge the pull request "+url+": "+v.Message)
+		return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": v.Message, "pr.ci_waits": "0"}}, nil
+	}
+	r.report(ctx, st, "normal", "Merged", "I merged the pull request: "+url)
+	return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": v.Sha, "pr.merged": "magi"}}, nil
+}
+
+// hasGrant tells if the task of the step has the grant whose variable is
+// name. Magi gives the variables of the grants of a task with its egress
+// access.
+func (r *Runner) hasGrant(ctx context.Context, st magiapi.RunnerStep, name string) (bool, error) {
+	res, err := r.Magi.EgressAccess(ctx, st)
+	if err != nil {
+		return false, fmt.Errorf("egress access: %w", err)
+	}
+	return res.Proxy != nil && res.Proxy.Env[name] != "", nil
 }
 
 // otherMethod is true when GitHub refused the merge method, not the merge:
@@ -424,6 +495,9 @@ func (v mergeAnswer) otherMethod() bool {
 // ("Required status check "ci" is expected.", "2 of 3 required status
 // checks are in progress."), "failed" ("... is failing."), or "".
 func (v mergeAnswer) checks() string {
+	if v.vcs {
+		return vcsChecks(v.Message)
+	}
 	msg := strings.ToLower(v.Message)
 	switch {
 	case v.Merged || !strings.Contains(msg, "status check"):
@@ -436,6 +510,10 @@ func (v mergeAnswer) checks() string {
 
 // prCheckState gives the outcome of pr-check for the state on GitHub.
 func (r *Runner) prCheckState(ctx context.Context, url string) (Result, error) {
+	if star, number, ok := r.vcsOf(url); ok {
+		res, _, err := star.vcsState(ctx, number)
+		return res, err
+	}
 	out, err := gh(ctx, "pr", "view", url, "--json", "state,mergeCommit")
 	if err != nil {
 		return Result{}, err

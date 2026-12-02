@@ -249,6 +249,37 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   merge commit first, then a rebase, then a squash, because a repository
   can permit only some of these. When that merge fails (a conflict, a
   review rule of the repository, no token), the task waits in `pr-wait`.
+- A repository can have its pull requests on VCSStar in place of GitHub.
+  Name the host of the instance in `"forges"` of the runner
+  configuration:
+
+  ```json
+  "forges": {"vcsstar.example.local": {"kind": "vcsstar", "token_file": "~/.config/magi-runner/vcsstar.token", "grant": "VCSSTAR_TOKEN"}}
+  ```
+
+  A repository whose `upstream` is `https://vcsstar.example.local/<org>/<name>.git`
+  then uses that forge for each step of a pull request (open, state,
+  reviews, checks, merge).
+  - The runner calls VCSStar itself, with the token of `token_file`. The
+    calls do not go through the sandbox of the task: all operations of
+    VCSStar have one address, so the egress proxy cannot limit a token to
+    one repository. The apprentice gets no VCSStar credential.
+  - Git fetches and pushes over HTTPS with the same token. The runner
+    writes a helper for Git (`git-askpass.sh` in its state directory) that
+    has the path of the token file, not the token.
+  - `grant` names the variable of an egress secret rule. `pr-merge`
+    merges only for a task whose dispatch has that grant (Magi gives the
+    variables of the grants with the egress access of the task). The rule
+    needs no host: it is the permission, and the token stays on the
+    runner. With no `grant`, each task of the repository can merge.
+  - The merge kind is the first of merge, rebase, squash that all branch
+    rules of the base permit. The required checks are those of the branch
+    rules and those of `checks` of the repository.
+  - A review or a comment goes to the apprentice only when its author has
+    the role write or more on the repository and is not the author of the
+    pull request.
+  - A pull request that a person opens on GitHub comes to VCSStar through
+    its sync and is a pull request there.
 - `"gate"` on the repository of the publishing runner tells what approves
   a change of the repository before it is on the default branch
   (`docs/decisions/0018-gate.md`):
@@ -256,7 +287,7 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   | Gate | What approves the change | Needs |
   | --- | --- | --- |
   | `task` | A person, at the review step of the task in Magi. Then Magi merges, releases, and publishes. | Nothing. The default with no pull requests. |
-  | `review` | A person, on the pull request on GitHub. | `pull_requests`. The default with pull requests. |
+  | `review` | A person, on the pull request on the forge of the repository (GitHub or VCSStar). | `pull_requests`. The default with pull requests. |
   | `ci` | The checks of the pull request. No person reviews it. | `pull_requests` and `checks`. |
 
   - The runner tells the gate and the gates that the repository permits

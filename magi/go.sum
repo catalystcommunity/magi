@@ -7,6 +7,8 @@ github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74/go.mod h1:7CdM6CycSuRgLJ1Qt8A10qJZlIIlvSZG8PfkU8s0fCM=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461 h1:HDtgtTGwWCeJ6+tdYitQdpQlWNLL6oUSr9lNrnGEuGI=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461/go.mod h1:L0HiQYiWyNfLr30xNp1mU6nTJPWdAQTueqfagrnzFRA=
+github.com/catalystcommunity/vcsstar/clients/go v0.2.11 h1:LGOU770EfuIL2dGxZMoQGb1ur1j1xYu27IACderYhpE=
+github.com/catalystcommunity/vcsstar/clients/go v0.2.11/go.mod h1:hzHUP+p/DOT922Zo+aToSEk8xiqw7hkiU6TrmGtII10=
 github.com/containerd/stargz-snapshotter/estargz v0.14.3 h1:OqlDCK3ZVUO6C3B/5FSkDwbkEETK84kQgEeFwDC+62k=
 github.com/containerd/stargz-snapshotter/estargz v0.14.3/go.mod h1:KY//uOCIkSuNAHhJogcZtrNHdKrA99/FCCRjE3HD36o=
 github.com/cpuguy83/go-md2man/v2 v2.0.2/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=

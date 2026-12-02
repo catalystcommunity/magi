@@ -46,6 +46,11 @@ type Service struct {
 	// AllowFileUpstream permits file:// upstream URLs. Only tests set it:
 	// a file URL would let an admin read any repository on the host.
 	AllowFileUpstream bool
+	// UpstreamEnv has more variables for the Git commands that talk to an
+	// upstream (fetch and push). The host of the service sets it when Git
+	// needs a helper for the credentials of an upstream, for example
+	// GIT_ASKPASS.
+	UpstreamEnv []string
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -168,7 +173,7 @@ func (s *Service) CreateRepo(ctx context.Context, req api.CreateRepoRequest) (ap
 		}
 		os.Remove(bundle)
 	} else if upstream != "" {
-		if _, err := git(ctx, tmp, upstreamEnv, nil, nil, "fetch", "--quiet", "--no-tags", upstream, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
+		if _, err := git(ctx, tmp, s.upEnv(), nil, nil, "fetch", "--quiet", "--no-tags", upstream, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
 			return api.Repository{}, rpc.Unavailable("fetch from upstream failed: %v", err)
 		}
 	}
@@ -498,6 +503,11 @@ func (s *Service) PushBundle(ctx context.Context, req api.PushBundleRequest) (ap
 // upstreamEnv makes Git fail instead of asking for a password or a host key.
 var upstreamEnv = []string{"GIT_SSH_COMMAND=ssh -o BatchMode=yes"}
 
+// upEnv gives the environment of a Git command that talks to an upstream.
+func (s *Service) upEnv() []string {
+	return append(slices.Clone(upstreamEnv), s.UpstreamEnv...)
+}
+
 var scpRE = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/~-]+$`)
 
 func (s *Service) validUpstream(u string) bool {
@@ -518,7 +528,7 @@ func (s *Service) fetchUpstream(ctx context.Context, name string, m meta) (local
 	}
 	dir := s.repoDir(name)
 	track := "refs/upstream/" + m.DefaultBranch
-	if _, err := git(ctx, dir, upstreamEnv, nil, nil, "fetch", "--quiet", "--no-tags", m.Upstream, "+refs/heads/"+m.DefaultBranch+":"+track); err != nil {
+	if _, err := git(ctx, dir, s.upEnv(), nil, nil, "fetch", "--quiet", "--no-tags", m.Upstream, "+refs/heads/"+m.DefaultBranch+":"+track); err != nil {
 		return "", "", rpc.Unavailable("fetch from upstream failed: %v", err)
 	}
 	if up, err = resolve(ctx, dir, track); err != nil {
@@ -588,7 +598,7 @@ func (s *Service) Publish(ctx context.Context, req api.PublishRequest) (api.Publ
 	if ok, err := isAncestor(ctx, dir, up, local); err != nil || !ok {
 		return api.PublishResult{Pushed: false, Commit: local, Message: msg("the upstream has commits that are not here; sync first")}, err
 	}
-	if _, err := git(ctx, dir, upstreamEnv, nil, nil, "push", "--quiet", "--no-verify", m.Upstream, local+":refs/heads/"+m.DefaultBranch); err != nil {
+	if _, err := git(ctx, dir, s.upEnv(), nil, nil, "push", "--quiet", "--no-verify", m.Upstream, local+":refs/heads/"+m.DefaultBranch); err != nil {
 		return api.PublishResult{Pushed: false, Commit: local, Message: msg(err.Error())}, nil
 	}
 	return api.PublishResult{Pushed: true, Commit: local}, nil
@@ -624,7 +634,7 @@ func (s *Service) publishBranch(ctx context.Context, repo string, m meta, branch
 	} else {
 		lease += ":" // the branch must not exist yet
 	}
-	if _, err := git(ctx, dir, upstreamEnv, nil, nil, "push", "--quiet", "--no-verify", lease, m.Upstream, sha+":refs/heads/"+branch); err != nil {
+	if _, err := git(ctx, dir, s.upEnv(), nil, nil, "push", "--quiet", "--no-verify", lease, m.Upstream, sha+":refs/heads/"+branch); err != nil {
 		return api.PublishResult{Pushed: false, Commit: sha, Message: msg(err.Error())}, nil
 	}
 	if _, err := git(ctx, dir, nil, nil, nil, "update-ref", "refs/published/"+branch, sha); err != nil {

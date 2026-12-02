@@ -111,6 +111,10 @@ type Config struct {
 	NoRenew  bool            `json:"no_renew"`
 	StateDir string          `json:"state_dir"`
 	Repos    map[string]Repo `json:"repos"`
+	// Forges are the forges of this runner that are not GitHub, by host
+	// name (for example "vcsstar.example.local"). A repository whose
+	// upstream is on such a host has its pull requests there.
+	Forges map[string]Forge `json:"forges"`
 	// Author is the Git author of the commits that the runner makes.
 	Author struct {
 		Name  string `json:"name"`
@@ -389,6 +393,12 @@ func stopAsked(ctx context.Context) <-chan string {
 func (r *Runner) Run(ctx context.Context) error {
 	if r.version == "" {
 		r.version = Version()
+	}
+	// The forges of the runner give their tokens to Git through a helper.
+	if env, err := r.gitAskpass(); err != nil {
+		return err
+	} else if len(env) > 0 && r.Source != nil {
+		r.Source.UpstreamEnv = env
 	}
 	if err := r.ensureRepos(ctx); err != nil {
 		return err
