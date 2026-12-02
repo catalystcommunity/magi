@@ -128,3 +128,39 @@ func TestTaskViewHasTheDecisionsOfItsStep(t *testing.T) {
 		t.Fatalf("a task that works: %+v", got)
 	}
 }
+
+// The description of a task for a persona tells the summary of the last
+// work round only, and the verdicts of the readers of the change. The
+// summary of an earlier round tells a design that the later round removed.
+func TestDescribeTaskTellsTheLastRoundAndTheReaders(t *testing.T) {
+	note := func(s string) []workflowapi.Progress { return []workflowapi.Progress{{Note: s}} }
+	run := workflowapi.Run{Id: "run_1", Definition: CodeChange, Status: "waiting", CurrentStep: "review",
+		Vars: map[string]string{"title": "Add the list", "checker.verdict": "revise", "review.model_verdict": "approve"},
+		History: []workflowapi.StepState{
+			{Step: "work", Status: "done", Outcome: ptr("done"), Progress: note("apprentice finished after 9 steps: the list is in the knowledge system")},
+			{Step: "check", Status: "done", Outcome: ptr("pass")},
+			{Step: "review", Status: "done", Outcome: ptr("revise")},
+			{Step: "work", Status: "done", Outcome: ptr("done"), Progress: note("apprentice finished after 5 steps: the list is in the artifact store. " + strings.Repeat("x", 600) + " END")},
+			{Step: "check", Status: "done", Outcome: ptr("pass")},
+			{Step: "review", Status: "waiting"},
+		}}
+	got := describeTask(run)
+	for _, want := range []string{"an earlier round", "the list is in the artifact store", " END", "the checker found defects; the model review found no defect",
+		"Do not say that the reviews passed", "Decisions: approve, revise, reject"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("no %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "knowledge system") {
+		t.Fatalf("the summary of the earlier round is in:\n%s", got)
+	}
+	run.Vars["checker.verdict"] = "approve"
+	if got := describeTask(run); strings.Contains(got, "Do not say") || !strings.Contains(got, "the checker found no defect") {
+		t.Fatalf("with two approvals:\n%s", got)
+	}
+	delete(run.Vars, "checker.verdict")
+	delete(run.Vars, "review.model_verdict")
+	if got := describeTask(run); strings.Contains(got, "Readers of the change") {
+		t.Fatalf("with no reader:\n%s", got)
+	}
+}
