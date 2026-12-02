@@ -191,6 +191,12 @@ DeviceHealth = {
   ? wakes: uint,
   ? turns: uint,
   ? dropped: uint,
+  ? alarm_volume: uint,
+  ? alarm_max: uint,
+  ? ringer: text,
+  ? dnd: text,
+  ? dnd_access: bool,
+  ? notify: bool,
 }
 DeviceReport = { at_ms: uint, health: DeviceHealth }
 

@@ -52,6 +52,9 @@ func (c *cli) attention(cmd string, args []string) (bool, error) {
 				state += " hands-free"
 			}
 			fmt.Printf("%s  %-8s %-24s seen %s%s\n", d.Id, d.Kind, d.Name, time.UnixMilli(int64(d.SeenMs)).Format("Jan 2 15:04"), state)
+			if line := soundLine(d.Health); line != "" {
+				fmt.Printf("    sound: %s\n", line)
+			}
 		}
 		return true, nil
 	case "notices":
@@ -167,6 +170,42 @@ func setHours(hours []magiapi.AttentionHours, urgency, spec string) ([]magiapi.A
 		return nil, errors.New("give the hours as HH:MM-HH:MM, or off")
 	}
 	return append(out, magiapi.AttentionHours{Urgency: urgency, Start: start, End: end}), nil
+}
+
+// soundLine builds the sound state line for a device health report.
+// It returns "" when the health is nil or has no sound fields.
+func soundLine(h *magiapi.DeviceHealth) string {
+	if h == nil {
+		return ""
+	}
+	var parts []string
+	if h.AlarmVolume != nil && h.AlarmMax != nil {
+		parts = append(parts, fmt.Sprintf("alarm %d/%d", *h.AlarmVolume, *h.AlarmMax))
+	}
+	if h.Ringer != nil {
+		parts = append(parts, "ringer "+*h.Ringer)
+	}
+	if h.Dnd != nil {
+		parts = append(parts, "dnd "+*h.Dnd)
+	}
+	if h.DndAccess != nil {
+		if *h.DndAccess {
+			parts = append(parts, "dnd access yes")
+		} else {
+			parts = append(parts, "dnd access no")
+		}
+	}
+	if h.Notify != nil {
+		if *h.Notify {
+			parts = append(parts, "notifications on")
+		} else {
+			parts = append(parts, "notifications off")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (c *cli) showAttention() error {

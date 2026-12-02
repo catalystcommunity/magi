@@ -1910,12 +1910,21 @@ Device.from_cbor = staticmethod(_device_from_cbor)
 
 def _encode_device_health_value(v: "DeviceHealth") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.dnd
+    if csil_x is not None:
+        csil_m["dnd"] = csil_x
     csil_x = v.turns
     if csil_x is not None:
         csil_m["turns"] = csil_x
     csil_x = v.wakes
     if csil_x is not None:
         csil_m["wakes"] = csil_x
+    csil_x = v.notify
+    if csil_x is not None:
+        csil_m["notify"] = csil_x
+    csil_x = v.ringer
+    if csil_x is not None:
+        csil_m["ringer"] = csil_x
     csil_x = v.battery
     if csil_x is not None:
         csil_m["battery"] = csil_x
@@ -1934,6 +1943,15 @@ def _encode_device_health_value(v: "DeviceHealth") -> Dict[Any, Any]:
     csil_x = v.window_s
     if csil_x is not None:
         csil_m["window_s"] = csil_x
+    csil_x = v.alarm_max
+    if csil_x is not None:
+        csil_m["alarm_max"] = csil_x
+    csil_x = v.dnd_access
+    if csil_x is not None:
+        csil_m["dnd_access"] = csil_x
+    csil_x = v.alarm_volume
+    if csil_x is not None:
+        csil_m["alarm_volume"] = csil_x
     return csil_m
 
 def _decode_device_health_value(tree: Any) -> "DeviceHealth":
@@ -1947,6 +1965,12 @@ def _decode_device_health_value(tree: Any) -> "DeviceHealth":
         wakes=(None if tree.get("wakes") is None else _csil_expect_uint(tree["wakes"])),
         turns=(None if tree.get("turns") is None else _csil_expect_uint(tree["turns"])),
         dropped=(None if tree.get("dropped") is None else _csil_expect_uint(tree["dropped"])),
+        alarm_volume=(None if tree.get("alarm_volume") is None else _csil_expect_uint(tree["alarm_volume"])),
+        alarm_max=(None if tree.get("alarm_max") is None else _csil_expect_uint(tree["alarm_max"])),
+        ringer=(None if tree.get("ringer") is None else _csil_expect_text(tree["ringer"])),
+        dnd=(None if tree.get("dnd") is None else _csil_expect_text(tree["dnd"])),
+        dnd_access=(None if tree.get("dnd_access") is None else _csil_expect_bool(tree["dnd_access"])),
+        notify=(None if tree.get("notify") is None else _csil_expect_bool(tree["notify"])),
     )
 
 

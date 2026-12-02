@@ -211,6 +211,12 @@ export interface DeviceHealth {
   wakes?: number;
   turns?: number;
   dropped?: number;
+  alarmVolume?: number;
+  alarmMax?: number;
+  ringer?: string;
+  dnd?: string;
+  dndAccess?: boolean;
+  notify?: boolean;
 }
 
 export interface DeviceReport {

@@ -4016,12 +4016,21 @@ func csilEncDeviceHealth(csilV DeviceHealth, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 8)
+	csilEntries := make(cborMap, 0, 14)
+	if csilV.Dnd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("dnd"), cborText((*csilV.Dnd))})
+	}
 	if csilV.Turns != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("turns"), cborUint((*csilV.Turns))})
 	}
 	if csilV.Wakes != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("wakes"), cborUint((*csilV.Wakes))})
+	}
+	if csilV.Notify != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("notify"), cborBool((*csilV.Notify))})
+	}
+	if csilV.Ringer != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("ringer"), cborText((*csilV.Ringer))})
 	}
 	if csilV.Battery != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("battery"), cborUint((*csilV.Battery))})
@@ -4040,6 +4049,15 @@ func csilEncDeviceHealth(csilV DeviceHealth, csilDepth int) (cborValue, error) {
 	}
 	if csilV.WindowS != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("window_s"), cborUint((*csilV.WindowS))})
+	}
+	if csilV.AlarmMax != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("alarm_max"), cborUint((*csilV.AlarmMax))})
+	}
+	if csilV.DndAccess != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("dnd_access"), cborBool((*csilV.DndAccess))})
+	}
+	if csilV.AlarmVolume != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("alarm_volume"), cborUint((*csilV.AlarmVolume))})
 	}
 	return csilEntries, nil
 }
@@ -4102,6 +4120,48 @@ func csilDecDeviceHealth(csilRoot cborValue) (DeviceHealth, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Dropped = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "alarm_volume"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AlarmVolume = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "alarm_max"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AlarmMax = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "ringer"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Ringer = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "dnd"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Dnd = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "dnd_access"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.DndAccess = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "notify"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Notify = &csilVal
 	}
 	return csilOut, nil
 }

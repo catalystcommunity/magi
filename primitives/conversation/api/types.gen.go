@@ -138,14 +138,20 @@ type Device struct {
 
 // DeviceHealth represents a structured data type
 type DeviceHealth struct {
-	Battery  *uint64 `json:"battery,omitempty" yaml:"battery,omitempty"`
-	Charging *bool   `json:"charging,omitempty" yaml:"charging,omitempty"`
-	WindowS  *uint64 `json:"window_s,omitempty" yaml:"window_s,omitempty"`
-	ListenS  *uint64 `json:"listen_s,omitempty" yaml:"listen_s,omitempty"`
-	SoundS   *uint64 `json:"sound_s,omitempty" yaml:"sound_s,omitempty"`
-	Wakes    *uint64 `json:"wakes,omitempty" yaml:"wakes,omitempty"`
-	Turns    *uint64 `json:"turns,omitempty" yaml:"turns,omitempty"`
-	Dropped  *uint64 `json:"dropped,omitempty" yaml:"dropped,omitempty"`
+	Battery     *uint64 `json:"battery,omitempty" yaml:"battery,omitempty"`
+	Charging    *bool   `json:"charging,omitempty" yaml:"charging,omitempty"`
+	WindowS     *uint64 `json:"window_s,omitempty" yaml:"window_s,omitempty"`
+	ListenS     *uint64 `json:"listen_s,omitempty" yaml:"listen_s,omitempty"`
+	SoundS      *uint64 `json:"sound_s,omitempty" yaml:"sound_s,omitempty"`
+	Wakes       *uint64 `json:"wakes,omitempty" yaml:"wakes,omitempty"`
+	Turns       *uint64 `json:"turns,omitempty" yaml:"turns,omitempty"`
+	Dropped     *uint64 `json:"dropped,omitempty" yaml:"dropped,omitempty"`
+	AlarmVolume *uint64 `json:"alarm_volume,omitempty" yaml:"alarm_volume,omitempty"`
+	AlarmMax    *uint64 `json:"alarm_max,omitempty" yaml:"alarm_max,omitempty"`
+	Ringer      *string `json:"ringer,omitempty" yaml:"ringer,omitempty"`
+	Dnd         *string `json:"dnd,omitempty" yaml:"dnd,omitempty"`
+	DndAccess   *bool   `json:"dnd_access,omitempty" yaml:"dnd_access,omitempty"`
+	Notify      *bool   `json:"notify,omitempty" yaml:"notify,omitempty"`
 }
 
 // DeviceReport represents a structured data type

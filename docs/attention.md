@@ -372,6 +372,18 @@ A device can report about itself with each `put-device` (`health`):
 | `wakes` | Wake names that the device heard from the person |
 | `turns` | Spoken turns that the device sent |
 | `dropped` | Turns that the voice print rejected |
+| `alarm_volume` | The volume of the alarm stream (0 to `alarm_max`) |
+| `alarm_max` | The highest volume of the alarm stream |
+| `ringer` | The ringer mode: `silent`, `vibrate`, or `normal` |
+| `dnd` | The interruption filter: `off`, `priority`, `none`, or `alarms` |
+| `dnd_access` | The app has permission to change the interruption filter |
+| `notify` | The app can show notifications |
+
+- Magi sends one notice of urgency `high` when a phone reports that it
+  cannot sound (the `notify` field is false, or the `dnd` field is
+  `none`). The notice comes once per device per bad state, and again
+  after the phone reported a good state between. A low alarm volume is
+  not such a state.
 
 - The conversation service keeps the last report on the device and each
   report for 14 days (`list-device-reports`). Only the person, or a

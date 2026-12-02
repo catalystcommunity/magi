@@ -1549,10 +1549,16 @@ export function fromDeviceCbor(bytes) {
 }
 export function toDeviceHealthCborValue(v) {
     const csilMap = new Map();
+    if (v.dnd !== undefined)
+        csilMap.set("dnd", v.dnd);
     if (v.turns !== undefined)
         csilMap.set("turns", v.turns);
     if (v.wakes !== undefined)
         csilMap.set("wakes", v.wakes);
+    if (v.notify !== undefined)
+        csilMap.set("notify", v.notify);
+    if (v.ringer !== undefined)
+        csilMap.set("ringer", v.ringer);
     if (v.battery !== undefined)
         csilMap.set("battery", v.battery);
     if (v.dropped !== undefined)
@@ -1565,6 +1571,12 @@ export function toDeviceHealthCborValue(v) {
         csilMap.set("listen_s", v.listenS);
     if (v.windowS !== undefined)
         csilMap.set("window_s", v.windowS);
+    if (v.alarmMax !== undefined)
+        csilMap.set("alarm_max", v.alarmMax);
+    if (v.dndAccess !== undefined)
+        csilMap.set("dnd_access", v.dndAccess);
+    if (v.alarmVolume !== undefined)
+        csilMap.set("alarm_volume", v.alarmVolume);
     return csilMap;
 }
 export function fromDeviceHealthCborValue(value) {
@@ -1577,6 +1589,12 @@ export function fromDeviceHealthCborValue(value) {
         wakes: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "wakes")),
         turns: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "turns")),
         dropped: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "dropped")),
+        alarmVolume: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "alarm_volume")),
+        alarmMax: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "alarm_max")),
+        ringer: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ringer")),
+        dnd: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "dnd")),
+        dndAccess: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "dnd_access")),
+        notify: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "notify")),
     };
 }
 export function toDeviceHealthCbor(v) {

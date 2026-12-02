@@ -522,7 +522,16 @@ data class DeviceHealth(
     val soundS: ULong? = null,
     val wakes: ULong? = null,
     val turns: ULong? = null,
-    val dropped: ULong? = null
+    val dropped: ULong? = null,
+    // wire key: alarm_volume
+    val alarmVolume: ULong? = null,
+    // wire key: alarm_max
+    val alarmMax: ULong? = null,
+    val ringer: String? = null,
+    val dnd: String? = null,
+    // wire key: dnd_access
+    val dndAccess: Boolean? = null,
+    val notify: Boolean? = null
 )
 
 /** PutDeviceRequest record. */

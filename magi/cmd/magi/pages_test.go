@@ -22,6 +22,7 @@ import (
 type fakePages struct {
 	magiapi.MagiService
 	pages   []magiapi.Page
+	devices []magiapi.Device
 	got     []string // the ids that get-page asked for
 	runners []magiapi.RunnerInfo
 	release *string
@@ -29,6 +30,10 @@ type fakePages struct {
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {
 	return magiapi.ListPagesResponse{Pages: f.pages}, nil
+}
+
+func (f *fakePages) ListDevices(context.Context, magiapi.ListDevicesRequest) (magiapi.ListDevicesResponse, error) {
+	return magiapi.ListDevicesResponse{Devices: f.devices}, nil
 }
 
 func (f *fakePages) GetPage(_ context.Context, r magiapi.GetPageRequest) (magiapi.Page, error) {
@@ -141,5 +146,41 @@ func TestPagesShowCommand(t *testing.T) {
 	}
 	if err := c.run("pages", []string{"show"}); err == nil || !strings.Contains(err.Error(), "pages show ID") {
 		t.Fatalf("missing id error %v", err)
+	}
+}
+
+// devices shows the sound state of a device that reported it.
+func TestDevicesCommand(t *testing.T) {
+	av, am := uint64(3), uint64(7)
+	devices := []magiapi.Device{
+		{Id: "phone-0001", Kind: "phone", Name: "Pixel", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+				Ringer: ptr("vibrate"), Dnd: ptr("none"), DndAccess: ptr(false), Notify: ptr(true)}},
+		{Id: "tablet-0001", Kind: "tablet", Name: "Tablet", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{Battery: ptr(uint64(50))}},
+	}
+	f := &fakePages{devices: devices}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+	out := capture(t, func() error { return c.run("devices", nil) })
+	for _, want := range []string{
+		"phone-0001  phone    Pixel",
+		"    sound: alarm 3/7, ringer vibrate, dnd none, dnd access no, notifications on",
+		"tablet-0001  tablet   Tablet",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("devices output %q misses %q", out, want)
+		}
+	}
+	// A device whose Health has only Battery prints no sound: line.
+	if strings.Contains(out, "tablet-0001") && strings.Contains(out, "sound:") {
+		// The sound: line for tablet should not appear.
+		lines := strings.Split(out, "\n")
+		for i, line := range lines {
+			if strings.Contains(line, "tablet-0001") && i+1 < len(lines) && strings.Contains(lines[i+1], "sound:") {
+				t.Fatalf("tablet should not have a sound: line")
+			}
+		}
 	}
 }

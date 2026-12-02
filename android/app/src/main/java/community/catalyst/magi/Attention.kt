@@ -74,6 +74,8 @@ object Attention {
         val scale = b?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
         val status = b?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
         val c = Talk.counters
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         return DeviceHealth(
             battery = if (level >= 0 && scale > 0) (level * 100 / scale).toULong() else null,
             charging = if (status < 0) null else status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL,
@@ -82,7 +84,13 @@ object Attention {
             soundS = c?.soundMs?.getAndSet(0)?.let { (it / 1000).toULong() },
             wakes = c?.wakes?.getAndSet(0)?.toULong(),
             turns = c?.turns?.getAndSet(0)?.toULong(),
-            dropped = c?.dropped?.getAndSet(0)?.toULong())
+            dropped = c?.dropped?.getAndSet(0)?.toULong(),
+            alarmVolume = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM).toULong(),
+            alarmMax = am.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM).toULong(),
+            ringer = SoundState.ringer(am.ringerMode),
+            dnd = SoundState.dnd(nm.currentInterruptionFilter),
+            dndAccess = nm.isNotificationPolicyAccessGranted,
+            notify = nm.areNotificationsEnabled())
     }
 
     const val EXTRA_MIC = "community.catalyst.magi.MIC"
