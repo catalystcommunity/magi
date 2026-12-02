@@ -532,34 +532,40 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment) (v
 	return res.Verdict, res.Summary
 }
 
-// outputSection holds one section of check output. A section starts with
-// "== <lang>", "--- FAIL:", or "FAILED". "FAIL:" marks the end of the
-// current section without starting a new one. The global section
-// (before the first header) has failed: true so that global environment
-// errors are still detected.
+// outputSection holds one section of check output. A section starts only at
+// a line that starts with "== ". The global section (before the first "== ")
+// has failed: true so that global environment errors are still detected.
 type outputSection struct {
 	lines  []string
 	failed bool
 }
 
-// outputSections splits check output into sections. A section starts with
-// "== <lang>", "--- FAIL:", or "FAILED". "FAIL:" marks the end of the
-// current section without starting a new one. A section that starts with
-// "--- FAIL:", "FAIL:", or "FAILED" is failed. The global section
-// (before any header) is failed so that global environment errors are
-// still detected.
+// outputSections splits check output into sections. A section starts only at
+// a line that starts with "== ". A section failed when one of its lines
+// (after TrimSpace) starts with "FAIL" or "--- FAIL:". This covers "FAIL:
+// <name>" of tools/check.sh, the "FAIL" lines of go test, and "FAILED
+// (errors=1)" of Python unittest. A line that only ends in "FAILED" does not
+// make a section failed. The global section (before the first "== ") is
+// failed so that global environment errors are still detected.
 func outputSections(output string) []outputSection {
 	sections := []outputSection{{failed: true}}
 	for _, line := range strings.Split(output, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "== ") {
 			sections = append(sections, outputSection{failed: false})
-		} else if strings.HasPrefix(t, "--- FAIL:") || t == "FAILED" || strings.HasSuffix(t, " FAILED") {
-			sections = append(sections, outputSection{failed: true})
-		} else if strings.HasPrefix(t, "FAIL:") {
-			sections[len(sections)-1].failed = true
 		}
 		sections[len(sections)-1].lines = append(sections[len(sections)-1].lines, line)
+	}
+	// Mark a section as failed when one of its lines starts with "FAIL" or
+	// "--- FAIL:".
+	for i := range sections {
+		for _, line := range sections[i].lines {
+			t := strings.TrimSpace(line)
+			if strings.HasPrefix(t, "FAIL") || strings.HasPrefix(t, "--- FAIL:") {
+				sections[i].failed = true
+				break
+			}
+		}
 	}
 	return sections
 }

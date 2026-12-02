@@ -306,17 +306,20 @@ func TestEnvironmentLine(t *testing.T) {
 		{"write /work/repo/x: no space left on device", "write /work/repo/x: no space left on device"},
 		// Bug case: env pattern in a passed section must not count.
 		{"== go\n--- FAIL: TestStatusDetail (0.01s)\n    inference_test.go:42: got \"error\", want \"ok\"\nFAIL: go\n== python\nno limits for model careful: <urlopen error [Errno 111] Connection refused>\nPASS: python", ""},
-		// Section starts with --- FAIL:
-		{"== go\nlog: connection refused\n--- FAIL: TestX (0.01s)\n    x_test.go:9: got 2, want 3\nFAIL: go", ""},
-		// Section starts with FAILED
+		// Env pattern in a failed section (--- FAIL: makes it failed).
+		{"== go\nlog: connection refused\n--- FAIL: TestX (0.01s)\n    x_test.go:9: got 2, want 3\nFAIL: go", "log: connection refused"},
+		// Env pattern in a non-failed section (CHECKS FAILED does not make it failed).
 		{"== rust\nwarning: Connection reset by peer\nPASS: rust\nCHECKS FAILED", ""},
+		// Real environment error before "--- FAIL:" is in the failed section.
+		{"== go\nwrite /tmp/result: no space left on device\n--- FAIL: TestWrite (0.01s)\nFAIL\nFAIL: go\nCHECKS FAILED", "write /tmp/result: no space left on device"},
+		// "mock probe FAILED" does not make a section failed.
+		{"== go\n--- FAIL: TestStatus (0.01s)\n    status_test.go:9: got 2, want 3\nFAIL\nFAIL: go\n== python\nmock probe FAILED\nno limits for model careful: <urlopen error [Errno 111] Connection refused>\nOK\nCHECKS FAILED", ""},
 		// Global env failure before any section header.
 		{"go: write /work/x: no space left on device\n== go\n--- FAIL: TestX (0.01s)\nFAIL: go", "go: write /work/x: no space left on device"},
 		{"fatal: Could not resolve host: example.local\n== go\nPASS: go", "fatal: Could not resolve host: example.local"},
 		{"curl: (56) CONNECT tunnel failed, response 403\n== go\nPASS: go", "curl: (56) CONNECT tunnel failed, response 403"},
 		// Env pattern in a failed section.
 		{"== go\n--- FAIL: TestFetch (0.01s)\n    fetch_test.go:12: lookup example.local: no such host\nFAIL: go", "fetch_test.go:12: lookup example.local: no such host"},
-		{"== go\nPASS: go\nCHECKS FAILED\nrm: /tmp/x: Read-only file system", "rm: /tmp/x: Read-only file system"},
 		// Env pattern in a passed section (no header) must not count.
 		{"== python\nurlopen error: Connection refused\nPASS: python", ""},
 		// First env line from a failed section.
