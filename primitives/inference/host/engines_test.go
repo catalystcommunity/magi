@@ -36,13 +36,7 @@ func twoEngines(t *testing.T, opts ...func(*Config)) (*env, *api.InferenceClient
 // and the model name of the answer.
 func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	t.Helper()
-	// Create a per-request release signal so the caller can wait for
-	// the handler to finish releasing (inFlight drops, hold moves).
-	key := fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
-	done := make(chan struct{})
-	e.releaseMu.Lock()
-	e.releaseCh[key] = done
-	e.releaseMu.Unlock()
+	key, done := e.releaseSignal(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"note":%q}`, model, extra)))
 	req.Header.Set("Authorization", "Bearer "+e.tok(Scope))
 	req.Header.Set("X-Release-Key", key)
@@ -52,7 +46,6 @@ func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	// Wait for the handler to finish releasing this request.
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

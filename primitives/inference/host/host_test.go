@@ -146,17 +146,24 @@ func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
 	return e
 }
 
+// releaseSignal creates a per-request release signal. The caller sets the
+// X-Release-Key header to the returned key, and waits on the returned
+// channel after reading the response body.
+func (e *env) releaseSignal(t *testing.T) (key string, done chan struct{}) {
+	t.Helper()
+	key = fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
+	done = make(chan struct{})
+	e.releaseMu.Lock()
+	e.releaseCh[key] = done
+	e.releaseMu.Unlock()
+	return key, done
+}
+
 func (e *env) advance(d time.Duration) { e.mu.Lock(); e.now = e.now.Add(d); e.mu.Unlock() }
 
 func (e *env) chat(t *testing.T, tok string) (int, string, string) {
 	t.Helper()
-	// Create a per-request release signal so the caller can wait for
-	// the handler to finish releasing (inFlight drops, hold moves).
-	key := fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
-	done := make(chan struct{})
-	e.releaseMu.Lock()
-	e.releaseCh[key] = done
-	e.releaseMu.Unlock()
+	key, done := e.releaseSignal(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"local"}`))
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
