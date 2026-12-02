@@ -127,6 +127,11 @@ func (s *System) startInvestigation(ctx context.Context, owner string, from orig
 	// mode it is the question.
 	vars := map[string]string{"title": title, "instructions": question, "mode": QuestionMode, "repo": repo, "runner": runner,
 		"stream": from.stream, "utterance": from.utterance, "persona": from.persona, dispatchVar: from.dispatch}
+	// The question does not use the words of the person. The run keeps
+	// them for a change that the persona starts from the answer.
+	if r := strings.TrimSpace(from.request); r != "" {
+		vars["request"] = clip(r, maxRequest)
+	}
 	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: Investigation, Vars: vars, Owner: ptr(owner), Key: optional(from.key)})
 }
 

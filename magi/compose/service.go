@@ -10,6 +10,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
 	speechapi "github.com/catalystcommunity/magi/primitives/speech/api"
@@ -92,6 +93,17 @@ type origin struct {
 
 // maxRequest limits the words of the person in the data of a task.
 const maxRequest = 8000
+
+// requestOf gives the words of the person for the work that a turn
+// starts: the message of the turn, or, in the turn of an event, the words
+// that started the task of that event. Without the second part, a change
+// that follows the answer to a question loses the words of the person.
+func requestOf(a workflowapi.Assignment, utt conversationapi.Utterance) string {
+	if utt.AuthorKind == "human" {
+		return utt.Text
+	}
+	return a.Vars["request"]
+}
 
 // startCodeChange starts a code-change run owned by owner. ctx must carry
 // the service token. The run reports to the stream of from. model is the

@@ -157,6 +157,11 @@ func TestInvestigation(t *testing.T) {
 		run.Vars["runner"] != runner || run.Vars["repo"] != "magi" || run.Vars["persona"] != Engineering || run.Vars["publisher"] != "" || run.Vars["lessons"] != "" {
 		t.Fatalf("run = %+v", run.Vars)
 	}
+	// The run keeps the words of the person for a change after the answer.
+	const words = "Why does the event chain stop at four?"
+	if run.Vars["request"] != words {
+		t.Fatalf("the request of the investigation = %q", run.Vars["request"])
+	}
 	au, err := s.restore(person, run.Vars)
 	if err != nil || len(au.Grants) != 0 || au.Persona != Engineering {
 		t.Fatalf("the dispatch of the investigation = %+v, %v: want no grants", au, err)
@@ -220,6 +225,21 @@ func TestInvestigation(t *testing.T) {
 	ev, err := s.Conversation.GetUtterance(ctx, conversationapi.GetUtteranceRequest{Id: evs[0].Vars["utterance"], Person: &person, Persona: ptr(Engineering)})
 	if err != nil || ev.AuthorKind != "system" || !strings.Contains(ev.Text, run.Id) || !strings.Contains(ev.Text, "has an answer to its question") || strings.Contains(ev.Text, "events.go") {
 		t.Fatalf("the event message = %+v, %v: want the task and no text of the task", ev, err)
+	}
+	// A change that the persona starts from the answer has no message of
+	// the person in its turn: it gets the words that started the question.
+	if evs[0].Vars["request"] != words {
+		t.Fatalf("the request of the event turn = %q", evs[0].Vars["request"])
+	}
+	if _, err := s.Workflow.PutDefinition(ctx, codeChangeDefinition(true)); err != nil {
+		t.Fatal(err)
+	}
+	evTurn := &toolTurn{a: turn, as: conversationLens{person: person, persona: Engineering}, utt: ev,
+		ts: &turnState{pages: map[string]bool{}, effects: map[string]effect{}}, tools: profiles[Engineering].tools}
+	started := s.toolGate(ctx, evTurn, "start_code_change", map[string]string{"title": "Raise the limit", "instructions": "Raise the chain limit to 6."})
+	changes, err := s.Workflow.ListRuns(ctx, workflowapi.ListRunsRequest{Definition: ptr(CodeChange)})
+	if err != nil || len(changes.Runs) != 1 || changes.Runs[0].Vars["request"] != words {
+		t.Fatalf("the change of the event turn (%q): runs %+v, %v: want the words of the person", started.Out, changes.Runs, err)
 	}
 	if _, err := s.personaTurn(ctx, turn, nil); err != nil {
 		t.Fatal(err)

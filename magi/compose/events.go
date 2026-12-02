@@ -192,6 +192,11 @@ func (s *System) wakeFor(ctx context.Context, a workflowapi.Assignment, report, 
 	if n := a.Vars["owner_name"]; n != "" {
 		vars["owner_name"] = n
 	}
+	// The turn of an event has no message of the person. The words that
+	// started the task of the event go with it (requestOf).
+	if r := a.Vars["request"]; r != "" {
+		vars["request"] = r
+	}
 	if _, err := s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: PersonaEvent, Vars: vars, Owner: ptr(a.Owner), Key: &key}); err != nil {
 		s.Log.Warn("event: start", "run", a.Run, "err", err)
 		return false

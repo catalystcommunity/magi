@@ -673,9 +673,7 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			return refusal("the task did not start.", "Only the person can say that the checks alone approve a change, and the newest message of the person does not say it.",
 				"Start the task again with no approval argument: the rule of the repository then holds."), nil
 		}
-		if utt.AuthorKind == "human" {
-			from.request = utt.Text
-		}
+		from.request = requestOf(a, utt)
 		run, err := s.startCodeChange(ctx, a.Owner, from, args["title"], args["instructions"], args["repo"], args["runner"], "", "", gate)
 		if err != nil {
 			return "error: " + err.Error(), nil
