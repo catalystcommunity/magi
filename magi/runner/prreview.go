@@ -181,7 +181,7 @@ func feedbackOf(head, after string, now time.Time, reviews []prReview, inline, c
 	}
 	return feedback{State: "revise", By: strings.Join(by, ", "),
 		Comment: "The review of the pull request asks for these changes. Do each one.\n\n" + cut(strings.TrimSpace(b.String()), feedbackMax),
-		At:      newest.UTC().Format(time.RFC3339)}
+		At:      newest.UTC().Format(time.RFC3339Nano)}
 }
 
 // ghList reads all pages of a list of the GitHub API with the gh command

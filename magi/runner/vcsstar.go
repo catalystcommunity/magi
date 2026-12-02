@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,7 +43,8 @@ type Forge struct {
 	TokenFile string `json:"token_file"`
 	// Grant is the name of the variable of the egress secret rule that
 	// permits a task to merge on this forge (for example VCSSTAR_TOKEN).
-	// With no name, each task of a repository on the forge can merge.
+	// With no name, no task merges: the token of the runner is for each
+	// task, and only the grant says which task may use it for a merge.
 	Grant string `json:"grant"`
 }
 
@@ -70,7 +72,9 @@ func (r *Runner) vcsOf(address string) (v vcsRepo, number uint64, ok bool) {
 		address = m[1] + "/" + m[2] + "/" + m[3]
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || !(u.Scheme == "https" || (u.Scheme == "http" && loopback(u.Hostname()))) {
+		// The token goes with each call: only HTTPS carries it. A test
+		// instance on this machine is the one exception.
 		return vcsRepo{}, 0, false
 	}
 	f, found := r.Cfg.Forges[u.Host]
@@ -82,6 +86,11 @@ func (r *Runner) vcsOf(address string) (v vcsRepo, number uint64, ok bool) {
 		return vcsRepo{}, 0, false
 	}
 	return vcsRepo{origin: u.Scheme + "://" + u.Host, org: parts[0], name: parts[1], forge: f}, number, true
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // vcsTransport carries the calls of the VCSStar client: one POST of a
@@ -113,55 +122,69 @@ const (
 func (t *vcsTransport) CallReply(ctx context.Context, service, op string, req []byte) (vcs.WireReply, error) {
 	name := service + "/" + op
 	rq := rpctransport.NewRpcRequest(service, op, req)
+	token := ""
 	if t.tokenFile != "" {
 		b, err := os.ReadFile(expandHome(t.tokenFile))
 		if err != nil {
 			return vcs.WireReply{}, fmt.Errorf("VCSStar %s: the token file: %w", name, err)
 		}
-		if tok := strings.TrimSpace(string(b)); tok != "" {
-			rq = rq.WithAuth(tok)
+		if token = strings.TrimSpace(string(b)); token != "" {
+			rq = rq.WithAuth(token)
 		}
+	}
+	// No text of an error has the token, also when the other side sends
+	// it back: an error goes to logs and to messages for the person.
+	clean := func(text string) string {
+		if token == "" {
+			return text
+		}
+		return strings.ReplaceAll(text, token, "[token]")
+	}
+	fail := func(format string, args ...any) (vcs.WireReply, error) {
+		return vcs.WireReply{}, errors.New(clean(fmt.Sprintf("VCSStar %s: ", name) + fmt.Sprintf(format, args...)))
 	}
 	body, err := rq.Encode()
 	if err != nil {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: %w", name, err)
+		return fail("%v", err)
 	}
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, t.origin+"/csil/v1/rpc", bytes.NewReader(body))
 	if err != nil {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: %w", name, err)
+		return fail("%v", err)
 	}
 	hr.Header.Set("Content-Type", "application/cbor")
 	hr.Header.Set("Accept", "application/cbor")
 	hr.Header.Set("User-Agent", "magi-runner")
 	c := t.client
 	if c == nil {
-		c = &http.Client{Timeout: 60 * time.Second}
+		// A redirect would send the body, with the token, to a different
+		// address: the answer of a redirect is an error.
+		c = &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	resp, err := c.Do(hr)
 	if err != nil {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: %w", name, err)
+		return fail("%v", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: %w", name, err)
+		return fail("%v", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: HTTP %d", name, resp.StatusCode)
+		return fail("HTTP %d", resp.StatusCode)
 	}
 	out, err := rpctransport.DecodeRpcResponse(raw)
 	if err != nil {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: the answer cannot be read: %w", name, err)
+		return fail("the answer cannot be read: %v", err)
 	}
 	if !out.Status.IsOk() {
-		return vcs.WireReply{}, fmt.Errorf("VCSStar %s: transport status %d: %s", name, out.Status.Code(), deref(out.Error))
+		return fail("transport status %d: %s", out.Status.Code(), deref(out.Error))
 	}
 	if out.Variant != nil && *out.Variant == "ServiceError" {
 		se, err := vcs.DecodeServiceError(out.Payload)
 		if err != nil {
-			return vcs.WireReply{}, fmt.Errorf("VCSStar %s: an error that cannot be read: %w", name, err)
+			return fail("an error that cannot be read: %v", err)
 		}
-		return vcs.WireReply{}, &vcsError{op: name, Code: se.Code, Message: se.Message}
+		return vcs.WireReply{}, &vcsError{op: name, Code: se.Code, Message: clean(se.Message)}
 	}
 	return vcs.WireReply{Variant: out.Variant, Payload: out.Payload}, nil
 }
@@ -203,7 +226,7 @@ func (v vcsRepo) vcsOpen(ctx context.Context, branch, base, title, body string) 
 		return "", err
 	}
 	for _, p := range page.PullRequests {
-		if p.Head.Ref == branchRef(branch) && p.Head.Repo.Org == v.org && p.Head.Repo.Name == v.name {
+		if p.Head.Ref == branchRef(branch) && p.BaseRef == branchRef(base) && p.Head.Repo.Org == v.org && p.Head.Repo.Name == v.name {
 			return v.prURL(p.Number), nil
 		}
 	}
@@ -244,11 +267,9 @@ func who(i vcs.Identity) string {
 }
 
 // vcsTime gives a time of VCSStar (milliseconds) in the form of the
-// feedback code, in whole seconds: the time of the newest item that went
-// to the apprentice is kept in that form, and an item must not be newer
-// than its own time by a part of a second.
+// feedback code.
 func vcsTime(t vcs.Timestamp) string {
-	return time.UnixMilli(int64(t)).UTC().Truncate(time.Second).Format(time.RFC3339)
+	return time.UnixMilli(int64(t)).UTC().Format(time.RFC3339Nano)
 }
 
 // vcsFeedback reads the reviews and the comments of a pull request and
@@ -272,21 +293,31 @@ func (v vcsRepo) vcsFeedback(ctx context.Context, number uint64, after string, n
 	if err != nil {
 		return feedback{}, err
 	}
+	// The role of each author. An error is an error of the read: with a
+	// guess, the text of a person who can write is lost, and the time of
+	// the newest item moves past it.
 	repos := vcs.NewReposClient(tr)
 	roles := map[string]string{}
-	association := func(i vcs.Identity) string {
+	var authors []vcs.Identity
+	for _, rv := range revs.Reviews {
+		authors = append(authors, rv.Reviewer)
+	}
+	for _, c := range coms.Comments {
+		authors = append(authors, c.Author)
+	}
+	for _, i := range authors {
 		id := i.UserId + "@" + i.Domain
-		if id == p.Author.UserId+"@"+p.Author.Domain {
-			return "NONE"
+		if _, ok := roles[id]; ok || id == p.Author.UserId+"@"+p.Author.Domain {
+			continue
 		}
-		role, ok := roles[id]
-		if !ok {
-			if got, err := repos.GetRole(ctx, vcs.GetRoleRequest{Ctx: vcsCtx(), Repo: v.ref(), Identity: id}); err == nil {
-				role = deref(got.Role)
-			}
-			roles[id] = role
+		got, err := repos.GetRole(ctx, vcs.GetRoleRequest{Ctx: vcsCtx(), Repo: v.ref(), Identity: id})
+		if err != nil {
+			return feedback{}, err
 		}
-		switch role {
+		roles[id] = deref(got.Role)
+	}
+	association := func(i vcs.Identity) string {
+		switch roles[i.UserId+"@"+i.Domain] {
 		case "write", "maintain", "admin", "owner":
 			return "COLLABORATOR"
 		}
@@ -327,10 +358,11 @@ func (v vcsRepo) rulesFor(ctx context.Context, tr *vcsTransport, base string) ([
 	if err != nil {
 		return nil, err
 	}
-	def := ""
-	if repo, err := repos.Get(ctx, req); err == nil {
-		def = repo.DefaultBranch
+	repo, err := repos.Get(ctx, req)
+	if err != nil {
+		return nil, err
 	}
+	def := repo.DefaultBranch
 	short := strings.TrimPrefix(base, "refs/heads/")
 	var out []vcs.BranchProtection
 	for _, p := range all.Protections {
@@ -395,11 +427,13 @@ var mergeOrder = []string{"merge", "rebase", "squash"}
 // refusal for a check is a wait or a failed check, as for GitHub.
 func (v vcsRepo) vcsMerge(ctx context.Context, p vcs.PullRequest) (mergeAnswer, error) {
 	tr := v.transport()
+	rules, err := v.rulesFor(ctx, tr, p.BaseRef)
+	if err != nil {
+		return mergeAnswer{}, err
+	}
 	kinds := mergeOrder
-	if rules, err := v.rulesFor(ctx, tr, p.BaseRef); err == nil {
-		for _, rule := range rules {
-			kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return !slices.Contains(rule.AllowedMergeKinds, k) })
-		}
+	for _, rule := range rules {
+		kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return !slices.Contains(rule.AllowedMergeKinds, k) })
 	}
 	if len(kinds) == 0 {
 		return mergeAnswer{Message: "the rules of the branch permit no merge kind"}, nil
@@ -440,9 +474,9 @@ func vcsChecks(message string) string {
 // gitAskpass writes the helper that gives Git the token of a forge of
 // this runner for a fetch or a push over HTTPS, and gives the variables
 // for the Git commands. The helper has the path of each token file and
-// not a token. Git asks it with the address in the question, so each
-// forge gets only its own token; GitHub and the other hosts get nothing
-// from it and use the credentials of the machine as before.
+// not a token. It answers only the two questions of Git for the exact
+// HTTPS address of a forge; each other host gets nothing from it and
+// uses the credentials of the machine as before.
 func (r *Runner) gitAskpass() ([]string, error) {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n# Written by the runner at its start. Git calls it with its question.\ncase \"$1\" in\n")
@@ -453,7 +487,7 @@ func (r *Runner) gitAskpass() ([]string, error) {
 			continue
 		}
 		n++
-		fmt.Fprintf(&b, "  Username*%s*) echo magi ;;\n  *%s*) cat %s ;;\n", host, host, shellQuote(expandHome(f.TokenFile)))
+		fmt.Fprintf(&b, "  \"Username for 'https://%[1]s': \") echo magi ;;\n  \"Password for 'https://magi@%[1]s': \") cat %[2]s ;;\n", host, shellQuote(expandHome(f.TokenFile)))
 	}
 	b.WriteString("esac\n")
 	if n == 0 {

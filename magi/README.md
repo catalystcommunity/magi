@@ -266,12 +266,18 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     one repository. The apprentice gets no VCSStar credential.
   - Git fetches and pushes over HTTPS with the same token. The runner
     writes a helper for Git (`git-askpass.sh` in its state directory) that
-    has the path of the token file, not the token.
+    has the path of the token file, not the token. The helper answers
+    only for the exact address of a forge of the runner.
   - `grant` names the variable of an egress secret rule. `pr-merge`
     merges only for a task whose dispatch has that grant (Magi gives the
     variables of the grants with the egress access of the task). The rule
     needs no host: it is the permission, and the token stays on the
-    runner. With no `grant`, each task of the repository can merge.
+    runner. With no `grant`, no task merges. The runner merges only the
+    pull request of the task: in its repository, from the branch
+    `magi/<task>`, into the default branch, and only when it read the
+    checks as green.
+  - The host must have HTTPS. The runner follows no redirect, and no
+    error text has the token.
   - The merge kind is the first of merge, rebase, squash that all branch
     rules of the base permit. The required checks are those of the branch
     rules and those of `checks` of the repository.

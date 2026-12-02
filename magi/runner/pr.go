@@ -431,29 +431,46 @@ type mergeAnswer struct {
 // which task may use it.
 func (r *Runner) starMerge(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, star vcsRepo, number uint64) (Result, error) {
 	url := a.Vars["pr.url"]
-	if g := star.forge.Grant; g != "" {
-		ok, err := r.hasGrant(ctx, st, g)
-		if err != nil {
-			return Result{}, err
-		}
-		if !ok {
-			msg := "this task may not merge on " + star.origin + ": it has no grant of that forge"
-			r.report(ctx, st, "normal", "Merge failed", "I could not merge the pull request "+url+": "+msg)
-			return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg, "pr.ci_waits": "0"}}, nil
-		}
+	refuse := func(msg string) (Result, error) {
+		r.report(ctx, st, "normal", "Merge failed", "I could not merge the pull request "+url+": "+msg)
+		return Result{Outcome: "fail", Outputs: map[string]string{"pr.merge_error": msg, "pr.ci_waits": "0"}}, nil
 	}
-	ci, pr, err := star.vcsCI(ctx, number, r.Cfg.Repos[a.Vars["repo"]].Checks)
+	if star.forge.Grant == "" {
+		return refuse("the runner has no grant name for " + star.origin + ", so no task merges there (the setting \"grant\" of the forge)")
+	}
+	ok, err := r.hasGrant(ctx, st, star.forge.Grant)
 	if err != nil {
 		return Result{}, err
 	}
-	switch ci.State {
-	case "merged":
+	if !ok {
+		return refuse("this task may not merge on " + star.origin + ": it has no grant of that forge")
+	}
+	// The token of the runner merges only the pull request of this task:
+	// in the repository of the task, from its branch, into the default
+	// branch.
+	repo := r.Cfg.Repos[a.Vars["repo"]]
+	if own, _, isStar := r.vcsOf(repo.Upstream); !isStar || own.origin != star.origin || own.org != star.org || own.name != star.name {
+		return refuse("the pull request is not in the repository of the task")
+	}
+	ci, pr, err := star.vcsCI(ctx, number, repo.Checks)
+	if err != nil {
+		return Result{}, err
+	}
+	if ci.State == "merged" {
 		r.report(ctx, st, "normal", "Merged", "The pull request is merged: "+url)
 		return Result{Outcome: "merged", Outputs: map[string]string{"publish.commit": ci.Sha, "pr.merged": "person"}}, nil
+	}
+	if pr.Head.Ref != branchRef("magi/"+st.Run) || pr.BaseRef != branchRef(repo.DefaultBranch) || pr.Head.Repo.Org != star.org || pr.Head.Repo.Name != star.name {
+		return refuse(fmt.Sprintf("the pull request is from %s into %s, not from the branch of this task into %s", pr.Head.Ref, pr.BaseRef, repo.DefaultBranch))
+	}
+	switch ci.State {
+	case "green":
 	case "failed":
 		return r.prChecksFailed(ctx, a, st, ci.Detail), nil
-	case "pending":
-		return r.prChecksPending(ctx, a, st, ci.Detail), nil
+	default:
+		// "pending", and "unknown": the runner could not read the checks.
+		// Only checks that the runner read as green permit the merge.
+		return r.prChecksPending(ctx, a, st, firstNonEmpty(ci.Detail, "the checks could not be read")), nil
 	}
 	v, err := star.vcsMerge(ctx, pr)
 	if err != nil {
@@ -508,7 +525,8 @@ func (v mergeAnswer) checks() string {
 	return "pending"
 }
 
-// prCheckState gives the outcome of pr-check for the state on GitHub.
+// prCheckState gives the outcome of pr-check for the state of the pull
+// request on its forge.
 func (r *Runner) prCheckState(ctx context.Context, url string) (Result, error) {
 	if star, number, ok := r.vcsOf(url); ok {
 		res, _, err := star.vcsState(ctx, number)

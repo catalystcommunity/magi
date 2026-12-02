@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,6 +35,11 @@ type fakeStar struct {
 	roles    map[string]string
 	// refuse, when set, is the error of each merge.
 	refuse *vcs.ServiceError
+	// noStatuses and noRoles make those reads fail. echo makes the error
+	// of a pull request that is not there repeat the token of the call.
+	noStatuses, noRoles, echo bool
+	// redirect, when set, is where each call is sent.
+	redirect string
 	// What the fake got.
 	tokens []string
 	opened []vcs.OpenPrRequest
@@ -49,6 +55,10 @@ func (f *fakeStar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.redirect != "" {
+		http.Redirect(w, r, f.redirect+r.URL.Path, http.StatusTemporaryRedirect)
+		return
+	}
 	f.tokens = append(f.tokens, deref(rq.Auth))
 	reply := func(variant string, payload []byte, err error) {
 		if err != nil {
@@ -94,6 +104,10 @@ func (f *fakeStar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		in, _ := vcs.DecodePrRef(rq.Payload)
 		p := find(in.Number)
 		if p == nil {
+			if f.echo {
+				fail(20, "no such pull request for the caller "+deref(rq.Auth))
+				return
+			}
 			fail(20, "no such pull request")
 			return
 		}
@@ -125,7 +139,19 @@ func (f *fakeStar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b, err := vcs.EncodeListCommentsResponse(vcs.ListCommentsResponse{Comments: append([]vcs.Comment{}, f.comments...)})
 		reply("ListCommentsResponse", b, err)
 	case "Statuses/list":
-		b, err := vcs.EncodeListStatusResponse(vcs.ListStatusResponse{Statuses: append([]vcs.CommitStatus{}, f.statuses...)})
+		in, _ := vcs.DecodeListStatusRequest(rq.Payload)
+		if f.noStatuses {
+			fail(1, "the statuses are not there now")
+			return
+		}
+		// Only the statuses of the commit that the caller asks for.
+		out := []vcs.CommitStatus{}
+		for _, st := range f.statuses {
+			if st.Sha == in.Sha && in.Repo.Org == "example" && in.Repo.Name == "project" {
+				out = append(out, st)
+			}
+		}
+		b, err := vcs.EncodeListStatusResponse(vcs.ListStatusResponse{Statuses: out})
 		reply("ListStatusResponse", b, err)
 	case "Repos/list-protections":
 		b, err := vcs.EncodeListProtectionsResponse(vcs.ListProtectionsResponse{Protections: append([]vcs.BranchProtection{}, f.rules...)})
@@ -135,6 +161,10 @@ func (f *fakeStar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply("Repo", b, err)
 	case "Repos/get-role":
 		in, _ := vcs.DecodeGetRoleRequest(rq.Payload)
+		if f.noRoles {
+			fail(1, "the roles are not there now")
+			return
+		}
 		out := vcs.RepoRoleResponse{Identity: in.Identity}
 		if role := f.roles[in.Identity]; role != "" {
 			out.Role = &role
@@ -158,7 +188,7 @@ func rule(pattern string, kinds []string, checks ...string) vcs.BranchProtection
 // repository of the fake.
 func starRunner(t *testing.T) (*Runner, *fakeStar, *fakeMagi, vcsRepo) {
 	t.Helper()
-	star := &fakeStar{roles: map[string]string{}, rules: []vcs.BranchProtection{rule("refs/heads/main", []string{"rebase"}), rule("@default", []string{"merge", "squash", "rebase"})}}
+	star := &fakeStar{roles: map[string]string{}, rules: []vcs.BranchProtection{rule("refs/heads/main", []string{"merge", "rebase"}), rule("@default", []string{"squash", "rebase"})}}
 	ts := httptest.NewServer(star)
 	t.Cleanup(ts.Close)
 	tok := filepath.Join(t.TempDir(), "token")
@@ -174,7 +204,8 @@ func starRunner(t *testing.T) (*Runner, *fakeStar, *fakeMagi, vcsRepo) {
 	t.Cleanup(ms.Close)
 	mtok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
 	host := strings.TrimPrefix(ts.URL, "http://")
-	r := &Runner{Cfg: Config{StateDir: t.TempDir(), Forges: map[string]Forge{host: {Kind: "vcsstar", TokenFile: tok, Grant: "VCSSTAR_TOKEN"}}},
+	r := &Runner{Cfg: Config{StateDir: t.TempDir(), Forges: map[string]Forge{host: {Kind: "vcsstar", TokenFile: tok, Grant: "VCSSTAR_TOKEN"}},
+		Repos: map[string]Repo{"r": {Upstream: ts.URL + "/example/project.git", DefaultBranch: "main", PullRequests: true}}},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Magi: magiapi.NewRunnerClient(rpc.NewClient(ms.URL, rpc.StaticToken(mtok)))}
 	repo, _, ok := r.vcsOf(ts.URL + "/example/project.git")
 	if !ok || repo.org != "example" || repo.name != "project" || repo.origin != ts.URL {
@@ -189,7 +220,13 @@ func TestVCSStarAddresses(t *testing.T) {
 	if got, n, ok := r.vcsOf(url); !ok || n != 7 || got.org != "example" || got.name != "project" || !strings.HasSuffix(url, "/example/project/pulls/7") {
 		t.Fatalf("the address of a pull request %q: %+v %d %v", url, got, n, ok)
 	}
-	for _, other := range []string{"https://github.com/example/project/pull/7", "https://github.com/example/project.git", "https://other.example.local/example/project/pulls/7", repo.origin + "/example", "not a url"} {
+	// A forge that is not on this machine must have HTTPS: the token goes
+	// with each call.
+	r.Cfg.Forges["forge.example.local"] = Forge{Kind: "vcsstar"}
+	if _, _, ok := r.vcsOf("https://forge.example.local/example/project.git"); !ok {
+		t.Error("an HTTPS forge of the runner is not taken")
+	}
+	for _, other := range []string{"http://forge.example.local/example/project.git", "https://github.com/example/project/pull/7", "https://github.com/example/project.git", "https://other.example.local/example/project/pulls/7", repo.origin + "/example", "not a url"} {
 		if _, _, ok := r.vcsOf(other); ok {
 			t.Errorf("%q is taken for a VCSStar address of this runner", other)
 		}
@@ -217,6 +254,10 @@ func TestVCSStarOpensOnePullRequest(t *testing.T) {
 		if tok != "vsk_test_token" {
 			t.Fatalf("a call with the token %q", tok)
 		}
+	}
+	// The same branch into a different base is a different pull request.
+	if other, err := repo.vcsOpen(ctx, "magi/run_1", "dev", "Say hello", "The body."); err != nil || other == url || len(star.opened) != 2 {
+		t.Fatalf("the branch into a different base: %q, %v, %d requests to open", other, err, len(star.opened))
 	}
 	res, _, err := repo.vcsState(ctx, 1)
 	if err != nil || res.Outcome != "open" {
@@ -284,6 +325,33 @@ func TestVCSStarMerge(t *testing.T) {
 		t.Fatalf("a task with no grant: %+v, %v, %d merges", res, err, len(star.merges))
 	}
 	fake.proxy = &magiapi.RunnerEgressProxy{Environment: "run_1", Env: map[string]string{"VCSSTAR_TOKEN": "magi-secret-vcsstar"}}
+	// A forge with no grant name: no task merges, also one with grants.
+	host := strings.TrimPrefix(repo.origin, "http://")
+	named := r.Cfg.Forges[host]
+	r.Cfg.Forges[host] = Forge{Kind: "vcsstar", TokenFile: named.TokenFile}
+	if res, err = r.prMerge(ctx, a, st); err != nil || res.Outcome != "fail" || !strings.Contains(res.Outputs["pr.merge_error"], "no grant name") || len(star.merges) != 0 {
+		t.Fatalf("a forge with no grant name: %+v, %v, %d merges", res, err, len(star.merges))
+	}
+	r.Cfg.Forges[host] = named
+	// A pull request that is not the one of the task: a different branch.
+	if _, err := repo.vcsOpen(ctx, "magi/run_other", "main", "t", "b"); err != nil {
+		t.Fatal(err)
+	}
+	wrong := a
+	wrong.Vars = map[string]string{"pr.url": repo.prURL(2), "repo": "r"}
+	if res, err = r.prMerge(ctx, wrong, st); err != nil || res.Outcome != "fail" || !strings.Contains(res.Outputs["pr.merge_error"], "not from the branch of this task") || len(star.merges) != 0 {
+		t.Fatalf("the pull request of a different task: %+v, %v, %d merges", res, err, len(star.merges))
+	}
+	// The runner cannot read the checks: no merge, the step waits.
+	star.mu.Lock()
+	star.noStatuses = true
+	star.mu.Unlock()
+	if res, err = r.prMerge(ctx, a, st); err != nil || res.Outcome != "pending" || len(star.merges) != 0 {
+		t.Fatalf("checks that the runner cannot read: %+v, %v, %d merges", res, err, len(star.merges))
+	}
+	star.mu.Lock()
+	star.noStatuses = false
+	star.mu.Unlock()
 
 	// VCSStar refuses for a required check: a wait, then a failed check.
 	star.refuse = &vcs.ServiceError{Code: vcsPrecondition, Message: "required check Reactorcide Checks has not reported for aaaa"}
@@ -323,7 +391,7 @@ func TestVCSStarMerge(t *testing.T) {
 	if _, err := repo.vcsOpen(ctx, "magi/run_2", "main", "t", "b"); err != nil {
 		t.Fatal(err)
 	}
-	_, pr, _ := repo.vcsState(ctx, 2)
+	_, pr, _ := repo.vcsState(ctx, 3)
 	// The fake permits only rebase: the runner tries merge, then rebase.
 	v, err := repo.vcsMerge(ctx, pr)
 	if err != nil || !v.Merged || len(star.merges) != 3 || star.merges[1].MergeKind != "merge" || star.merges[2].MergeKind != "rebase" {
@@ -374,6 +442,26 @@ func TestVCSStarFeedback(t *testing.T) {
 	if again, err := r.prFeedback(ctx, url, fb.At, now); err != nil || again.State != "" {
 		t.Fatalf("after the feedback went to the apprentice: %+v, %v", again, err)
 	}
+	// A second comment in the same second as the newest item that went to
+	// the apprentice is new.
+	star.mu.Lock()
+	later := star.comments[0]
+	later.Id, later.Body, later.CreatedAt = "c2", "One more thing.", later.CreatedAt+400
+	star.comments = append(star.comments, later)
+	star.mu.Unlock()
+	if more, err := r.prFeedback(ctx, url, fb.At, now); err != nil || more.State != "revise" || !strings.Contains(more.Comment, "One more thing.") || strings.Contains(more.Comment, "This line is wrong.") {
+		t.Fatalf("a comment 400 ms after the newest one: %+v, %v", more, err)
+	}
+	// The roles cannot be read: an error, not a guess.
+	star.mu.Lock()
+	star.noRoles = true
+	star.mu.Unlock()
+	if _, err := r.prFeedback(ctx, url, "", now); err == nil {
+		t.Fatal("the feedback with roles that cannot be read gives no error")
+	}
+	star.mu.Lock()
+	star.noRoles = false
+	star.mu.Unlock()
 	// An approval of the head commit.
 	set([]vcs.Review{review("kim", "approved", "", time.Minute)}, nil)
 	if fb, err := r.prFeedback(ctx, url, "", now); err != nil || fb.State != "approved" || fb.By != "kim" {
@@ -388,16 +476,81 @@ func TestVCSStarFeedback(t *testing.T) {
 	}
 }
 
-// An error of VCSStar has its message and not the token.
-func TestVCSStarErrorHasNoToken(t *testing.T) {
-	_, _, _, repo := starRunner(t)
-	_, _, err := repo.vcsState(context.Background(), 99)
+// An error of VCSStar has its message and not the token, also when the
+// other side sends the token back. A redirect is an error: the body of a
+// call has the token.
+func TestVCSStarKeepsTheToken(t *testing.T) {
+	_, star, _, repo := starRunner(t)
+	ctx := context.Background()
+	_, _, err := repo.vcsState(ctx, 99)
 	if err == nil || !strings.Contains(err.Error(), "no such pull request") || strings.Contains(err.Error(), "vsk_") {
 		t.Fatalf("error = %v", err)
 	}
+	star.mu.Lock()
+	star.echo = true
+	star.mu.Unlock()
+	if _, _, err = repo.vcsState(ctx, 99); err == nil || strings.Contains(err.Error(), "vsk_test_token") || !strings.Contains(err.Error(), "for the caller [token]") {
+		t.Fatalf("an error that repeats the token: %v", err)
+	}
 	gone := repo
 	gone.forge.TokenFile = filepath.Join(t.TempDir(), "missing")
-	if _, _, err := gone.vcsState(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "the token file") {
+	if _, _, err := gone.vcsState(ctx, 1); err == nil || !strings.Contains(err.Error(), "the token file") {
 		t.Fatalf("with no token file: %v", err)
+	}
+	// A redirect to a different address: that address gets no call.
+	var got int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got++ }))
+	defer other.Close()
+	star.mu.Lock()
+	star.redirect = other.URL
+	star.mu.Unlock()
+	if _, _, err := repo.vcsState(ctx, 1); err == nil || !strings.Contains(err.Error(), "HTTP 307") || got != 0 {
+		t.Fatalf("a redirect: %v, %d calls to the other address", err, got)
+	}
+}
+
+// The helper of Git gives the token only for the exact address of a
+// forge of the runner, and only for the question for the password.
+func TestGitAskpassAnswersOnlyItsForge(t *testing.T) {
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "it's a token")
+	if err := os.WriteFile(tok, []byte("vsk_test_token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: Config{StateDir: dir, Forges: map[string]Forge{
+		"forge.example.local": {Kind: "vcsstar", TokenFile: tok},
+		"bad host; rm -rf":    {Kind: "vcsstar", TokenFile: tok},
+		"no-token.example":    {Kind: "vcsstar"}}}}
+	env, err := r.gitAskpass()
+	if err != nil || len(env) != 1 || !strings.HasPrefix(env[0], "GIT_ASKPASS=") {
+		t.Fatalf("env = %v, %v", env, err)
+	}
+	script := strings.TrimPrefix(env[0], "GIT_ASKPASS=")
+	if b, _ := os.ReadFile(script); strings.Contains(string(b), "vsk_") || strings.Contains(string(b), "rm -rf") {
+		t.Fatalf("the helper has a token or a host that is not a host name:\n%s", b)
+	}
+	if st, err := os.Stat(script); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("the mode of the helper: %v, %v", st.Mode(), err)
+	}
+	for question, want := range map[string]string{
+		"Username for 'https://forge.example.local': ":            "magi",
+		"Password for 'https://magi@forge.example.local': ":       "vsk_test_token",
+		"Password for 'https://magi@forge.example.local.evil': ":  "",
+		"Password for 'https://magi@evil-forge.example.local': ":  "",
+		"Password for 'http://magi@forge.example.local': ":        "",
+		"Password for 'https://other@forge.example.local': ":      "",
+		"Password for 'https://magi@no-token.example': ":          "",
+		"Username for 'https://github.com': ":                     "",
+		"Enter passphrase for key '/x/forge.example.local/key': ": "",
+	} {
+		out, err := exec.Command("sh", script, question).Output()
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", question, got, err, want)
+		}
+	}
+	// With no forge that has a token, there is no helper.
+	r.Cfg.Forges = map[string]Forge{"no-token.example": {Kind: "vcsstar"}}
+	if env, err := r.gitAskpass(); err != nil || env != nil {
+		t.Fatalf("with no token: %v, %v", env, err)
 	}
 }
