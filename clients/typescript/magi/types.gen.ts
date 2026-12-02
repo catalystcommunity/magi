@@ -1553,6 +1553,7 @@ export interface DecisionResponse {
 
 /**
  * InjectionDetection is a detected prompt injection for review.
+ * by: "detector" for egress detector, "search check" for search results
  */
 export interface InjectionDetection {
   id: string;
@@ -1561,6 +1562,7 @@ export interface InjectionDetection {
   atMs: number;
   host?: string;
   task?: string;
+  by?: string;
 }
 
 export interface ListInjectionDetectionsRequest {

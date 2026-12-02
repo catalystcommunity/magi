@@ -4477,6 +4477,7 @@ fun decisionResponseFromCbor(bytes: ByteArray): DecisionResponse = decisionRespo
 /** The CBOR value tree for a InjectionDetection (deep, canonical key order). */
 fun InjectionDetection.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.by?.let { csilV -> csilEntries.add(CborValue.CText("by") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
     this.host?.let { csilV -> csilEntries.add(CborValue.CText("host") to CborValue.CText(csilV)) }
     this.task?.let { csilV -> csilEntries.add(CborValue.CText("task") to CborValue.CText(csilV)) }
@@ -4497,7 +4498,8 @@ fun injectionDetectionFromCborValue(cbor: CborValue): InjectionDetection {
     val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
     val host = CsilCbor.mapGet(cbor, "host")?.let { csilV -> CsilCbor.asText(csilV) }
     val task = CsilCbor.mapGet(cbor, "task")?.let { csilV -> CsilCbor.asText(csilV) }
-    return InjectionDetection(id = id, text = text, score = score, atMs = atMs, host = host, task = task)
+    val by = CsilCbor.mapGet(cbor, "by")?.let { csilV -> CsilCbor.asText(csilV) }
+    return InjectionDetection(id = id, text = text, score = score, atMs = atMs, host = host, task = task, by = by)
 }
 
 /** Decode CSIL CBOR bytes into a InjectionDetection. */

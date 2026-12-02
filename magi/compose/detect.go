@@ -70,19 +70,18 @@ func DetectorFromEnv() (*Detector, error) {
 	return d, nil
 }
 
-// Score returns the highest score, the index of the text with the highest
-// score, the engine name, and an error.
-func (d *Detector) Score(ctx context.Context, texts []string) (float64, int, string, error) {
+// Score returns the highest score, all scores, the engine name, and an error.
+func (d *Detector) Score(ctx context.Context, texts []string) (float64, []float64, string, error) {
 	body, _ := json.Marshal(map[string]any{"texts": texts})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL+"/detect", bytes.NewReader(body))
 	if err != nil {
-		return 0, 0, "", err
+		return 0, nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if d.TokenFile != "" {
 		tok, err := os.ReadFile(d.TokenFile)
 		if err != nil {
-			return 0, 0, "", fmt.Errorf("detector token: %w", err)
+			return 0, nil, "", fmt.Errorf("detector token: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
 	}
@@ -92,29 +91,27 @@ func (d *Detector) Score(ctx context.Context, texts []string) (float64, int, str
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return 0, 0, "", err
+		return 0, nil, "", err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return 0, 0, "", fmt.Errorf("detector: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return 0, nil, "", fmt.Errorf("detector: %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 	var out struct {
 		Scores []float64 `json:"scores"`
 		Engine string    `json:"engine"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil || len(out.Scores) != len(texts) {
-		return 0, 0, "", fmt.Errorf("detector: bad answer")
+		return 0, nil, "", fmt.Errorf("detector: bad answer")
 	}
 	best := 0.0
-	bestIdx := 0
-	for i, s := range out.Scores {
+	for _, s := range out.Scores {
 		if s > best {
 			best = s
-			bestIdx = i
 		}
 	}
-	return best, bestIdx, out.Engine, nil
+	return best, out.Scores, out.Engine, nil
 }
 
 // limitTexts keeps the first detectMaxChars characters of texts.
@@ -160,17 +157,21 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		return magiapi.EgressVerdict{Verdict: "pass", Reason: "a Magi service", By: "detector"}, nil
 	}
 	if d.Mode == "review" {
-		score, idx, engine, err := d.Score(ctx, texts)
+		best, scores, engine, err := d.Score(ctx, texts)
 		if err != nil {
 			return magiapi.EgressVerdict{Verdict: "review", Reason: "the detector failed: " + err.Error(), By: "detector"}, nil
 		}
-		if score >= d.Threshold {
-			// Record the finding for review.
+		if best >= d.Threshold {
+			// Record each flagged text.
 			task, _ := e.envLookup(ctx, req.Flow.Environment)
-			e.S.recordInjection(ctx, req.Flow.Owner, texts[idx], safePlace(req.Flow.Url), task, score)
-			return magiapi.EgressVerdict{Verdict: "review", Reason: fmt.Sprintf("possible prompt injection (score %.3f)", score), By: engine}, nil
+			for i, sc := range scores {
+				if sc >= d.Threshold && strings.TrimSpace(texts[i]) != "" {
+					e.S.recordInjection(ctx, req.Flow.Owner, texts[i], safePlace(req.Flow.Url), task, sc, "")
+				}
+			}
+			return magiapi.EgressVerdict{Verdict: "review", Reason: fmt.Sprintf("possible prompt injection (score %.3f)", best), By: engine}, nil
 		}
-		return magiapi.EgressVerdict{Verdict: "pass", Reason: fmt.Sprintf("score %.3f", score), By: engine}, nil
+		return magiapi.EgressVerdict{Verdict: "pass", Reason: fmt.Sprintf("score %.3f", best), By: engine}, nil
 	}
 	// flag: pass now, check in the background, once an hour for each
 	// environment and URL, with few checks at the same time.
@@ -205,19 +206,23 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		defer func() { <-slots }()
 		bctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		score, idx, engine, err := d.Score(bctx, texts)
+		best, scores, engine, err := d.Score(bctx, texts)
 		if err != nil {
 			e.S.Log.Warn("injection detector", "url", flow.Url, "err", err)
 			return
 		}
-		if score < d.Threshold {
+		if best < d.Threshold {
 			return
 		}
-		// Record the finding for review.
+		// Record each flagged text.
 		host := safePlace(flow.Url)
 		task, _ := e.envLookup(bctx, flow.Environment)
-		e.S.recordInjection(bctx, flow.Owner, texts[idx], host, task, score)
-		e.S.Log.Warn("possible prompt injection", "environment", flow.Environment, "owner", flow.Owner, "url", flow.Url, "score", score, "engine", engine)
+		for i, sc := range scores {
+			if sc >= d.Threshold && texts[i] != "" {
+				e.S.recordInjection(bctx, flow.Owner, texts[i], host, task, sc, "")
+			}
+		}
+		e.S.Log.Warn("possible prompt injection", "environment", flow.Environment, "owner", flow.Owner, "url", flow.Url, "score", best, "engine", engine)
 		// One message for each environment and host in an hour: a task
 		// that reads many pages of one host gets one warning.
 		hk := "host " + flow.Environment + " " + safePlace(flow.Url)
@@ -229,7 +234,7 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		}
 		d.mu.Unlock()
 		if !told {
-			e.flagInjection(bctx, flow, score)
+			e.flagInjection(bctx, flow, best)
 		}
 	}()
 	return magiapi.EgressVerdict{Verdict: "pass", Reason: "checked in the background", By: "detector"}, nil

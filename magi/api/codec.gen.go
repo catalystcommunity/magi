@@ -12198,7 +12198,10 @@ func csilEncInjectionDetection(csilV InjectionDetection, csilDepth int) (cborVal
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
+	if csilV.By != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("by"), cborText((*csilV.By))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	if csilV.Host != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("host"), cborText((*csilV.Host))})
@@ -12272,6 +12275,13 @@ func csilDecInjectionDetection(csilRoot cborValue) (InjectionDetection, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Task = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "by"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.By = &csilVal
 	}
 	return csilOut, nil
 }
