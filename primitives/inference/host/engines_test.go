@@ -40,12 +40,12 @@ func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	// the handler to finish releasing (inFlight drops, hold moves).
 	key := fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
 	done := make(chan struct{})
-	e.h.releaseMu.Lock()
-	e.h.releaseCh[key] = done
-	e.h.releaseMu.Unlock()
+	e.releaseMu.Lock()
+	e.releaseCh[key] = done
+	e.releaseMu.Unlock()
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"note":%q}`, model, extra)))
 	req.Header.Set("Authorization", "Bearer "+e.tok(Scope))
-	req.Header.Set(releaseHeader, key)
+	req.Header.Set("X-Release-Key", key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
