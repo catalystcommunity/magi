@@ -29,6 +29,10 @@ import (
 // Scope is needed for every request.
 const Scope = "inference:use"
 
+// releaseHeader is the request header that carries a per-request release
+// signal key. The handler uses it to close the channel after release.
+const releaseHeader = "X-Release-Key"
+
 // Engine is the model server that the host starts. Command must serve the
 // OpenAI API on 127.0.0.1:Port, with GET /health.
 type Engine struct {
@@ -126,6 +130,11 @@ type Host struct {
 	reason    string    // last reason the engine stopped or failed
 	failed    time.Time // when the engine last failed to start or exited
 	ec        *engineClient
+	// releaseCh maps per-request keys to channels that the handler
+	// closes after release. Tests use this to wait for the handler to
+	// finish releasing (inFlight drops, hold moves).
+	releaseMu sync.Mutex
+	releaseCh map[string]chan struct{}
 }
 
 // retryFail is how long KeepWarm waits after the engine failed before it
@@ -144,6 +153,7 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	}
 	h := &Host{cfg: cfg, sampler: s, ver: v, log: log, now: time.Now}
 	h.engines = append([]Engine{cfg.Engine}, cfg.Engines...)
+	h.releaseCh = make(map[string]chan struct{})
 	for _, e := range h.engines {
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", e.Port))
 		proxy := httputil.NewSingleHostReverseProxy(target)
@@ -600,17 +610,30 @@ func (h *Host) OpenAI() http.Handler {
 			setBody(r, b)
 			model = modelOf(b)
 		}
+		// Read the per-request release signal key from the header.
+		key := r.Header.Get(releaseHeader)
+		h.releaseMu.Lock()
+		done := h.releaseCh[key]
+		h.releaseMu.Unlock()
 		i, err := h.acquire(r.Context(), model)
 		if err != nil {
 			var b *refusal
 			if errors.As(err, &b) {
 				refuse(w, b.kind, b.msg, b.retry)
-				return
+			} else {
+				refuse(w, "engine_error", err.Error(), 0)
 			}
-			refuse(w, "engine_error", err.Error(), 0)
+			if done != nil {
+				close(done)
+			}
 			return
 		}
-		defer h.release()
+		defer func() {
+			h.release()
+			if done != nil {
+				close(done)
+			}
+		}()
 		e, proxy := h.engines[i], h.proxies[i]
 		r.Header.Del("Authorization")
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {

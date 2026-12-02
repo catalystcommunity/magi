@@ -36,19 +36,27 @@ func twoEngines(t *testing.T, opts ...func(*Config)) (*env, *api.InferenceClient
 // and the model name of the answer.
 func (e *env) ask(t *testing.T, model, extra string) (int, string, string) {
 	t.Helper()
+	// Create a per-request release signal so the caller can wait for
+	// the handler to finish releasing (inFlight drops, hold moves).
+	key := fmt.Sprintf("%p-%d", &e, time.Now().UnixNano())
+	done := make(chan struct{})
+	e.h.releaseMu.Lock()
+	e.h.releaseCh[key] = done
+	e.h.releaseMu.Unlock()
 	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"note":%q}`, model, extra)))
 	req.Header.Set("Authorization", "Bearer "+e.tok(Scope))
+	req.Header.Set(releaseHeader, key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	// The handler releases the request (inFlight) after it writes the
-	// answer, so on a loaded machine the client can read the answer first.
-	// A check in that time sees a request in flight and keeps the engine.
-	for i := 0; i < 200 && e.inFlight() > 0; i++ {
-		time.Sleep(10 * time.Millisecond)
+	// Wait for the handler to finish releasing this request.
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ask: handler did not release within 2 seconds")
 	}
 	var out struct {
 		Model string
