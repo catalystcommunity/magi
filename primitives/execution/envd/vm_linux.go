@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"unsafe"
 
@@ -83,7 +84,29 @@ func vmMounts() error {
 		}
 	}
 	os.Remove("/dev/ptmx")
-	return os.Symlink("pts/ptmx", "/dev/ptmx")
+	if err := os.Symlink("pts/ptmx", "/dev/ptmx"); err != nil {
+		return err
+	}
+	return devLinks("/dev")
+}
+
+// devLinks makes the links of /dev that a device manager makes on a usual
+// Linux system. devtmpfs does not have them. A shell needs /dev/fd for a
+// process substitution, and tools write to /dev/stdout and /dev/stderr.
+func devLinks(dev string) error {
+	for name, target := range map[string]string{
+		"fd":     "/proc/self/fd",
+		"stdin":  "/proc/self/fd/0",
+		"stdout": "/proc/self/fd/1",
+		"stderr": "/proc/self/fd/2",
+	} {
+		link := filepath.Join(dev, name)
+		os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			return fmt.Errorf("link %s: %w", link, err)
+		}
+	}
+	return nil
 }
 
 // vmNetwork brings up loopback and a dummy interface with the default

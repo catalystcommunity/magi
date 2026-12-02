@@ -124,6 +124,11 @@ func TestVM(t *testing.T) {
 		string(r.Stdout) != "/work/home 1\ntool/work\n" {
 		t.Fatalf("exec = %d %q %q", r.ExitCode, r.Stdout, r.Stderr)
 	}
+	// The usual links of /dev are there: a shell needs /dev/fd for a
+	// process substitution.
+	if r := run(`readlink /dev/fd && echo ok > /dev/stdout && cat /dev/fd/0 < /dev/null`); r.ExitCode != 0 || string(r.Stdout) != "/proc/self/fd\nok\n" {
+		t.Fatalf("/dev links = %d %q %q", r.ExitCode, r.Stdout, r.Stderr)
+	}
 	if b, _ := os.ReadFile(s.WorkDir(id) + "/out"); string(b) != "hi\n" {
 		t.Fatalf("work dir: %q", b)
 	}
