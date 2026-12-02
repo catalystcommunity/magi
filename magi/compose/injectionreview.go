@@ -129,7 +129,7 @@ func (m *Service) DismissInjectionDetection(ctx context.Context, req magiapi.Dis
 		return magiapi.InjectionDetection{}, err
 	}
 	if resp.Claim == nil {
-		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
+		return magiapi.InjectionDetection{}, rpc.NotFound("claim %s not found", req.Id)
 	}
 	// Verify it belongs to this caller's list.
 	listId, err := m.S.injectionList(sctx, caller.Subject)
@@ -143,7 +143,6 @@ func (m *Service) DismissInjectionDetection(ctx context.Context, req magiapi.Dis
 	_, err = m.S.Knowledge.Change(sctx, knowledgeapi.ChangeRequest{
 		Id:        req.Id,
 		Operation: "retract",
-		ActFor:    &caller.Subject,
 	})
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
