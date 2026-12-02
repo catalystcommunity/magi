@@ -4162,6 +4162,10 @@ export function fromDecisionResponseCbor(bytes) {
 export function toInjectionDetectionCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
+    if (v.host !== undefined)
+        csilMap.set("host", v.host);
+    if (v.task !== undefined)
+        csilMap.set("task", v.task);
     csilMap.set("text", v.text);
     csilMap.set("at_ms", v.atMs);
     csilMap.set("score", v.score);
@@ -4173,6 +4177,8 @@ export function fromInjectionDetectionCborValue(value) {
         text: asString(requireKey(value, "text")),
         score: asNumber(requireKey(value, "score")),
         atMs: asNumber(requireKey(value, "at_ms")),
+        host: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "host")),
+        task: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "task")),
     };
 }
 export function toInjectionDetectionCbor(v) {

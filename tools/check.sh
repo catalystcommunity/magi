@@ -21,6 +21,11 @@ for t in test_run test_dbcheck test_probe test_verdict; do
   python3 evals/coding/$t.py -q >/dev/null 2>&1 || fail "evals/coding/$t.py"
 done
 
+# A generated file that was changed by hand, or that is older than its
+# contract or its source, builds and passes tests that do not use it.
+step "generated code"
+tools/gen-check.sh || fail "generated code (tools/gen-check.sh)"
+
 step "gofmt"
 unformatted=$(gofmt -l lib primitives magi tools 2>/dev/null | grep -v '\.gen\.go$' || true)
 [[ -z $unformatted ]] || fail "gofmt needed: $unformatted"

@@ -82,5 +82,5 @@ export function Injections() {
 }
 function InjectionItem(props) {
     const r = props.r;
-    return _jsxs("article", { class: "item", children: [_jsxs("p", { class: "item-title", children: ["Score: ", r.score.toFixed(3), " ", _jsxs("span", { class: "quiet", children: ["at ", new Date(r.atMs).toLocaleString()] })] }), r.host ? _jsxs("p", { class: "quiet", children: ["From ", r.host] }) : "", r.task ? _jsxs("p", { class: "quiet", children: ["Task ", r.task] }) : "", _jsx("pre", { class: "mono-wrap", children: r.text }), _jsx("div", { class: "actions", children: _jsx("button", { class: "danger", onClick: () => props.done(r.id), children: "Dismiss" }) })] });
+    return _jsxs("article", { class: "item injection-item", children: [_jsxs("p", { class: "item-title", children: ["Score: ", r.score.toFixed(3), " ", _jsxs("span", { class: "quiet", children: ["at ", new Date(r.atMs).toLocaleString()] })] }), r.host ? _jsxs("p", { class: "quiet", children: ["From ", r.host] }) : "", r.task ? _jsxs("p", { class: "quiet", children: ["Task ", r.task] }) : "", _jsx("pre", { class: "mono-wrap", children: r.text }), _jsx("div", { class: "actions", children: _jsx("button", { class: "danger", onClick: () => props.done(r.id), children: "Dismiss" }) })] });
 }

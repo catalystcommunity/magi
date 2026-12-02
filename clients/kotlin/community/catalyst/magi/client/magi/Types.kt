@@ -1572,7 +1572,9 @@ data class InjectionDetection(
     val text: String,
     val score: Double,
     // wire key: at_ms
-    val atMs: ULong
+    val atMs: ULong,
+    val host: String? = null,
+    val task: String? = null
 )
 
 /** ListInjectionDetectionsRequest record. */

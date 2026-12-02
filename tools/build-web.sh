@@ -7,10 +7,13 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tsgo=github.com/microsoft/typescript-go/cmd/tsgo@v0.0.0-20260820064610-89d5d5b2849a
-rm -rf "$root/magi/web/static/js"
+# WEB_OUT is another directory for the output: tools/gen-check.sh compares
+# it with magi/web/static/js.
+out=${WEB_OUT:-$root/magi/web/static/js}
+rm -rf "$out"
 if [[ -n ${TSC:-} ]]; then
-  "$TSC" -p "$root/magi/web/tsconfig.json"
+  "$TSC" -p "$root/magi/web/tsconfig.json" --outDir "$out"
 else
-  (cd "$root" && go run "$tsgo" -p "$root/magi/web/tsconfig.json")
+  (cd "$root" && go run "$tsgo" -p "$root/magi/web/tsconfig.json" --outDir "$out")
 fi
 echo "web client built"

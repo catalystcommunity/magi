@@ -46,8 +46,8 @@ func injectionToAPI(digest string, rec injectionRecord) magiapi.InjectionDetecti
 		Text:  rec.Text,
 		Score: rec.Score,
 		AtMs:  rec.Ms,
-		Host:  rec.Host,
-		Task:  rec.Task,
+		Host:  optional(rec.Host),
+		Task:  optional(rec.Task),
 	}
 }
 

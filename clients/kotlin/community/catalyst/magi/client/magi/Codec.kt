@@ -4478,6 +4478,8 @@ fun decisionResponseFromCbor(bytes: ByteArray): DecisionResponse = decisionRespo
 fun InjectionDetection.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.host?.let { csilV -> csilEntries.add(CborValue.CText("host") to CborValue.CText(csilV)) }
+    this.task?.let { csilV -> csilEntries.add(CborValue.CText("task") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("text") to CborValue.CText(this.text))
     csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
     csilEntries.add(CborValue.CText("score") to CborValue.CFloat(this.score))
@@ -4493,7 +4495,9 @@ fun injectionDetectionFromCborValue(cbor: CborValue): InjectionDetection {
     val text = CsilCbor.asText(CsilCbor.require(cbor, "text"))
     val score = CsilCbor.asDouble(CsilCbor.require(cbor, "score"))
     val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
-    return InjectionDetection(id = id, text = text, score = score, atMs = atMs)
+    val host = CsilCbor.mapGet(cbor, "host")?.let { csilV -> CsilCbor.asText(csilV) }
+    val task = CsilCbor.mapGet(cbor, "task")?.let { csilV -> CsilCbor.asText(csilV) }
+    return InjectionDetection(id = id, text = text, score = score, atMs = atMs, host = host, task = task)
 }
 
 /** Decode CSIL CBOR bytes into a InjectionDetection. */

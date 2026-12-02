@@ -16,6 +16,8 @@ you change a primitive. `docs/plan.md` has the goal and the parts.
 | Format Go | `gofmt -w <files>` (`tools/check.sh` fails on unformatted files) |
 | Test the Python harness | `cd primitives/apprentice && python3 -m unittest discover -s tests -q` |
 | Regenerate code after a contract change | `tools/gen.sh` |
+| Build the web client after a change in `magi/web/src` | `tools/build-web.sh` |
+| Check that generated code and the built web client are current | `tools/gen-check.sh` (part of `tools/check.sh`) |
 | All checks (slow: all modules, Python, Rust) | `tools/check.sh` |
 
 A Go module is a directory with `go.mod`: `lib/rpc`, `lib/authn`, `lib/revconn`,

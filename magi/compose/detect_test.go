@@ -469,6 +469,11 @@ func TestInjectionIntegration(t *testing.T) {
 	if len(dets.Detections) != 1 {
 		t.Fatalf("A detections: %d", len(dets.Detections))
 	}
+	// The host crosses the transport: the generated codec must have the
+	// optional fields of the contract.
+	if h := deref(dets.Detections[0].Host); h != "docs.example.local" {
+		t.Fatalf("host of the detection: %q", h)
+	}
 	aId := dets.Detections[0].Id
 
 	// Person B sees no detection.
