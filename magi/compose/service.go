@@ -89,6 +89,9 @@ type origin struct {
 	// writes the instructions from them and can lose a fact; the planner
 	// and the checker of the task read both.
 	request string
+	// answer is the dispatch for the turn that gets the answer of a
+	// question (answerDispatchVar). Only an investigation has it.
+	answer string
 }
 
 // maxRequest limits the words of the person in the data of a task.

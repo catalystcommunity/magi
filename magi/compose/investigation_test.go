@@ -231,6 +231,11 @@ func TestInvestigation(t *testing.T) {
 	if evs[0].Vars["request"] != words {
 		t.Fatalf("the request of the event turn = %q", evs[0].Vars["request"])
 	}
+	// The turn of the answer has the authority of the turn that asked: the
+	// question had no grant, and the turn after it has the grant again.
+	if au, err := s.restore(person, evs[0].Vars); err != nil || !au.has("magi-secret-github") {
+		t.Fatalf("the dispatch of the turn of the answer = %+v, %v: want the grant of the turn that asked", au, err)
+	}
 	if _, err := s.Workflow.PutDefinition(ctx, codeChangeDefinition(true)); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +245,11 @@ func TestInvestigation(t *testing.T) {
 	changes, err := s.Workflow.ListRuns(ctx, workflowapi.ListRunsRequest{Definition: ptr(CodeChange)})
 	if err != nil || len(changes.Runs) != 1 || changes.Runs[0].Vars["request"] != words {
 		t.Fatalf("the change of the event turn (%q): runs %+v, %v: want the words of the person", started.Out, changes.Runs, err)
+	}
+	// The change can use the forge: its environment has the placeholder
+	// of the secret, as a change that the person asks for directly.
+	if env := s.taskEnv(person, changes.Runs[0].Vars, map[string]string{}); len(env) != 1 {
+		t.Fatalf("the secret variables of a change after a question: %v, want the one of the forge", env)
 	}
 	if _, err := s.personaTurn(ctx, turn, nil); err != nil {
 		t.Fatal(err)

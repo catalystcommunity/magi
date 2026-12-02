@@ -18,6 +18,16 @@ import (
 // workflow service refuses that).
 const dispatchVar = "dispatch"
 
+// answerDispatchVar is the run variable with the dispatch of the turn that
+// gets the answer of a question (an investigation). The question itself
+// works with less: its dispatch has no grants, so its environment gets no
+// secret. The persona that asked gives the answer to the person and can
+// start the change that the person asked for; that turn has the authority
+// of the turn that asked, and no more. Without this variable, a change
+// that follows a question had no grant of its forge and could not merge
+// its own pull request after the person approved it.
+const answerDispatchVar = "dispatch.answer"
+
 // dispatch is the authority of work that continues after the turn or the
 // request that started it (docs/decisions/0007): a task, a to-do, a
 // reminder, a persona turn. Code writes it when the work starts and reads

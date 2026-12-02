@@ -132,6 +132,9 @@ func (s *System) startInvestigation(ctx context.Context, owner string, from orig
 	if r := strings.TrimSpace(from.request); r != "" {
 		vars["request"] = clip(r, maxRequest)
 	}
+	if from.answer != "" {
+		vars[answerDispatchVar] = from.answer
+	}
 	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: Investigation, Vars: vars, Owner: ptr(owner), Key: optional(from.key)})
 }
 

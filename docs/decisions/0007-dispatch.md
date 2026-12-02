@@ -52,6 +52,13 @@ Done (`magi/compose/dispatch.go`):
   to work that started before.
 - Work that a turn starts gets a dispatch from the dispatch of the turn:
   the same principal and persona, and no more than the turn has.
+- A question (an investigation) works with less than the turn that asked:
+  its dispatch has no grants, so its environment gets no secret. The turn
+  that gets its answer has the authority of the turn that asked, narrowed
+  by the policy now, and not the authority of the question. The run of
+  the question keeps that second dispatch (`dispatch.answer`). A change
+  that the persona starts from the answer can thus use the forge of its
+  repository, as a change that the person asks for directly.
 - Tests: `TestRevokedGrantStopsTheNextStep`,
   `TestWorkWithNoDispatchDoesNotRun`, `TestRestoreNarrowsTheDispatch`,
   `TestSecretRulesFollowTheDispatch`, `TestTurnUsesAndPassesItsDispatch`.

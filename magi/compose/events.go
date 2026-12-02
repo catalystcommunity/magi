@@ -145,6 +145,11 @@ func (s *System) wakeFor(ctx context.Context, a workflowapi.Assignment, report, 
 		return false
 	}
 	au, err := s.restore(a.Owner, a.Vars)
+	if back := a.Vars[answerDispatchVar]; err == nil && back != "" {
+		// The answer of a question goes to a turn with the authority of the
+		// turn that asked (answerDispatchVar), narrowed by the policy now.
+		au, err = s.restore(a.Owner, map[string]string{dispatchVar: back, "persona": a.Vars["persona"]})
+	}
 	stream := a.Vars["stream"]
 	if err != nil || au.Persona == "" || stream == "" || !(principal{subject: au.Principal}).person() {
 		s.Log.Debug("event: no persona of a person started this work", "run", a.Run, "report", report, "err", err)

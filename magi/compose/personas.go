@@ -312,7 +312,11 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if err != nil {
 			return "error: " + err.Error(), nil, true
 		}
-		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d}
+		back, err := s.childDispatch(a, utt.Stream, utt.Id)
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d, answer: back}
 		from.request = requestOf(a, utt)
 		run, err := s.startInvestigation(ctx, a.Owner, from, args["title"], args["question"], args["repo"], args["runner"])
 		if err != nil {
