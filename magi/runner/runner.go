@@ -672,14 +672,14 @@ func notReached(err error) bool {
 // magiWait is how long a call of a step waits for Magi.
 var magiWait = 10 * time.Minute
 
-// again are the operations that a step can send two times with no harm:
+// twice are the operations that a step can send two times with no harm:
 // they read, or they write a thing that has its own identity (an artifact
 // by its digest). A status line and a message are not in the list: Magi
 // can have them from the first try, and a second one is a second line or
 // a second message. They are lost while Magi is away. The loops of the
 // runner send the other operations again in their own way (claim,
 // heartbeat, complete).
-var again = map[string]bool{"put-artifact": true, "get-artifact": true, "run-status": true, "egress-access": true, "get-package": true}
+var twice = map[string]bool{"put-artifact": true, "get-artifact": true, "run-status": true, "egress-access": true, "get-package": true}
 
 // Transport is the connection of a runner to Magi. Magi starts again at
 // each release of itself, and the parts behind it start again too. A call
@@ -694,7 +694,7 @@ func (t Transport) Call(ctx context.Context, service, op string, req []byte) ([]
 		if err == nil || ctx.Err() != nil || rpc.Refused(err) {
 			return body, err
 		}
-		if !again[op] || time.Since(start)+wait > magiWait {
+		if !twice[op] || time.Since(start)+wait > magiWait {
 			return nil, &noAnswer{err}
 		}
 		select {

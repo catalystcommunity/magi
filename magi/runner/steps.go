@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -209,9 +210,22 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	instr := filepath.Join(dir, "instructions")
 	plan, planTried := "", false
 	if !ask {
-		plan, planTried = r.plan(ctx, a, st)
+		// The plan of the attempt before this one is good for this one: the
+		// task is the same. The planner is slow and can cost money.
+		var kept planRecord
+		if again(a) && r.loadResume(a.Vars["environment"], "plan", &kept) {
+			plan, planTried = kept.Plan, true
+			r.note(ctx, st, "The step runs again after its worker was lost. It uses the plan that is there.")
+		} else {
+			if plan, planTried = r.plan(ctx, a, st); planTried {
+				r.saveResume(a.Vars["environment"], "plan", planRecord{Plan: plan})
+			}
+		}
 	}
 	instructions := a.Vars["instructions"]
+	if again(a) {
+		instructions = resumeNote + instructions
+	}
 	if plan != "" {
 		instructions += "\n\n" + planNote + plan
 	}
@@ -656,12 +670,32 @@ func commentMark(vars map[string]string) string {
 func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	env, workdir, branch, name := a.Vars["environment"], a.Vars["workdir"], a.Vars["branch"], a.Vars["repo"]
 	command := firstNonEmpty(r.Cfg.Repos[name].CheckCommand, a.Vars["check_command"], "./tools/check.sh")
-	r.note(ctx, st, "Running "+command)
-	res, err := r.exec(ctx, env, workdir, command+" 2>&1", 30*60000)
-	if err != nil {
-		return Result{}, err
+	// An attempt after the first one goes on where the lost attempt was:
+	// what is done for the same files is not done again.
+	var done checkRecord
+	if tree := r.treeOf(ctx, env, workdir); !again(a) || tree == "" || !r.loadResume(env, "check", &done) || done.Tree != tree {
+		done = checkRecord{}
 	}
-	output := string(res.Stdout) + string(res.Stderr)
+	var res executionapi.ExecResult
+	var output string
+	if done.Tree != "" {
+		r.note(ctx, st, "The step runs again after its worker was lost. "+command+" passed for these files before; it does not run again.")
+		output = done.Output
+	} else {
+		r.note(ctx, st, "Running "+command)
+		var err error
+		if res, err = r.exec(ctx, env, workdir, command+" 2>&1", 30*60000); err != nil {
+			return Result{}, err
+		}
+		output = string(res.Stdout) + string(res.Stderr)
+		if res.ExitCode == 0 && !res.TimedOut {
+			// The name of the files after the command: a command can write files.
+			if tree := r.treeOf(ctx, env, workdir); tree != "" {
+				done = checkRecord{Tree: tree, Output: output}
+				r.saveResume(env, "check", done)
+			}
+		}
+	}
 	art, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "text/plain", Body: []byte(output),
 		Labels: map[string]string{"kind": "check-output"}})
 	if err != nil {
@@ -751,8 +785,26 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	out["check_output"], out["check.attempts"] = "", "0"
 	hint := ""
 	if len(r.Cfg.Checker.Command) > 0 {
-		r.note(ctx, st, "Checks passed. The checker started.")
-		must, edge, err := r.checkerFindings(ctx, a, env, workdir, w, diff.Patch)
+		var must, edge string
+		var err error
+		if c := done.Checker; c != nil {
+			r.note(ctx, st, "Checks passed. The checker read these files before; it does not read them again.")
+			if must, edge = c.Must, c.Edge; c.Err != "" {
+				err = errors.New(c.Err)
+			}
+		} else {
+			r.note(ctx, st, "Checks passed. The checker started.")
+			must, edge, err = r.checkerFindings(ctx, a, env, workdir, w, diff.Patch)
+			// A checker that stopped with the step (the runner stops) did
+			// not read the change: its error is not a result to keep.
+			if done.Tree != "" && ctx.Err() == nil {
+				done.Checker = &checkerRecord{Must: must, Edge: edge}
+				if err != nil {
+					done.Checker.Err = err.Error()
+				}
+				r.saveResume(env, "check", done)
+			}
+		}
 		if edge != "" {
 			edge = "\n\nThe checker also names these smaller defects (unusual inputs, weak tests):\n" + edge
 		}
@@ -785,8 +837,18 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	// runner has no such reader.
 	reviewed := len(r.Cfg.Checker.Command) == 0 || out["checker.verdict"] == "approve"
 	if r.reviewModel(a.Vars) != "" {
-		r.note(ctx, st, "Checks passed. The model review started.")
-		verdict, sum := r.modelReview(ctx, a)
+		var verdict, sum string
+		if rv := done.Review; rv != nil {
+			r.note(ctx, st, "Checks passed. The model review read these files before; it does not read them again.")
+			verdict, sum = rv.Verdict, rv.Summary
+		} else {
+			r.note(ctx, st, "Checks passed. The model review started.")
+			verdict, sum = r.modelReview(ctx, a)
+			if done.Tree != "" && ctx.Err() == nil {
+				done.Review = &reviewRecord{Verdict: verdict, Summary: sum}
+				r.saveResume(env, "check", done)
+			}
+		}
 		// The findings of the checker stay in the review request, and its
 		// verdict stays in force: the model review adds to them.
 		out["review.model_verdict"] = verdict
