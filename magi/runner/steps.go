@@ -554,7 +554,7 @@ func outputSections(output string) []outputSection {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "== ") {
 			sections = append(sections, outputSection{failed: false})
-		} else if strings.HasPrefix(t, "--- FAIL:") || strings.Contains(t, "FAILED") {
+		} else if strings.HasPrefix(t, "--- FAIL:") || t == "FAILED" || strings.HasSuffix(t, " FAILED") {
 			sections = append(sections, outputSection{failed: true})
 		} else if strings.HasPrefix(t, "FAIL:") {
 			sections[len(sections)-1].failed = true
