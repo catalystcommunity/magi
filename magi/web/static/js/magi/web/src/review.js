@@ -71,16 +71,16 @@ function NetReview(props) {
                 : _jsxs(_Fragment, { children: [_jsxs("p", { class: "decided", children: ["Decided: ", r.decision, ", by ", who(r.decidedBy ?? ""), r.note ? `. ${r.note}` : ""] }), r.decision !== "dismiss" ? _jsx("div", { class: "actions", children: _jsx("button", { onClick: () => decide("dismiss"), children: "Remove the rule" }) }) : ""] })] });
 }
 // Prompt injection detections that Magi flagged. The person reviews them
-// and dismisses the ones that are not real attacks.
+// and dismisses each one when they are done with it.
 export function Injections() {
     const [items, setItems] = createSignal(null);
     const [error, setError] = createSignal("");
     const load = () => magi.listInjectionDetections({}).then((r) => setItems(r.detections), (e) => setError(errText(e)));
     load();
     const dismiss = (id) => magi.dismissInjectionDetection({ id }).then(() => setItems(items().filter((r) => r.id !== id)), fail("Could not dismiss"));
-    return _jsxs("section", { class: "page", children: [_jsx("h1", { children: "Prompt Injection Review" }), _jsx("p", { class: "lede", children: "Magi flagged these texts as possible prompt injections. Review them and dismiss the ones that are not real attacks." }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the detections: ", error] }) }), _jsx(Show, { when: items, fallback: _jsx("p", { class: "quiet", children: "Loading." }), children: _jsx(Show, { when: () => items().length, fallback: _jsx("p", { class: "empty", children: "No prompt injection detections." }), children: _jsx("div", { class: "items", children: _jsx(For, { each: () => items(), children: (r) => _jsx(InjectionItem, { r: r, done: dismiss }) }) }) }) })] });
+    return _jsxs("section", { class: "page", children: [_jsx("h1", { children: "Prompt injection review" }), _jsx("p", { class: "lede", children: "Magi flagged these texts as possible prompt injections. Read the items and dismiss each one when you are done with it." }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the detections: ", error] }) }), _jsx(Show, { when: items, fallback: _jsx("p", { class: "quiet", children: "Loading." }), children: _jsx(Show, { when: () => items().length, fallback: _jsx("p", { class: "empty", children: "No prompt injection detections." }), children: _jsx("div", { class: "items", children: _jsx(For, { each: () => items(), children: (r) => _jsx(InjectionItem, { r: r, done: dismiss }) }) }) }) })] });
 }
 function InjectionItem(props) {
     const r = props.r;
-    return _jsxs("article", { class: "item", children: [_jsxs("p", { class: "item-title", children: ["Score: ", r.score.toFixed(3), " ", _jsxs("span", { class: "quiet", children: ["at ", new Date(r.atMs).toLocaleString()] })] }), _jsx("pre", { class: "mono-wrap", children: r.text }), _jsx("div", { class: "actions", children: _jsx("button", { class: "danger", onClick: () => props.done(r.id), children: "Dismiss" }) })] });
+    return _jsxs("article", { class: "item", children: [_jsxs("p", { class: "item-title", children: ["Score: ", r.score.toFixed(3), " ", _jsxs("span", { class: "quiet", children: ["at ", new Date(r.atMs).toLocaleString()] })] }), r.host ? _jsxs("p", { class: "quiet", children: ["From ", r.host] }) : "", r.task ? _jsxs("p", { class: "quiet", children: ["Task ", r.task] }) : "", _jsx("pre", { class: "mono-wrap", children: r.text }), _jsx("div", { class: "actions", children: _jsx("button", { class: "danger", onClick: () => props.done(r.id), children: "Dismiss" }) })] });
 }

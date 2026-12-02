@@ -1559,6 +1559,8 @@ export interface InjectionDetection {
   text: string;
   score: number;
   atMs: number;
+  host?: string;
+  task?: string;
 }
 
 export interface ListInjectionDetectionsRequest {

@@ -120,7 +120,7 @@ function NetReview(props: { r: EgressReview; done: (id: string) => void }) {
 }
 
 // Prompt injection detections that Magi flagged. The person reviews them
-// and dismisses the ones that are not real attacks.
+// and dismisses each one when they are done with it.
 export function Injections() {
   const [items, setItems] = createSignal<InjectionDetection[] | null>(null);
   const [error, setError] = createSignal("");
@@ -128,8 +128,8 @@ export function Injections() {
   load();
   const dismiss = (id: string) => magi.dismissInjectionDetection({ id }).then(() => setItems(items()!.filter((r) => r.id !== id)), fail("Could not dismiss"));
   return <section class="page">
-    <h1>Prompt Injection Review</h1>
-    <p class="lede">Magi flagged these texts as possible prompt injections. Review them and dismiss the ones that are not real attacks.</p>
+    <h1>Prompt injection review</h1>
+    <p class="lede">Magi flagged these texts as possible prompt injections. Read the items and dismiss each one when you are done with it.</p>
     <Show when={error}><p class="error">Could not read the detections: {error}</p></Show>
     <Show when={items} fallback={<p class="quiet">Loading.</p>}>
       <Show when={() => items()!.length} fallback={<p class="empty">No prompt injection detections.</p>}>
@@ -143,6 +143,8 @@ function InjectionItem(props: { r: InjectionDetection; done: (id: string) => voi
   const r = props.r;
   return <article class="item">
     <p class="item-title">Score: {r.score.toFixed(3)} <span class="quiet">at {new Date(r.atMs).toLocaleString()}</span></p>
+    {r.host ? <p class="quiet">From {r.host}</p> : ""}
+    {r.task ? <p class="quiet">Task {r.task}</p> : ""}
     <pre class="mono-wrap">{r.text}</pre>
     <div class="actions">
       <button class="danger" onClick={() => props.done(r.id)}>Dismiss</button>

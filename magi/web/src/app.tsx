@@ -116,7 +116,7 @@ const tabs: Tab[] = [
   { view: "knowledge", label: "Knowledge" },
   { view: "words", label: "Words" },
   { view: "admin", label: "Admin" },
-  { view: "injections", label: "Prompt Injection Review" },
+  { view: "injections", label: "Injections" },
 ];
 
 function Shell() {

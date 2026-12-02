@@ -156,7 +156,7 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 		}
 		if score >= d.Threshold {
 			// Record the finding for review.
-			e.S.recordInjection(ctx, req.Flow.Owner, texts[idx], score)
+			e.S.recordInjection(ctx, req.Flow.Owner, texts[idx], safePlace(req.Flow.Url), "", score)
 			return magiapi.EgressVerdict{Verdict: "review", Reason: fmt.Sprintf("possible prompt injection (score %.3f)", score), By: engine}, nil
 		}
 		return magiapi.EgressVerdict{Verdict: "pass", Reason: fmt.Sprintf("score %.3f", score), By: engine}, nil
@@ -203,7 +203,13 @@ func (e *Egress) Detect(ctx context.Context, req magiapi.EgressDetectRequest) (m
 			return
 		}
 		// Record the finding for review.
-		e.S.recordInjection(bctx, flow.Owner, texts[idx], score)
+		host := safePlace(flow.Url)
+		task := ""
+		env, err := e.environment(bctx, magiapi.EgressEnvironmentRequest{Environment: flow.Environment})
+		if err == nil {
+			task = deref(env.Task)
+		}
+		e.S.recordInjection(bctx, flow.Owner, texts[idx], host, task, score)
 		e.S.Log.Warn("possible prompt injection", "environment", flow.Environment, "owner", flow.Owner, "url", flow.Url, "score", score, "engine", engine)
 		// One message for each environment and host in an hour: a task
 		// that reads many pages of one host gets one warning.

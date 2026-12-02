@@ -2,75 +2,61 @@ package compose
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
-	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
-	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 )
 
 const (
-	injectionRelation = "prompt-injection-detected"
-	injectionSystem   = "magi-injection-review"
-	injectionKind     = "injection-review"
+	injectionKind = "injection-review"
 )
 
-// injectionList ensures the caller has an entity for their injection review
-// list. It creates one if it does not exist yet.
-func (s *System) injectionList(ctx context.Context, owner string) (string, error) {
-	if owner == "" {
-		return "", rpc.Invalid("owner is required")
-	}
-	// Check if the entity already exists.
-	resp, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{
-		Id: owner,
-	})
-	if err == nil && resp.Entity.External != nil &&
-		resp.Entity.External.System == injectionSystem &&
-		resp.Entity.External.Locator == owner {
-		return resp.Entity.Id, nil
-	}
-	// Create the entity.
-	e := knowledgeapi.PutEntityRequest{
-		Kind:   injectionKind,
-		Label:  owner + " prompt injection review",
-		Owners: []string{lessonOwner},
-		External: &knowledgeapi.ExternalRef{
-			System:  injectionSystem,
-			Locator: owner,
-		},
-	}
-	created, err := s.Knowledge.PutEntity(ctx, e)
-	if err != nil {
-		return "", err
-	}
-	return created.Id, nil
+// injectionRecord is the body of an injection detection record.
+type injectionRecord struct {
+	Owner string  `json:"owner"`
+	Text  string  `json:"text"`
+	Host  string  `json:"host"`
+	Task  string  `json:"task"`
+	Score float64 `json:"score"`
+	Ms    uint64  `json:"ms"`
 }
 
-// recordInjection records a prompt injection detection as a fact in the
-// knowledge system. It returns early when owner is empty. On error it logs
+// recordInjection records a prompt injection detection as a record in the
+// artifact store. It returns early when owner is empty. On error it logs
 // a warning but does not fail.
-func (s *System) recordInjection(ctx context.Context, owner, text string, score float64) {
+func (s *System) recordInjection(ctx context.Context, owner, text, host, task string, score float64) {
 	if owner == "" {
 		return
 	}
-	sctx := s.AsService(ctx)
-	listId, err := s.injectionList(sctx, owner)
+	rec := injectionRecord{Owner: owner, Text: text, Host: host, Task: task, Score: score, Ms: nowMs()}
+	b, err := json.Marshal(rec)
 	if err != nil {
-		s.Log.Warn("injection review: could not get list entity", "owner", owner, "err", err)
+		s.Log.Warn("injection review: marshal", "err", err)
 		return
 	}
-	conf := score
-	_, err = s.Knowledge.Assert(sctx, knowledgeapi.AssertRequest{
-		Subject:    listId,
-		Relation:   injectionRelation,
-		Value:      &text,
-		Confidence: &conf,
-		Owners:     []string{lessonOwner},
+	_, err = s.Artifacts.Put(s.AsService(ctx), artifactsapi.PutRequest{
+		MediaType: "application/json",
+		Body:      b,
+		Labels:    map[string]string{injectionKind: owner},
 	})
 	if err != nil {
 		s.Log.Warn("injection review: could not record detection", "owner", owner, "err", err)
+	}
+}
+
+// injectionToAPI converts an injectionRecord to an InjectionDetection with
+// the given artifact digest as the id.
+func injectionToAPI(digest string, rec injectionRecord) magiapi.InjectionDetection {
+	return magiapi.InjectionDetection{
+		Id:    digest,
+		Text:  rec.Text,
+		Score: rec.Score,
+		AtMs:  rec.Ms,
+		Host:  rec.Host,
+		Task:  rec.Task,
 	}
 }
 
@@ -81,30 +67,24 @@ func (m *Service) ListInjectionDetections(ctx context.Context, req magiapi.ListI
 	if err != nil {
 		return magiapi.ListInjectionDetectionsResponse{}, err
 	}
-	sctx := m.S.AsService(ctx)
-	listId, err := m.S.injectionList(sctx, caller.Subject)
-	if err != nil {
-		return magiapi.ListInjectionDetectionsResponse{}, err
-	}
-	resp, err := m.S.Knowledge.About(sctx, knowledgeapi.AboutRequest{Id: listId})
-	if err != nil {
-		return magiapi.ListInjectionDetectionsResponse{}, err
-	}
-	// Filter claims: must be current and have the injection relation.
 	var detections []magiapi.InjectionDetection
-	for _, c := range resp.Claims {
-		if c.Status != "current" || c.Relation != injectionRelation {
-			continue
+	err = listRecords(ctx, m.S, injectionKind, func(art artifactsapi.Artifact, b []byte) {
+		var rec injectionRecord
+		if json.Unmarshal(b, &rec) != nil {
+			return
 		}
-		if c.Value == nil {
-			continue
+		// Only include records for this caller.
+		if rec.Owner != caller.Subject {
+			return
 		}
-		detections = append(detections, magiapi.InjectionDetection{
-			Id:    c.Id,
-			Text:  *c.Value,
-			Score: c.Confidence,
-			AtMs:  c.CreatedMs,
-		})
+		// Skip dismissed records.
+		if art.Labels["dismissed"] == "true" {
+			return
+		}
+		detections = append(detections, injectionToAPI(art.Digest, rec))
+	})
+	if err != nil {
+		return magiapi.ListInjectionDetectionsResponse{}, err
 	}
 	// Sort newest first.
 	sort.Slice(detections, func(i, j int) bool {
@@ -122,38 +102,32 @@ func (m *Service) DismissInjectionDetection(ctx context.Context, req magiapi.Dis
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
 	}
-	sctx := m.S.AsService(ctx)
-	// Get the claim.
-	resp, err := m.S.Knowledge.Get(sctx, knowledgeapi.GetRequest{Id: req.Id})
+	// Get the artifact by digest.
+	resp, err := m.S.Artifacts.Get(m.S.AsService(ctx), artifactsapi.GetRequest{Digest: req.Id})
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
 	}
-	if resp.Claim == nil {
-		return magiapi.InjectionDetection{}, rpc.NotFound("claim %s not found", req.Id)
-	}
-	// Verify it belongs to this caller's list.
-	listId, err := m.S.injectionList(sctx, caller.Subject)
-	if err != nil {
-		return magiapi.InjectionDetection{}, err
-	}
-	if resp.Claim.Subject != listId || resp.Claim.Relation != injectionRelation {
+	if resp.Artifact.Labels == nil || resp.Artifact.Labels[injectionKind] != caller.Subject {
 		return magiapi.InjectionDetection{}, rpc.NotFound("injection detection %s not found", req.Id)
 	}
-	// Retract the claim.
-	_, err = m.S.Knowledge.Change(sctx, knowledgeapi.ChangeRequest{
-		Id:        req.Id,
-		Operation: "retract",
+	// Mark as dismissed by adding a label.
+	labels := make(map[string]string, len(resp.Artifact.Labels)+1)
+	for k, v := range resp.Artifact.Labels {
+		labels[k] = v
+	}
+	labels["dismissed"] = "true"
+	_, err = m.S.Artifacts.Put(m.S.AsService(ctx), artifactsapi.PutRequest{
+		MediaType: resp.Artifact.MediaType,
+		Body:      resp.Body,
+		Labels:    labels,
 	})
 	if err != nil {
 		return magiapi.InjectionDetection{}, err
 	}
-	return magiapi.InjectionDetection{
-		Id:    req.Id,
-		Text:  deref(resp.Claim.Value),
-		Score: resp.Claim.Confidence,
-		AtMs:  resp.Claim.CreatedMs,
-	}, nil
+	// Parse the record to return it.
+	var rec injectionRecord
+	if json.Unmarshal(resp.Body, &rec) != nil {
+		return magiapi.InjectionDetection{}, nil
+	}
+	return injectionToAPI(req.Id, rec), nil
 }
-
-// _ is a compile-time check that time is used.
-var _ = time.Now

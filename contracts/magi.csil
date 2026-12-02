@@ -868,7 +868,7 @@ DecisionAnswer = {
 DecisionResponse = { answers: [* DecisionAnswer], model: text, ms: uint }
 
 ;;; InjectionDetection is a detected prompt injection for review.
-InjectionDetection = { id: text, text: text, score: float, at_ms: uint }
+InjectionDetection = { id: text, text: text, score: float, at_ms: uint, ? host: text, ? task: text }
 ListInjectionDetectionsRequest = { }
 ListInjectionDetectionsResponse = { detections: [* InjectionDetection] }
 DismissInjectionDetectionRequest = { id: text }

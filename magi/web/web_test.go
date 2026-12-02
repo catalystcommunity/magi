@@ -44,14 +44,20 @@ func TestVersionedFiles(t *testing.T) {
 
 func TestInjectionPage(t *testing.T) {
 	h := Handler()
-	// app.js should contain the injections tab in the navigation.
+	// Get the index page to find the versioned paths.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/js/magi/web/src/app.js", nil))
-	if rec.Code != 404 {
-		t.Fatalf("app.js %d", rec.Code)
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 200 {
+		t.Fatalf("index %d", rec.Code)
 	}
-	// The versioned app.js should contain the injections tab.
-	for _, f := range regexp.MustCompile(`"(/s/[0-9a-f]{16}/(?:vendor|js)/[^"]+\.js)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+	page := rec.Body.String()
+	m := regexp.MustCompile(`src="(/s/[0-9a-f]{16}/js/[^"]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no versioned script in index")
+	}
+	// Fetch the versioned scripts from the index.
+	var appJS string
+	for _, f := range regexp.MustCompile(`"(/s/[0-9a-f]{16}/(?:vendor|js)/[^"]+\.js)"`).FindAllStringSubmatch(page, -1) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", f[1], nil))
 		if rec.Code != 200 {
@@ -59,38 +65,50 @@ func TestInjectionPage(t *testing.T) {
 		}
 		body := rec.Body.String()
 		if strings.Contains(f[1], "app.js") {
-			if !strings.Contains(body, `"injections"`) {
-				t.Fatalf("app.js missing injections")
-			}
-			if !strings.Contains(body, "Prompt Injection Review") {
-				t.Fatalf("app.js missing label")
-			}
-		}
-		if strings.Contains(f[1], "review.js") {
-			if !strings.Contains(body, "Prompt Injection Review") {
-				t.Fatalf("review.js missing heading")
-			}
-			if !strings.Contains(body, "listInjectionDetections") {
-				t.Fatalf("review.js missing listInjectionDetections")
-			}
-			if !strings.Contains(body, "dismissInjectionDetection") {
-				t.Fatalf("review.js missing dismissInjectionDetection")
-			}
+			appJS = body
 		}
 	}
+	// Derive the base path from the app.js path.
+	appPath := regexp.MustCompile(`src="(/s/[0-9a-f]{16}/js/magi/web/src/app\.js)"`).FindStringSubmatch(page)
+	if len(appPath) < 2 {
+		t.Fatalf("cannot find app.js path in index")
+	}
+	basePath := strings.TrimSuffix(appPath[1], "app.js")
+	reviewPath := basePath + "review.js"
+	apiPath := basePath + "api.js"
+	// Fetch review.js and api.js.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", reviewPath, nil))
+	if rec.Code != 200 {
+		t.Fatalf("review.js: %d", rec.Code)
+	}
+	reviewJS := rec.Body.String()
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", apiPath, nil))
+	if rec.Code != 200 {
+		t.Fatalf("api.js: %d", rec.Code)
+	}
+	apiJS := rec.Body.String()
+	// app.js should contain the injections tab in the navigation.
+	if !strings.Contains(appJS, `"injections"`) {
+		t.Fatalf("app.js missing injections")
+	}
+	if !strings.Contains(appJS, "Injections") {
+		t.Fatalf("app.js missing label")
+	}
+	// review.js should contain the heading and functions.
+	if !strings.Contains(reviewJS, "Prompt injection review") {
+		t.Fatalf("review.js missing heading")
+	}
+	if !strings.Contains(reviewJS, "listInjectionDetections") {
+		t.Fatalf("review.js missing listInjectionDetections")
+	}
+	if !strings.Contains(reviewJS, "dismissInjectionDetection") {
+		t.Fatalf("review.js missing dismissInjectionDetection")
+	}
 	// api.js should contain "injections" in the View type and views array.
-	for _, f := range regexp.MustCompile(`"(/s/[0-9a-f]{16}/(?:vendor|js)/[^"]+\.js)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", f[1], nil))
-		if rec.Code != 200 {
-			t.Fatalf("%s: %d", f[1], rec.Code)
-		}
-		body := rec.Body.String()
-		if strings.Contains(f[1], "api.js") {
-			count := strings.Count(body, `"injections"`)
-			if count < 1 {
-				t.Fatalf("api.js missing injections")
-			}
-		}
+	count := strings.Count(apiJS, `"injections"`)
+	if count < 1 {
+		t.Fatalf("api.js missing injections")
 	}
 }
