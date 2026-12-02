@@ -45,7 +45,7 @@ installation. An installation that needs that rule has a defect.
 | The lease, the result, and the hand-back (the table above) | Done |
 | A step that runs again goes on where it was (the transcript of the apprentice, the parts of the check step that are done) | Not done. A step starts again from its start; the files of the work stay. |
 | A model that is away for some minutes does not block a task for a person | Not done |
-| Magi finds a task with no worker (a runner that does not come back, a release that does not end) and tells the person | Not done. A dead worker is found by its lease; a queue with no worker is not. |
+| Magi finds a task that nobody works on and tells its owner, one time for each attempt of a step: a step that no worker took for 10 minutes (the runner is not connected; or the runner is connected with no work, which is a defect; or a step of Magi itself did not start), a step that waits behind a different task of its runner for 3 hours, and a step that a worker holds for 3 hours with no news | Done (`magi/compose/unattended.go`). Magi tells the person; it does not move the task to a different runner, and it does not put a task back that the queue lost. |
 | Tests with real restarts of each part in each step | Not done |
 
 ## Why

@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,5 +303,82 @@ func TestQueueChildTellsTheError(t *testing.T) {
 	state, why := queueChild(workflowapi.Run{Id: "run_c", Status: "failed", Error: ptr("step publish: no runner.")})
 	if state != "failed" || why != "the code change run_c is failed (step publish: no runner)." {
 		t.Fatalf("%s: %q", state, why)
+	}
+}
+
+// A task that nobody works on does not stay "running" with no word
+// (docs/decisions/0020). The owner gets one notice for each case: a step
+// that waits for a runner that is not connected, a step that a connected
+// runner with no work does not take, and a step that a worker holds for
+// hours with no news. A step that waits behind a different task of its
+// runner, and a step with a worker, are normal.
+func TestUnattendedTaskTellsThePerson(t *testing.T) {
+	sys, w, wf := eventEnv(t, nil)
+	w.notices = &[]string{}
+	old := repeatMargin
+	repeatMargin = 50 * time.Millisecond
+	defer func() { repeatMargin = old }()
+	now := time.Now()
+	at := func(id, step, status, runner string, since time.Duration) *workflowapi.Run {
+		run := working(sys, wf, id, now)
+		run.CurrentStep, run.Vars["runner"], run.Vars["publisher"] = step, runner, runner
+		run.History[len(run.History)-1] = workflowapi.StepState{Step: step, Attempt: 1, Status: status, StartedMs: uint64(now.Add(-since).UnixMilli()), Worker: ptr("runner:" + runner)}
+		return run
+	}
+	sys.Cfg.Runner = "studio"
+	seen := uint64(time.Now().UnixMilli())
+	sys.fleet.seen(magiapi.RunnerInfo{Name: "idle", SeenMs: seen})
+	sys.fleet.seen(magiapi.RunnerInfo{Name: "busy", SeenMs: seen, Busy: true})
+	at("run_gone", "check", "pending", "gone", 12*time.Minute)   // the runner is not connected
+	at("run_soon", "check", "pending", "gone", 3*time.Minute)    // not long enough to tell
+	at("run_queue", "work", "pending", "busy", 40*time.Minute)   // behind a different task: normal
+	at("run_lost", "prepare", "pending", "idle", 12*time.Minute) // a runner with no work does not take it
+	at("run_long", "merge", "claimed", "idle", 4*time.Hour)      // held for hours with no news
+	at("run_work", "check", "claimed", "idle", 20*time.Minute)   // a worker has it
+	rel := at("run_release", "release", "pending", "idle", 15*time.Minute)
+	_ = rel // a step of Magi that Magi does not start
+
+	told := sys.checkUnattended(context.Background(), now)
+	slices.Sort(told)
+	if want := []string{"run_gone", "run_long", "run_lost", "run_release"}; !slices.Equal(told, want) {
+		t.Fatalf("told %v, want %v", told, want)
+	}
+	var texts []string
+	for _, u := range w.utts {
+		if u.Modality == "notice" {
+			texts = append(texts, u.Text)
+		}
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{
+		"waits for the runner gone for 12m0s, and that runner is not connected. The task goes on when the runner is back",
+		"The runner is connected and has no work, but it does not take the step",
+		"The step merge runs for 4h0m0s with no news (worker runner:idle)",
+		"The step release waits for 15m0s and Magi did not start it",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no notice has %q:\n%s", want, all)
+		}
+	}
+	if len(texts) != 4 || len(*w.notices) != 4 {
+		t.Errorf("%d notice texts, %d notices, want 4", len(texts), len(*w.notices))
+	}
+	// The next look, and the first look after a restart, tell nothing new.
+	time.Sleep(60 * time.Millisecond)
+	if told := sys.checkUnattended(context.Background(), now.Add(time.Minute)); len(told) != 0 {
+		t.Fatalf("the second look told %v", told)
+	}
+	sys.unattendedTold = nil
+	if told := sys.checkUnattended(context.Background(), now.Add(2*time.Minute)); len(told) != 0 {
+		t.Fatalf("the look after a restart told %v", told)
+	}
+	// After a start of Magi the runners are not known yet: no look.
+	sys.unattendedTold, sys.checksFrom = nil, now
+	at("run_new", "check", "pending", "gone", 30*time.Minute)
+	if told := sys.checkUnattended(context.Background(), now.Add(time.Minute)); len(told) != 0 {
+		t.Fatalf("a look before the runners said hello told %v", told)
+	}
+	if told := sys.checkUnattended(context.Background(), now.Add(runnerGone+time.Second)); len(told) != 1 || told[0] != "run_new" {
+		t.Fatalf("the look after the runners said hello told %v", told)
 	}
 }

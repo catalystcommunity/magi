@@ -57,7 +57,7 @@ func (s *System) stallLimits() stallLimits {
 
 // stopGrace is the time that a runner has to end a step after the stall
 // check asked for it. The runner gets the request with its next heartbeat
-// (each 40 seconds). It then stops the apprentice, stores the change of
+// (each 30 seconds). It then stops the apprentice, stores the change of
 // the work directory, and uploads the transcript.
 const stopGrace = 5 * time.Minute
 
@@ -367,9 +367,10 @@ func failedText(run workflowapi.Run) string {
 	return text + " Tell me to start it again if you still want it."
 }
 
-// StallCheck runs the stall check and the check of failed tasks until ctx
-// ends.
+// StallCheck runs the stall check, the check of failed tasks, and the
+// check of unattended tasks until ctx ends.
 func (s *System) StallCheck(ctx context.Context) {
+	s.checksFrom = time.Now()
 	t := time.NewTicker(s.stallLimits().Every)
 	defer t.Stop()
 	for {
@@ -379,6 +380,7 @@ func (s *System) StallCheck(ctx context.Context) {
 		case now := <-t.C:
 			s.checkStalls(ctx, now)
 			s.checkFailed(ctx, now)
+			s.checkUnattended(ctx, now)
 		}
 	}
 }

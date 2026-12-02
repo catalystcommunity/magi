@@ -336,6 +336,11 @@ type System struct {
 	// failedTold has the failed tasks that the check told in this process
 	// (stall.go), so that it does not post for a run each minute.
 	failedTold map[string]bool
+	// unattendedTold has the attempts of steps that the check of
+	// unattended tasks told in this process (unattended.go).
+	unattendedTold map[string]bool
+	// checksFrom is when the checks of the tasks started in this process.
+	checksFrom time.Time
 }
 
 // New creates clients. Each call uses the token in its context (see
