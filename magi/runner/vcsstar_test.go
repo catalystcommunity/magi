@@ -20,6 +20,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
 	vcs "github.com/catalystcommunity/vcsstar/clients/go"
 )
 
@@ -552,5 +553,49 @@ func TestGitAskpassAnswersOnlyItsForge(t *testing.T) {
 	r.Cfg.Forges = map[string]Forge{"no-token.example": {Kind: "vcsstar"}}
 	if env, err := r.gitAskpass(); err != nil || env != nil {
 		t.Fatalf("with no token: %v, %v", env, err)
+	}
+}
+
+// A repository moves to a different forge: the configuration of the
+// runner names the new upstream, and the mirror that the runner has
+// already follows it at the next start. Before, the mirror kept its first
+// upstream for all time.
+func TestMirrorFollowsANewUpstream(t *testing.T) {
+	up, _, head := evalUpstream(t)
+	r, _, _, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// The new forge has the same history and one more commit.
+	moved := t.TempDir()
+	git(t, moved, "clone", "-q", "--bare", up, moved)
+	work := t.TempDir()
+	git(t, work, "clone", "-q", moved, work)
+	if err := os.WriteFile(filepath.Join(work, "moved.txt"), []byte("on the new forge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, work, "add", "-A")
+	git(t, work, "commit", "-q", "-m", "on the new forge")
+	git(t, work, "push", "-q", "origin", "HEAD:main")
+	next := git(t, work, "rev-parse", "HEAD")
+	if next == head {
+		t.Fatal("the new upstream has no new commit")
+	}
+	repo := r.Cfg.Repos["r"]
+	repo.Upstream = "file://" + moved
+	r.Cfg.Repos["r"] = repo
+	if err := r.ensureRepos(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Source.Sync(sourceCtx(ctx), sourceapi.SyncRequest{Repo: "r"})
+	if err != nil || res.Commit != next {
+		t.Fatalf("the mirror after the move: %+v, %v; want the commit %s of the new upstream", res, err, next)
+	}
+	// An address that the service does not permit is an error of the start.
+	repo.Upstream = "ext::sh -c x"
+	r.Cfg.Repos["r"] = repo
+	if err := r.ensureRepos(ctx); err == nil {
+		t.Fatal("an upstream that is not a Git address was taken")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,15 @@ func (r *Runner) ensureRepos(ctx context.Context) error {
 	}
 	for name, repo := range r.Cfg.Repos {
 		if _, err := r.Source.GetRepo(sourceCtx(ctx), sourceapi.GetRepoRequest{Name: name}); err == nil {
+			// The configuration can name a different upstream now: the
+			// repository moved to a different forge.
+			old, err := r.Source.SetUpstream(name, repo.Upstream)
+			if err != nil {
+				return fmt.Errorf("repository %s: %w", name, err)
+			}
+			if old != repo.Upstream {
+				r.Log.Info("the upstream of a mirror changed", "repo", name, "from", old, "to", repo.Upstream)
+			}
 			continue
 		} else if rpc.CodeOf(err) != 404 {
 			return err

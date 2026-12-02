@@ -500,6 +500,29 @@ func (s *Service) PushBundle(ctx context.Context, req api.PushBundleRequest) (ap
 	return api.PushBundleResponse{Updated: updated}, nil
 }
 
+// SetUpstream changes the upstream of a repository and gives the upstream
+// that it had. It is not an operation of the service: the host of the
+// service calls it, for example a runner whose configuration names a
+// different upstream for a repository that it has already (the repository
+// moved to a different forge). The branches of the repository do not
+// change; the next sync fetches from the new upstream.
+func (s *Service) SetUpstream(name, upstream string) (string, error) {
+	if !s.validUpstream(upstream) {
+		return "", rpc.Invalid("upstream %q is not a Git address that the service permits", upstream)
+	}
+	defer s.lock(name)()
+	m, err := s.readMeta(name)
+	if err != nil {
+		return "", err
+	}
+	old := m.Upstream
+	if old == upstream {
+		return old, nil
+	}
+	m.Upstream = upstream
+	return old, writeMeta(s.repoDir(name), m)
+}
+
 // upstreamEnv makes Git fail instead of asking for a password or a host key.
 var upstreamEnv = []string{"GIT_SSH_COMMAND=ssh -o BatchMode=yes"}
 
