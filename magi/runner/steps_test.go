@@ -326,6 +326,12 @@ func TestEnvironmentLine(t *testing.T) {
 		{"== rust\nerror: unable to update registry\nFAIL: rust\n== go\ngo: write: read-only file system\nFAIL: go", "error: unable to update registry"},
 		// Multiple failed sections: env in one, not the other.
 		{"== go\n--- FAIL: TestX (0.01s)\n    x_test.go:9: got 2, want 3\nFAIL: go\n== python\nurlopen error [Errno 111] Connection refused\nPASS: python\n== rust\n  download of config.json failed\n  Connection reset by peer (os error 104)\nFAIL: rust", "download of config.json failed"},
+		// A line of a passing test that starts with the letters FAIL does not make its section failed.
+		{"== python\nFAILOVER probe: connection refused\nOK\n== go\n--- FAIL: TestStatus (0.01s)\nFAIL: go\nCHECKS FAILED", ""},
+		// An indented "== " line in the output of a test is not a header: the disk error stays in the failed section.
+		{"== go\n--- FAIL: TestWrite (0.01s)\n    write /tmp/result: no space left on device\n    == diagnostic details\nFAIL: go\nCHECKS FAILED", "write /tmp/result: no space left on device"},
+		// The lines of go test for a package that failed.
+		{"== go\ndial tcp: lookup proxy.golang.org: no such host\nFAIL\tgithub.com/x/y [setup failed]\nFAIL: go", "dial tcp: lookup proxy.golang.org: no such host"},
 		// Long line is truncated to 300 chars.
 		{"no space left on device " + strings.Repeat("x", 400), strings.Repeat("x", 300)},
 	} {

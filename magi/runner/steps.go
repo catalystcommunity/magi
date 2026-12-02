@@ -564,8 +564,9 @@ type outputSection struct {
 func outputSections(output string) []outputSection {
 	sections := []outputSection{{failed: true}}
 	for _, line := range strings.Split(output, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "== ") {
+		// The header of a section starts at the first column. A line of a
+		// test with "== " after spaces is output, not a header.
+		if strings.HasPrefix(line, "== ") {
 			sections = append(sections, outputSection{failed: false})
 		}
 		sections[len(sections)-1].lines = append(sections[len(sections)-1].lines, line)
@@ -574,14 +575,25 @@ func outputSections(output string) []outputSection {
 	// "--- FAIL:".
 	for i := range sections {
 		for _, line := range sections[i].lines {
-			t := strings.TrimSpace(line)
-			if strings.HasPrefix(t, "FAIL") || strings.HasPrefix(t, "--- FAIL:") {
+			if failLine(strings.TrimSpace(line)) {
 				sections[i].failed = true
 				break
 			}
 		}
 	}
 	return sections
+}
+
+// failLine tells if a line says that a test or a section failed: "FAIL",
+// "FAIL: <name>", the "FAIL <package>" of go test, "FAILED (errors=1)" of
+// Python unittest, and "--- FAIL:". A word that only starts with these
+// letters ("FAILOVER") does not say it.
+func failLine(t string) bool {
+	if strings.HasPrefix(t, "--- FAIL:") || strings.HasPrefix(t, "FAILED") {
+		return true
+	}
+	rest, ok := strings.CutPrefix(t, "FAIL")
+	return ok && (rest == "" || rest[0] == ':' || rest[0] == ' ' || rest[0] == '\t')
 }
 
 func environmentLine(output string) string {
