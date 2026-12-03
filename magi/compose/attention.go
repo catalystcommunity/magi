@@ -115,6 +115,8 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 				beforeReason = silentPage(before.Health)
 			}
 			if reason != beforeReason {
+				// The conversation service holds the notice when the person
+				// is in quiet mode (holdUntil in primitives/conversation/server/attention.go).
 				m.S.sendNotice(ctx, noticeReq{owner: d.Person, system: true, urgency: "high",
 					title: "Pages cannot sound on " + d.Name, text: reason})
 			}
