@@ -198,9 +198,10 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   runner   runner   runner    person       runner            Magi      publisher    Magi    publisher   runner
 ```
 
-- The runner says hello to Magi once a minute with its release, platform,
+- The runner says hello to Magi every 15 seconds with its release, platform,
   repositories, and the repositories that it can publish. `magi runners`
-  lists the connected runners.
+  lists the connected runners. With no runners, it tells when Magi started
+  and that runners say hello every 15 seconds.
 - The runner claims steps from its own queues (`runner.<name>.<step>`)
   through `RunnerService` with a runner token (subject `runner:<name>`,
   scope `magi:runner`). It can act only on a step that it holds a claim for.

@@ -179,6 +179,31 @@ type cli struct {
 
 func ptr[T any](v T) *T { return &v }
 
+// runnerHello is the interval that runners say hello. The CLI does not
+// import compose, so it repeats the value.
+const runnerHello = 15 * time.Second
+
+// runnerWait is how long Magi waits for runners to say hello after start.
+const runnerWait = 30 * time.Second
+
+// noRunners returns the message when no runners are connected.
+func noRunners(started *uint64, now time.Time) string {
+	if started == nil {
+		return "No runners are connected."
+	}
+	age := now.Sub(time.UnixMilli(int64(*started)))
+	if age < 0 {
+		age = 0
+	}
+	N := int(age / time.Second)
+	if age < runnerWait {
+		return fmt.Sprintf("No runners are connected yet. Magi started %d seconds ago. Runners say hello every %d seconds. Look again in a moment.",
+			N, int(runnerHello/time.Second))
+	}
+	return fmt.Sprintf("No runners are connected. Magi started %d seconds ago. Runners say hello every %d seconds.",
+		N, int(runnerHello/time.Second))
+}
+
 func (c *cli) run(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	switch cmd {
@@ -358,6 +383,9 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		fmt.Printf("runner release: %s\n", deref(res.Release))
+		if len(res.Runners) == 0 {
+			fmt.Println(noRunners(res.StartedMs, time.Now()))
+		}
 		for _, r := range res.Runners {
 			state := "idle"
 			if r.Busy {

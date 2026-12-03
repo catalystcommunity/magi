@@ -306,3 +306,83 @@ func TestFalseClaimOfATaskThatWillStart(t *testing.T) {
 		}
 	}
 }
+
+// TestListRunnersGivesStart verifies that ListRunners returns the
+// started_ms field when the system has a start time.
+func TestListRunnersGivesStart(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	tok := func(sub, kind string, scopes ...string) context.Context {
+		s, err := iss.Issue(authn.Principal{Subject: sub, Kind: kind, Scopes: scopes}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rpc.WithToken(context.Background(), s)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	asrv := &rpc.Server{Verifier: ver, Log: log}
+	asrv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}))
+	ah := httptest.NewServer(rpc.Mux(asrv, nil))
+	t.Cleanup(ah.Close)
+	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: svcTok}, nil, log)
+	sys.started = time.UnixMilli(1770000000000)
+	srv := &rpc.Server{Verifier: ver, Log: log}
+	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	mc := magiapi.NewMagiClient(rpc.NewClient(h.URL, nil))
+
+	res, err := mc.ListRunners(tok("user:a@example.local", authn.KindUser), magiapi.ListRunnersRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Runners) != 0 {
+		t.Fatalf("expected no runners, got %d", len(res.Runners))
+	}
+	if res.StartedMs == nil {
+		t.Fatal("StartedMs is nil")
+	}
+	if *res.StartedMs != 1770000000000 {
+		t.Fatalf("StartedMs = %d, want 1770000000000", *res.StartedMs)
+	}
+}
+
+// TestListRunnersNilStart verifies that ListRunners returns nil
+// StartedMs when the system has no start time.
+func TestListRunnersNilStart(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	tok := func(sub, kind string, scopes ...string) context.Context {
+		s, err := iss.Issue(authn.Principal{Subject: sub, Kind: kind, Scopes: scopes}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rpc.WithToken(context.Background(), s)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	asrv := &rpc.Server{Verifier: ver, Log: log}
+	asrv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}))
+	ah := httptest.NewServer(rpc.Mux(asrv, nil))
+	t.Cleanup(ah.Close)
+	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: svcTok}, nil, log)
+	sys.started = time.Time{} // zero it: no start time known
+	srv := &rpc.Server{Verifier: ver, Log: log}
+	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	mc := magiapi.NewMagiClient(rpc.NewClient(h.URL, nil))
+
+	res, err := mc.ListRunners(tok("user:a@example.local", authn.KindUser), magiapi.ListRunnersRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StartedMs != nil {
+		t.Fatalf("StartedMs = %d, want nil", *res.StartedMs)
+	}
+}

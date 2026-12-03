@@ -610,6 +610,9 @@ func (m *Service) ListRunners(ctx context.Context, _ magiapi.ListRunnersRequest)
 	if rel, ok, err := m.S.runnerRelease(ctx); err == nil && ok {
 		out.Release = ptr(rel.Version)
 	}
+	if !m.S.started.IsZero() {
+		out.StartedMs = ptr(uint64(m.S.started.UnixMilli()))
+	}
 	return out, nil
 }
 

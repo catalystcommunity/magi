@@ -26,6 +26,7 @@ type fakePages struct {
 	got     []string // the ids that get-page asked for
 	runners []magiapi.RunnerInfo
 	release *string
+	started *uint64
 	task    magiapi.Task
 }
 
@@ -48,7 +49,7 @@ func (f *fakePages) GetPage(_ context.Context, r magiapi.GetPageRequest) (magiap
 }
 
 func (f *fakePages) ListRunners(context.Context, magiapi.ListRunnersRequest) (magiapi.ListRunnersResponse, error) {
-	return magiapi.ListRunnersResponse{Runners: f.runners, Release: f.release}, nil
+	return magiapi.ListRunnersResponse{Runners: f.runners, Release: f.release, StartedMs: f.started}, nil
 }
 
 func (f *fakePages) GetTask(context.Context, magiapi.GetTaskRequest) (magiapi.Task, error) {

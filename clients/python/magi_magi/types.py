@@ -3576,6 +3576,7 @@ class ListRunnersRequest:
 class ListRunnersResponse:
     runners: List[RunnerInfo]
     release: Optional[str] = None
+    started_ms: Optional[int] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3583,12 +3584,14 @@ class ListRunnersResponse:
             result['runners'] = [item0.to_dict() for item0 in self.runners]
         if hasattr(self, 'release') and self.release is not None:
             result['release'] = self.release
+        if hasattr(self, 'started_ms') and self.started_ms is not None:
+            result['started_ms'] = self.started_ms
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ListRunnersResponse':
         """Create instance from dictionary."""
-        return cls(runners=(None if data.get('runners') is None else [RunnerInfo.from_dict(item0) for item0 in data['runners']]), release=data.get('release'))
+        return cls(runners=(None if data.get('runners') is None else [RunnerInfo.from_dict(item0) for item0 in data['runners']]), release=data.get('release'), started_ms=data.get('started_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

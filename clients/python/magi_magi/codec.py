@@ -3916,6 +3916,9 @@ def _encode_list_runners_response_value(v: "ListRunnersResponse") -> Dict[Any, A
     if csil_x is not None:
         csil_m["release"] = csil_x
     csil_m["runners"] = [_encode_runner_info_value(csil_e) for csil_e in v.runners]
+    csil_x = v.started_ms
+    if csil_x is not None:
+        csil_m["started_ms"] = csil_x
     return csil_m
 
 def _decode_list_runners_response_value(tree: Any) -> "ListRunnersResponse":
@@ -3923,6 +3926,7 @@ def _decode_list_runners_response_value(tree: Any) -> "ListRunnersResponse":
     return ListRunnersResponse(
         runners=[_decode_runner_info_value(csil_e) for csil_e in _csil_expect_array(tree["runners"])],
         release=(None if tree.get("release") is None else _csil_expect_text(tree["release"])),
+        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
     )
 
 
