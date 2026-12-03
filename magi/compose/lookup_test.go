@@ -290,6 +290,22 @@ func TestUnread(t *testing.T) {
 	}
 	// A result of a tool that answers it is a look-up; a refusal is not.
 	ok := []map[string]any{{"tool": "magi_system", "result": "Devices: ..."}}
+	// A request for work that names a device command is no question about
+	// the devices when the turn did the work.
+	task := "Make a Longhouse project with this task: the line of `magi devices` shows the alarm only when both fields are there."
+	did := []map[string]any{{"tool": "add_longhouse_task", "result": "Created: Sound line [open]"}}
+	if _, tool := unread(task, did, all); tool != "" {
+		t.Errorf("a request for work that the turn did gets a push to look up the devices")
+	}
+	// The call of the note taker is no work of the turn.
+	notes := []map[string]any{{"tool": "thing-notes", "by": "note-taker", "result": "1 items"}}
+	if _, tool := unread("List my devices.", notes, all); tool != "list_devices" {
+		t.Errorf("the note taker stops the push: %q", tool)
+	}
+	failed := []map[string]any{{"tool": "add_longhouse_task", "result": "error: no project"}}
+	if _, tool := unread(task, failed, all); tool != "list_devices" {
+		t.Errorf("a failed action stops the push: %q", tool)
+	}
 	if _, tool := unread("List my devices.", ok, all); tool != "" {
 		t.Errorf("a look-up was made, but unread wants %q", tool)
 	}
