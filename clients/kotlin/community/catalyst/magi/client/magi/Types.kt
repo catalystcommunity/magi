@@ -696,7 +696,9 @@ data class Task(
     val updatedMs: ULong,
     val terminal: Boolean? = null,
     // wire key: pull_request
-    val pullRequest: String? = null
+    val pullRequest: String? = null,
+    // wire key: merge_after
+    val mergeAfter: String? = null
 )
 
 /** StartTaskRequest record. */

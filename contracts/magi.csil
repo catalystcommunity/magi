@@ -429,6 +429,8 @@ Task = {
   ? terminal: bool,
   ;;; pull_request: the address of the pull request of the task, when it has one.
   ? pull_request: text,
+  ;;; merge_after: the task that this change waits for at the step merge-wait.
+  ? merge_after: text,
 }
 
 ;;; Starts a task directly, without interpretation of a message.

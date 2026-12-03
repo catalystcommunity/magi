@@ -529,6 +529,7 @@ type Task struct {
 	UpdatedMs   uint64     `json:"updated_ms" yaml:"updated_ms"`
 	Terminal    *bool      `json:"terminal,omitempty" yaml:"terminal,omitempty"`
 	PullRequest *string    `json:"pull_request,omitempty" yaml:"pull_request,omitempty"`
+	MergeAfter  *string    `json:"merge_after,omitempty" yaml:"merge_after,omitempty"`
 }
 
 // StartTaskRequest represents a structured data type

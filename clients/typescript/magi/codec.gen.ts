@@ -2143,6 +2143,7 @@ export function toTaskCborValue(v: Task): CborValue {
   if (v.decisions !== undefined) csilMap.set("decisions", v.decisions);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("updated_ms", v.updatedMs);
+  if (v.mergeAfter !== undefined) csilMap.set("merge_after", v.mergeAfter);
   if (v.waitingFor !== undefined) csilMap.set("waiting_for", v.waitingFor);
   csilMap.set("current_step", v.currentStep);
   if (v.pullRequest !== undefined) csilMap.set("pull_request", v.pullRequest);
@@ -2167,6 +2168,7 @@ export function fromTaskCborValue(value: CborValue): Task {
     updatedMs: asNumber(requireKey(value, "updated_ms")),
     terminal: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "terminal")),
     pullRequest: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pull_request")),
+    mergeAfter: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "merge_after")),
   };
 }
 

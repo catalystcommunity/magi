@@ -188,3 +188,19 @@ func TestTaskViewHasThePullRequest(t *testing.T) {
 		t.Fatalf("pull request = %v, want %q", got.PullRequest, "https://github.com/o/r/pull/7")
 	}
 }
+
+// The view of a task has the merge-after task when the run has merge.after.
+func TestTaskViewHasTheTaskOfTheMergeWait(t *testing.T) {
+	view := func(def, step, status string, vars map[string]string) magiapi.Task {
+		return task(workflowapi.Run{Id: "run_2", Definition: def, Status: status, CurrentStep: step, Vars: vars})
+	}
+	got := view(CodeChange, "merge-wait", "waiting", map[string]string{"merge.after": "run_1"})
+	if got.MergeAfter == nil || *got.MergeAfter != "run_1" {
+		t.Fatalf("merge after = %v, want %q", got.MergeAfter, "run_1")
+	}
+	// Without merge.after, MergeAfter is nil.
+	got = view(CodeChange, "work", "running", nil)
+	if got.MergeAfter != nil {
+		t.Fatalf("merge after = %v, want nil", got.MergeAfter)
+	}
+}

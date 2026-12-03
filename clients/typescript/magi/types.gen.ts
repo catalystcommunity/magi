@@ -681,6 +681,10 @@ export interface Task {
    * pull_request: the address of the pull request of the task, when it has one.
    */
   pullRequest?: string;
+  /**
+   * merge_after: the task that this change waits for at the step merge-wait.
+   */
+  mergeAfter?: string;
 }
 
 /**

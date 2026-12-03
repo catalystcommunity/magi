@@ -439,6 +439,7 @@ func task(r workflowapi.Run) magiapi.Task {
 	t := magiapi.Task{Id: r.Id, Kind: r.Definition, Title: r.Vars["title"], Status: r.Status, CurrentStep: r.CurrentStep,
 		Branch: optional(r.Vars["branch"]), Repo: optional(r.Vars["repo"]),
 		PullRequest: optional(r.Vars["pr.url"]),
+		MergeAfter:  optional(r.Vars["merge.after"]),
 		Error:       r.Error, CreatedMs: r.CreatedMs, UpdatedMs: r.UpdatedMs, Steps: []magiapi.TaskStep{}, Refs: []magiapi.Ref{}}
 	if res := r.Vars["task.result"]; res != "" && r.Status == "succeeded" {
 		t.Status = res

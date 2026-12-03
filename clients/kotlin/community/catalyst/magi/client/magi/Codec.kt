@@ -2109,6 +2109,7 @@ fun Task.toCborValue(): CborValue {
     this.decisions?.let { csilV -> csilEntries.add(CborValue.CText("decisions") to CborValue.CArray((csilV).map { csilE -> CborValue.CText(csilE) })) }
     csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
     csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
+    this.mergeAfter?.let { csilV -> csilEntries.add(CborValue.CText("merge_after") to CborValue.CText(csilV)) }
     this.waitingFor?.let { csilV -> csilEntries.add(CborValue.CText("waiting_for") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("current_step") to CborValue.CText(this.currentStep))
     this.pullRequest?.let { csilV -> csilEntries.add(CborValue.CText("pull_request") to CborValue.CText(csilV)) }
@@ -2136,7 +2137,8 @@ fun taskFromCborValue(cbor: CborValue): Task {
     val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
     val terminal = CsilCbor.mapGet(cbor, "terminal")?.let { csilV -> CsilCbor.asBoolean(csilV) }
     val pullRequest = CsilCbor.mapGet(cbor, "pull_request")?.let { csilV -> CsilCbor.asText(csilV) }
-    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal, pullRequest = pullRequest)
+    val mergeAfter = CsilCbor.mapGet(cbor, "merge_after")?.let { csilV -> CsilCbor.asText(csilV) }
+    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal, pullRequest = pullRequest, mergeAfter = mergeAfter)
 }
 
 /** Decode CSIL CBOR bytes into a Task. */
