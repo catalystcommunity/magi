@@ -424,3 +424,184 @@ func TestSilentPageNoticeNonPhone(t *testing.T) {
 		t.Fatalf("non-phone device should not trigger a notice, got %d", len(fc.notices))
 	}
 }
+
+// TestSilentPageNoticeNoSoundFields checks that a report with no sound fields
+// does not change the state, and that the same bad state after such a report
+// sends only one notice.
+func TestSilentPageNoticeNoSoundFields(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	sys.Speech = nil
+
+	countNotices := func() int {
+		fc.mu.Lock()
+		defer fc.mu.Unlock()
+		return len(fc.notices)
+	}
+
+	// 1. Bad state: Notify false, Dnd "off".
+	_, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)),
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after bad state: %d notices, want 1", got)
+	}
+	if fc.lastNotice.Title != "Pages cannot sound on Pixel" {
+		t.Fatalf("notice title = %q", fc.lastNotice.Title)
+	}
+	if fc.lastNotice.Text != "The app cannot show notifications on this phone." {
+		t.Fatalf("notice text = %q", fc.lastNotice.Text)
+	}
+	// Check the stored health.
+	if fc.put.Health.Notify == nil || *fc.put.Health.Notify != false {
+		t.Fatalf("stored Notify = %v, want false", fc.put.Health.Notify)
+	}
+	if fc.put.Health.Dnd == nil || *fc.put.Health.Dnd != "off" {
+		t.Fatalf("stored Dnd = %v, want off", fc.put.Health.Dnd)
+	}
+	if fc.put.Health.Battery == nil || *fc.put.Health.Battery != 80 {
+		t.Fatalf("stored Battery = %v, want 80", fc.put.Health.Battery)
+	}
+
+	// 2. Report with no sound fields (battery only).
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(55))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after no-sound report: %d notices, want 1", got)
+	}
+	// The stored health still has the sound fields from the first put.
+	if fc.put.Health.Notify == nil || *fc.put.Health.Notify != false {
+		t.Fatalf("stored Notify after no-sound = %v, want false", fc.put.Health.Notify)
+	}
+	if fc.put.Health.Dnd == nil || *fc.put.Health.Dnd != "off" {
+		t.Fatalf("stored Dnd after no-sound = %v, want off", fc.put.Health.Dnd)
+	}
+	if fc.put.Health.Battery == nil || *fc.put.Health.Battery != 55 {
+		t.Fatalf("stored Battery after no-sound = %v, want 55", fc.put.Health.Battery)
+	}
+
+	// 3. Same bad state again: still 1 notice.
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)),
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after same bad state: %d notices, want 1", got)
+	}
+
+	// 4. Different bad state after no-sound: 2 notices.
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(70)),
+			Ringer: ptr("normal"), Dnd: ptr("none"), DndAccess: ptr(true), Notify: ptr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 2 {
+		t.Fatalf("after different bad state: %d notices, want 2", got)
+	}
+	if fc.lastNotice.Text != "The do-not-disturb mode of this phone stops alarms too." {
+		t.Fatalf("notice text = %q", fc.lastNotice.Text)
+	}
+}
+
+// TestSilentPageNoticeNoSoundFieldsGoodState checks that a good state stays
+// good across a report with no sound fields.
+func TestSilentPageNoticeNoSoundFieldsGoodState(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	sys.Speech = nil
+
+	countNotices := func() int {
+		fc.mu.Lock()
+		defer fc.mu.Unlock()
+		return len(fc.notices)
+	}
+
+	// 1. Good state: Notify true, Dnd "off".
+	_, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)),
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 0 {
+		t.Fatalf("after good state: %d notices, want 0", got)
+	}
+
+	// 2. Report with no sound fields: still 0 notices, and the stored
+	// health still has the sound fields from the first put.
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(55))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 0 {
+		t.Fatalf("after no-sound report: %d notices, want 0", got)
+	}
+	if fc.put.Health.Notify == nil || *fc.put.Health.Notify != true {
+		t.Fatalf("stored Notify after no-sound = %v, want true", fc.put.Health.Notify)
+	}
+	if fc.put.Health.Dnd == nil || *fc.put.Health.Dnd != "off" {
+		t.Fatalf("stored Dnd after no-sound = %v, want off", fc.put.Health.Dnd)
+	}
+
+	// 3. Bad state after no-sound: 1 notice.
+	_, err = client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(80)),
+			Ringer: ptr("normal"), Dnd: ptr("off"), DndAccess: ptr(true), Notify: ptr(false)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 1 {
+		t.Fatalf("after bad state: %d notices, want 1", got)
+	}
+}
+
+// TestSilentPageNoticeNoSoundFieldsFirst checks that the first report of a
+// device can have no sound fields.
+func TestSilentPageNoticeNoSoundFieldsFirst(t *testing.T) {
+	fc := newHealthConversation()
+	sys, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	sys.Speech = nil
+
+	countNotices := func() int {
+		fc.mu.Lock()
+		defer fc.mu.Unlock()
+		return len(fc.notices)
+	}
+
+	// First put with no sound fields.
+	d, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{
+		Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(55))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotices(); got != 0 {
+		t.Fatalf("after first no-sound report: %d notices, want 0", got)
+	}
+	if d.Health.Notify != nil {
+		t.Fatalf("returned Notify = %v, want nil", d.Health.Notify)
+	}
+}
