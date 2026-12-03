@@ -428,7 +428,7 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	admin := slices.Contains(s.Cfg.Admins, owner)
 	switch topic {
 	case "runners":
-		return describeRunners(s.fleet.connected()), false
+		return describeRunners(s.fleet.connected(), s.started, now), false
 	case "models":
 		return s.describeModels(ctx), false
 	case "devices":
@@ -438,7 +438,7 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 		if topic != "overview" {
 			return "This installation has no release controller: Magi does not know its health, its incidents, or its releases.", false
 		}
-		return "Health, incidents, and releases: not known (this installation has no release controller).\nRunners:\n" + describeRunners(s.fleet.connected()), false
+		return "Health, incidents, and releases: not known (this installation has no release controller).\nRunners:\n" + describeRunners(s.fleet.connected(), s.started, now), false
 	}
 	sctx := s.AsService(ctx)
 	switch topic {

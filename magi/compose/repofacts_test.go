@@ -216,9 +216,71 @@ func TestChooseRunnerByRepository(t *testing.T) {
 }
 
 func TestDescribeRunnersShowsRepositories(t *testing.T) {
-	got := describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi"}}})
+	got := describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi"}}}, time.Time{}, time.Now())
 	if want := "- studio: linux/amd64, idle, version v1. Repositories: magi (publishes), widgets\n"; got != want {
 		t.Fatalf("%q", got)
+	}
+}
+
+// TestNoRunnersRightAfterStart checks the text when Magi started less than
+// 30 seconds ago and no runner said hello.
+func TestNoRunnersRightAfterStart(t *testing.T) {
+	now := time.Now()
+	s := factsSystem("studio")
+	s.started = now.Add(-12 * time.Second)
+	got, _ := s.describeSystem(context.Background(), "user:kim@example.local", "runners", "", now)
+	want := "No runners are connected yet. Magi started 12 seconds ago. Runners say hello every 15 seconds. Look again in a moment."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// At T+29.9s the text has "Magi started 29 seconds ago".
+	now2 := time.Now().Add(-29*time.Second - 900*time.Millisecond)
+	s2 := factsSystem("studio")
+	s2.started = now2.Add(-29*time.Second - 900*time.Millisecond)
+	got2, _ := s2.describeSystem(context.Background(), "user:kim@example.local", "runners", "", now2)
+	want2 := "No runners are connected yet. Magi started 29 seconds ago. Runners say hello every 15 seconds. Look again in a moment."
+	if got2 != want2 {
+		t.Fatalf("got %q, want %q", got2, want2)
+	}
+}
+
+// TestNoRunnersLaterKeepsText checks the text when Magi has run for 30
+// seconds or more, or when started is zero.
+func TestNoRunnersLaterKeepsText(t *testing.T) {
+	now := time.Now()
+	// At exactly 30s the old text is used.
+	s := factsSystem("studio")
+	s.started = now.Add(-30 * time.Second)
+	got, _ := s.describeSystem(context.Background(), "user:kim@example.local", "runners", "", now)
+	want := "No runners are connected. Tasks run on Magi itself."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// At 10 minutes the old text is the same.
+	s2 := factsSystem("studio")
+	s2.started = now.Add(-10 * time.Minute)
+	got2, _ := s2.describeSystem(context.Background(), "user:kim@example.local", "runners", "", now)
+	if got2 != want {
+		t.Fatalf("got %q, want %q", got2, want)
+	}
+	// A zero started (New did not make it) gives the old text.
+	s3 := &System{}
+	got3, _ := s3.describeSystem(context.Background(), "user:kim@example.local", "runners", "", now)
+	if got3 != want {
+		t.Fatalf("got %q, want %q", got3, want)
+	}
+}
+
+// TestListRunnersTool checks the tool output when Magi started recently.
+func TestListRunnersTool(t *testing.T) {
+	now := time.Now()
+	s := factsSystem("studio")
+	s.started = now.Add(-12 * time.Second)
+	ctx := context.Background()
+	res := s.toolGate(ctx, gateTurn("user:a@example.local", "list_runners"), "list_runners", map[string]string{})
+	want := "No runners are connected yet. Magi started 12 seconds ago. Runners say hello every 15 seconds. Look again in a moment."
+	if res.Out != want {
+		t.Fatalf("got %q, want %q", res.Out, want)
 	}
 }
 
