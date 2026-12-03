@@ -177,7 +177,7 @@ func gateWords(gate string) string {
 	case "ci":
 		return "the checks of its pull request approve a change, and no person reviews it"
 	case "review":
-		return "a person reviews the pull request of a change on GitHub"
+		return "a person reviews the pull request of a change on the forge of the repository (GitHub or VCSStar)"
 	case "task":
 		return "a person approves a change in Magi, at the review step of the task"
 	}
@@ -199,7 +199,7 @@ func taskGateWords(gate string) string {
 	case "ci":
 		return "the checks of its pull request approve it, and no person reviews it"
 	case "review":
-		return "a person reviews its pull request on GitHub"
+		return "a person reviews its pull request on the forge of the repository (GitHub or VCSStar)"
 	case "task":
 		return "a person approves it in Magi, at the review step of the task"
 	}

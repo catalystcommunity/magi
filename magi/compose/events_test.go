@@ -477,6 +477,25 @@ func TestToldDecisionNeedsNoConfirmation(t *testing.T) {
 	if falseClaim("Got it. The PR is merged on GitHub.", nil, profiles[Engineering].tools) != "decide_task" {
 		t.Fatal("the reply alone is a claim; the message of the person makes it a repeat")
 	}
+	// "I'm sending it back" with no decision: the task stays at review.
+	// This reply came from the event turn of a task that was ready for
+	// review; the task waited until a person asked.
+	sentBack := map[string]any{"tool": "decide_task", "result": "Task run_1: revise recorded."}
+	for reply, want := range map[string]string{
+		"The model review found a blocker. I'm sending it back to the apprentice with a comment to remove the retry.": "decide_task",
+		"I'll send the change back with these two points.":                                                            "decide_task",
+		"Sent back to the apprentice with your comment.":                                                              "decide_task",
+		"The review found a defect. Sending it back to the apprentice now.":                                           "decide_task",
+		"The checker found defects. Do you want me to send it back?":                                                  "",
+		"You sent it back yesterday, and the apprentice finished a new round.":                                        "",
+	} {
+		if got := falseClaim(reply, nil, profiles[Engineering].tools); got != want {
+			t.Errorf("falseClaim(%q) = %q, want %q", reply, got, want)
+		}
+		if want != "" && falseClaim(reply, []map[string]any{sentBack}, profiles[Engineering].tools) != "" {
+			t.Errorf("%q after a decision that was recorded is a false claim", reply)
+		}
+	}
 
 	// A task of another person does not count, and an event is no person.
 	if _, ok := sys.toldRun(ctx, "user:b@example.local", conversationapi.Utterance{AuthorKind: "human", Text: "Merge it"}); ok {

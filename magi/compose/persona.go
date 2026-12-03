@@ -51,7 +51,7 @@ func personaTools() []model.Tool {
 			"instructions": str("Complete instructions for the apprentice: what to change, where, and how to verify it."),
 			"repo":         str("Repository name. Default: magi."),
 			"runner":       str("Name of the runner (machine) to do the work on, only when the person names one. Default: Magi chooses."),
-			"approval":     map[string]any{"type": "string", "enum": gateNames, "description": "Only when the person says in this message what approves this change. 'ci': the checks of the pull request, and no person reviews it (\"merge it when CI is green\", \"no review needed\"). 'review': a person reviews the pull request on GitHub (\"I want to review this one\"). 'task': a person approves it in Magi before a pull request opens. Omit it when the person does not say: the rule of the repository then holds."},
+			"approval":     map[string]any{"type": "string", "enum": gateNames, "description": "Only when the person says in this message what approves this change. 'ci': the checks of the pull request, and no person reviews it (\"merge it when CI is green\", \"no review needed\"). 'review': a person reviews the pull request on the forge of the repository, GitHub or VCSStar (\"I want to review this one\"). 'task': a person approves it in Magi before a pull request opens. Omit it when the person does not say: the rule of the repository then holds."},
 		}, "title", "instructions")},
 		{Name: "search_conversation", Description: "Search earlier conversation with this person (and what others shared with you) by words.", Parameters: obj(map[string]any{
 			"text": str("Words to match."),

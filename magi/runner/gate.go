@@ -73,9 +73,9 @@ func gateOf(vars map[string]string) string {
 func gateText(gate string) string {
 	switch gate {
 	case GateCI:
-		return "I merge it when its checks on GitHub are green. No person reviews it."
+		return "I merge it when its checks are green. No person reviews it."
 	case GateReview:
-		return "It waits for a review on GitHub. To accept it, merge it or approve it. To ask for changes, write a review or a comment on it. To reject it, close it."
+		return "It waits for a review on its forge. To accept it, merge it or approve it. To ask for changes, write a review or a comment on it. To reject it, close it."
 	}
 	return ""
 }

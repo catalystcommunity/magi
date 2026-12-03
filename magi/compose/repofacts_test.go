@@ -163,7 +163,7 @@ func TestGateOfATask(t *testing.T) {
 	if g := s.repoGate("widgets"); g != "review" {
 		t.Errorf("gate of widgets = %q", g)
 	}
-	if c := s.repoContext(); !strings.Contains(c, "Approval: a person reviews the pull request of a change on GitHub.") ||
+	if c := s.repoContext(); !strings.Contains(c, "Approval: a person reviews the pull request of a change on the forge of the repository (GitHub or VCSStar).") ||
 		!strings.Contains(c, "- magi Approval: a person approves a change in Magi, at the review step of the task.") {
 		t.Errorf("context = %q", c)
 	}
