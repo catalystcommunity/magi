@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -160,7 +161,10 @@ func TestWorkStepGoesOnAfterItRunsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := filepath.Join(dir, "instructions.txt")
+	// The apprentice writes one tool call to its transcript, as the real
+	// one does, line by line.
 	script := "import json, sys\na = sys.argv\nopen(" + `"` + got + `"` + ", 'w').write(open(a[a.index('--instructions') + 1][1:]).read())\n" +
+		"open(a[a.index('--transcript') + 1], 'a').write(json.dumps({'kind': 'tool_call', 'name': 'edit_file', 'arguments': '{\"path\": \"greeting.txt\"}'}) + '\\n')\n" +
 		`print(json.dumps({"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}))` + "\n"
 	if err := os.WriteFile(filepath.Join(pkg, "__main__.py"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -195,11 +199,33 @@ func TestWorkStepGoesOnAfterItRunsAgain(t *testing.T) {
 	if !strings.HasPrefix(second, "THIS WORK STARTED BEFORE") || !strings.Contains(second, "Write the greeting.") || !strings.Contains(second, "1. greeting.txt has hello.") {
 		t.Fatalf("the instructions of the second attempt: %q", second)
 	}
+	// The tool calls of the attempt before are in the instructions.
+	if !strings.Contains(second, "The earlier attempt did these tool calls") || !strings.Contains(second, `- edit_file {"path": "greeting.txt"}`) {
+		t.Fatalf("the second attempt does not know the tool calls of the first: %q", second)
+	}
 	if !hasNote(fake.notes, "It uses the plan that is there") {
 		t.Fatalf("notes = %q", fake.notes)
 	}
-	// A new entry of the step (a new work round) asks the planner again.
-	if third := step(1); countLines(t, plannerRuns) != 2 || strings.Contains(third, "THIS WORK STARTED BEFORE") {
+	// A new entry of the step (a new work round) asks the planner again,
+	// and it gets no list of tool calls of an earlier round.
+	if third := step(1); countLines(t, plannerRuns) != 2 || strings.Contains(third, "THIS WORK STARTED BEFORE") || strings.Contains(third, "earlier attempt") {
 		t.Fatalf("a new entry: %d runs of the planner, instructions %q", countLines(t, plannerRuns), third)
+	}
+}
+
+func TestEarlierSteps(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	lines := []string{`{"kind": "model_request", "step": 1}`, `{"kind": "tool_call", "name": "read_file", "arguments": "{\"path\": \"a.go\"}"}`,
+		`not json`, `{"kind": "tool_result", "name": "read_file"}`}
+	for i := 0; i < 50; i++ {
+		lines = append(lines, fmt.Sprintf(`{"kind": "tool_call", "name": "bash", "arguments": "{\"command\": \"go test %d\"}"}`, i))
+	}
+	os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	got := earlierSteps(p, 40)
+	if n := strings.Count(got, "\n") + 1; n != 40 || strings.Contains(got, "read_file") || !strings.HasSuffix(got, `go test 49"}`) {
+		t.Fatalf("%d lines:\n%s", n, got)
+	}
+	if earlierSteps(filepath.Join(t.TempDir(), "missing"), 40) != "" {
+		t.Fatal("a missing transcript gives lines")
 	}
 }

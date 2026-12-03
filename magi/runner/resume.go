@@ -102,3 +102,33 @@ rm -f "$i"`, 120000)
 const resumeNote = "THIS WORK STARTED BEFORE. The process of the work stopped (a part of the system started again), and this is the same task from its start. " +
 	"The files in the work directory have the work that was done until then. First read `git status` and the diff against the base commit to see what is there. " +
 	"Then do only what is missing, and finish. Do not do work a second time that the files have already.\n\n"
+
+// earlierSteps gives the tool calls of a transcript of the apprentice, one
+// line for each, the last max of them. A file that is not there or that
+// cannot be read gives "".
+func earlierSteps(path string, max int) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		var e struct {
+			Kind      string `json:"kind"`
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}
+		if json.Unmarshal([]byte(l), &e) != nil || e.Kind != "tool_call" || e.Name == "" {
+			continue
+		}
+		args := strings.Join(strings.Fields(e.Arguments), " ")
+		if len(args) > 160 {
+			args = args[:160] + "..."
+		}
+		lines = append(lines, "- "+e.Name+" "+args)
+	}
+	if len(lines) > max {
+		lines = lines[len(lines)-max:]
+	}
+	return strings.Join(lines, "\n")
+}
