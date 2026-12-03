@@ -92,6 +92,9 @@ type origin struct {
 	// answer is the dispatch for the turn that gets the answer of a
 	// question (answerDispatchVar). Only an investigation has it.
 	answer string
+	// queue is the task queue that starts the task (the run variable
+	// queue.run of the task).
+	queue string
 }
 
 // maxRequest limits the words of the person in the data of a task.
@@ -147,6 +150,9 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 		"runner": runner, "publisher": publisher, "stream": from.stream, "utterance": from.utterance, "persona": from.persona, dispatchVar: from.dispatch}
 	if r := strings.TrimSpace(from.request); r != "" {
 		vars["request"] = clip(r, maxRequest)
+	}
+	if from.queue != "" {
+		vars["queue.run"] = from.queue
 	}
 	if model != "" {
 		vars["model"] = model

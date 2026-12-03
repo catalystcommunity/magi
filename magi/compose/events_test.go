@@ -505,3 +505,43 @@ func TestToldDecisionNeedsNoConfirmation(t *testing.T) {
 		t.Fatal("an event")
 	}
 }
+
+// The queue starts the next task of its project. An event turn about the
+// queue, or about a task that the queue started, does not start one too;
+// an event about a different task (the answer of an investigation) can.
+func TestEventTurnOfAQueueStartsNoTask(t *testing.T) {
+	sys, _, wf := eventEnv(t, nil)
+	ctx := sys.AsService(context.Background())
+	child := taskStep(sys, "run_child", 0)
+	child.Vars["queue.run"] = "run_queue"
+	c, err := wf.Start(ctx, workflowapi.StartRequest{Definition: CodeChange, Owner: ptr(turnOwner), Vars: child.Vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := taskStep(sys, "run_other", 0)
+	o, err := wf.Start(ctx, workflowapi.StartRequest{Definition: CodeChange, Owner: ptr(turnOwner), Vars: other.Vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]string{"title": "One silent-page notice", "instructions": "Keep the state across reports with no sound fields.", "repo": "magi"}
+	start := func(utt conversationapi.Utterance) toolResult {
+		gate := &toolTurn{a: child, as: conversationLens{person: turnOwner, persona: Engineering}, utt: utt, ts: &turnState{pages: map[string]bool{}}, tools: profiles[Engineering].tools}
+		return sys.toolGate(ctx, gate, "start_code_change", args)
+	}
+	event := func(ref string) conversationapi.Utterance {
+		return conversationapi.Utterance{Id: "utt_ev_" + ref, Stream: "str_1", Author: "magi", AuthorKind: "system",
+			Attachments: []conversationapi.Ref{{Kind: "workflow-run", Ref: ref}}}
+	}
+	if out := start(event(c.Id)); !out.Refused || !strings.Contains(out.Out, "The queue run_queue starts the tasks of its project itself") {
+		t.Fatalf("an event about a task of a queue started a task: %s", out.Out)
+	}
+	if out := start(event(o.Id)); out.Refused || !strings.Contains(out.Out, "started") {
+		t.Fatalf("an event about a different task: %s", out.Out)
+	}
+	// The person can ask for it in a message.
+	said := event(c.Id)
+	said.AuthorKind, said.Author, said.Text = "human", turnOwner, "Start the next task now."
+	if out := start(said); out.Refused {
+		t.Fatalf("a message of the person: %s", out.Out)
+	}
+}
