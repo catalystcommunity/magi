@@ -31,11 +31,6 @@ func TestTaskStatusTellsTheMergeWaitTarget(t *testing.T) {
 		t.Fatalf("expected %q exactly once, found %d times", expected, c)
 	}
 
-	// Check 2: the line ends with "; no decision is necessary."
-	if !strings.HasSuffix(expected, "; no decision is necessary.") {
-		t.Fatalf("expected line does not end with the decision clause")
-	}
-
 	// Check 4: the text starts with the task header and contains the other expected parts.
 	if !strings.HasPrefix(out, "Task run_wait \"Fix the worker\": waiting, step merge-wait.") {
 		t.Fatalf("task header mismatch: %s", out)
