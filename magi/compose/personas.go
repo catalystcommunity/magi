@@ -435,7 +435,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			// A queue that stopped: none of these merges or removes work.
 		case "merged":
 			// The person says that the pull request is merged. Magi reads
-			// its state on GitHub now, so this needs no agreement.
+			// its state on the forge now, so this needs no agreement.
 		case "approve", "reject", "merge":
 			if utt.AuthorKind != "human" {
 				return refusal(fmt.Sprintf("the decision %s for task %s was not made.", outcome, run.Id), "Only a message of the person can approve, reject, or merge a task. This turn started from an event.", "Tell the person what you found and what you recommend. They decide."), nil, true

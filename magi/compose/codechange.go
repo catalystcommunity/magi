@@ -110,7 +110,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(2 * 60 * 1000)), TimeoutOutcome: ptr("check"),
 				Next: map[string]string{"check": "deploy", "stop": "cleanup"}},
 			task("cleanup", "magi.cleanup", map[string]string{}, 3),
-			// The pull request waits on GitHub. Each 2 minutes the
+			// The pull request waits on the forge. Each 2 minutes the
 			// publishing runner checks it. The owner can also say that it
 			// was merged or closed.
 			{Id: "pr-wait", Kind: "human", Prompt: ptr("The pull request (pr.url) waits for a person on the forge of the repository (GitHub or VCSStar). Magi looks at it every 2 minutes. No decision is necessary here: merge or approve the pull request there to accept it, write a review or a comment there to ask for changes, close it to reject it. merge: Magi merges it there."),
