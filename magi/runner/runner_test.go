@@ -47,6 +47,7 @@ type fakeMagi struct {
 	notes     []string
 	artifacts map[string][]byte
 	proxy     *magiapi.RunnerEgressProxy
+	hellos    int
 }
 
 func (f *fakeMagi) EgressAccess(context.Context, magiapi.RunnerStep) (magiapi.RunnerEgressAccessResponse, error) {
@@ -82,6 +83,9 @@ func (f *fakeMagi) Post(_ context.Context, req magiapi.RunnerPostRequest) (magia
 	return magiapi.RunnerAck{Ok: true}, nil
 }
 func (f *fakeMagi) Hello(context.Context, magiapi.RunnerHelloRequest) (magiapi.RunnerHelloResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hellos++
 	return magiapi.RunnerHelloResponse{}, nil
 }
 func (f *fakeMagi) GetPackage(context.Context, magiapi.RunnerGetPackageRequest) (magiapi.RunnerGetPackageResponse, error) {

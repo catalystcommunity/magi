@@ -25,8 +25,9 @@ const ScopeOperate = "magi:operate"
 // A runner that has not said hello for this long is not connected.
 const runnerGone = 3 * time.Minute
 
-// fleet is what Magi knows about its runners. Runners say hello about once
-// a minute, so the registry fills again soon after Magi restarts.
+// fleet is what Magi knows about its runners. Runners say hello every 15
+// seconds (magi/runner/update.go), so the registry fills again soon after
+// Magi restarts.
 type fleet struct {
 	mu      sync.Mutex
 	runners map[string]magiapi.RunnerInfo

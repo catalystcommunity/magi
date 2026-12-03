@@ -446,3 +446,47 @@ func TestNewProcessGivesBackTheStepsOfTheOldOne(t *testing.T) {
 		t.Fatalf("a claim file stays after the step: %v", left)
 	}
 }
+
+// A new Magi process knows a runner only after its hello. A hello that
+// does not reach Magi (Magi is away during its own release) is sent again
+// in seconds, not after the usual wait.
+func TestHelloAgainSoonWhenMagiIsAway(t *testing.T) {
+	r, fake := restartRunner(t)
+	every, retry := helloEvery, helloRetry
+	helloEvery, helloRetry = time.Hour, 50*time.Millisecond
+	fake.mu.Lock()
+	fake.away["hello"] = http.StatusBadGateway
+	fake.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		r.helloLoop(ctx, func() {})
+		close(ended)
+	}()
+	defer func() {
+		cancel()
+		<-ended
+		helloEvery, helloRetry = every, retry
+	}()
+	select {
+	case op := <-fake.refusals:
+		if op != "hello" {
+			t.Fatalf("refused %s", op)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no hello")
+	}
+	fake.mu.Lock()
+	delete(fake.away, "hello")
+	fake.mu.Unlock()
+	for i := 0; i < 200; i++ {
+		fake.fakeMagi.mu.Lock()
+		n := fake.fakeMagi.hellos
+		fake.fakeMagi.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the runner did not say hello again soon after Magi was back")
+}
