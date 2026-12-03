@@ -41,6 +41,8 @@ type fakeStar struct {
 	noStatuses, noRoles, echo bool
 	// redirect, when set, is where each call is sent.
 	redirect string
+	// tags maps a tag to the commits of its history, newest first.
+	tags map[string][]string
 	// What the fake got.
 	tokens []string
 	opened []vcs.OpenPrRequest
@@ -157,6 +159,24 @@ func (f *fakeStar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "Repos/list-protections":
 		b, err := vcs.EncodeListProtectionsResponse(vcs.ListProtectionsResponse{Protections: append([]vcs.BranchProtection{}, f.rules...)})
 		reply("ListProtectionsResponse", b, err)
+	case "Repos/list-refs":
+		in, _ := vcs.DecodeListRefsRequest(rq.Payload)
+		out := vcs.ListRefsResponse{Refs: []vcs.RefInfo{}}
+		for t, commits := range f.tags {
+			if strings.HasPrefix("refs/tags/"+t, deref(in.Prefix)) {
+				out.Refs = append(out.Refs, vcs.RefInfo{Name: "refs/tags/" + t, Target: commits[0]})
+			}
+		}
+		b, err := vcs.EncodeListRefsResponse(out)
+		reply("ListRefsResponse", b, err)
+	case "Repos/log":
+		in, _ := vcs.DecodeLogRequest(rq.Payload)
+		page := vcs.CommitPage{Commits: []vcs.Commit{}}
+		for _, id := range f.tags[strings.TrimPrefix(in.Rev, "refs/tags/")] {
+			page.Commits = append(page.Commits, vcs.Commit{Id: id, Parents: []string{}})
+		}
+		b, err := vcs.EncodeCommitPage(page)
+		reply("CommitPage", b, err)
 	case "Repos/get":
 		b, err := vcs.EncodeRepo(vcs.Repo{Org: "example", Name: "project", VcsType: "git", Visibility: "public", DefaultBranch: "main"})
 		reply("Repo", b, err)
@@ -597,5 +617,57 @@ func TestMirrorFollowsANewUpstream(t *testing.T) {
 	r.Cfg.Repos["r"] = repo
 	if err := r.ensureRepos(ctx); err == nil {
 		t.Fatal("an upstream that is not a Git address was taken")
+	}
+}
+
+// The deploy watch of a repository on VCSStar reads the status of the
+// merged commit and the tags that have it.
+func TestVCSStarDeployProof(t *testing.T) {
+	r, star, _, repo := starRunner(t)
+	ctx := context.Background()
+	sha := strings.Repeat("d", 40)
+	star.statuses = []vcs.CommitStatus{{Sha: sha, Context: "deploy", State: "success", Description: ptr("live")}}
+	if state, desc, err := repo.vcsStatus(ctx, sha, "deploy"); err != nil || state != "success" || desc != "live" {
+		t.Fatalf("status: %q %q %v", state, desc, err)
+	}
+	if state, _, err := repo.vcsStatus(ctx, sha, "other"); err != nil || state != "" {
+		t.Fatalf("a status that is not there: %q %v", state, err)
+	}
+	other := strings.Repeat("e", 40)
+	star.tags = map[string][]string{"v0.9.3": {other}, "v0.10.0": {strings.Repeat("f", 40), sha, other}, "nightly": {other}}
+	if tag, err := repo.vcsReleaseWith(ctx, sha); err != nil || tag != "v0.10.0" {
+		t.Fatalf("the tag with the commit: %q, %v", tag, err)
+	}
+	if tag, err := repo.vcsReleaseWith(ctx, strings.Repeat("0", 40)); err != nil || tag != "" {
+		t.Fatalf("a commit in no tag: %q, %v", tag, err)
+	}
+	// The step: a repository on VCSStar with a deployment by status.
+	rp := r.Cfg.Repos["r"]
+	rp.Deploy = &Deploy{Status: "deploy", Where: "at the test site"}
+	r.Cfg.Repos["r"] = rp
+	a := magiapi.RunnerAssignment{Run: "run_d", Step: "deploy", Claim: "c", Vars: map[string]string{"repo": "r", "publish.commit": sha, "title": "Say hello"}}
+	res, err := r.deploy(ctx, a, magiapi.RunnerStep{Run: "run_d", Step: "deploy", Claim: "c"})
+	if err != nil || res.Outcome != "done" || res.Outputs["deploy.state"] != "deployed" {
+		t.Fatalf("deploy: %+v, %v", res, err)
+	}
+	// And by release: the tag is the release.
+	rp.Deploy = &Deploy{Release: true}
+	r.Cfg.Repos["r"] = rp
+	res, err = r.deploy(ctx, a, magiapi.RunnerStep{Run: "run_d", Step: "deploy", Claim: "c"})
+	if err != nil || res.Outcome != "done" || res.Outputs["deploy.release"] != "v0.10.0" {
+		t.Fatalf("deploy by release: %+v, %v", res, err)
+	}
+}
+
+func TestVersionCompare(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"v0.10.0", "v0.9.3", 1}, {"v1.2.3", "v1.2.3", 0}, {"v2", "v10", -1}, {"v1.2", "v1.2.1", -1}, {"release-b", "release-a", 1},
+	} {
+		if got := versionCompare(c.a, c.b); (got > 0) != (c.want > 0) || (got < 0) != (c.want < 0) {
+			t.Errorf("versionCompare(%q, %q) = %d, want the sign of %d", c.a, c.b, got, c.want)
+		}
 	}
 }

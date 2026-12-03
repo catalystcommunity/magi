@@ -502,3 +502,97 @@ func (r *Runner) gitAskpass() ([]string, error) {
 
 // askpassHost is a host name that is safe in a shell pattern.
 var askpassHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]+)?$`)
+
+// vcsStatus gives the state and the description of the status context
+// name of a commit on VCSStar, or "" when the commit has no such status.
+// The states are the states of GitHub: success, pending, failure, error.
+func (v vcsRepo) vcsStatus(ctx context.Context, sha, name string) (state, description string, err error) {
+	st, err := vcs.NewStatusesClient(v.transport()).List(ctx, vcs.ListStatusRequest{Ctx: vcsCtx(), Repo: v.ref(), Sha: sha})
+	if err != nil {
+		return "", "", err
+	}
+	for _, s := range st.Statuses {
+		if s.Context == name {
+			return s.State, deref(s.Description), nil
+		}
+	}
+	return "", "", nil
+}
+
+// vcsTagsLooked is how many tags vcsReleaseWith reads, and vcsLogDepth
+// how many commits of each: a release of a change comes soon after it.
+const (
+	vcsTagsLooked = 10
+	vcsLogDepth   = 200
+)
+
+// vcsReleaseWith gives a tag of the repository whose history has the
+// commit sha, or "". VCSStar has no releases apart from tags: a tag is the
+// release. It reads the tags with the highest names (versions) first.
+func (v vcsRepo) vcsReleaseWith(ctx context.Context, sha string) (string, error) {
+	repos := vcs.NewReposClient(v.transport())
+	prefix := "refs/tags/"
+	refs, err := repos.ListRefs(ctx, vcs.ListRefsRequest{Ctx: vcsCtx(), Repo: v.ref(), Prefix: &prefix})
+	if err != nil {
+		return "", err
+	}
+	var tags []string
+	for _, r := range refs.Refs {
+		if t, ok := strings.CutPrefix(r.Name, prefix); ok && tagName.MatchString(t) {
+			tags = append(tags, t)
+		}
+	}
+	slices.SortFunc(tags, func(a, b string) int { return versionCompare(b, a) })
+	limit := uint64(vcsLogDepth)
+	for i, t := range tags {
+		if i == vcsTagsLooked {
+			break
+		}
+		page, err := repos.Log(ctx, vcs.LogRequest{Ctx: vcsCtx(), Repo: v.ref(), Rev: prefix + t, Page: &vcs.Page{Limit: &limit}})
+		if err != nil {
+			continue
+		}
+		for _, c := range page.Commits {
+			if c.Id == sha {
+				return t, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// versionCompare compares two tag names as versions: the runs of digits as
+// numbers, so that v0.10.0 is after v0.9.3.
+func versionCompare(a, b string) int {
+	for a != "" && b != "" {
+		da, db := leadingDigits(a), leadingDigits(b)
+		if da != "" && db != "" {
+			na, _ := strconv.ParseUint(da, 10, 64)
+			nb, _ := strconv.ParseUint(db, 10, 64)
+			if na != nb {
+				if na < nb {
+					return -1
+				}
+				return 1
+			}
+			a, b = a[len(da):], b[len(db):]
+			continue
+		}
+		if a[0] != b[0] {
+			if a[0] < b[0] {
+				return -1
+			}
+			return 1
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) - len(b)
+}
+
+func leadingDigits(s string) string {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return s[:i]
+}
