@@ -677,6 +677,10 @@ export interface Task {
    * shows it at /#/terminal/ID).
    */
   terminal?: boolean;
+  /**
+   * pull_request: the address of the pull request of the task, when it has one.
+   */
+  pullRequest?: string;
 }
 
 /**

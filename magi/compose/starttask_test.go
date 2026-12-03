@@ -164,3 +164,27 @@ func TestDescribeTaskTellsTheLastRoundAndTheReaders(t *testing.T) {
 		t.Fatalf("with no reader:\n%s", got)
 	}
 }
+
+// The view of a task has the pull request address when the run has pr.url.
+func TestTaskViewHasThePullRequest(t *testing.T) {
+	view := func(def, step, status string, vars map[string]string) magiapi.Task {
+		return task(workflowapi.Run{Id: "run_1", Definition: def, Status: status, CurrentStep: step, Vars: vars})
+	}
+	got := view(CodeChange, "pr-wait", "waiting", map[string]string{"pr.url": "https://github.com/o/r/pull/7"})
+	if got.PullRequest == nil || *got.PullRequest != "https://github.com/o/r/pull/7" {
+		t.Fatalf("pull request = %v, want %q", got.PullRequest, "https://github.com/o/r/pull/7")
+	}
+	// Without pr.url, PullRequest is nil.
+	got = view(CodeChange, "work", "running", nil)
+	if got.PullRequest != nil {
+		t.Fatalf("pull request = %v, want nil", got.PullRequest)
+	}
+	// A succeeded task keeps its pull request.
+	got = view(CodeChange, "done", "succeeded", map[string]string{"task.result": "published", "pr.url": "https://github.com/o/r/pull/7"})
+	if got.Status != "published" {
+		t.Fatalf("status = %q, want %q", got.Status, "published")
+	}
+	if got.PullRequest == nil || *got.PullRequest != "https://github.com/o/r/pull/7" {
+		t.Fatalf("pull request = %v, want %q", got.PullRequest, "https://github.com/o/r/pull/7")
+	}
+}

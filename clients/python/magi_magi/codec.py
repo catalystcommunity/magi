@@ -2527,6 +2527,9 @@ def _encode_task_value(v: "Task") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["waiting_for"] = csil_x
     csil_m["current_step"] = v.current_step
+    csil_x = v.pull_request
+    if csil_x is not None:
+        csil_m["pull_request"] = csil_x
     return csil_m
 
 def _decode_task_value(tree: Any) -> "Task":
@@ -2547,6 +2550,7 @@ def _decode_task_value(tree: Any) -> "Task":
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
         terminal=(None if tree.get("terminal") is None else _csil_expect_bool(tree["terminal"])),
+        pull_request=(None if tree.get("pull_request") is None else _csil_expect_text(tree["pull_request"])),
     )
 
 
