@@ -606,9 +606,11 @@ func TestUnreadAnswerIsPushed(t *testing.T) {
 	// the claim gets its own correction.
 	m3 := &scriptModel{}
 	var fix string
+	var history []model.Message
 	m3.reply = func(n int, msgs []model.Message) (model.Message, error) {
 		switch n {
 		case 1:
+			history = msgs
 			return model.Message{Role: "assistant", Content: "You have two runners."}, nil
 		case 2:
 			return model.Message{Role: "assistant", Content: "Task started: \"fix: the footer\" on runner pi."}, nil
@@ -627,5 +629,19 @@ func TestUnreadAnswerIsPushed(t *testing.T) {
 	}
 	if m3.calls != 3 || !strings.Contains(fix, "start_code_change") {
 		t.Fatalf("%d model calls, last check %q", m3.calls, fix)
+	}
+	// The answer with the note is not in the history of the next turn: the
+	// model copied such an answer. A fact takes its place, and the answer
+	// that a look-up made stays.
+	var flagged, kept bool
+	for _, m := range history {
+		if m.Role == "assistant" && strings.Contains(m.Content, "iPhone at 84%") {
+			t.Fatalf("the flagged answer is in the history: %q", m.Content)
+		}
+		flagged = flagged || m.Role == "assistant" && m.Content == flaggedAnswer
+		kept = kept || m.Role == "assistant" && strings.Contains(m.Content, "You have no devices with Magi now.")
+	}
+	if !flagged || !kept {
+		t.Fatalf("history: flagged %v, kept %v", flagged, kept)
 	}
 }

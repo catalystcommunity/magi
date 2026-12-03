@@ -220,9 +220,14 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			content = eventMark + u.Text
 		} else if u.AuthorKind != "human" {
 			// The check note is for the person. In the history, a small model
-			// takes it as a complaint and apologizes in each later reply.
-			role, content = "assistant", checkNote.ReplaceAllString(content, "")
-			if note := supersededNote(u, changes); note != "" {
+			// takes it as a complaint and apologizes in each later reply. With
+			// the note taken out, the false answer stayed: the model copied
+			// "Task started: ... works on branch task/run_..." into later
+			// turns with no call. So the answer goes, and a fact stays.
+			role = "assistant"
+			if checkNote.MatchString(content) {
+				content = flaggedAnswer
+			} else if note := supersededNote(u, changes); note != "" {
 				content = note
 			} else if u.CreatedMs < changed && !hasRecordRefs(u) {
 				content = staleMark + content
@@ -751,6 +756,10 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 
 // toolArgs reads tool arguments. Values that are not strings are kept as
 // their JSON text, so a number or a boolean is not lost.
+// flaggedAnswer replaces, in the history of a turn, an answer that got a
+// check note.
+const flaggedAnswer = "(Left out: this answer said that something was done or looked up, and no tool did it.)"
+
 // checkNote matches the note that a reply gets when it claims an action
 // that no tool did.
 var checkNote = regexp.MustCompile(`\n*\(Magi check: [^)]*\)`)
