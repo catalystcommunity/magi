@@ -92,6 +92,50 @@ func TestDevicesAndNotices(t *testing.T) {
 		}
 	})
 
+	t.Run("the sound fields of a device", func(t *testing.T) {
+		av, am := uint64(3), uint64(7)
+		put := api.PutDeviceRequest{Id: "tablet-002", Kind: "phone", Name: "Tablet",
+			Health: &api.DeviceHealth{Battery: ptr(uint64(80)), AlarmVolume: &av, AlarmMax: &am,
+				Ringer: ptr("vibrate"), Dnd: ptr("priority"), DndAccess: ptr(false), Notify: ptr(true)}}
+		d := must[api.Device](t)(a.PutDevice(ctx, put))
+		h := d.Health
+		if h == nil || deref(h.Battery) != 80 || deref(h.AlarmVolume) != 3 || deref(h.AlarmMax) != 7 ||
+			h.Ringer == nil || *h.Ringer != "vibrate" || h.Dnd == nil || *h.Dnd != "priority" ||
+			h.DndAccess == nil || *h.DndAccess || h.Notify == nil || !*h.Notify {
+			t.Fatalf("put returned %+v", h)
+		}
+		// ListDevices returns the same values.
+		l := must[api.ListDevicesResponse](t)(a.ListDevices(ctx, api.ListDevicesRequest{}))
+		var found bool
+		for _, dev := range l.Devices {
+			if dev.Id == "tablet-002" {
+				found = true
+				h2 := dev.Health
+				if h2 == nil || deref(h2.AlarmVolume) != 3 || deref(h2.AlarmMax) != 7 ||
+					h2.Ringer == nil || *h2.Ringer != "vibrate" || h2.Dnd == nil || *h2.Dnd != "priority" ||
+					h2.DndAccess == nil || *h2.DndAccess || h2.Notify == nil || !*h2.Notify {
+					t.Fatalf("list devices returned %+v", h2)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("tablet-002 not in list devices")
+		}
+		// ListDeviceReports returns the same values.
+		reports := must[api.ListDeviceReportsResponse](t)(a.ListDeviceReports(ctx, api.ListDeviceReportsRequest{Device: "tablet-002"})).Reports
+		if len(reports) != 1 {
+			t.Fatalf("reports count = %d", len(reports))
+		}
+		h3 := reports[0].Health
+		if h3.AlarmVolume == nil || deref(h3.AlarmVolume) != 3 || h3.AlarmMax == nil || deref(h3.AlarmMax) != 7 ||
+			h3.Ringer == nil || *h3.Ringer != "vibrate" || h3.Dnd == nil || *h3.Dnd != "priority" ||
+			h3.DndAccess == nil || *h3.DndAccess || h3.Notify == nil || !*h3.Notify {
+			t.Fatalf("reports returned %+v", h3)
+		}
+		// Remove the device: later subtests count devices.
+		must[api.Device](t)(a.RemoveDevice(ctx, api.RemoveDeviceRequest{Id: "tablet-002"}))
+	})
+
 	t.Run("the version of the client app", func(t *testing.T) {
 		put := api.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel", AppVersion: ptr("0.1.0-abc"), AppBuild: ptr(uint64(41)), UpdateError: ptr("no space")}
 		d := must[api.Device](t)(a.PutDevice(ctx, put))
