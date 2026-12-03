@@ -220,8 +220,17 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	if got := git(t, up, "rev-parse", "main"); got != vars["merge.commit"] {
 		t.Fatalf("upstream main %s, want the merge %s", got, vars["merge.commit"])
 	}
-	if got := git(t, up, "log", "-1", "--format=%an <%ae>", "main^2"); got != "Magi's runner <magi@test.example>" {
+	// The change is on top of the commit that came during review, with no
+	// merge commit: the history stays a line, as a forge that permits only
+	// rebase merges needs.
+	if got := git(t, up, "log", "-1", "--format=%an <%ae>", "main"); got != "Magi's runner <magi@test.example>" {
 		t.Fatalf("change author = %q", got)
+	}
+	if got := git(t, up, "log", "-1", "--format=%s", "main~1"); got != "other" {
+		t.Fatalf("the commit before the change is %q, want the commit that came during review", got)
+	}
+	if merges := git(t, up, "rev-list", "--merges", "--count", "main"); merges != "0" {
+		t.Fatalf("%s merge commits on main", merges)
 	}
 	git(t, work, "pull", "-q", "--ff-only", "origin", "main")
 	if b, _ := os.ReadFile(filepath.Join(work, "greeting.txt")); string(b) != "hello\n" {

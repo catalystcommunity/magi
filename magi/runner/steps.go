@@ -976,8 +976,10 @@ func (r *Runner) checkerFindings(ctx context.Context, a magiapi.RunnerAssignment
 	return c.text("requirement"), c.text("edge"), nil
 }
 
-// merge merges the reviewed branch onto the newest upstream commit in the
-// sandbox and builds the release there. The mirror's default branch does
+// merge puts the reviewed branch onto the newest upstream commit in the
+// sandbox (a rebase: the history stays a line, which a forge that permits
+// only rebase merges can take, and a push is a fast-forward) and builds
+// the release there. The mirror's default branch does
 // not change until publish, so an unreleased merge is never pushed.
 func (r *Runner) merge(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	env, workdir, branch, name := a.Vars["environment"], a.Vars["workdir"], a.Vars["branch"], a.Vars["repo"]
@@ -998,10 +1000,10 @@ func (r *Runner) merge(ctx context.Context, a magiapi.RunnerAssignment, st magia
 		return Result{}, err
 	}
 	res, err := r.exec(ctx, env, workdir, fmt.Sprintf(`set -e
-git fetch -q %[5]s/upstream.bundle +refs/heads/%[1]s:refs/remotes/upstream/%[1]s
-git checkout -q -B %[4]s refs/remotes/upstream/%[1]s
-if ! git merge -q --no-edit -m "Merge %[2]s: %[3]s" %[2]s; then git merge --abort; echo MERGE_CONFLICT; exit 0; fi
-git rev-parse HEAD`, repo.DefaultBranch, branch, strings.NewReplacer(`"`, `'`, "`", "'", "$", "").Replace(a.Vars["title"]), candidate(a.Run), shellQuote(w)), 120000)
+git fetch -q %[4]s/upstream.bundle +refs/heads/%[1]s:refs/remotes/upstream/%[1]s
+git checkout -q -B %[3]s %[2]s
+if ! git rebase -q refs/remotes/upstream/%[1]s; then git rebase --abort; echo MERGE_CONFLICT; exit 0; fi
+git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)), 120000)
 	if err != nil {
 		return Result{}, err
 	}
