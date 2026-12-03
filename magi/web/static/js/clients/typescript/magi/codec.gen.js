@@ -2000,6 +2000,8 @@ export function toTaskCborValue(v) {
     if (v.waitingFor !== undefined)
         csilMap.set("waiting_for", v.waitingFor);
     csilMap.set("current_step", v.currentStep);
+    if (v.pullRequest !== undefined)
+        csilMap.set("pull_request", v.pullRequest);
     return csilMap;
 }
 export function fromTaskCborValue(value) {
@@ -2019,6 +2021,7 @@ export function fromTaskCborValue(value) {
         createdMs: asNumber(requireKey(value, "created_ms")),
         updatedMs: asNumber(requireKey(value, "updated_ms")),
         terminal: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "terminal")),
+        pullRequest: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pull_request")),
     };
 }
 export function toTaskCbor(v) {

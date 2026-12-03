@@ -1278,6 +1278,9 @@ func firstOf(v ...string) string {
 
 func printTask(t magiapi.Task) {
 	fmt.Printf("%s  %s\n  status %s, step %s, branch %s\n", t.Id, t.Title, t.Status, t.CurrentStep, deref(t.Branch))
+	if u := deref(t.PullRequest); u != "" {
+		fmt.Printf("  pull request: %s\n", u)
+	}
 	if t.WaitingFor != nil {
 		fmt.Printf("  waiting for a decision (%s): %s\n", strings.Join(t.Decisions, ", "), *t.WaitingFor)
 	}

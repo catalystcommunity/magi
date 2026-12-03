@@ -2129,6 +2129,7 @@ class Task:
     repo: Optional[str] = None
     error: Optional[str] = None
     terminal: Optional[bool] = None
+    pull_request: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2162,12 +2163,14 @@ class Task:
             result['updated_ms'] = self.updated_ms
         if hasattr(self, 'terminal') and self.terminal is not None:
             result['terminal'] = self.terminal
+        if hasattr(self, 'pull_request') and self.pull_request is not None:
+            result['pull_request'] = self.pull_request
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Task':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), status=data.get('status'), current_step=data.get('current_step'), waiting_for=data.get('waiting_for'), decisions=data.get('decisions'), branch=data.get('branch'), repo=data.get('repo'), steps=(None if data.get('steps') is None else [TaskStep.from_dict(item0) for item0 in data['steps']]), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), error=data.get('error'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'), terminal=data.get('terminal'))
+        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), status=data.get('status'), current_step=data.get('current_step'), waiting_for=data.get('waiting_for'), decisions=data.get('decisions'), branch=data.get('branch'), repo=data.get('repo'), steps=(None if data.get('steps') is None else [TaskStep.from_dict(item0) for item0 in data['steps']]), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), error=data.get('error'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'), terminal=data.get('terminal'), pull_request=data.get('pull_request'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

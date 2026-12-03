@@ -2111,6 +2111,7 @@ fun Task.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
     this.waitingFor?.let { csilV -> csilEntries.add(CborValue.CText("waiting_for") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("current_step") to CborValue.CText(this.currentStep))
+    this.pullRequest?.let { csilV -> csilEntries.add(CborValue.CText("pull_request") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -2134,7 +2135,8 @@ fun taskFromCborValue(cbor: CborValue): Task {
     val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
     val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
     val terminal = CsilCbor.mapGet(cbor, "terminal")?.let { csilV -> CsilCbor.asBoolean(csilV) }
-    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal)
+    val pullRequest = CsilCbor.mapGet(cbor, "pull_request")?.let { csilV -> CsilCbor.asText(csilV) }
+    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal, pullRequest = pullRequest)
 }
 
 /** Decode CSIL CBOR bytes into a Task. */

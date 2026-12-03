@@ -5345,7 +5345,7 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 15)
+	csilEntries := make(cborMap, 0, 16)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("refs"), csilE.val(cborEncArray(csilV.Refs, func(csilElem Ref) (cborValue, error) { return csilEncRef(csilElem, csilDepth+1) }))})
@@ -5373,6 +5373,9 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 		csilEntries = append(csilEntries, cborEntry{cborText("waiting_for"), cborText((*csilV.WaitingFor))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("current_step"), cborText(csilV.CurrentStep)})
+	if csilV.PullRequest != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("pull_request"), cborText((*csilV.PullRequest))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -5519,6 +5522,13 @@ func csilDecTask(csilRoot cborValue) (Task, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Terminal = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "pull_request"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.PullRequest = &csilVal
 	}
 	return csilOut, nil
 }

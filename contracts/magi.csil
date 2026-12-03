@@ -427,6 +427,8 @@ Task = {
   ;;; terminal in it (/api/terminal?task=ID, a WebSocket; the web client
   ;;; shows it at /#/terminal/ID).
   ? terminal: bool,
+  ;;; pull_request: the address of the pull request of the task, when it has one.
+  ? pull_request: text,
 }
 
 ;;; Starts a task directly, without interpretation of a message.
