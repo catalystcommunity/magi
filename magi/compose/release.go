@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,6 +184,12 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 		case "succeeded":
 			s.report(ctx, a, "low", "Released", fmt.Sprintf("Release %s succeeded. The new version is running.", id))
 			out["task.result"] = "released"
+			names := undeployedNames(a.Vars)
+			if names != "" {
+				note("Not rolled out: " + names + ". Deploy by hand.")
+				s.post(ctx, a, "This change also changes "+names+". The release rolled out only Magi: deploy "+names+" to make the change live.")
+				out["release.undeployed"] = names
+			}
 			return Result{Outcome: "done", Outputs: out}, nil
 		case "rolled-back", "failed":
 			msg := ""
@@ -242,4 +250,66 @@ func pushImage(ctx context.Context, rc ReleaseConfig, repo, tag string, binary [
 	}
 	d, err := img.Digest()
 	return d.String(), err
+}
+
+// patchPaths reads the patch.files variable from a run and returns the file
+// paths. It returns nil on an empty or invalid variable.
+func patchPaths(vars map[string]string) []string {
+	raw := vars["patch.files"]
+	if raw == "" {
+		return nil
+	}
+	var files []struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(raw), &files); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if f.Path != "" {
+			out = append(out, f.Path)
+		}
+	}
+	return out
+}
+
+// undeployedServices returns the services that a change touches but the
+// release does not roll out. It deduplicates and sorts alphabetically.
+func undeployedServices(patchFiles []string) []string {
+	set := make(map[string]bool)
+	for _, p := range patchFiles {
+		parts := strings.Split(p, "/")
+		switch {
+		// primitives/<name>/... touches <name>, except apprentice and inference.
+		case len(parts) >= 3 && parts[0] == "primitives" && parts[1] != "apprentice" && parts[1] != "inference":
+			set[parts[1]] = true
+		// contracts/<name>.csil touches <name>, except magi.
+		case len(parts) == 2 && strings.HasSuffix(parts[1], ".csil") && parts[1] != "magi.csil":
+			set[strings.TrimSuffix(parts[1], ".csil")] = true
+		// lib/ touches all services.
+		case len(parts) >= 2 && parts[0] == "lib":
+			set["all services"] = true
+			// clients/ and magi/ touch nothing.
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// undeployedNames returns the comma-separated names of undeployed services,
+// or an empty string when the list is empty.
+func undeployedNames(vars map[string]string) string {
+	names := strings.Join(undeployedServices(patchPaths(vars)), ", ")
+	if names == "" {
+		return ""
+	}
+	return names
 }
