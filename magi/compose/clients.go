@@ -343,6 +343,12 @@ type System struct {
 	checksFrom time.Time
 	// steps counts the steps that this process works on (worker.go).
 	steps sync.WaitGroup
+	// Coder is the fixed model of the work of a code change: the model of
+	// a runner call when the catalog has none (runnerModels).
+	Coder *model.Client
+	// modelUp replaces the request to the model of the work in a test
+	// (modelback.go).
+	modelUp func(context.Context) bool
 }
 
 // New creates clients. Each call uses the token in its context (see

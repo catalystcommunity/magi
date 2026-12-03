@@ -68,6 +68,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 		return err
 	}
 	sys := compose.New(cfg, persona, log)
+	sys.Coder = m
 	// MAGI_LIBRARIAN_MODELS lists the librarian endpoints, usually only a
 	// local inference host; without it the librarian uses the persona chain.
 	if os.Getenv("MAGI_LIBRARIAN_MODELS") != "" {

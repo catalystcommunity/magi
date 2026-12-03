@@ -381,6 +381,7 @@ func (s *System) StallCheck(ctx context.Context) {
 			s.checkStalls(ctx, now)
 			s.checkFailed(ctx, now)
 			s.checkUnattended(ctx, now)
+			s.checkModelBack(ctx)
 		}
 	}
 }
