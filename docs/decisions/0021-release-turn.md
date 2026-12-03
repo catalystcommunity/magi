@@ -1,6 +1,6 @@
 # 0021 A release has each change that is on the default branch before it
 
-Status: accepted
+Status: done
 
 ## Decision
 
@@ -55,3 +55,8 @@ Two changes of the magi repository that get their approvals at the same
 time release one after the other, and the second release has both
 changes. The live test shows `merge-wait` with the first task in
 `merge.after`.
+
+On 2026-12-03 two such changes got their approvals one after the other.
+The first got the turn. The second waited in `merge-wait` two times,
+then merged onto the default branch with the first change, and its
+release had both changes.
