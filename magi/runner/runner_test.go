@@ -240,6 +240,31 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(work, "greeting.txt")); string(b) != "hello\n" {
 		t.Fatalf("published greeting.txt = %q", b)
 	}
+	// After the merge, another change reaches the default branch. The
+	// rebuild of a release starts from the newest default branch: it has
+	// this change and the other one. A repository that Magi does not
+	// build skips it.
+	os.WriteFile(filepath.Join(work, "later.txt"), []byte("later\n"), 0o644)
+	git(t, work, "add", "-A")
+	git(t, work, "commit", "-q", "-m", "later")
+	git(t, work, "push", "-q", "origin", "HEAD:main")
+	// The merge build left a file in the work directory at the path of a
+	// file that the later commit adds: the rebuild has its own worktree.
+	if _, err := ex.WriteFile(ctx, executionapi.WriteFileRequest{Environment: "run_1", Path: vars["workdir"] + "/later.txt", Body: []byte("build output\n")}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a second attempt of the step makes the worktree again
+		commit, dir, err := r.checkoutDefault(ctx, "run_1", vars["workdir"], "r", "main")
+		if err != nil || commit != git(t, up, "rev-parse", "main") {
+			t.Fatalf("checkout of the default branch: %s, %v; upstream main %s", commit, err, git(t, up, "rev-parse", "main"))
+		}
+		if out, err := ex.Exec(ctx, executionapi.ExecRequest{Environment: "run_1", Argv: []string{"cat", dir + "/later.txt", dir + "/greeting.txt"}}); err != nil || string(out.Stdout) != "later\nhello\n" {
+			t.Fatalf("the checkout: %+v, %v", out, err)
+		}
+	}
+	if res := step("rebuild", r.rebuild); res.Outcome != "skipped" {
+		t.Fatalf("rebuild of a repository with no build = %+v", res)
+	}
 	step("cleanup", r.cleanup)
 	if r.Boxes.Exists("run_1") {
 		t.Fatal("cleanup left the environment")

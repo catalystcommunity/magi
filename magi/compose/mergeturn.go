@@ -43,8 +43,18 @@ const mergeTurnNotice = 30
 // mergeTurn gives the run the turn of its repository ("go"), or it tells
 // the run to wait for the run that holds the repository ("wait").
 func (s *System) mergeTurn(ctx context.Context, a workflowapi.Assignment, note func(string)) (Result, error) {
-	// Only a change that releases before the default branch holds or waits.
-	if !releasesAt("release", a.Vars["gate"]) {
+	// merge-turn: a change that releases before the default branch (the
+	// gate "task") takes the turn for its merge. rebuild-turn: a change
+	// that releases after it (the gates "ci" and "review") takes the turn
+	// for its build of the newest default branch.
+	releases := "release"
+	if a.Step == "rebuild-turn" {
+		releases = "pr-release"
+	}
+	if !releasesAt(releases, a.Vars["gate"]) {
+		if a.Step == "rebuild-turn" {
+			return Result{Outcome: "skip"}, nil
+		}
 		return Result{Outcome: "go"}, nil
 	}
 	repo := firstNonEmpty(a.Vars["repo"], s.Cfg.Repo)

@@ -161,8 +161,16 @@ func TestGatesOfACodeChange(t *testing.T) {
 	if w := steps["pr-wait"]; w.Next["check"] != "pr-check" || deref(w.WaitMs) != 2*60*1000 || deref(w.TimeoutOutcome) != "check" {
 		t.Fatalf("pr-wait = %+v", w)
 	}
-	if c := steps["pr-check"]; !maps.Equal(c.Next, map[string]string{"merged": "pr-release", "closed": "cleanup", "open": "pr-wait", "approved": "pr-merge", "revise": "work"}) {
+	if c := steps["pr-check"]; !maps.Equal(c.Next, map[string]string{"merged": "rebuild-turn", "closed": "cleanup", "open": "pr-wait", "approved": "pr-merge", "revise": "work"}) {
 		t.Fatalf("pr-check = %v", c.Next)
+	}
+	// After the merge of its pull request, a change builds the newest
+	// default branch with the turn of its repository, and releases it.
+	if rt, rb, w := steps["rebuild-turn"], steps["rebuild"], steps["rebuild-wait"]; deref(rt.Queue) != "magi.merge-turn" ||
+		!maps.Equal(rt.Next, map[string]string{"go": "rebuild", "wait": "rebuild-wait", "skip": "pr-release"}) ||
+		deref(rb.Queue) != "runner.${runner}.rebuild" || rb.Next["done"] != "pr-release" || rb.Next["skipped"] != "pr-release" || rb.Next["build-failed"] != "cleanup" ||
+		w.Next["check"] != "rebuild-turn" || deref(w.WaitMs) != 60*1000 {
+		t.Fatalf("rebuild-turn = %+v, rebuild = %+v, rebuild-wait = %+v", rt, rb, w)
 	}
 	r := steps["pr-release"]
 	if deref(r.Queue) != "magi.release" || r.Next["done"] != "rollout" || r.Next["skipped"] != "rollout" || r.Next["rolled-back"] != "cleanup" {

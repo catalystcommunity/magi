@@ -1032,43 +1032,113 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)
 	}
 	out["merge.bundle"] = md.Digest
 	if repo.Build {
-		r.note(ctx, st, "Building magi-server from the merged change.")
-		res, err := r.exec(ctx, env, workdir, compose.BuildScript(w), 20*60000)
-		if err != nil {
-			return Result{}, err
-		}
-		if res.ExitCode != 0 {
-			r.report(ctx, st, "normal", "Release failed", "The release build failed. Nothing was released or published.")
-			out["release.output"] = tail(string(res.Stdout)+string(res.Stderr), 4000)
-			out["task.result"] = "build-failed"
-			return Result{Outcome: "build-failed", Outputs: out}, nil
-		}
-		bin, err := r.readFile(ctx, env, w+"/out/app", 64<<20)
-		if err != nil {
-			return Result{}, err
-		}
-		d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/octet-stream", Body: bin,
-			Labels: map[string]string{"kind": "build", "commit": commit}})
-		if err != nil {
-			return Result{}, fmt.Errorf("upload build: %w", err)
-		}
-		out["build.binary"] = d.Digest
-		if err := r.buildServices(ctx, a, env, workdir, commit, st, out); err != nil {
-			r.report(ctx, st, "normal", "Release failed", "The build of a service that the change touches failed. Nothing was released or published.")
-			out["release.output"] = tail(err.Error(), 4000)
-			out["task.result"] = "build-failed"
-			return Result{Outcome: "build-failed", Outputs: out}, nil
-		}
-		if err := r.buildRunnerPackages(ctx, env, workdir, commit, st, out); err != nil {
-			r.report(ctx, st, "normal", "Release failed", "The runner package build failed. Nothing was released or published.")
-			out["release.output"] = tail(err.Error(), 4000)
-			out["task.result"] = "build-failed"
-			return Result{Outcome: "build-failed", Outputs: out}, nil
+		if failed, err := r.buildRelease(ctx, a, env, workdir, commit, "the merged change", "Nothing was released or published.", st, out); failed != nil || err != nil {
+			return deref(failed), err
 		}
 	}
 	r.buildApp(ctx, env, workdir, "refs/remotes/upstream/"+repo.DefaultBranch, commit, st, out)
 	r.report(ctx, st, "low", "Merged", fmt.Sprintf("I merged %s onto the newest %s as %.12s.", branch, repo.DefaultBranch, commit))
 	out["task.result"] = "merged"
+	return Result{Outcome: "done", Outputs: out}, nil
+}
+
+// buildRelease builds magi-server, the services that the change touches,
+// and the runner packages from the checkout at commit, and uploads them
+// (build.binary, build.service.<name>, build.services, runner packages).
+// A failed build gives the result "build-failed"; nothing tells what was
+// not done.
+func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, commit, from, nothing string, st magiapi.RunnerStep, out map[string]string) (*Result, error) {
+	w := r.Boxes.Work(env)
+	failed := func(what, why string) *Result {
+		r.report(ctx, st, "normal", "Release failed", what+" "+nothing)
+		out["release.output"] = tail(why, 4000)
+		out["task.result"] = "build-failed"
+		return &Result{Outcome: "build-failed", Outputs: out}
+	}
+	r.note(ctx, st, "Building magi-server from "+from+".")
+	res, err := r.exec(ctx, env, workdir, compose.BuildScript(w), 20*60000)
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		return failed("The release build failed.", string(res.Stdout)+string(res.Stderr)), nil
+	}
+	bin, err := r.readFile(ctx, env, w+"/out/app", 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/octet-stream", Body: bin,
+		Labels: map[string]string{"kind": "build", "commit": commit}})
+	if err != nil {
+		return nil, fmt.Errorf("upload build: %w", err)
+	}
+	out["build.binary"] = d.Digest
+	if err := r.buildServices(ctx, a, env, workdir, commit, st, out); err != nil {
+		return failed("The build of a service that the change touches failed.", err.Error()), nil
+	}
+	if err := r.buildRunnerPackages(ctx, env, workdir, commit, st, out); err != nil {
+		return failed("The runner package build failed.", err.Error()), nil
+	}
+	return nil, nil
+}
+
+// checkoutDefault checks out the newest default branch of the upstream in
+// a new worktree of the repository (<work>/rebuild), with no branch, and
+// gives its commit and the directory. The work directory of the task can
+// have files of the merge build that a later commit adds too: a checkout
+// there would fail on them.
+func (r *Runner) checkoutDefault(ctx context.Context, env, workdir, name, branch string) (string, string, error) {
+	if _, err := r.Source.Sync(sourceCtx(ctx), sourceapi.SyncRequest{Repo: name}); err != nil {
+		return "", "", err
+	}
+	bundle, err := r.Source.Bundle(sourceCtx(ctx), sourceapi.BundleRequest{Repo: name, Refs: []string{branch}})
+	if err != nil {
+		return "", "", err
+	}
+	w := r.Boxes.Work(env)
+	if err := r.writeFile(ctx, env, w+"/upstream.bundle", bundle.Bundle); err != nil {
+		return "", "", err
+	}
+	dir := w + "/rebuild"
+	res, err := r.exec(ctx, env, workdir, fmt.Sprintf(`set -e
+git fetch -q %[2]s/upstream.bundle %[1]s
+git worktree remove --force %[3]s 2>/dev/null || rm -rf %[3]s
+git worktree prune
+git worktree add -q --detach %[3]s %[4]s
+git -C %[3]s rev-parse HEAD`, shellQuote("+refs/heads/"+branch+":refs/remotes/upstream/"+branch), shellQuote(w), shellQuote(dir), shellQuote("refs/remotes/upstream/"+branch)), 120000)
+	if err != nil {
+		return "", "", err
+	}
+	if res.ExitCode != 0 {
+		return "", "", fmt.Errorf("check out %s: %s", branch, tail(string(res.Stdout)+string(res.Stderr), 1000))
+	}
+	return lastLine(string(res.Stdout)), dir, nil
+}
+
+// rebuild builds the release of a change from the newest default branch,
+// after the pull request of the change merged there (the gates "ci" and
+// "review", which release at pr-release). The build of the merge step is
+// older: changes that reached the default branch after it are not in it,
+// and its release would take them out of the running Magi. The task holds
+// the turn of its repository (rebuild-turn), so no other change releases
+// before pr-release.
+func (r *Runner) rebuild(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
+	env, workdir, name := a.Vars["environment"], a.Vars["workdir"], a.Vars["repo"]
+	_, repo, err := r.repo(a)
+	if err != nil {
+		return Result{}, err
+	}
+	if !repo.Build {
+		return Result{Outcome: "skipped"}, nil
+	}
+	commit, dir, err := r.checkoutDefault(ctx, env, workdir, name, repo.DefaultBranch)
+	if err != nil {
+		return Result{}, err
+	}
+	out := map[string]string{"rebuild.commit": commit}
+	if failed, err := r.buildRelease(ctx, a, env, dir, commit, "the newest "+repo.DefaultBranch+" ("+commit[:min(12, len(commit))]+")", "Nothing was released.", st, out); failed != nil || err != nil {
+		return deref(failed), err
+	}
 	return Result{Outcome: "done", Outputs: out}, nil
 }
 
