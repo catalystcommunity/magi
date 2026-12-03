@@ -5345,7 +5345,7 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 16)
+	csilEntries := make(cborMap, 0, 17)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("refs"), csilE.val(cborEncArray(csilV.Refs, func(csilElem Ref) (cborValue, error) { return csilEncRef(csilElem, csilDepth+1) }))})
@@ -5369,6 +5369,9 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	if csilV.MergeAfter != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("merge_after"), cborText((*csilV.MergeAfter))})
+	}
 	if csilV.WaitingFor != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("waiting_for"), cborText((*csilV.WaitingFor))})
 	}
@@ -5529,6 +5532,13 @@ func csilDecTask(csilRoot cborValue) (Task, error) {
 			return csilOut, csilErr
 		}
 		csilOut.PullRequest = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "merge_after"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MergeAfter = &csilVal
 	}
 	return csilOut, nil
 }
