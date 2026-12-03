@@ -819,6 +819,9 @@ func describeTask(run workflowapi.Run) string {
 		}
 		fmt.Fprintf(&b, "Deployment: %s.\n", d)
 	}
+	if v := run.Vars["release.undeployed"]; v != "" {
+		fmt.Fprintf(&b, "Not live yet: %s (deploy by hand).\n", v)
+	}
 	return b.String()
 }
 
