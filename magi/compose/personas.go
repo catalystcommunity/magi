@@ -752,6 +752,12 @@ func describeTask(run workflowapi.Run) string {
 	if t.WaitingFor != nil {
 		fmt.Fprintf(&b, "Waits for the person: %s Decisions: %s.\n", *t.WaitingFor, strings.Join(t.Decisions, ", "))
 	}
+	// merge-wait: the task waits for another task of the same repository
+	// to reach the default branch before it merges. The prompt of the step
+	// has the name of the var, not the id of the task.
+	if run.CurrentStep == "merge-wait" && run.Vars["merge.after"] != "" {
+		fmt.Fprintf(&b, "The task waits for the task %s of the same repository to reach the default branch, and it merges after it; no decision is necessary.\n", run.Vars["merge.after"])
+	}
 	if t.Error != nil {
 		fmt.Fprintf(&b, "Error: %s\n", clip(*t.Error, 500))
 	}
