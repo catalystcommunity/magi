@@ -1094,6 +1094,42 @@ func TestTurnEvalTaskQueue(t *testing.T) {
 	if out := s.toolGate(s.AsService(context.Background()), gate, "task_status", map[string]string{"task": q[0].Id}); !strings.Contains(out.Out, `for the Longhouse project "Shop polish"`) {
 		t.Fatalf("task_status = %q", out.Out)
 	}
+	// A message that asks only to add a task starts no queue: the model
+	// started one, and code refused it.
+	m2 := &scriptModel{}
+	m2.reply = func(n int, _ []model.Message) (model.Message, error) {
+		if n == 1 {
+			return toolCall("start_task_queue", `{"project":"Shop polish"}`), nil
+		}
+		return model.Message{Role: "assistant", Content: "I did not start a queue."}, nil
+	}
+	s.Model = m2
+	add := evalCase{Id: "u04", Persona: Engineering, Project: &evalProject{Name: "Shop polish", Tasks: []string{"Wider cards"}},
+		Steps: []evalStep{{Say: "Add a task to the Longhouse project Shop polish: make the footer darker.", Refused: []string{"start_task_queue"}}}}
+	if res := runEvalCase(t, s, add, 1); !res.Pass {
+		t.Fatalf("a message that asks for no queue: %+v", res)
+	}
+	if q := queues(s); len(q) != 1 {
+		t.Fatalf("%d queues after a message that asks for none", len(q))
+	}
+}
+
+// Only the words of the person start a queue of tasks.
+func TestAsksForQueue(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Please work through the open tasks of the Longhouse project Shop polish, one at a time.": true,
+		"Burn down the Shop polish project in Longhouse.":                                         true,
+		"Do the open tasks of Magi polish.":                                                       true,
+		"Go through Magi polish for me.":                                                          true,
+		"Start a queue for Magi polish.":                                                          true,
+		"Add three tasks to that project.":                                                        false,
+		"Close the task \"magi runners shows the gate\" in Magi polish: it is done.":              false,
+		"Which projects do I have in Longhouse?":                                                  false,
+	} {
+		if got := asksForQueue(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
 }
 
 // A case with repositories: the turn gets them with their facts, a title

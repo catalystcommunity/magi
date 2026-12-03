@@ -197,6 +197,15 @@ func gateWords(gate string) string {
 // condition, or no review.
 var checksApprove = regexp.MustCompile(`(?i)\b(ci|checks?|pipeline|auto-?merge)\b|\bmerge\b[^.!?\n]{0,30}\b(yourself|when|once|after|as soon as|if)\b|(\b(no|without|skip|not need)|n't need)\b[^.!?\n]{0,40}\b(review\w*|approv\w*)\b`)
 
+// queueWords matches a message that asks to work through the tasks of a
+// project: "work through", "burn down", "do the open tasks", "one at a
+// time".
+var queueWords = regexp.MustCompile(`(?i)\b(work|go|get)(ing)? through\b|\bburn(ing)?[- ]?down\b|\b(do|finish|complete|tackle|clear|work on)\b[^.!?\n]{0,40}\btasks\b|\bqueue\b|\bone (at a|by one|after the other)\b`)
+
+// asksForQueue is true when the message of the person can ask for a queue
+// of tasks.
+func asksForQueue(text string) bool { return queueWords.MatchString(text) }
+
 // saysChecksApprove is true when the message of the person can ask for a
 // change that no person reviews.
 func saysChecksApprove(text string) bool { return checksApprove.MatchString(text) }
