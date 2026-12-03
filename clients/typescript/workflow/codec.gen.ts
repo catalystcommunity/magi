@@ -714,7 +714,9 @@ export function fromGetRunRequestCbor(bytes: Uint8Array): GetRunRequest {
 
 export function toListRunsRequestCborValue(v: ListRunsRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.var !== undefined) csilMap.set("var", v.var);
   if (v.limit !== undefined) csilMap.set("limit", v.limit);
+  if (v.active !== undefined) csilMap.set("active", v.active);
   if (v.status !== undefined) csilMap.set("status", v.status);
   if (v.definition !== undefined) csilMap.set("definition", v.definition);
   if (v.waitingForMe !== undefined) csilMap.set("waiting_for_me", v.waitingForMe);
@@ -727,6 +729,8 @@ export function fromListRunsRequestCborValue(value: CborValue): ListRunsRequest 
     definition: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "definition")),
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     waitingForMe: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "waiting_for_me")),
+    active: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "active")),
+    var: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "var")),
   };
 }
 
@@ -940,6 +944,7 @@ export function toCompleteRequestCborValue(v: CompleteRequest): CborValue {
   if (v.error !== undefined) csilMap.set("error", v.error);
   csilMap.set("outcome", v.outcome);
   if (v.outputs !== undefined) csilMap.set("outputs", new Map<CborValue, CborValue>(Object.entries(v.outputs).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
+  if (v.exclusive !== undefined) csilMap.set("exclusive", v.exclusive);
   return csilMap;
 }
 
@@ -951,6 +956,7 @@ export function fromCompleteRequestCborValue(value: CborValue): CompleteRequest 
     outcome: asString(requireKey(value, "outcome")),
     outputs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : Object.fromEntries(Array.from(asMap(csilV), ([csilK, csilV]): [string, string] => [asString(csilK), asString(csilV)])))(mapGet(value, "outputs")),
     error: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+    exclusive: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "exclusive")),
   };
 }
 

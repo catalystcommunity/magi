@@ -144,8 +144,16 @@ func TestGatesOfACodeChange(t *testing.T) {
 	for _, st := range codeChangeDefinition(true).Steps {
 		steps[st.Id] = st
 	}
-	if c := steps["check"]; c.Next["pass"] != "review" || c.Next["gated"] != "merge" {
+	if c := steps["check"]; c.Next["pass"] != "review" || c.Next["gated"] != "merge-turn" {
 		t.Fatalf("check = %v", c.Next)
+	}
+	// Each way to the merge goes through the turn of the repository.
+	if r, m := steps["review"], steps["merge-turn"]; r.Next["approve"] != "merge-turn" || deref(m.Queue) != "magi.merge-turn" ||
+		!maps.Equal(m.Next, map[string]string{"go": "merge", "wait": "merge-wait"}) {
+		t.Fatalf("review = %v, merge-turn = %+v", r.Next, m)
+	}
+	if w := steps["merge-wait"]; w.Next["check"] != "merge-turn" || deref(w.WaitMs) != 60*1000 || deref(w.TimeoutOutcome) != "check" {
+		t.Fatalf("merge-wait = %+v", w)
 	}
 	if p := steps["publish"]; p.Next["proposed"] != "pr-merge" || p.Next["awaits-review"] != "pr-wait" {
 		t.Fatalf("publish = %v", p.Next)

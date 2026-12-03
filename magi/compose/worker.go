@@ -16,6 +16,11 @@ import (
 type Result struct {
 	Outcome string
 	Outputs map[string]string
+	// Exclusive ("key=value") asks the workflow service to take this
+	// result only when no other active run has that var value. When it
+	// refuses (conflict), the step ends with Else.
+	Exclusive string
+	Else      *Result
 }
 
 // Handler does the work of one claimed task step.
@@ -124,6 +129,9 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 		return
 	}
 	req := workflowapi.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: res.Outcome, Outputs: res.Outputs}
+	if res.Exclusive != "" {
+		req.Exclusive = ptr(res.Exclusive)
+	}
 	if err != nil {
 		log.Error("step failed", "err", err)
 		req.Outcome, req.Error = "fail", ptr(err.Error())
@@ -141,6 +149,11 @@ func (s *System) run(ctx context.Context, a workflowapi.Assignment, h Handler) {
 			return
 		}
 		switch {
+		case req.Exclusive != nil && res.Else != nil && rpc.CodeOf(err) == http.StatusConflict:
+			// A different run has the value: the other result.
+			log.Info("exclusive result refused; the other result", "exclusive", *req.Exclusive, "err", err)
+			req.Outcome, req.Outputs, req.Exclusive = res.Else.Outcome, res.Else.Outputs, nil
+			continue
 		case rpc.Refused(err):
 			log.Error("complete refused", "err", err)
 			return

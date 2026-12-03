@@ -1367,9 +1367,15 @@ func csilEncListRunsRequest(csilV ListRunsRequest, csilDepth int) (cborValue, er
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 6)
+	if csilV.Var != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("var"), cborText((*csilV.Var))})
+	}
 	if csilV.Limit != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("limit"), cborUint((*csilV.Limit))})
+	}
+	if csilV.Active != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("active"), cborBool((*csilV.Active))})
 	}
 	if csilV.Status != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText((*csilV.Status))})
@@ -1413,6 +1419,20 @@ func csilDecListRunsRequest(csilRoot cborValue) (ListRunsRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.WaitingForMe = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "active"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Active = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "var"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Var = &csilVal
 	}
 	return csilOut, nil
 }
@@ -1969,7 +1989,7 @@ func csilEncCompleteRequest(csilV CompleteRequest, csilDepth int) (cborValue, er
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	csilEntries = append(csilEntries, cborEntry{cborText("run"), cborText(csilV.Run)})
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
 	csilEntries = append(csilEntries, cborEntry{cborText("claim"), cborText(csilV.Claim)})
@@ -1979,6 +1999,9 @@ func csilEncCompleteRequest(csilV CompleteRequest, csilDepth int) (cborValue, er
 	csilEntries = append(csilEntries, cborEntry{cborText("outcome"), cborText(csilV.Outcome)})
 	if csilV.Outputs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("outputs"), csilE.val(cborEncMap(csilV.Outputs, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	}
+	if csilV.Exclusive != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("exclusive"), cborText((*csilV.Exclusive))})
 	}
 	return csilE.result(csilEntries)
 }
@@ -2043,6 +2066,13 @@ func csilDecCompleteRequest(csilRoot cborValue) (CompleteRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Error = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "exclusive"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Exclusive = &csilVal
 	}
 	return csilOut, nil
 }

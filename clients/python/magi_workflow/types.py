@@ -332,6 +332,8 @@ class ListRunsRequest:
     definition: Optional[str] = None
     limit: Optional[int] = None
     waiting_for_me: Optional[bool] = None
+    active: Optional[bool] = None
+    var: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -343,12 +345,16 @@ class ListRunsRequest:
             result['limit'] = self.limit
         if hasattr(self, 'waiting_for_me') and self.waiting_for_me is not None:
             result['waiting_for_me'] = self.waiting_for_me
+        if hasattr(self, 'active') and self.active is not None:
+            result['active'] = self.active
+        if hasattr(self, 'var') and self.var is not None:
+            result['var'] = self.var
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ListRunsRequest':
         """Create instance from dictionary."""
-        return cls(status=data.get('status'), definition=data.get('definition'), limit=data.get('limit'), waiting_for_me=data.get('waiting_for_me'))
+        return cls(status=data.get('status'), definition=data.get('definition'), limit=data.get('limit'), waiting_for_me=data.get('waiting_for_me'), active=data.get('active'), var=data.get('var'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -619,6 +625,7 @@ class CompleteRequest:
     outcome: str
     outputs: Optional[Dict[str, str]] = None
     error: Optional[str] = None
+    exclusive: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -634,12 +641,14 @@ class CompleteRequest:
             result['outputs'] = self.outputs
         if hasattr(self, 'error') and self.error is not None:
             result['error'] = self.error
+        if hasattr(self, 'exclusive') and self.exclusive is not None:
+            result['exclusive'] = self.exclusive
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'CompleteRequest':
         """Create instance from dictionary."""
-        return cls(run=data.get('run'), step=data.get('step'), claim=data.get('claim'), outcome=data.get('outcome'), outputs=data.get('outputs'), error=data.get('error'))
+        return cls(run=data.get('run'), step=data.get('step'), claim=data.get('claim'), outcome=data.get('outcome'), outputs=data.get('outputs'), error=data.get('error'), exclusive=data.get('exclusive'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

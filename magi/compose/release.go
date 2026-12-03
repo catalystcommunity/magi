@@ -76,7 +76,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		// have: the build must not replace it.
 		if newer, ok := s.releasedAfter(ctx, got.Artifact.CreatedMs); ok {
 			note(fmt.Sprintf("Release %s succeeded after this build. The release stays.", newer.Id))
-			msg := fmt.Sprintf("I did not release this change: a newer version of Magi (release %s) runs now, and it was built from code that this change does not have. The change is in the default branch, and the next release of Magi has it.", newer.Id)
+			msg := fmt.Sprintf("I did not release this build: release %s of Magi succeeded after it, and this build could take out what that release has. The running Magi has this change only when release %s has it. A later build of the default branch that has this change releases it.", newer.Id, newer.Id)
 			out := map[string]string{"release.kept": newer.Id}
 			// The next release of Magi does not build a service that its
 			// own change does not touch: the person must deploy it.

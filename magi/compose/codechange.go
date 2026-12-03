@@ -35,7 +35,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	task := func(id, queue string, next map[string]string, attempts uint64) workflowapi.Step {
 		if runners {
 			switch id {
-			case "release", "pr-release", "rollout", "backup":
+			case "release", "pr-release", "rollout", "backup", "merge-turn":
 			case "publish", "pr-check", "deploy":
 				queue = "runner.${publisher}." + id
 			default:
@@ -79,9 +79,16 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// task (the var "gate": "ci" or "review"). The change goes to a
 			// pull request with no decision of a person here, and the checks
 			// or a review of that pull request approve it.
-			task("check", "magi.check", map[string]string{"pass": "review", "gated": "merge", "fail-checks": "work", "give-up": "backup", "guard-stop": "backup", "blocked": "blocked"}, 2),
+			task("check", "magi.check", map[string]string{"pass": "review", "gated": "merge-turn", "fail-checks": "work", "give-up": "backup", "guard-stop": "backup", "blocked": "blocked"}, 2),
 			{Id: "review", Kind: "human", Prompt: ptr("Read the change and the check results. Approve to merge, revise to send it back to the apprentice with a comment, or reject."),
-				Outcomes: []string{"approve", "revise", "reject"}, Next: map[string]string{"approve": "merge", "revise": "work", "reject": "cleanup"}},
+				Outcomes: []string{"approve", "revise", "reject"}, Next: map[string]string{"approve": "merge-turn", "revise": "work", "reject": "cleanup"}},
+			// One change of a repository at a time from its merge to the
+			// default branch (mergeturn.go). "wait": another change holds the
+			// repository (merge.after).
+			task("merge-turn", "magi.merge-turn", map[string]string{"go": "merge", "wait": "merge-wait"}, 3),
+			{Id: "merge-wait", Kind: "human", Prompt: ptr("Another task of this repository (merge.after) is between its merge and the default branch. This change merges after it. Magi looks again in one minute. No decision is necessary. stop: Magi stops this task."),
+				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(60 * 1000)), TimeoutOutcome: ptr("check"),
+				Next: map[string]string{"check": "merge-turn", "stop": "cleanup"}},
 			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "cleanup", "build-failed": "cleanup"}, 2),
 			task("release", "magi.release", map[string]string{"done": "publish", "skipped": "publish", "build-failed": "cleanup", "rolled-back": "cleanup", "fail": "cleanup"}, 3),
 			// Only a change that released and stayed healthy (or that has
@@ -156,12 +163,13 @@ func (s *System) RunWorkers(ctx context.Context) {
 	go s.Work(ctx, "magi.prepare", s.prepare)
 	go s.Work(ctx, "magi.check", s.check)
 	go s.Work(ctx, "magi.merge", s.merge)
+	go s.Work(ctx, "magi.merge-turn", s.mergeTurn)
 	go s.Work(ctx, "magi.cleanup", s.cleanup)
 	go s.Work(ctx, "magi.backup", s.backup)
 	go s.Work(ctx, "magi.answer", s.answer)
-	go s.Work(ctx, "magi.release", s.release)
+	go s.Work(ctx, "magi.release", clearsTurn(s.release))
 	go s.Work(ctx, "magi.publish", s.publish)
-	go s.Work(ctx, "magi.rollout", s.rollout)
+	go s.Work(ctx, "magi.rollout", clearsTurn(s.rollout))
 	// Persona turns of different people (or streams) run at the same
 	// time; the model engine queues what it cannot run in parallel.
 	for range max(1, s.Cfg.PersonaWorkers) {

@@ -89,6 +89,8 @@ type ListRunsRequest struct {
 	Definition   *string `json:"definition,omitempty" yaml:"definition,omitempty"`
 	Limit        *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
 	WaitingForMe *bool   `json:"waiting_for_me,omitempty" yaml:"waiting_for_me,omitempty"`
+	Active       *bool   `json:"active,omitempty" yaml:"active,omitempty"`
+	Var          *string `json:"var,omitempty" yaml:"var,omitempty"`
 }
 
 // ListRunsResponse represents a structured data type
@@ -150,12 +152,13 @@ type Ack struct {
 
 // CompleteRequest represents a structured data type
 type CompleteRequest struct {
-	Run     string            `json:"run" yaml:"run"`
-	Step    string            `json:"step" yaml:"step"`
-	Claim   string            `json:"claim" yaml:"claim"`
-	Outcome string            `json:"outcome" yaml:"outcome"`
-	Outputs map[string]string `json:"outputs,omitempty" yaml:",inline"`
-	Error   *string           `json:"error,omitempty" yaml:"error,omitempty"`
+	Run       string            `json:"run" yaml:"run"`
+	Step      string            `json:"step" yaml:"step"`
+	Claim     string            `json:"claim" yaml:"claim"`
+	Outcome   string            `json:"outcome" yaml:"outcome"`
+	Outputs   map[string]string `json:"outputs,omitempty" yaml:",inline"`
+	Error     *string           `json:"error,omitempty" yaml:"error,omitempty"`
+	Exclusive *string           `json:"exclusive,omitempty" yaml:"exclusive,omitempty"`
 }
 
 // DecideRequest represents a structured data type

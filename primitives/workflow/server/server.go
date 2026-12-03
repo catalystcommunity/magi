@@ -249,7 +249,17 @@ func (s *Service) ListRuns(ctx context.Context, req api.ListRunsRequest) (api.Li
 	if req.WaitingForMe != nil && *req.WaitingForMe {
 		decider = p.Subject
 	}
-	runs, err := s.Store.ListRuns(ctx, owner, deref(req.Status), deref(req.Definition), decider, limit)
+	f := store.RunFilter{Owner: owner, Status: deref(req.Status), Definition: deref(req.Definition), Decider: decider, Limit: limit,
+		Active: req.Active != nil && *req.Active}
+	if req.Var != nil {
+		v := *req.Var
+		key, value, ok := strings.Cut(v, "=")
+		if !ok || key == "" {
+			return api.ListRunsResponse{}, rpc.Invalid("var must be key=value, not %q", v)
+		}
+		f.VarKey, f.VarValue = key, value
+	}
+	runs, err := s.Store.ListRuns(ctx, f)
 	return api.ListRunsResponse{Runs: runs}, err
 }
 
@@ -440,6 +450,19 @@ func (s *Service) Complete(ctx context.Context, req api.CompleteRequest) (api.Ru
 		}
 		if k := protectedOutput(r.Vars, req.Outputs); k != "" {
 			return rpc.Invalid("output %q would change a variable that the run started with", k)
+		}
+		if req.Exclusive != nil {
+			key, value, ok := strings.Cut(*req.Exclusive, "=")
+			if !ok || key == "" || value == "" || req.Outputs[key] != value {
+				return rpc.Invalid("exclusive must be key=value, with the same value in outputs, not %q", *req.Exclusive)
+			}
+			other, err := tx.Holder(r.Definition, key, value)
+			if err != nil {
+				return err
+			}
+			if other != "" {
+				return rpc.Conflict("the run %s has %s", other, *req.Exclusive)
+			}
 		}
 		ts := now()
 		endStep(&r.History[t.Index], status, req.Outcome, ts)

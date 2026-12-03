@@ -13,8 +13,8 @@ Contract: `contracts/workflow.csil`, service `WorkflowService`.
 | `get-definition` | Any caller | Returns the latest revision. |
 | `start` | Any caller. Set `owner` only with `workflow:act-as` or `workflow:admin`. | Starts a run on the latest revision. The run keeps that revision. The same `owner` and `key` return the same run. |
 | `get-run`, `watch-run` | The owner, a decider of the waiting step, or `workflow:act-as`, `workflow:admin`, `workflow:decide`, `workflow:worker` | `watch-run` waits up to 30 seconds for `updated_ms` to become greater than `after_ms`. |
-| `list-runs` | Any caller | Returns the caller's runs. With `workflow:act-as` or `workflow:admin`, returns all runs. With `waiting_for_me`, returns the runs that wait for a decision of the caller. |
-| `claim`, `heartbeat`, `progress`, `complete` | `workflow:worker` or `workflow:admin` | Claim takes a task from a queue and waits up to `wait_ms` (maximum 30 seconds). The lease is `lease_ms` (default 60 seconds). |
+| `list-runs` | Any caller | Returns the caller's runs. With `workflow:act-as` or `workflow:admin`, returns all runs. With `waiting_for_me`, returns the runs that wait for a decision of the caller. With `active`, returns only the runs that are running or waiting, in one read. With `var` (`key=value`), returns only the runs whose var has that value. |
+| `claim`, `heartbeat`, `progress`, `complete` | `workflow:worker` or `workflow:admin` | Claim takes a task from a queue and waits up to `wait_ms` (maximum 30 seconds). The lease is `lease_ms` (default 60 seconds). Complete with `exclusive` (`key=value`, and the outputs set that var) is refused (409) when a different active run of the definition has that var value. The service checks one such completion for each pair at a time. |
 | `decide` | The owner, a decider of the step, or `workflow:decide`, `workflow:act-as`, `workflow:admin` | Decides a waiting human step. The comment goes into `vars` as `<step>.comment`. |
 | `cancel` | The owner, or `workflow:act-as`, `workflow:admin` | Cancels the run and closes its queue tasks. |
 

@@ -43,9 +43,14 @@ func (f *eventWorkflow) ListRuns(_ context.Context, r workflowapi.ListRunsReques
 	out := workflowapi.ListRunsResponse{Runs: []workflowapi.Run{}}
 	for _, id := range f.ids {
 		run := f.byID[id]
-		if run.Definition == deref(r.Definition) && run.Status == deref(r.Status) {
-			out.Runs = append(out.Runs, *run)
+		if run.Definition != deref(r.Definition) || r.Status != nil && run.Status != *r.Status ||
+			deref(r.Active) && run.Status != "running" && run.Status != "waiting" {
+			continue
 		}
+		if k, v, ok := strings.Cut(deref(r.Var), "="); ok && run.Vars[k] != v {
+			continue
+		}
+		out.Runs = append(out.Runs, *run)
 	}
 	return out, nil
 }

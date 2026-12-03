@@ -168,15 +168,27 @@ func waitUntil(r api.Run) int64 {
 	return int64(*r.WaitUntilMs)
 }
 
-// ListRuns returns runs, newest first. An empty owner lists all owners. A
-// decider gives the runs that wait for that subject (and owner is ignored).
-func (s *Store) ListRuns(ctx context.Context, owner, status, definition, decider string, limit int) ([]api.Run, error) {
-	if decider != "" {
-		owner = ""
+// RunFilter selects runs. An empty field selects all. A Decider gives the
+// runs that wait for that subject (and Owner is ignored). Active gives
+// the runs that are running or waiting, in one read: two reads, one for
+// each status, miss a run that changes its status between them. VarKey
+// with VarValue gives the runs whose var has that value.
+type RunFilter struct {
+	Owner, Status, Definition, Decider string
+	Active                             bool
+	VarKey, VarValue                   string
+	Limit                              int
+}
+
+// ListRuns returns runs, newest first.
+func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]api.Run, error) {
+	if f.Decider != "" {
+		f.Owner = ""
 	}
 	rows, err := s.DB.Query(ctx, `SELECT doc FROM workflow_runs
 		WHERE ($1='' OR owner=$1) AND ($2='' OR status=$2) AND ($3='' OR definition=$3) AND ($5='' OR $5 = ANY(waiting_for))
-		ORDER BY created_ms DESC, id LIMIT $4`, owner, status, definition, limit, decider)
+		AND (NOT $6 OR status IN ('running', 'waiting')) AND ($7='' OR doc->'vars'->>$7 = $8)
+		ORDER BY created_ms DESC, id LIMIT $4`, f.Owner, f.Status, f.Definition, f.Limit, f.Decider, f.Active, f.VarKey, f.VarValue)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +247,23 @@ func (t *RunTx) OpenTasks() ([]Task, error) {
 
 // Put inserts or updates a task row when the transition commits.
 func (t *RunTx) Put(task Task) { t.put = append(t.put, task) }
+
+// Holder gives a different active run of the definition whose var key has
+// the value, or "". It holds a lock of key=value until the transaction
+// ends, so two transactions that ask for the same pair run one after the
+// other: the second one sees the var that the first one wrote.
+func (t *RunTx) Holder(definition, key, value string) (string, error) {
+	if _, err := t.tx.Exec(t.ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "workflow-var/"+definition+"/"+key+"="+value); err != nil {
+		return "", err
+	}
+	var id string
+	err := t.tx.QueryRow(t.ctx, `SELECT id FROM workflow_runs WHERE definition=$1 AND id<>$2 AND status IN ('running', 'waiting')
+		AND doc->'vars'->>$3 = $4 ORDER BY created_ms, id LIMIT 1`, definition, t.run, key, value).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
 
 // UpdateRun locks run id, calls fn, and stores the changed run and tasks.
 // It returns the stored run and the keys of the tasks fn put.

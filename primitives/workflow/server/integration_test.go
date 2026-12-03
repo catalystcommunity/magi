@@ -275,6 +275,22 @@ func TestTaskHumanTask(t *testing.T) {
 		if n := len(must[api.ListRunsResponse](t)(admin.ListRuns(ctx, api.ListRunsRequest{Status: ptr(RunSucceeded)})).Runs); n != 1 {
 			t.Fatalf("admin succeeded runs: %d", n)
 		}
+		// Active: the run that is not done. Var: the runs with that value.
+		if l := must[api.ListRunsResponse](t)(admin.ListRuns(ctx, api.ListRunsRequest{Active: ptr(true)})).Runs; len(l) != 1 || l[0].Id != other.Id {
+			t.Fatalf("active runs: %+v", l)
+		}
+		for v, want := range map[string]int{"artifact=art_1": 1, "artifact=art_2": 0, "nothing=": 0} {
+			if n := len(must[api.ListRunsResponse](t)(admin.ListRuns(ctx, api.ListRunsRequest{Var: ptr(v)})).Runs); n != want {
+				t.Fatalf("runs with %s: %d, want %d", v, n, want)
+			}
+		}
+		if n := len(must[api.ListRunsResponse](t)(admin.ListRuns(ctx, api.ListRunsRequest{Active: ptr(true), Var: ptr("artifact=art_1")})).Runs); n != 0 {
+			t.Fatalf("active runs with artifact=art_1: %d", n)
+		}
+		_, err = admin.ListRuns(ctx, api.ListRunsRequest{Var: ptr("no-value")})
+		code(t, err, 400)
+		_, err = admin.ListRuns(ctx, api.ListRunsRequest{Var: ptr("")})
+		code(t, err, 400)
 
 		// Cancel the other run; its queued task is closed.
 		_, err = bob.Cancel(ctx, api.CancelRequest{Id: other.Id})
@@ -726,4 +742,59 @@ func TestDeciders(t *testing.T) {
 	if r.Status != RunSucceeded || *r.History[0].Outcome != "no-answer" || *r.History[0].DecidedBy != "workflow:timeout" {
 		t.Fatalf("timeout: %+v", r)
 	}
+}
+
+// An exclusive completion passes only when no other active run has the
+// var value, also when two completions with the same pair come at once.
+func TestExclusiveCompletion(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		_, alice, w := setup(t, q(t))
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		held := func(a *api.Assignment, pair string) error {
+			k, v, _ := strings.Cut(pair, "=")
+			_, err := w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "ok", Outputs: map[string]string{k: v}, Exclusive: ptr(pair)})
+			return err
+		}
+		for range 4 {
+			must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		}
+		a1, a2 := claim(t, w, "builds", 60000), claim(t, w, "builds", 60000)
+		if err := held(a1, "turn.held=x"); err != nil {
+			t.Fatal(err)
+		}
+		// The first run waits at review with the value: the second is
+		// refused, and its step is still claimed.
+		code(t, held(a2, "turn.held=x"), 409)
+		// The output must set the value, and the pair needs a value.
+		_, err := w.Complete(ctx, api.CompleteRequest{Run: a2.Run, Step: a2.Step, Claim: a2.Claim, Outcome: "ok", Exclusive: ptr("turn.held=x")})
+		code(t, err, 400)
+		code(t, held(a2, "turn.held="), 400)
+		// A different value passes.
+		if err := held(a2, "turn.held=y"); err != nil {
+			t.Fatal(err)
+		}
+		// The first run ends: its value holds no more.
+		must[api.Run](t)(alice.Decide(ctx, api.DecideRequest{Run: a1.Run, Step: "review", Outcome: "reject"}))
+		// Two completions at the same time: one passes.
+		b1, b2 := claim(t, w, "builds", 60000), claim(t, w, "builds", 60000)
+		errs := make(chan error, 2)
+		for _, b := range []*api.Assignment{b1, b2} {
+			go func() { errs <- held(b, "turn.held=x") }()
+		}
+		var passed, refused int
+		for range 2 {
+			switch err := <-errs; {
+			case err == nil:
+				passed++
+			case rpc.CodeOf(err) == 409:
+				refused++
+			default:
+				t.Fatal(err)
+			}
+		}
+		if passed != 1 || refused != 1 {
+			t.Fatalf("at the same time: %d passed, %d refused", passed, refused)
+		}
+	})
 }
