@@ -39,6 +39,15 @@ func silentPage(h *conversationapi.DeviceHealth) string {
 	return ""
 }
 
+// soundFields returns true when one or more of the six sound fields is not
+// nil. A report of an older app build has none of them.
+func soundFields(h *conversationapi.DeviceHealth) bool {
+	if h == nil {
+		return false
+	}
+	return h.AlarmVolume != nil || h.AlarmMax != nil || h.Ringer != nil || h.Dnd != nil || h.DndAccess != nil || h.Notify != nil
+}
+
 func device(d conversationapi.Device) magiapi.Device {
 	out := magiapi.Device{Id: d.Id, Kind: d.Kind, Name: d.Name, Can: d.Can, Active: d.Active, HandsFree: d.HandsFree, SeenMs: d.SeenMs,
 		AppVersion: d.AppVersion, AppBuild: d.AppBuild, UpdateError: d.UpdateError}
@@ -100,6 +109,19 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped,
 			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
 	}
+	// A report with no sound fields does not change the state. Copy the
+	// sound fields of the report before into such a report. The
+	// conversation service replaces the full health on each put.
+	var noSound bool
+	if in.Health != nil && !soundFields(in.Health) && before != nil && soundFields(before.Health) {
+		in.Health.Notify = before.Health.Notify
+		in.Health.Dnd = before.Health.Dnd
+		in.Health.DndAccess = before.Health.DndAccess
+		in.Health.AlarmVolume = before.Health.AlarmVolume
+		in.Health.AlarmMax = before.Health.AlarmMax
+		in.Health.Ringer = before.Health.Ringer
+		noSound = true
+	}
 	d, err := m.S.Conversation.PutDevice(AsCaller(ctx), in)
 	if err == nil && before != nil && (req.AppBuild != nil || req.UpdateError != nil) {
 		// The client does not wait for the turn of the persona.
@@ -107,7 +129,7 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 	}
 	// Send a silent-page notice when the device is a phone and the new
 	// health makes pages silent.
-	if err == nil && in.Health != nil && listOk && d.Kind == "phone" {
+	if err == nil && in.Health != nil && listOk && d.Kind == "phone" && !noSound {
 		reason := silentPage(in.Health)
 		if reason != "" {
 			beforeReason := ""

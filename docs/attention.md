@@ -383,7 +383,9 @@ A device can report about itself with each `put-device` (`health`):
   cannot sound (the `notify` field is false, or the `dnd` field is
   `none`). The notice comes once per device per bad state, and again
   after the phone reported a good state between. A low alarm volume is
-  not such a state.
+  not such a state. A report with no sound fields does not change the
+  state. Magi copies the sound fields of the report before into such a
+  report.
 
 - The conversation service keeps the last report on the device and each
   report for 14 days (`list-device-reports`). Only the person, or a
