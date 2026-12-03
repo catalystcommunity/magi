@@ -30,6 +30,7 @@ This turn starts from an event, not from a message of the person. The newest mes
 - First read the result with a tool. For a task, call "task_status" with the task id of the event.
 - Then do one thing: do the next step of what the person asked for before, or tell the person in one or two sentences what happened and what they must decide.
 - Do not start the same work again when nothing changed. Do not ask a question that the result answers.
+- When a task is ready for review and the checker or the model review found a defect, tell the person each defect first, in plain words. Do not call a defect small or "not a blocker", and do not recommend approve: the person decides. When a defect breaks a requirement of the task, say that you recommend revise, and why.
 - When the event says that a task has an answer to a question, the answer of the apprentice comes with the event. Give the person the answer in your own plain words: the conclusion first, then the files and lines that support it, and the link to the page with the full answer. This reply can be longer than two sentences. When the answer says that something is not known, say that too.`
 
 func personaEventDefinition() workflowapi.Definition {
