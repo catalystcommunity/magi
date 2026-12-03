@@ -179,15 +179,15 @@ Device = {
 ;;; since the report before): listen_s the microphone was on, sound_s the
 ;;; sound gate was open (the models of the device ran), wakes the wake
 ;;; names that the device heard from the person, turns the spoken turns
-;;; that it sent, dropped the turns that the voice print rejected. A
+;;; that it sent, dropped the turns that the voice print rejected.
+;;; A device has its last report (health); the service keeps each report for
+;;; 14 days (list-device-reports).
 ;;; alarm_volume is the volume of the alarm stream, from 0 to alarm_max.
 ;;; alarm_max is the highest volume of the alarm stream.
 ;;; ringer is the ringer mode: "silent", "vibrate", or "normal".
 ;;; dnd is the interruption filter: "off", "priority", "none", or "alarms".
 ;;; dnd_access is true when the app has permission to change the DND filter.
 ;;; notify is true when the app can show notifications.
-;;; device has its last report (health); the service keeps each report for
-;;; 14 days (list-device-reports).
 DeviceHealth = {
   ? battery: uint,
   ? charging: bool,
