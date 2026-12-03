@@ -658,6 +658,19 @@ var systemAsks = []struct {
 // installation, and a tool of the persona that answers it, when no such
 // tool gave a result in this turn. It returns "" for each other message.
 func unread(text string, calls []map[string]any, tools []string) (what, tool string) {
+	// A message that asks for work (the turn did a tool that changes
+	// something, with success) is not a question about the installation,
+	// also when it names one ("the line of `magi devices`"). A push to look
+	// it up took the reply away from the work: the reply was about the
+	// devices, and the person learned nothing of what was done.
+	for _, c := range calls {
+		res, _ := c["result"].(string)
+		// "by": a call of the note taker or of Magi itself, not of the persona.
+		by, _ := c["by"].(string)
+		if name, _ := c["tool"].(string); name != "" && by == "" && !slices.Contains(readTools, name) && !toolFailed(res) {
+			return "", ""
+		}
+	}
 	for _, a := range systemAsks {
 		if !a.re.MatchString(text) {
 			continue
