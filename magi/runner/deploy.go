@@ -13,8 +13,9 @@ import (
 
 // The deployment of a merged change (Repo.Deploy). Magi does not deploy
 // such a repository: its CI does, after the merge. The step deploy looks
-// for the proof that the change is deployed, with the gh command of this
-// machine, as pr-check does. While there is no proof, the outcome is
+// for the proof that the change is deployed on the forge of the
+// repository: on GitHub with the gh command of this machine, on VCSStar
+// with the token of the forge (a tag is a release there). While there is no proof, the outcome is
 // "pending" and the workflow calls the step again after a wait (the step
 // deploy-wait).
 
@@ -26,6 +27,14 @@ var tagName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+-]*$`)
 func (r *Runner) deploy(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
 	repo := r.Cfg.Repos[a.Vars["repo"]]
 	d, full, sha := repo.Deploy, githubRepo(repo.Upstream), a.Vars["publish.commit"]
+	// The proof of the deployment is on the forge of the repository.
+	statusOf := func(ctx context.Context, sha, name string) (string, string, error) {
+		return commitStatus(ctx, full, sha, name)
+	}
+	releaseOf := func(ctx context.Context, sha string) (string, error) { return releaseWith(ctx, full, sha) }
+	if star, _, ok := r.vcsOf(repo.Upstream); ok {
+		full, statusOf, releaseOf = star.org+"/"+star.name, star.vcsStatus, star.vcsReleaseWith
+	}
 	if d == nil || full == "" || !commitSHA.MatchString(sha) || (!d.Release && d.Status == "") {
 		return Result{Outcome: "skipped"}, nil
 	}
@@ -36,7 +45,7 @@ func (r *Runner) deploy(ctx context.Context, a magiapi.RunnerAssignment, st magi
 	state, desc := "", ""
 	if d.Status != "" {
 		var err error
-		if state, desc, err = commitStatus(ctx, full, sha, d.Status); err != nil {
+		if state, desc, err = statusOf(ctx, sha, d.Status); err != nil {
 			return Result{}, err
 		}
 	}
@@ -46,7 +55,7 @@ func (r *Runner) deploy(ctx context.Context, a magiapi.RunnerAssignment, st magi
 		return Result{Outcome: "failed", Outputs: map[string]string{"deploy.state": "failed", "deploy.error": desc}}, nil
 	}
 	if d.Release {
-		tag, err := releaseWith(ctx, full, sha)
+		tag, err := releaseOf(ctx, sha)
 		if err != nil {
 			return Result{}, err
 		}

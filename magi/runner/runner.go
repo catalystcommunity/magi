@@ -84,8 +84,9 @@ type Repo struct {
 // Deploy is the deployment of a repository that something other than Magi
 // does after a merge, for example the CI of the repository.
 type Deploy struct {
-	// Release: the change is deployed when a GitHub release has the merged
-	// commit. Use it when the release job runs after the deployment.
+	// Release: the change is deployed when a release has the merged commit
+	// (a GitHub release, or a tag on VCSStar). Use it when the release job
+	// runs after the deployment.
 	Release bool `json:"release"`
 	// Status is the context of a commit status of the merged commit. A
 	// failure of it is a failed deployment. Without Release, its success
