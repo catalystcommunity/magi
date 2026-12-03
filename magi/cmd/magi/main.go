@@ -1278,7 +1278,7 @@ func firstOf(v ...string) string {
 
 func printTask(t magiapi.Task) {
 	fmt.Printf("%s  %s\n  status %s, step %s, branch %s\n", t.Id, t.Title, t.Status, t.CurrentStep, deref(t.Branch))
-	if t.Status == "waiting" && t.CurrentStep == "merge-wait" && deref(t.MergeAfter) != "" {
+	if t.Status == "waiting" && (t.CurrentStep == "merge-wait" || t.CurrentStep == "rebuild-wait") && deref(t.MergeAfter) != "" {
 		fmt.Printf("  waits for task %s to reach the default branch\n", deref(t.MergeAfter))
 	}
 	if u := deref(t.PullRequest); u != "" {
