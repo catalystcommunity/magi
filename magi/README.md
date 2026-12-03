@@ -363,11 +363,19 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   - A task keeps the revision of the workflow of its start, so a task
     that started before `merge-turn` existed does not take the turn.
     Before you deploy this change, start no task, and wait until each
-    such task with the gate `task` ends, or cancel it.
-  - Not done yet: a task with the gate `ci` or `review` releases at
-    `pr-release` a build from its merge step, with no turn. Such a
-    release can come before the release of a task with the gate `task`,
-    and that release is then kept (`release.kept`).
+    such task ends, or cancel it. This includes tasks with the gate `ci`
+    or `review`: on the old revision they release at `pr-release` with
+    no turn.
+  - A change with the gate `ci` or `review` releases after the merge of
+    its pull request. Its build from the merge step is old then: other
+    changes reached the default branch after it. So after `pr-check`
+    says merged, `rebuild-turn` gives it the turn of the repository
+    (`rebuild-wait` when another task holds it), and the runner step
+    `rebuild` builds magi-server, the services that the change touches,
+    and the runner packages from the newest default branch
+    (`rebuild.commit`). `pr-release` releases that build and clears the
+    turn. A change with the gate `task` released before: it skips these
+    steps.
   - A change with the gate `ci` or `review` does not wait.
 - A release step does not replace a release of Magi that succeeded after
   the build of the task (`release.kept`). The running Magi then does not
@@ -391,7 +399,8 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     GitHub for a required status check is `pending` or `checks-failed`.
 - Each 2 minutes
   `pr-check` reads the pull request on the same runner: merged goes to
-  `pr-release` and `rollout`, closed goes to `cleanup`, open waits again. The owner can
+  `rebuild-turn`, `rebuild`, `pr-release`, and `rollout`, closed goes to
+  `cleanup`, open waits again. The owner can
   decide `pr-wait` with `merge` (Magi tries again), `merged` (Magi checks
   it), or `closed`. A new push to the branch replaces it only when no one
   else pushed to it.

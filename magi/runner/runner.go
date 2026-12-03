@@ -291,7 +291,7 @@ func LoadConfig(path string) (Config, error) {
 // Steps are the steps that a runner runs: those of a code change, and
 // "investigate", the step of the apprentice for a question
 // (compose.Investigation).
-var Steps = []string{"prepare", "work", "investigate", "check", "merge", "publish", "pr-check", "pr-merge", "deploy", "cleanup"}
+var Steps = []string{"prepare", "work", "investigate", "check", "merge", "rebuild", "publish", "pr-check", "pr-merge", "deploy", "cleanup"}
 
 // heartbeatEvery is the time between two heartbeats of a step. Magi gives
 // a lease of some minutes for each heartbeat (compose: runnerLease), so a
@@ -417,7 +417,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	defer stopExec()
 	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "check": r.check,
-		"merge": r.merge, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "cleanup": r.cleanup}
+		"merge": r.merge, "rebuild": r.rebuild, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "cleanup": r.cleanup}
 	// The list is made before a loop starts: the steps of this process get
 	// their files after it.
 	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))

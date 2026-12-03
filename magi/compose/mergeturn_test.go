@@ -147,3 +147,33 @@ func TestStepsAfterTheDefaultBranchEndTheHold(t *testing.T) {
 		t.Errorf("a run with no hold: outputs %v", res.Outputs)
 	}
 }
+
+// After the merge of its pull request, a change with the gate "ci" or
+// "review" takes the turn for its build of the newest default branch. A
+// change with the gate "task" released before: it skips.
+func TestRebuildTakesTheTurn(t *testing.T) {
+	sys, _, wf := eventEnv(t, nil)
+	sys.Cfg.Repo = "magi"
+	ctx := sys.AsService(context.Background())
+	at := func(r *workflowapi.Run) Result {
+		t.Helper()
+		res, err := sys.mergeTurn(ctx, workflowapi.Assignment{Run: r.Id, Step: "rebuild-turn", Owner: r.Owner, Vars: r.Vars}, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for gate, want := range map[string]string{"ci": "go", "review": "go", "task": "skip", "": "skip"} {
+		r := stepRun(sys, wf, "run_"+gate+"x", "running", "rebuild-turn", map[string]string{"gate": gate})
+		if res := at(r); res.Outcome != want || (want == "go") != (res.Exclusive == "turn.held=magi") {
+			t.Errorf("gate %q: %+v", gate, res)
+		}
+	}
+	// A change with the gate "task" that holds the repository: the
+	// change with the gate "ci" waits for it.
+	stepRun(sys, wf, "run_holder", "waiting", "pr-ci", map[string]string{turnHeld: "magi"})
+	r := stepRun(sys, wf, "run_ci", "running", "rebuild-turn", map[string]string{"gate": "ci"})
+	if res := at(r); res.Outcome != "wait" || res.Outputs["merge.after"] != "run_holder" {
+		t.Fatalf("with a holder: %+v", res)
+	}
+}

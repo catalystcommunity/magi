@@ -35,7 +35,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	task := func(id, queue string, next map[string]string, attempts uint64) workflowapi.Step {
 		if runners {
 			switch id {
-			case "release", "pr-release", "rollout", "backup", "merge-turn":
+			case "release", "pr-release", "rollout", "backup", "merge-turn", "rebuild-turn":
 			case "publish", "pr-check", "deploy":
 				queue = "runner.${publisher}." + id
 			default:
@@ -120,8 +120,17 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// pull request. "approved": a person approved it, and Magi merges
 			// it when the checks are green. "revise": a person asked for
 			// changes; the review goes to the apprentice (review.comment).
-			task("pr-check", "magi.pr-check", map[string]string{"merged": "pr-release", "closed": "cleanup", "open": "pr-wait",
+			task("pr-check", "magi.pr-check", map[string]string{"merged": "rebuild-turn", "closed": "cleanup", "open": "pr-wait",
 				"approved": "pr-merge", "revise": "work"}, 3),
+			// A change with the gate "ci" or "review" releases a build of the
+			// newest default branch (rebuild), with the turn of its
+			// repository (mergeturn.go). "skip": the gate "task" released
+			// before the pull request.
+			task("rebuild-turn", "magi.merge-turn", map[string]string{"go": "rebuild", "wait": "rebuild-wait", "skip": "pr-release"}, 3),
+			{Id: "rebuild-wait", Kind: "human", Prompt: ptr("Another task of this repository (merge.after) is between its merge and the default branch. This change releases after it. Magi looks again in one minute. No decision is necessary. stop: Magi stops this task."),
+				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(60 * 1000)), TimeoutOutcome: ptr("check"),
+				Next: map[string]string{"check": "rebuild-turn", "stop": "cleanup"}},
+			task("rebuild", "magi.rebuild", map[string]string{"done": "pr-release", "skipped": "pr-release", "build-failed": "cleanup"}, 2),
 			// A change with a gate other than "task" releases after the
 			// merge of its pull request: nothing approved it before. For the
 			// gate "task" the release step ran already, and this step skips.
@@ -164,6 +173,10 @@ func (s *System) RunWorkers(ctx context.Context) {
 	go s.Work(ctx, "magi.check", s.check)
 	go s.Work(ctx, "magi.merge", s.merge)
 	go s.Work(ctx, "magi.merge-turn", s.mergeTurn)
+	// Without runners, Magi builds at the release step itself.
+	go s.Work(ctx, "magi.rebuild", func(context.Context, workflowapi.Assignment, func(string)) (Result, error) {
+		return Result{Outcome: "skipped"}, nil
+	})
 	go s.Work(ctx, "magi.cleanup", s.cleanup)
 	go s.Work(ctx, "magi.backup", s.backup)
 	go s.Work(ctx, "magi.answer", s.answer)
