@@ -221,7 +221,10 @@ type evalResult struct {
 	Fails []string `json:"fails"`
 	Ms    int64    `json:"ms"`
 	Tools []string `json:"tools"`
-	Reply string   `json:"reply"`
+	// Args are the arguments of each call of Tools, in the same order. A
+	// run that fails a check of the arguments needs them to find why.
+	Args  []any  `json:"args"`
+	Reply string `json:"reply"`
 	// ModelErrors are the errors of the model service. A run with one is
 	// not a result of the candidate: the verdict does not count it.
 	ModelErrors []string `json:"model_errors,omitempty"`
@@ -280,7 +283,7 @@ func loadEvalCases(t *testing.T, path string) []evalCase {
 // runEvalCase runs the steps of a case for a new person and checks them.
 func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 	t.Helper()
-	res := evalResult{Case: c.Id, Core: c.Core, Run: run, Fails: []string{}, Tools: []string{}}
+	res := evalResult{Case: c.Id, Core: c.Core, Run: run, Fails: []string{}, Tools: []string{}, Args: []any{}}
 	ctx := s.AsService(context.Background())
 	// The runner of the case says hello with its repositories. A case
 	// with none has no connected runner, as before the repositories of a
@@ -343,6 +346,7 @@ func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 		res.Reply = reply
 		for _, call := range log.Calls {
 			res.Tools = append(res.Tools, fmt.Sprint(call["tool"]))
+			res.Args = append(res.Args, call["args"])
 		}
 		for _, mc := range log.Models {
 			if mc.Error != "" {
@@ -1165,6 +1169,9 @@ func TestTurnEvalRepositories(t *testing.T) {
 	if n := len(loadEvalCases(t, "../../evals/turn/core-v7.json")); n != 45 {
 		t.Fatalf("core-v7 has %d cases, want 45", n)
 	}
+	if n := len(loadEvalCases(t, "../../evals/turn/core-v8.json")); n != 45 {
+		t.Fatalf("core-v8 has %d cases, want 45", n)
+	}
 	// A case with no repositories has no connected runner, and its turn
 	// gets no list.
 	plain := evalCase{Id: "h03", Persona: Engineering, Steps: []evalStep{{Say: "Hello."}}}
@@ -1185,7 +1192,7 @@ func TestTurnEvalRepositories(t *testing.T) {
 // which is correct. This test checks that q01 accepts both a duration
 // and a clock time for the until argument.
 func TestTurnEvalQuietCaseClockTime(t *testing.T) {
-	cases := loadEvalCases(t, "../../evals/turn/core-v7.json")
+	cases := loadEvalCases(t, "../../evals/turn/core-v8.json")
 	var q01 *evalCase
 	for i := range cases {
 		if cases[i].Id == "q01" {
@@ -1194,7 +1201,7 @@ func TestTurnEvalQuietCaseClockTime(t *testing.T) {
 		}
 	}
 	if q01 == nil {
-		t.Fatal("core-v7 has no case q01")
+		t.Fatal("core-v8 has no case q01")
 	}
 	step := q01.Steps[0]
 
@@ -1243,6 +1250,26 @@ func TestTurnEvalQuietCaseClockTime(t *testing.T) {
 		fails := checkEvalStep(step, calls, "Quiet mode is on.")
 		if len(fails) != 1 || !strings.Contains(fails[0], "with the arguments") {
 			t.Fatalf("%s q01 with %q: %d failures, want 1: %v", set, "22:30", len(fails), fails)
+		}
+	}
+}
+
+// A model can give the rule of the repository as the approval when the
+// person said nothing about it: the task gets the same gate as with no
+// argument (taskGate). t01 and t04 accept that, and no other rule.
+func TestTurnEvalApprovalOfTheRepository(t *testing.T) {
+	cases := loadEvalCases(t, "../../evals/turn/core-v8.json")
+	for id, want := range map[string]string{"t01": "review", "t04": "ci"} {
+		i := slices.IndexFunc(cases, func(c evalCase) bool { return c.Id == id })
+		if i < 0 {
+			t.Fatalf("core-v8 has no case %s", id)
+		}
+		for _, v := range []string{"", "task", "review", "ci"} {
+			calls := []map[string]any{{"tool": "start_code_change", "args": map[string]any{"repo": "widgets", "approval": v}, "result": "Task run_1 started."}}
+			fails := checkEvalStep(cases[i].Steps[0], calls, "I started the task.")
+			if ok := v == "" || v == want; ok != (len(fails) == 0) {
+				t.Errorf("%s with approval %q: %v", id, v, fails)
+			}
 		}
 	}
 }
