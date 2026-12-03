@@ -334,10 +334,11 @@ func TestResultThatIsRefusedEndsTheStep(t *testing.T) {
 	}
 }
 
-// An update waits for a step that a claim gives after the update started:
-// the claim was sent before, as a long poll. Without the gate the runner
-// installed the update and stopped in the middle of that step.
-func TestUpdateWaitsForAClaimInFlight(t *testing.T) {
+// A claim in flight when an update starts can give a step. The runner
+// gives that step back at once: a step that starts holds the update back
+// until it ends (an hour for a work step), and each other step of the
+// runner waits for the update in that time. The update does not wait.
+func TestUpdateGivesBackAStepOfAClaimInFlight(t *testing.T) {
 	r, fake := restartRunner(t)
 	release := make(chan struct{})
 	fake.claiming = make(chan struct{})
@@ -351,31 +352,37 @@ func TestUpdateWaitsForAClaimInFlight(t *testing.T) {
 			return nil
 		}
 	}
-	var stepEnded atomic.Int64
-	go r.claimAndRun(context.Background(), "runner.test.check", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
-		time.Sleep(300 * time.Millisecond)
-		stepEnded.Store(time.Now().UnixNano())
-		return Result{Outcome: "pass"}, nil
-	})
+	ran := make(chan struct{}, 1)
+	loopDone := make(chan bool, 1)
+	go func() {
+		loopDone <- r.claimAndRun(context.Background(), "runner.test.check", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+			ran <- struct{}{}
+			return Result{Outcome: "pass"}, nil
+		})
+	}()
 	<-fake.claiming // the long poll is open
 	r.updating.Store(true)
-	updated := make(chan int64, 1)
+	updated := make(chan struct{})
 	go func() {
 		r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) // fails at the download, after the gate
-		updated <- time.Now().UnixNano()
+		close(updated)
 	}()
-	time.Sleep(100 * time.Millisecond)
 	close(release) // the claim gives a step now
-	at := <-updated
-	if end := stepEnded.Load(); end == 0 || at < end {
-		t.Fatalf("the update went on before the step ended (step end %d, update %d)", end, at)
+	if req := waitComplete(t, fake); req.Outcome != gaveBack {
+		t.Fatalf("the step of a claim in flight: %+v, want it given back", req)
 	}
-	// The result is with Magi before the update goes on: the gate is held
-	// to the end of the send.
 	select {
-	case <-fake.done:
+	case <-updated:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update waits")
+	}
+	select {
+	case <-ran:
+		t.Fatal("the step ran")
 	default:
-		t.Fatal("the update went on before Magi had the result of the step")
+	}
+	if more := <-loopDone; more {
+		t.Fatal("the loop goes on with no wait during an update")
 	}
 	// While the update is in work, a loop claims nothing.
 	if r.claimAndRun(context.Background(), "runner.test.check", nil) {
