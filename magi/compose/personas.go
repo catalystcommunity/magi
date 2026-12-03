@@ -287,7 +287,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 	case "list_devices":
 		return s.describeDevices(ctx, a.Owner), nil, true
 	case "list_runners":
-		return describeRunners(s.fleet.connected()), nil, true
+		return describeRunners(s.fleet.connected(), s.started, time.Now()), nil, true
 	case "list_models":
 		return s.describeModels(ctx), nil, true
 	case "query_knowledge":
@@ -832,8 +832,13 @@ func clip(s string, n int) string {
 	return s[:n] + "..."
 }
 
-func describeRunners(rs []magiapi.RunnerInfo) string {
+func describeRunners(rs []magiapi.RunnerInfo, started, now time.Time) string {
 	if len(rs) == 0 {
+		age := now.Sub(started)
+		if age < runnerWait {
+			return fmt.Sprintf("No runners are connected yet. Magi started %d seconds ago. Runners say hello every %d seconds. Look again in a moment.",
+				int(age/time.Second), int(runnerHello/time.Second))
+		}
 		return "No runners are connected. Tasks run on Magi itself."
 	}
 	var b strings.Builder

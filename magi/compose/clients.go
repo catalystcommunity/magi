@@ -321,6 +321,8 @@ type System struct {
 	Board      queueBoard
 	ReleaseCfg ReleaseConfig
 	fleet      fleet
+	// started is when this process started; zero when not known.
+	started time.Time
 	// Terminals holds the terminal sessions that wait for a runner
 	// (terminal.go).
 	Terminals *Terminals
@@ -367,6 +369,7 @@ func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 	}
 	sys := &System{
 		Cfg: cfg, Log: log, Model: m, ReleaseCfg: cfg.ReleaseCfg,
+		started:      time.Now(),
 		Artifacts:    artifactsapi.NewArtifactClient(w(cfg.Artifacts)),
 		Conversation: conversationapi.NewConversationClient(w(cfg.Conversation)),
 		Execution:    executionapi.NewExecutionClient(c(cfg.Execution)),

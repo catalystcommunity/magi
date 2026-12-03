@@ -25,6 +25,13 @@ const ScopeOperate = "magi:operate"
 // A runner that has not said hello for this long is not connected.
 const runnerGone = 3 * time.Minute
 
+// runnerHello is the interval that runners say hello (magi/runner/update.go).
+// Package compose cannot import magi/runner, so it uses the same value.
+const runnerHello = 15 * time.Second
+
+// runnerWait is how long Magi waits for runners to say hello after start.
+const runnerWait = 30 * time.Second
+
 // fleet is what Magi knows about its runners. Runners say hello every 15
 // seconds (magi/runner/update.go), so the registry fills again soon after
 // Magi restarts.
