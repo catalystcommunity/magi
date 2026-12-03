@@ -353,7 +353,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		tools = slices.DeleteFunc(tools, func(t model.Tool) bool { return t.Name == "web_search" || t.Name == "read_page" })
 	}
 	searchable := s.Search != nil && slices.Contains(prof.tools, "web_search")
-	corrected, pushed, unreadPush, claimFixed := false, false, false, false
+	corrected, pushed, unreadPush, claimFixed, saidFixed := false, false, false, false, false
 	gateTools := make([]string, 0, len(tools))
 	for _, t := range tools {
 		gateTools = append(gateTools, t.Name)
@@ -462,6 +462,14 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 				reply = ""
 				continue
 			}
+			// A reply that does not name a record that this turn made or
+			// changed: one push to tell the person (unsaid.go).
+			if ch := unsaid(reply, log.Calls); len(ch) > 0 && !saidFixed {
+				saidFixed = true
+				msgs = append(msgs, model.Message{Role: "user", Content: unsaidNote(ch)})
+				reply = ""
+				continue
+			}
 			break
 		}
 		for i, tc := range m.ToolCalls {
@@ -517,6 +525,11 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	// answer is not from the records of the installation.
 	if what, tool := unread(utt.Text, log.Calls, prof.tools); tool != "" && unreadPush {
 		reply += "\n\n(Magi check: this answer is not from a look-up of " + what + ". Ask again, please.)"
+	}
+	// The reply still does not name a change of this turn: the person
+	// learns it from Magi.
+	if ch := unsaid(reply, log.Calls); len(ch) > 0 {
+		reply += alsoDone(ch)
 	}
 	log.Reply = reply
 	served, ms := "", int64(0)
