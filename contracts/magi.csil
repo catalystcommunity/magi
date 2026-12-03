@@ -647,7 +647,8 @@ RunnerInfo = {
   ? repo_facts: [* RepoFacts],
 }
 ListRunnersRequest = { }
-ListRunnersResponse = { runners: [* RunnerInfo], ? release: text }
+;;; started_ms is when the Magi process started, and it is absent when not known.
+ListRunnersResponse = { runners: [* RunnerInfo], ? release: text, ? started_ms: uint }
 
 ;;; What the caller can do. operator: the caller can make operator
 ;;; calls and read the admin views (scope "magi:operate", or a subject

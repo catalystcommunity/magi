@@ -865,8 +865,9 @@ type ListRunnersRequest struct {
 
 // ListRunnersResponse represents a structured data type
 type ListRunnersResponse struct {
-	Runners []RunnerInfo `json:"runners" yaml:"runners"`
-	Release *string      `json:"release,omitempty" yaml:"release,omitempty"`
+	Runners   []RunnerInfo `json:"runners" yaml:"runners"`
+	Release   *string      `json:"release,omitempty" yaml:"release,omitempty"`
+	StartedMs *uint64      `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
 }
 
 // GetAccessRequest represents a structured data type

@@ -3198,6 +3198,7 @@ fun ListRunnersResponse.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     this.release?.let { csilV -> csilEntries.add(CborValue.CText("release") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("runners") to CborValue.CArray((this.runners).map { csilE -> csilE.toCborValue() }))
+    this.startedMs?.let { csilV -> csilEntries.add(CborValue.CText("started_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -3208,7 +3209,8 @@ fun ListRunnersResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue()
 fun listRunnersResponseFromCborValue(cbor: CborValue): ListRunnersResponse {
     val runners = CsilCbor.asArray(CsilCbor.require(cbor, "runners")).map { csilE -> runnerInfoFromCborValue(csilE) }
     val release = CsilCbor.mapGet(cbor, "release")?.let { csilV -> CsilCbor.asText(csilV) }
-    return ListRunnersResponse(runners = runners, release = release)
+    val startedMs = CsilCbor.mapGet(cbor, "started_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return ListRunnersResponse(runners = runners, release = release, startedMs = startedMs)
 }
 
 /** Decode CSIL CBOR bytes into a ListRunnersResponse. */

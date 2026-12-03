@@ -1075,7 +1075,9 @@ class ListRunnersRequest
 /** ListRunnersResponse record. */
 data class ListRunnersResponse(
     val runners: List<RunnerInfo>,
-    val release: String? = null
+    val release: String? = null,
+    // wire key: started_ms
+    val startedMs: ULong? = null
 )
 
 /** GetAccessRequest record. */

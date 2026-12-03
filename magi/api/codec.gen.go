@@ -8658,11 +8658,14 @@ func csilEncListRunnersResponse(csilV ListRunnersResponse, csilDepth int) (cborV
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 2)
+	csilEntries := make(cborMap, 0, 3)
 	if csilV.Release != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("release"), cborText((*csilV.Release))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("runners"), csilE.val(cborEncArray(csilV.Runners, func(csilElem RunnerInfo) (cborValue, error) { return csilEncRunnerInfo(csilElem, csilDepth+1) }))})
+	if csilV.StartedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("started_ms"), cborUint((*csilV.StartedMs))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -8686,6 +8689,13 @@ func csilDecListRunnersResponse(csilRoot cborValue) (ListRunnersResponse, error)
 			return csilOut, csilErr
 		}
 		csilOut.Release = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "started_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.StartedMs = &csilVal
 	}
 	return csilOut, nil
 }

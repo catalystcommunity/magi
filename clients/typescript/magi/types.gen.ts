@@ -1084,9 +1084,13 @@ export interface RunnerInfo {
 export interface ListRunnersRequest {
 }
 
+/**
+ * started_ms is when the Magi process started, and it is absent when not known.
+ */
 export interface ListRunnersResponse {
   runners: RunnerInfo[];
   release?: string;
+  startedMs?: number;
 }
 
 /**

@@ -3276,6 +3276,7 @@ export function toListRunnersResponseCborValue(v: ListRunnersResponse): CborValu
   const csilMap = new Map<CborValue, CborValue>();
   if (v.release !== undefined) csilMap.set("release", v.release);
   csilMap.set("runners", v.runners.map((csilE): CborValue => toRunnerInfoCborValue(csilE)));
+  if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
   return csilMap;
 }
 
@@ -3283,6 +3284,7 @@ export function fromListRunnersResponseCborValue(value: CborValue): ListRunnersR
   return {
     runners: asArray(requireKey(value, "runners")).map((csilE) => fromRunnerInfoCborValue(csilE)),
     release: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "release")),
+    startedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
   };
 }
 
