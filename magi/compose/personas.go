@@ -325,6 +325,13 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		return fmt.Sprintf("Investigation %s started: an apprentice looks into it on a runner. It takes some minutes. The answer comes to you as an event, and then you give it to the person. Tell the person now only that you look into it and that you tell them the answer when you have it. Do not guess the answer.", run.Id),
 			&conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: optional(run.Vars["title"])}, true
 	case "start_task_queue":
+		// A queue starts code changes, one after the other. A person asked
+		// to add tasks to a project, and the persona started a queue for it
+		// too: only the words of the person start one.
+		if !(utt.AuthorKind == "human" && asksForQueue(utt.Text)) {
+			return refusal("the queue did not start.", "The newest message of the person does not ask to work through the tasks of a project.",
+				"Do what the message asks. When it is done, you can ask the person if Magi should work through the tasks of the project."), nil, true
+		}
 		// As for one code change, only the words of the person take the
 		// review of a person away.
 		gate := args["approval"]
