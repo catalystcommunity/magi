@@ -952,7 +952,7 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 		case 2:
 			return call(``), nil
 		}
-		return model.Message{Role: "assistant", Content: "The task is running. A person reviews its pull request on GitHub."}, nil
+		return model.Message{Role: "assistant", Content: "The task is running. A person reviews its pull request on the forge of the repository."}, nil
 	}
 	s.Model = m
 	c := evalCase{Id: "t01", Persona: Engineering, Repos: []magiapi.RepoFacts{shop},
@@ -966,7 +966,7 @@ func TestTurnEvalApprovalOfAChange(t *testing.T) {
 		said = said || (msg.Role == "tool" && strings.Contains(msg.Content, "Only the person can say that the checks alone approve a change"))
 	}
 	for _, msg := range m.seen[2] {
-		told = told || (msg.Role == "tool" && strings.Contains(msg.Content, "started. Approval of the change: a person reviews its pull request on GitHub."))
+		told = told || (msg.Role == "tool" && strings.Contains(msg.Content, "started. Approval of the change: a person reviews its pull request on the forge of the repository (GitHub or VCSStar)."))
 	}
 	if g := gates(s); !said || !told || !slices.Equal(g, []string{"review"}) {
 		t.Fatalf("refusal %v, result with the gate %v, gates of the tasks %v", said, told, g)

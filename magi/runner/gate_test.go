@@ -301,8 +301,8 @@ func TestProposalOfAPullRequest(t *testing.T) {
 	}{
 		{map[string]string{"gate": GateTask}, "proposed", "The release stayed healthy, so I opened a pull request: " + url},
 		{map[string]string{}, "proposed", "The release stayed healthy"},
-		{map[string]string{"gate": GateCI}, "proposed", "I opened a pull request: " + url + " I merge it when its checks on GitHub are green. No person reviews it."},
-		{map[string]string{"gate": GateReview}, "awaits-review", "It waits for a review on GitHub. To accept it, merge it or approve it."},
+		{map[string]string{"gate": GateCI}, "proposed", "I opened a pull request: " + url + " I merge it when its checks are green. No person reviews it."},
+		{map[string]string{"gate": GateReview}, "awaits-review", "It waits for a review on its forge. To accept it, merge it or approve it."},
 		{map[string]string{"gate": GateReview, "pr.url": url}, "awaits-review", "I updated the pull request with the changes that the review asked for: " + url},
 	} {
 		text, outcome := proposal(c.vars, url)

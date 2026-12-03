@@ -186,7 +186,7 @@ func toolDefs() map[string]model.Tool {
 		{Name: "task_diff", Description: "The change of a task: changed files with sizes, and the start of the patch.", Parameters: obj(map[string]any{
 			"task": str("Task id, from list_tasks."),
 		}, "task")},
-		{Name: "decide_task", Description: "Decide a task that waits for a person. At the review step: approve (merge and release), revise (back to the apprentice with a comment), or reject. At the blocked step (the apprentice stopped): resume (another work round, with a comment that says what to do differently), check (run the checks on the work as it is), or reject. At the pr-wait step (an open pull request on GitHub): merge (Magi merges the pull request on GitHub), or merged (the person says that it is merged on GitHub: Magi checks it now). When the message of the person tells the decision, call at once. When you propose approve, reject, or merge yourself, ask first and call with confirm true after the person agrees.", Parameters: obj(map[string]any{
+		{Name: "decide_task", Description: "Decide a task that waits for a person. At the review step: approve (merge and release), revise (back to the apprentice with a comment), or reject. At the blocked step (the apprentice stopped): resume (another work round, with a comment that says what to do differently), check (run the checks on the work as it is), or reject. At the pr-wait step (an open pull request on the forge of the repository): merge (Magi merges the pull request on the forge of the repository), or merged (the person says that it is merged on the forge of the repository: Magi checks it now). When the message of the person tells the decision, call at once. When you propose approve, reject, or merge yourself, ask first and call with confirm true after the person agrees.", Parameters: obj(map[string]any{
 			"task":    str("Task id."),
 			"outcome": map[string]any{"type": "string", "enum": []string{"approve", "revise", "reject", "merge", "merged", "resume", "check", "retry", "skip", "stop"}},
 			"comment": str("For revise and resume: what the apprentice must change or do differently. Optional otherwise."),
@@ -462,10 +462,10 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		}
 		res := fmt.Sprintf("Task %s: %s.", run.Id, outcome)
 		if outcome == "merged" {
-			res += " Magi reads the state of the pull request on GitHub now and tells the person the result. Say only that Magi checks it."
+			res += " Magi reads the state of the pull request on its forge now and tells the person the result. Say only that Magi checks it."
 		}
 		if outcome == "merge" {
-			res += " Magi merges the pull request on GitHub now; the merge can fail (a conflict, a review rule). Say only that you asked for the merge and that Magi tells the person when it is merged. Do not say that it is merged, and do not mark tracking tasks done yet."
+			res += " Magi merges the pull request on its forge now; the merge can fail (a conflict, a review rule). Say only that you asked for the merge and that Magi tells the person when it is merged. Do not say that it is merged, and do not mark tracking tasks done yet."
 		}
 		if outcome == "approve" {
 			// The merge, build, release, and publish take minutes and can
@@ -691,7 +691,7 @@ func decidedReply(d askedDecision, out string) string {
 	}
 	switch d.outcome {
 	case "merged":
-		return "Magi reads the pull request on GitHub now and tells you the result."
+		return "Magi reads the pull request on its forge now and tells you the result."
 	case "approve":
 		return "I approved it. Magi tells you when it is released."
 	case "merge":
@@ -797,7 +797,7 @@ func describeTask(run workflowapi.Run) string {
 		fmt.Fprintf(&b, "Approval of the change: %s.\n", g)
 	}
 	if u := run.Vars["pr.url"]; u != "" {
-		state := "waits for a person on GitHub (a merge or an approval accepts it, a review or a comment asks for changes, a close rejects it); Magi looks at it every 2 minutes"
+		state := "waits for a person on the forge of the repository (a merge or an approval accepts it, a review or a comment asks for changes, a close rejects it); Magi looks at it every 2 minutes"
 		switch run.Vars["task.result"] {
 		case "published":
 			state = "merged"
@@ -891,6 +891,11 @@ var claims = []struct {
 	{"set_reminder", regexp.MustCompile(`(?i)\bI(?:'ve| have)? set (?:up )?(?:a |the |your )?reminders?\b|\bI(?:'ll| will) remind you\b`)},
 	{"finish_todo", regexp.MustCompile(`(?i)\bI(?:'ve| have)? (?:marked|checked off|crossed off|cancell?ed (?:the |that |your )?(?:reminder|to-?do))\b`)},
 	{"create_event", regexp.MustCompile(`(?i)\bI(?:'ve| have)? (?:added|put|booked|scheduled|created|set up)\b[^.!?\n]{0,40}\b(calendar|meeting|event|appointment)\b|\b(?:is|are) now on (?:\w+'s |the |your |my )?(?:\w+ )?calendar\b|^\s*(?:done|all set)\b[^.!?\n]{0,80}\bcalendar\b`)},
+	// "I'm sending it back to the apprentice with a comment." and "Sent
+	// back to the apprentice." with no call: the task stays at review, and
+	// the person thinks that a new round runs.
+	{"decide_task", regexp.MustCompile(`(?i)\bI(?:'m| am|'ll| will|'m going to| am going to) (?:now )?send(?:ing)? (?:it|this|that|the (?:task|change|work|fix)) back\b`)},
+	{"decide_task", regexp.MustCompile(`(?i)(?:^|[.!?\n]\s*)(?:Sent|Sending) (?:it |this |that |the (?:task|change|work|fix) )?back to the apprentice\b`)},
 	// "Merging the change." with no call: the person thinks that it is done.
 	{"decide_task", regexp.MustCompile(`(?i)(?:^|[.!?\n]\s*|\bI(?:'m| am) )(?:merging|approving|rejecting) (?:it|this|that|the)\b`)},
 	{"decide_task", regexp.MustCompile(`(?i)\bI(?:'ve| have)? merged\b|\b(?:PR|pull request)[^.!?\n]{0,30}\b(?:is|was|has been) merged\b`)},
