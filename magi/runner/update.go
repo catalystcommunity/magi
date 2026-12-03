@@ -194,8 +194,12 @@ func (r *Runner) hello(ctx context.Context) (*magiapi.RunnerUpdate, error) {
 func (r *Runner) helloLoop(ctx context.Context, restart func()) {
 	for ctx.Err() == nil {
 		u, err := r.hello(ctx)
+		wait := helloEvery
 		if err != nil {
 			r.Log.Warn("hello failed", "err", err)
+			// Magi is away (a release of Magi replaces its pod): say hello
+			// again soon, so that the new process knows this runner.
+			wait = helloRetry
 		} else if u != nil && !r.updating.Load() {
 			if os.Getenv(envSupervised) == "" {
 				r.Log.Warn("an update is available, but the runner is not supervised", "version", u.Version)
@@ -211,9 +215,18 @@ func (r *Runner) helloLoop(ctx context.Context, restart func()) {
 				}(*u)
 			}
 		}
-		sleep(ctx, time.Minute)
+		sleep(ctx, wait)
 	}
 }
+
+// Magi knows its runners only from their hellos, in memory: a new Magi
+// process has no runner until each one says hello. A persona turn in that
+// time has no repositories in its context, and a task for a named runner
+// is refused. A release of Magi happens with each change of Magi itself.
+var (
+	helloEvery = 15 * time.Second
+	helloRetry = 3 * time.Second
+)
 
 // update installs release u as a trial. On success the caller restarts.
 func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
