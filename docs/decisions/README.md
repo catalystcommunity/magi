@@ -32,7 +32,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0018](0018-gate.md) | The gate of a change is a rule of its repository | accepted |
 | [0019](0019-task-queue.md) | Code runs a queue of Longhouse tasks | accepted |
 | [0020](0020-restarts.md) | A task lives through a restart of each other part | accepted |
-| [0021](0021-release-turn.md) | A release has each change that is on the default branch before it | accepted |
+| [0021](0021-release-turn.md) | A release has each change that is on the default branch before it | done |
 
 ## Who decides
 
