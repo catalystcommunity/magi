@@ -67,6 +67,15 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		if err != nil {
 			return Result{}, fmt.Errorf("read build %s: %w", d, err)
 		}
+		// The merge step built this binary. The release can come much
+		// later (the gate of a pull request). A release of Magi that
+		// succeeded after the build has code that this build does not
+		// have: the build must not replace it.
+		if newer, ok := s.releasedAfter(ctx, got.Artifact.CreatedMs); ok {
+			note(fmt.Sprintf("Release %s succeeded after this build. The release stays.", newer.Id))
+			s.post(ctx, a, fmt.Sprintf("I did not release this change: a newer version of Magi (release %s) runs now, and it was built from code that this change does not have. The change is in the default branch, and the next release of Magi has it.", newer.Id))
+			return Result{Outcome: "skipped", Outputs: map[string]string{"release.kept": newer.Id}}, nil
+		}
 		body = got.Body
 	} else {
 		envID, workdir := a.Vars["environment"], a.Vars["workdir"]
@@ -131,6 +140,22 @@ func IsCommit(s string) bool {
 		}
 	}
 	return true
+}
+
+// releasedAfter gives a release that succeeded after the time ms, when
+// there is one. A release that the controller does not know (a deployment
+// by hand) is not seen.
+func (s *System) releasedAfter(ctx context.Context, ms uint64) (releaseapi.Release, bool) {
+	res, err := s.Release.List(ctx, releaseapi.ListReleasesRequest{Limit: ptr(uint64(50))})
+	if err != nil || ms == 0 {
+		return releaseapi.Release{}, false
+	}
+	for _, r := range res.Releases {
+		if r.Status == "succeeded" && r.CreatedMs > ms {
+			return r, true
+		}
+	}
+	return releaseapi.Release{}, false
 }
 
 func (s *System) findRelease(ctx context.Context, reason string) (releaseapi.Release, bool) {

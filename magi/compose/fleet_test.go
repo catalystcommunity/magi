@@ -18,6 +18,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -293,5 +294,48 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 	// The same step a second time changes nothing.
 	if res, err = sys.runnerRollout(ctx, fresh, note); err != nil || res.Outcome != "skipped" || current() != "ccc333" {
 		t.Fatalf("the rollout a second time: %+v, %v", res, err)
+	}
+}
+
+// The release of Magi from the build of a task does not replace a release
+// that succeeded after that build: it has code that the build does not
+// have. The change still goes to the default branch (the step publish).
+func TestReleaseKeepsANewerRelease(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	fa := &fakeArtifacts{body: map[string][]byte{}}
+	rel := &healthRelease{}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
+	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
+	ctx := sys.AsService(context.Background())
+	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server of the task")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := workflowapi.Assignment{Run: "run_old", Step: "pr-release", Vars: map[string]string{"runner": "r", "gate": "review", "build.binary": bin.Digest}}
+	// A different task released after this build.
+	rel.releases = []releaseapi.Release{
+		{Id: "rel_before", Status: "succeeded", CreatedMs: bin.CreatedMs - 60_000},
+		{Id: "rel_failed", Status: "rolled-back", CreatedMs: bin.CreatedMs + 30_000},
+		{Id: "rel_newer", Status: "succeeded", CreatedMs: bin.CreatedMs + 60_000},
+	}
+	var notes []string
+	res, err := sys.release(ctx, a, func(s string) { notes = append(notes, s) })
+	if err != nil || res.Outcome != "skipped" || res.Outputs["release.kept"] != "rel_newer" {
+		t.Fatalf("the release of an older build: %+v, %v", res, err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "rel_newer succeeded after this build") {
+		t.Fatalf("notes = %q", notes)
+	}
+	// Only releases that succeeded after the build count.
+	rel.releases = rel.releases[:2]
+	if r, ok := sys.releasedAfter(ctx, bin.CreatedMs); ok {
+		t.Fatalf("a release before the build, or one that failed, counts: %+v", r)
 	}
 }
