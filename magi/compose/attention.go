@@ -25,15 +25,15 @@ func silentPage(h *conversationapi.DeviceHealth) string {
 	if h == nil {
 		return ""
 	}
-	notify := deref(h.Notify)
-	dnd := deref(h.Dnd)
-	if !notify {
-		if dnd == "none" {
+	notify := h.Notify
+	dnd := h.Dnd
+	if notify != nil && !*notify {
+		if dnd != nil && *dnd == "none" {
 			return "The app cannot show notifications on this phone. The do-not-disturb mode of this phone stops alarms too."
 		}
 		return "The app cannot show notifications on this phone."
 	}
-	if dnd == "none" {
+	if dnd != nil && *dnd == "none" {
 		return "The do-not-disturb mode of this phone stops alarms too."
 	}
 	return ""
@@ -101,7 +101,7 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
 	}
 	d, err := m.S.Conversation.PutDevice(AsCaller(ctx), in)
-	if err == nil && before != nil {
+	if err == nil && before != nil && (req.AppBuild != nil || req.UpdateError != nil) {
 		// The client does not wait for the turn of the persona.
 		go m.S.appUpdated(context.WithoutCancel(ctx), *before, d)
 	}
