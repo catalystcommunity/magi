@@ -173,6 +173,7 @@ func setHours(hours []magiapi.AttentionHours, urgency, spec string) ([]magiapi.A
 }
 
 // soundLine builds the sound state line for a device health report.
+// Each alarm field is optional on its own.
 // It returns "" when the health is nil or has no sound fields.
 func soundLine(h *magiapi.DeviceHealth) string {
 	if h == nil {
@@ -181,6 +182,10 @@ func soundLine(h *magiapi.DeviceHealth) string {
 	var parts []string
 	if h.AlarmVolume != nil && h.AlarmMax != nil {
 		parts = append(parts, fmt.Sprintf("alarm %d/%d", *h.AlarmVolume, *h.AlarmMax))
+	} else if h.AlarmVolume != nil {
+		parts = append(parts, fmt.Sprintf("alarm %d", *h.AlarmVolume))
+	} else if h.AlarmMax != nil {
+		parts = append(parts, fmt.Sprintf("alarm max %d", *h.AlarmMax))
 	}
 	if h.Ringer != nil {
 		parts = append(parts, "ringer "+*h.Ringer)

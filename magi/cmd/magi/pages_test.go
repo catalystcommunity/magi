@@ -163,6 +163,12 @@ func TestDevicesCommand(t *testing.T) {
 				Ringer: ptr("vibrate"), Dnd: ptr("none"), DndAccess: ptr(false), Notify: ptr(true)}},
 		{Id: "tablet-0001", Kind: "tablet", Name: "Tablet", SeenMs: uint64(time.Now().UnixMilli()),
 			Health: &magiapi.DeviceHealth{Battery: ptr(uint64(50))}},
+		{Id: "phone-0002", Kind: "phone", Name: "Phone2", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{AlarmVolume: ptr(uint64(5))}},
+		{Id: "phone-0003", Kind: "phone", Name: "Phone3", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{AlarmMax: ptr(uint64(7))}},
+		{Id: "phone-0004", Kind: "phone", Name: "Phone4", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{AlarmVolume: ptr(uint64(5)), Ringer: ptr("normal")}},
 	}
 	f := &fakePages{devices: devices}
 	url, tok := pageServer(t, f)
@@ -186,6 +192,28 @@ func TestDevicesCommand(t *testing.T) {
 			if strings.Contains(line, "tablet-0001") && i+1 < len(lines) && strings.Contains(lines[i+1], "sound:") {
 				t.Fatalf("tablet should not have a sound: line")
 			}
+		}
+	}
+	// Lone alarm fields and alarm+ringer combinations.
+	lines := strings.Split(out, "\n")
+	type pair struct {
+		id   string
+		want string
+	}
+	for _, p := range []pair{
+		{"phone-0002", "    sound: alarm 5"},
+		{"phone-0003", "    sound: alarm max 7"},
+		{"phone-0004", "    sound: alarm 5, ringer normal"},
+	} {
+		found := false
+		for i, line := range lines {
+			if strings.HasPrefix(line, p.id) && i+1 < len(lines) && lines[i+1] == p.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("device %s: expected next line %q", p.id, p.want)
 		}
 	}
 }
