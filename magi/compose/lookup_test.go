@@ -303,8 +303,23 @@ func TestUnread(t *testing.T) {
 		t.Errorf("the note taker stops the push: %q", tool)
 	}
 	failed := []map[string]any{{"tool": "add_longhouse_task", "result": "error: no project"}}
-	if _, tool := unread(task, failed, all); tool != "list_devices" {
+	if _, tool := unread("Which devices do I have?", failed, all); tool != "list_devices" {
 		t.Errorf("a failed action stops the push: %q", tool)
+	}
+	// A request for work is no question, also when its action failed or
+	// it has no action yet: the sentence that names the runners says what
+	// is wrong, it does not ask.
+	if _, tool := unread(task, failed, all); tool != "" {
+		t.Errorf("a request for work whose action failed gets a push: %q", tool)
+	}
+	work := "Archimedes, a change in the magi repository. For some seconds after Magi starts, the list of runners is empty, and the tool says that no runners are connected. Make the empty list tell the truth."
+	if _, tool := unread(work, nil, all); tool != "" {
+		t.Errorf("the instructions of a task get a push: %q", tool)
+	}
+	for _, q := range []string{"Archimedes, which runners are there", "Hey, list the runners.", "Can you tell me which runners are busy?"} {
+		if _, tool := unread(q, nil, all); tool != "list_runners" {
+			t.Errorf("%q: %q", q, tool)
+		}
 	}
 	if _, tool := unread("List my devices.", ok, all); tool != "" {
 		t.Errorf("a look-up was made, but unread wants %q", tool)

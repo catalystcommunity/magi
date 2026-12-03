@@ -474,6 +474,11 @@ func TestToldDecisionNeedsNoConfirmation(t *testing.T) {
 	if !personSaid("PR is merged", "decide_task") || personSaid("Is the build done", "decide_task") || personSaid("PR is merged", "send_notice") {
 		t.Fatal("personSaid")
 	}
+	// "No task started." says the opposite of the claim: a reply "Task
+	// started" after it is no copy of the person.
+	if personSaid("No task started. Please start that code change now.", "start_code_change") || !personSaid("Good, the task started.", "start_code_change") {
+		t.Fatal("personSaid with a negation")
+	}
 	if falseClaim("Got it. The PR is merged on GitHub.", nil, profiles[Engineering].tools) != "decide_task" {
 		t.Fatal("the reply alone is a claim; the message of the person makes it a repeat")
 	}

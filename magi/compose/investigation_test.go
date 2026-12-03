@@ -601,4 +601,31 @@ func TestUnreadAnswerIsPushed(t *testing.T) {
 	if _, reply := s.readTurn(t, ctx, st.Id, u2, person, Engineering); !strings.Contains(reply, "(Magi check: this answer is not from a look-up") {
 		t.Fatalf("reply = %q: want the note", reply)
 	}
+
+	// After the push, the model writes that a task started, with no call:
+	// the claim gets its own correction.
+	m3 := &scriptModel{}
+	var fix string
+	m3.reply = func(n int, msgs []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return model.Message{Role: "assistant", Content: "You have two runners."}, nil
+		case 2:
+			return model.Message{Role: "assistant", Content: "Task started: \"fix: the footer\" on runner pi."}, nil
+		}
+		fix = msgs[len(msgs)-1].Content
+		return model.Message{Role: "assistant", Content: "I did not look the runners up, and no task runs."}, nil
+	}
+	s.Model = m3
+	u3, err := s.Conversation.Post(ctx, conversationapi.PostRequest{Stream: st.Id, Text: "Which runners do I have?", Author: &person, AuthorKind: ptr("human")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Run, a.Vars["utterance"] = "run_unread3", u3.Id
+	if _, err := s.personaTurn(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m3.calls != 3 || !strings.Contains(fix, "start_code_change") {
+		t.Fatalf("%d model calls, last check %q", m3.calls, fix)
+	}
 }

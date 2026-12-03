@@ -654,6 +654,30 @@ var systemAsks = []struct {
 		[]string{"query_knowledge", "recall"}, "all records of that kind"},
 }
 
+// askStart starts a sentence that asks for a look-up with no question
+// mark ("List my devices."), also after a greeting or a name ("Hey,",
+// "Archimedes,").
+var askStart = regexp.MustCompile(`(?i)^(?:(?:hey|hi|ok|okay|please|so)\b[,\s]*)?(?:\pL+,\s*)?(?:please\s+)?(?:list|show|tell|give|name|which|what|how|is|are|was|were|do|does|did|can|could|any|check)\b`)
+
+// asks tells if a match of re is in a sentence that asks: a question, or
+// a request to list or show. A statement that names the subject is no
+// question: "the list of runners is empty" in the instructions of a task
+// got a push to list the runners, and the model then wrote that a task
+// started with no call.
+func asks(re *regexp.Regexp, text string) bool {
+	for _, m := range re.FindAllStringIndex(text, -1) {
+		start := strings.LastIndexAny(text[:m[0]], ".!?\n") + 1
+		end := len(text)
+		if i := strings.IndexAny(text[m[1]:], ".!?\n"); i >= 0 {
+			end = m[1] + i
+		}
+		if end < len(text) && text[end] == '?' || askStart.MatchString(strings.TrimSpace(text[start:end])) {
+			return true
+		}
+	}
+	return false
+}
+
 // unread returns the subject of a question of the person about the
 // installation, and a tool of the persona that answers it, when no such
 // tool gave a result in this turn. It returns "" for each other message.
@@ -672,7 +696,7 @@ func unread(text string, calls []map[string]any, tools []string) (what, tool str
 		}
 	}
 	for _, a := range systemAsks {
-		if !a.re.MatchString(text) {
+		if !asks(a.re, text) {
 			continue
 		}
 		for _, c := range calls {
