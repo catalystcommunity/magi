@@ -232,7 +232,22 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if err := os.WriteFile(instr, []byte(instructions), 0o600); err != nil {
 		return Result{}, err
 	}
+	// The transcript is in the directory of the environment, not in the
+	// directory of this attempt: when the runner stops with no word, the
+	// next attempt reads what the lost one did (earlierSteps).
 	transcript := filepath.Join(dir, "transcript.jsonl")
+	if !ask && r.Boxes != nil {
+		transcript = r.resumeFile(a.Vars["environment"], "transcript")
+		if again(a) {
+			if steps := earlierSteps(transcript, 40); steps != "" {
+				instructions = strings.Replace(instructions, resumeNote, resumeNote+"The earlier attempt did these tool calls, the last ones at the end:\n"+steps+"\n\n", 1)
+				if err := os.WriteFile(instr, []byte(instructions), 0o600); err != nil {
+					return Result{}, err
+				}
+			}
+		}
+		os.Remove(transcript)
+	}
 	args := []string{"-m", "magi_apprentice", "run", "--environment", a.Vars["environment"], "--workdir", a.Vars["workdir"],
 		"--instructions", "@" + instr, "--transcript", transcript, "--no-upload"}
 	flags := map[string]string{"--check-command": firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]), "--check-output": a.Vars["check_output"],
