@@ -317,7 +317,8 @@ def render(img, v):
                             "health_path": "/healthz/deps", "health_port": 8080,
                             "preflight_args": ["preflight"], "preflight_timeout_seconds": 90}]}
     # The Go services that are one static binary: the release of a change
-    # that touches one of them rolls it out with Magi (magi/compose/release.go).
+    # that touches one of them rolls it out with Magi. Keep this list equal
+    # to autoServices in magi/compose/release.go.
     # A service with a Dockerfile is not here: a person deploys it.
     for name in ("artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"):
         targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,

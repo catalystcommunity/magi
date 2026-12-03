@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -112,7 +113,23 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 		"patch.files":    `[{"path":"contracts/conversation.csil"},{"path":"primitives/speech/server/x.go"},{"path":"magi/compose/x.go"}]`,
 		"build.services": "speech,conversation", "build.service.conversation": put("conversation"), "build.service.speech": put("speech"),
 	}}
+	// speech has no release target: Magi with the new conversation alone
+	// would be a new client of an old speech service. Nothing is released.
 	res, err := sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || !strings.Contains(res.Outputs["release.output"], "speech (no release target)") || rel.created != nil {
+		t.Fatalf("a release with a service that has no target: %+v, %v, %+v", res, err, rel.created)
+	}
+	// A service that the change touches with no build (an older runner) is
+	// the same.
+	rel.targets = append(rel.targets, "speech")
+	delete(a.Vars, "build.service.speech")
+	res, err = sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || !strings.Contains(res.Outputs["release.output"], "speech (no build)") || rel.created != nil {
+		t.Fatalf("a release with a service that has no build: %+v, %v", res, err)
+	}
+	// Only conversation is touched and built: it goes before Magi.
+	a.Vars["patch.files"] = `[{"path":"contracts/conversation.csil"},{"path":"primitives/execution/server/x.go"},{"path":"magi/compose/x.go"}]`
+	res, err = sys.release(ctx, a, func(string) {})
 	if err != nil || res.Outcome != "done" {
 		t.Fatalf("release: %+v, %v", res, err)
 	}
@@ -128,9 +145,52 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 	if _, err := remote.Head(tag); err != nil {
 		t.Fatalf("the image is not in the registry: %v", err)
 	}
-	// speech has no target: the person learns that it is not deployed.
-	if got := res.Outputs["release.undeployed"]; got != "speech" {
+	// execution has a Dockerfile: the person learns that it is not deployed.
+	if got := res.Outputs["release.undeployed"]; got != "execution" {
 		t.Fatalf("release.undeployed = %q", got)
+	}
+}
+
+// A change of lib/ needs each Go service in the release; after a release
+// with all of them, only the services with a Dockerfile are left for the
+// person.
+func TestUndeployedAfterALibChange(t *testing.T) {
+	vars := map[string]string{"patch.files": `[{"path":"lib/rpc/rpc.go"}]`}
+	if got := requiredServices(vars); !slices.Equal(got, autoServices) {
+		t.Fatalf("required = %v", got)
+	}
+	var items []releaseapi.ReleaseItem
+	for _, n := range append([]string{"magi"}, autoServices...) {
+		items = append(items, releaseapi.ReleaseItem{Target: n})
+	}
+	if got := undeployedNames(vars, items); got != "execution, source" {
+		t.Fatalf("undeployed = %q", got)
+	}
+}
+
+// A release that is kept because a newer one runs names the services of
+// the change: the next release of Magi does not build them.
+func TestKeptReleaseNamesTheServices(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	fa := &fakeArtifacts{body: map[string][]byte{}}
+	rel := &servicesRelease{targets: []string{"magi", "conversation"}}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
+	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
+	ctx := sys.AsService(context.Background())
+	bin, _ := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server")})
+	rel.releases = []releaseapi.Release{{Id: "rel_newer", Status: "succeeded", CreatedMs: bin.CreatedMs + 60_000}}
+	a := workflowapi.Assignment{Run: "run_k", Step: "pr-release", Vars: map[string]string{"runner": "r", "gate": "review", "build.binary": bin.Digest,
+		"patch.files": `[{"path":"contracts/conversation.csil"}]`}}
+	res, err := sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "skipped" || res.Outputs["release.undeployed"] != "conversation" {
+		t.Fatalf("kept release: %+v, %v", res, err)
 	}
 }
 
@@ -141,7 +201,7 @@ func TestServiceBuildScript(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go")
 	}
-	repo, out := t.TempDir(), t.TempDir()
+	repo, out := t.TempDir(), filepath.Join(t.TempDir(), "a work dir")
 	service := func(n string, cmd bool) {
 		d := filepath.Join(repo, "primitives", n)
 		os.MkdirAll(filepath.Join(d, "cmd", n), 0o755)
@@ -156,6 +216,8 @@ func TestServiceBuildScript(t *testing.T) {
 	service("workflow", true)
 	service("inference", true)
 	service("nocmd", false)
+	service("source", true)
+	os.WriteFile(filepath.Join(repo, "primitives", "source", "Dockerfile"), []byte("FROM scratch\n"), 0o644)
 	os.MkdirAll(filepath.Join(repo, "primitives", "apprentice"), 0o755)
 	run := func(names ...string) string {
 		c := exec.Command("sh", "-c", ServiceBuildScript(out, names))
@@ -166,7 +228,7 @@ func TestServiceBuildScript(t *testing.T) {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	if got := run("conversation", "nocmd", "inference", "bad name; rm -rf /"); got != "BUILT conversation" {
+	if got := run("conversation", "nocmd", "inference", "source", "bad name; rm -rf /"); got != "BUILT conversation" {
 		t.Fatalf("named: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(out, "out", "svc-conversation")); err != nil {

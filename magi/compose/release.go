@@ -76,8 +76,16 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		// have: the build must not replace it.
 		if newer, ok := s.releasedAfter(ctx, got.Artifact.CreatedMs); ok {
 			note(fmt.Sprintf("Release %s succeeded after this build. The release stays.", newer.Id))
-			s.post(ctx, a, fmt.Sprintf("I did not release this change: a newer version of Magi (release %s) runs now, and it was built from code that this change does not have. The change is in the default branch, and the next release of Magi has it.", newer.Id))
-			return Result{Outcome: "skipped", Outputs: map[string]string{"release.kept": newer.Id}}, nil
+			msg := fmt.Sprintf("I did not release this change: a newer version of Magi (release %s) runs now, and it was built from code that this change does not have. The change is in the default branch, and the next release of Magi has it.", newer.Id)
+			out := map[string]string{"release.kept": newer.Id}
+			// The next release of Magi does not build a service that its
+			// own change does not touch: the person must deploy it.
+			if names := strings.Join(concreteServices(ChangedServices(a.Vars)), ", "); names != "" {
+				msg += " This change also changes " + names + ": deploy " + names + " to make the change live."
+				out["release.undeployed"] = names
+			}
+			s.post(ctx, a, msg)
+			return Result{Outcome: "skipped", Outputs: out}, nil
 		}
 		body = got.Body
 	} else {
@@ -101,9 +109,15 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	// The services that the change touches and that the runner built go
 	// first: Magi is their client, and the preflight of Magi runs against
 	// them (primitives/release: "List a server before its clients").
-	images, err := s.serviceImages(ctx, rc, a, tag, note)
+	images, missing, err := s.serviceImages(ctx, rc, a, tag, note)
 	if err != nil {
 		return Result{}, err
+	}
+	if missing != "" {
+		msg := "I did not release this change: it changes services that the release cannot roll out with Magi: " + missing +
+			". Magi alone would be a new client of an old service. Nothing was released or published."
+		s.report(ctx, a, "normal", "Release failed", msg)
+		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
 	}
 	digest, err := pushImage(ctx, rc, "magi/magi", tag, body)
 	if err != nil {
@@ -143,6 +157,43 @@ func ChangedServices(vars map[string]string) []string {
 	return undeployedServices(patchPaths(vars))
 }
 
+// autoServices are the services that a release of Magi rolls out when a
+// change touches them: Go services that are one static binary, each with a
+// release target (deploy/render.py). handServices use lib/ too, but their
+// images come from a Dockerfile: a person deploys them.
+var (
+	autoServices = []string{"artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"}
+	handServices = []string{"execution", "source"}
+)
+
+// concreteServices replaces "all services" (a change of lib/) with the
+// names of the services that use lib/.
+func concreteServices(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if n == "all services" {
+			out = append(out, autoServices...)
+			out = append(out, handServices...)
+		} else {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// requiredServices are the services of the change that the release must
+// roll out with Magi.
+func requiredServices(vars map[string]string) []string {
+	var out []string
+	for _, n := range concreteServices(ChangedServices(vars)) {
+		if slices.Contains(autoServices, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // serviceName is the form of a service name that goes into a script, an
 // image name, and a release target.
 var serviceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
@@ -163,15 +214,17 @@ func ServiceBuildScript(work string, names []string) string {
 		}
 	}
 	return fmt.Sprintf(`set -e
-mkdir -p %[1]s/out
+work=%[1]s
+mkdir -p "$work/out"
 names="%[2]s"
 case " $names " in *" ALL "*) names=$(cd primitives && for d in */; do echo "${d%%/}"; done) ;; esac
 for n in $names; do
   case "$n" in apprentice|inference|ALL) continue ;; esac
   [ -f "primitives/$n/go.mod" ] && [ -d "primitives/$n/cmd/$n" ] || continue
-  (cd "primitives/$n" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o %[1]s/out/svc-$n ./cmd/$n)
+  [ -f "primitives/$n/Dockerfile" ] && continue
+  (cd "primitives/$n" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o "$work/out/svc-$n" ./cmd/$n)
   echo "BUILT $n"
-done`, work, strings.Join(list, " "))
+done`, shellQuote(work), strings.Join(list, " "))
 }
 
 // IsCommit reports whether s is a Git commit id: 7 to 40 hex characters,
@@ -194,42 +247,50 @@ func IsCommit(s string) bool {
 // build.service.<name>) and that the release controller has a target for.
 // A service with no target is not released: the notice after the release
 // names it.
-func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) ([]releaseapi.TargetImage, error) {
-	var names []string
-	for _, n := range strings.Split(a.Vars["build.services"], ",") {
-		if n = strings.TrimSpace(n); serviceName.MatchString(n) && n != rc.Target && a.Vars["build.service."+n] != "" {
-			names = append(names, n)
-		}
-	}
+//
+// Each service of requiredServices must have a build and a target: a
+// release of Magi alone would put a new client in front of an old service,
+// and the release controller cannot roll back an item that it never got.
+// missing names the services that do not; the release must not start.
+func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) (images []releaseapi.TargetImage, missing string, err error) {
+	names := requiredServices(a.Vars)
 	if len(names) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 	ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{})
 	if err != nil {
-		return nil, fmt.Errorf("release targets: %w", err)
+		return nil, "", fmt.Errorf("release targets: %w", err)
 	}
 	known := map[string]bool{}
 	for _, t := range ts.Targets {
 		known[t.Name] = true
 	}
-	slices.Sort(names)
+	var lacks []string
+	for _, n := range names {
+		switch {
+		case a.Vars["build.service."+n] == "":
+			lacks = append(lacks, n+" (no build)")
+		case !known[n]:
+			lacks = append(lacks, n+" (no release target)")
+		}
+	}
+	if len(lacks) > 0 {
+		return nil, strings.Join(lacks, ", "), nil
+	}
 	var out []releaseapi.TargetImage
 	for _, n := range names {
-		if !known[n] {
-			continue
-		}
 		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["build.service."+n]})
 		if err != nil {
-			return nil, fmt.Errorf("read build of %s: %w", n, err)
+			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
 		}
 		digest, err := pushImage(ctx, rc, "magi/"+n, tag, got.Body)
 		if err != nil {
-			return nil, fmt.Errorf("push image of %s: %w", n, err)
+			return nil, "", fmt.Errorf("push image of %s: %w", n, err)
 		}
 		note("Releasing " + n)
 		out = append(out, releaseapi.TargetImage{Target: n, Image: fmt.Sprintf("%s/magi/%s:%s@%s", rc.PullRegistry, n, tag, digest)})
 	}
-	return out, nil
+	return out, "", nil
 }
 
 // releasedAfter gives a release that succeeded after the time ms, when
@@ -402,10 +463,13 @@ func undeployedNames(vars map[string]string, released []releaseapi.ReleaseItem) 
 		done[it.Target] = true
 	}
 	var left []string
-	for _, n := range undeployedServices(patchPaths(vars)) {
+	for _, n := range concreteServices(undeployedServices(patchPaths(vars))) {
 		if !done[n] {
 			left = append(left, n)
 		}
 	}
 	return strings.Join(left, ", ")
 }
+
+// shellQuote quotes s as one word of a POSIX shell.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
