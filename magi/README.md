@@ -112,9 +112,13 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   failed version. The step can resume after Magi itself restarts.
 - With a runner, `release` also releases each Go service that the change
   touches (`primitives/<name>`, `contracts/<name>.csil`, all of them for
-  `lib/`) and that has a release target. The services go first in the
-  release, then Magi. A touched service with no target (a service with a
-  Dockerfile) is named in a message: a person deploys it.
+  `lib/`): artifacts, conversation, identity, knowledge, models, speech,
+  workflow. The services go first in the release, then Magi. When one of
+  them has no build or no release target, nothing is released: a new Magi
+  in front of an old service can fail. A touched service with a Dockerfile
+  (execution, source) is named in a message: a person deploys it. When the
+  release keeps a newer release of Magi, the message names the services
+  of the change too.
 
 Environments never receive Git or registry credentials.
 
