@@ -348,7 +348,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		tools = slices.DeleteFunc(tools, func(t model.Tool) bool { return t.Name == "web_search" || t.Name == "read_page" })
 	}
 	searchable := s.Search != nil && slices.Contains(prof.tools, "web_search")
-	corrected, pushed, unreadPush := false, false, false
+	corrected, pushed, unreadPush, claimFixed := false, false, false, false
 	gateTools := make([]string, 0, len(tools))
 	for _, t := range tools {
 		gateTools = append(gateTools, t.Name)
@@ -414,8 +414,11 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			// A reply that says that the persona did something (started a
 			// task, sent a notice) when it did not call the tool: one
 			// correction, then the reply as it is.
-			if tool := claim(reply); tool != "" && !corrected && !personSaid(utt.Text, tool) {
-				corrected = true
+			// The claim has its own correction: after a push to look
+			// something up, the model wrote "Task started" with no call,
+			// and the person got only a note.
+			if tool := claim(reply); tool != "" && !claimFixed && !personSaid(utt.Text, tool) {
+				corrected, claimFixed = true, true
 				msgs = append(msgs, model.Message{Role: "user", Content: fmt.Sprintf("(Magi check) Your reply says that you did something "+
 					"that needs the tool %q, but you did not call it with success in this turn. If the person asked for it, call %q now. "+
 					"Else write your reply again without that claim. Do not apologize, and do not mention this check.", tool, tool)})
@@ -499,7 +502,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		reply = decidedReply(d, res.Out)
 	}
 	// The claim is still there after the correction: say what is true.
-	if tool := claim(reply); tool != "" && corrected && !personSaid(utt.Text, tool) {
+	if tool := claim(reply); tool != "" && claimFixed && !personSaid(utt.Text, tool) {
 		reply += "\n\n(Magi check: " + claimNote[tool] + " Ask again, please.)"
 	}
 	if emptyPromise(reply) && corrected && !investigating(log.Calls) {

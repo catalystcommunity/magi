@@ -995,8 +995,16 @@ var runningTask = regexp.MustCompile(`(?i)\b(running|step work|claimed)\b`)
 // something.
 func personSaid(text, tool string) bool {
 	for _, c := range claims {
-		if c.tool == tool && c.re.MatchString(text) {
-			return true
+		if c.tool != tool {
+			continue
+		}
+		for _, m := range c.re.FindAllStringIndex(text, -1) {
+			// "No task started." says the opposite: a reply "Task started"
+			// after it is a claim of the persona, not a copy of the person.
+			start := strings.LastIndexAny(text[:m[0]], ".!?\n") + 1
+			if !negated.MatchString(text[start:m[1]]) {
+				return true
+			}
 		}
 	}
 	return false
