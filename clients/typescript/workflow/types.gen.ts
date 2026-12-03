@@ -113,12 +113,16 @@ export interface GetRunRequest {
 
 /**
  * waiting_for_me: the runs that wait for a decision of the caller.
+ * active: only the runs that are running or waiting, in one read.
+ * var: "key=value", only the runs whose var key has that value.
  */
 export interface ListRunsRequest {
   status?: string;
   definition?: string;
   limit?: number;
   waitingForMe?: boolean;
+  active?: boolean;
+  var?: string;
 }
 
 export interface ListRunsResponse {
@@ -179,6 +183,10 @@ export interface Ack {
 
 /**
  * Finishes a claimed task step. outputs merge into run vars.
+ * exclusive: "key=value", and outputs set the var key to value. The
+ * completion is refused (conflict) when a different active run of the
+ * same definition has that value already. Two completions with the same
+ * pair are checked one after the other, so only one of them can pass.
  */
 export interface CompleteRequest {
   run: string;
@@ -187,6 +195,7 @@ export interface CompleteRequest {
   outcome: string;
   outputs?: Record<string, string>;
   error?: string;
+  exclusive?: string;
 }
 
 /**

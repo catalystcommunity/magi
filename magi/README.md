@@ -344,6 +344,34 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     its pull request (step `pr-release`), not before: nothing approved it
     before.
   - An eval run always ends at the review step of the task.
+- A change with the gate `task` merges, builds, and releases before it is
+  on the default branch. Two such changes of one repository at the same
+  time build from the same default branch, and each build does not have
+  the change of the other. So the step `merge-turn` comes before `merge`:
+  - The task that gets the turn holds the repository (var `turn.held`)
+    until its change is on the default branch (`rollout` and
+    `pr-release` clear the var) or until the task ends. A task at
+    `pr-wait` still holds it: its change runs in Magi.
+  - The workflow service gives the turn: it takes the result `go` of
+    `merge-turn` only when no other active task has `turn.held` for the
+    repository (`complete` with `exclusive`). It checks one such result
+    at a time, also when two processes of Magi run at once in a rollout.
+  - A task that does not get the turn waits in `merge-wait` and looks
+    again after one minute (`merge.after` names the task that holds the
+    repository). Then its merge has the change before it. After 30
+    looks, the person gets a notice.
+  - A task keeps the revision of the workflow of its start, so a task
+    that started before `merge-turn` existed does not take the turn.
+    Before you deploy this change, start no task, and wait until each
+    such task with the gate `task` ends, or cancel it.
+  - Not done yet: a task with the gate `ci` or `review` releases at
+    `pr-release` a build from its merge step, with no turn. Such a
+    release can come before the release of a task with the gate `task`,
+    and that release is then kept (`release.kept`).
+  - A change with the gate `ci` or `review` does not wait.
+- A release step does not replace a release of Magi that succeeded after
+  the build of the task (`release.kept`). The running Magi then does not
+  have the change, and the person gets a message.
 - Before the merge, `pr-merge` reads the commit statuses and the check
   runs of the head commit of the pull request, with the GitHub token of
   the task. A repository with no checks is green.

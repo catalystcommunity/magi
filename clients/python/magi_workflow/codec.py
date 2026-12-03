@@ -746,9 +746,15 @@ GetRunRequest.from_cbor = staticmethod(_get_run_request_from_cbor)
 
 def _encode_list_runs_request_value(v: "ListRunsRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.var
+    if csil_x is not None:
+        csil_m["var"] = csil_x
     csil_x = v.limit
     if csil_x is not None:
         csil_m["limit"] = csil_x
+    csil_x = v.active
+    if csil_x is not None:
+        csil_m["active"] = csil_x
     csil_x = v.status
     if csil_x is not None:
         csil_m["status"] = csil_x
@@ -767,6 +773,8 @@ def _decode_list_runs_request_value(tree: Any) -> "ListRunsRequest":
         definition=(None if tree.get("definition") is None else _csil_expect_text(tree["definition"])),
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         waiting_for_me=(None if tree.get("waiting_for_me") is None else _csil_expect_bool(tree["waiting_for_me"])),
+        active=(None if tree.get("active") is None else _csil_expect_bool(tree["active"])),
+        var=(None if tree.get("var") is None else _csil_expect_text(tree["var"])),
     )
 
 
@@ -1023,6 +1031,9 @@ def _encode_complete_request_value(v: "CompleteRequest") -> Dict[Any, Any]:
     csil_x = v.outputs
     if csil_x is not None:
         csil_m["outputs"] = csil_x
+    csil_x = v.exclusive
+    if csil_x is not None:
+        csil_m["exclusive"] = csil_x
     return csil_m
 
 def _decode_complete_request_value(tree: Any) -> "CompleteRequest":
@@ -1034,6 +1045,7 @@ def _decode_complete_request_value(tree: Any) -> "CompleteRequest":
         outcome=_csil_expect_text(tree["outcome"]),
         outputs=(None if tree.get("outputs") is None else {_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["outputs"]).items()}),
         error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+        exclusive=(None if tree.get("exclusive") is None else _csil_expect_text(tree["exclusive"])),
     )
 
 

@@ -91,7 +91,9 @@ StartRequest = {
 }
 GetRunRequest = { id: text }
 ;;; waiting_for_me: the runs that wait for a decision of the caller.
-ListRunsRequest = { ? status: text, ? definition: text, ? limit: uint, ? waiting_for_me: bool }
+;;; active: only the runs that are running or waiting, in one read.
+;;; var: "key=value", only the runs whose var key has that value.
+ListRunsRequest = { ? status: text, ? definition: text, ? limit: uint, ? waiting_for_me: bool, ? active: bool, ? var: text }
 ListRunsResponse = { runs: [* Run] }
 
 ;;; Returns the run when updated_ms is greater than after_ms, or waits up
@@ -120,6 +122,10 @@ ProgressRequest = { run: text, step: text, claim: text, note: text, ? ref: text 
 Ack = { ok: bool }
 
 ;;; Finishes a claimed task step. outputs merge into run vars.
+;;; exclusive: "key=value", and outputs set the var key to value. The
+;;; completion is refused (conflict) when a different active run of the
+;;; same definition has that value already. Two completions with the same
+;;; pair are checked one after the other, so only one of them can pass.
 CompleteRequest = {
   run: text,
   step: text,
@@ -127,6 +133,7 @@ CompleteRequest = {
   outcome: text,
   ? outputs: { * text => text },
   ? error: text,
+  ? exclusive: text,
 }
 
 ;;; Decides a waiting human step. The caller must own the run, be a decider
