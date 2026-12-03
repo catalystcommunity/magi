@@ -673,6 +673,15 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			return refusal("the task did not start.", "Only the person can say that the checks alone approve a change, and the newest message of the person does not say it.",
 				"Start the task again with no approval argument: the rule of the repository then holds."), nil
 		}
+		// The queue starts the next task of its project itself. An event
+		// turn about the queue that starts it too makes a second copy of
+		// the task (it copied the words of the queue to do it).
+		if utt.AuthorKind != "human" {
+			if q := s.queueOfEvent(ctx, a.Owner, utt); q != "" {
+				return refusal("the task did not start.", "The queue "+q+" starts the tasks of its project itself, one at a time. A turn that starts from an event of the queue does not start one.",
+					"Tell the person in one or two sentences what the event says. Do not say that a task started."), nil
+			}
+		}
 		from.request = requestOf(a, utt)
 		run, err := s.startCodeChange(ctx, a.Owner, from, args["title"], args["instructions"], args["repo"], args["runner"], "", "", gate)
 		if err != nil {

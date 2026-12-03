@@ -346,7 +346,7 @@ func (s *System) queueStart(ctx context.Context, a workflowapi.Assignment, note 
 		d := au.child(a.Vars["stream"], a.Vars["utterance"])
 		from := origin{stream: a.Vars["stream"], utterance: a.Vars["utterance"], persona: a.Vars["persona"],
 			key: fmt.Sprintf("queue/%s/%s/%d", a.Run, a.Vars["queue.task"], tries), dispatch: d.encode(),
-			request: items[i].Title + "\n" + items[i].Text}
+			request: items[i].Title + "\n" + items[i].Text, queue: a.Run}
 		instructions := strings.TrimSpace(p.Instructions) + fmt.Sprintf("\n\nThis change is the task %q of the Longhouse project %q.", items[i].Title, a.Vars["project_name"])
 		run, err = s.startCodeChange(ctx, a.Owner, from, strings.TrimSpace(p.Title), instructions, strings.TrimSpace(p.Repo), "", "", "", a.Vars["gate"])
 		if err == nil {
@@ -450,4 +450,26 @@ func describeQueue(run workflowapi.Run) string {
 // queueRef is the reference of a queue for a message.
 func queueRef(run workflowapi.Run) *conversationapi.Ref {
 	return &conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: optional(run.Vars["title"])}
+}
+
+// queueOfEvent gives the task queue that an event is about: the event
+// names the queue, or a task that the queue started. "" for each other
+// event.
+func (s *System) queueOfEvent(ctx context.Context, owner string, utt conversationapi.Utterance) string {
+	for _, r := range utt.Attachments {
+		if r.Kind != "workflow-run" {
+			continue
+		}
+		run, err := s.Workflow.GetRun(s.AsService(ctx), workflowapi.GetRunRequest{Id: r.Ref})
+		if err != nil || run.Owner != owner {
+			continue
+		}
+		if run.Definition == TaskQueue {
+			return run.Id
+		}
+		if q := run.Vars["queue.run"]; q != "" {
+			return q
+		}
+	}
+	return ""
 }
