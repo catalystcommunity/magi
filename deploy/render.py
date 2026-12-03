@@ -316,6 +316,12 @@ def render(img, v):
     targets = {"targets": [{"name": "magi", "namespace": ns, "deployment": "magi", "container": "magi",
                             "health_path": "/healthz/deps", "health_port": 8080,
                             "preflight_args": ["preflight"], "preflight_timeout_seconds": 90}]}
+    # The Go services that are one static binary: the release of a change
+    # that touches one of them rolls it out with Magi (magi/compose/release.go).
+    # A service with a Dockerfile is not here: a person deploys it.
+    for name in ("artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"):
+        targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,
+                                   "health_path": "/healthz", "health_port": 8080})
     out += [
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "release-targets", "namespace": ns, "labels": LABELS},
          "data": {"targets.json": json.dumps(targets)}},

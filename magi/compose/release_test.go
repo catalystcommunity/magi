@@ -155,7 +155,7 @@ func TestReleaseStepNotifiesUndeployed(t *testing.T) {
 	w.mu.Unlock()
 	found := false
 	for _, u := range utts {
-		if strings.Contains(u.Text, "This change also changes conversation. The release rolled out only Magi: deploy conversation to make the change live.") {
+		if strings.Contains(u.Text, "This change also changes conversation. The release did not roll it out: deploy conversation to make the change live.") {
 			found = true
 		}
 	}

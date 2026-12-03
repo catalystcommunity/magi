@@ -110,6 +110,11 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
 - `release` builds `magi-server` in the environment, pushes an image, and
   asks the release controller to roll it out. The controller rolls back a
   failed version. The step can resume after Magi itself restarts.
+- With a runner, `release` also releases each Go service that the change
+  touches (`primitives/<name>`, `contracts/<name>.csil`, all of them for
+  `lib/`) and that has a release target. The services go first in the
+  release, then Magi. A touched service with no target (a service with a
+  Dockerfile) is named in a message: a person deploys it.
 
 Environments never receive Git or registry credentials.
 
@@ -234,9 +239,9 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   which adds Magi's provider key. The runner machine holds no provider key.
 - The runner keeps a mirror of each repository with an upstream. It syncs
   before prepare and before merge. `merge` merges the reviewed branch onto
-  the newest upstream commit in the sandbox, builds `magi-server` for the
-  cluster (linux/amd64) and the runner packages, and uploads the merge as a
-  Git bundle. Magi releases the build.
+  the newest upstream commit in the sandbox, builds `magi-server` and the
+  Go services that the change touches for the cluster (linux/amd64) and the
+  runner packages, and uploads the merge as a Git bundle. Magi releases the build.
 - `publish` runs on a runner that publishes the repository (`"publish":
   true`, or `PUBLISHER`). It pushes the merge bundle with that machine's Git
   credentials, only after the release stayed healthy, and only as a
@@ -1301,7 +1306,9 @@ hosts. It uses `MAGI_TEST_SETUP_URL`, `_MODEL`, `_KEY_FILE`, and `_RUNS`
   `MAGI_PERSONA_WORKERS` persona turns at the same time (default 4). The
   turns of one stream run in order in one replica only: with more
   replicas, two turns of one stream can run at the same time.
-- The release step builds and releases only `magi-server`.
+- The release step releases `magi-server` and the Go services with a
+  release target. It does not release a service with a Dockerfile
+  (execution, source, apprentice, release, egress) or an inference host.
 - Task listings read the person's runs; there is no paging.
 - Terminal sessions meet in the memory of one Magi process (see
   Terminals). A shell does not continue after a reconnect.

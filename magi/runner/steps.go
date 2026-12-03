@@ -1053,6 +1053,12 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)
 			return Result{}, fmt.Errorf("upload build: %w", err)
 		}
 		out["build.binary"] = d.Digest
+		if err := r.buildServices(ctx, a, env, workdir, commit, st, out); err != nil {
+			r.report(ctx, st, "normal", "Release failed", "The build of a service that the change touches failed. Nothing was released or published.")
+			out["release.output"] = tail(err.Error(), 4000)
+			out["task.result"] = "build-failed"
+			return Result{Outcome: "build-failed", Outputs: out}, nil
+		}
 		if err := r.buildRunnerPackages(ctx, env, workdir, commit, st, out); err != nil {
 			r.report(ctx, st, "normal", "Release failed", "The runner package build failed. Nothing was released or published.")
 			out["release.output"] = tail(err.Error(), 4000)
@@ -1064,6 +1070,47 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)
 	r.report(ctx, st, "low", "Merged", fmt.Sprintf("I merged %s onto the newest %s as %.12s.", branch, repo.DefaultBranch, commit))
 	out["task.result"] = "merged"
 	return Result{Outcome: "done", Outputs: out}, nil
+}
+
+// buildServices builds the Go services that the change touches
+// (compose.ChangedServices) from the merged change, and uploads each one.
+// The release step of Magi releases them with magi-server. It sets
+// build.services (the names, comma separated) and build.service.<name>
+// (the artifact).
+func (r *Runner) buildServices(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, commit string, st magiapi.RunnerStep, out map[string]string) error {
+	names := compose.ChangedServices(a.Vars)
+	if len(names) == 0 {
+		return nil
+	}
+	w := r.Boxes.Work(env)
+	r.note(ctx, st, "Building the services that the change touches: "+strings.Join(names, ", ")+".")
+	res, err := r.exec(ctx, env, workdir, compose.ServiceBuildScript(w, names), 20*60000)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("service build: %s", tail(string(res.Stdout)+string(res.Stderr), 3000))
+	}
+	var built []string
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		n, ok := strings.CutPrefix(strings.TrimSpace(l), "BUILT ")
+		if !ok {
+			continue
+		}
+		bin, err := r.readFile(ctx, env, w+"/out/svc-"+n, 64<<20)
+		if err != nil {
+			return err
+		}
+		d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/octet-stream", Body: bin,
+			Labels: map[string]string{"kind": "build", "service": n, "commit": commit}})
+		if err != nil {
+			return fmt.Errorf("upload build of %s: %w", n, err)
+		}
+		out["build.service."+n] = d.Digest
+		built = append(built, n)
+	}
+	out["build.services"] = strings.Join(built, ",")
+	return nil
 }
 
 // publish pushes the merged commit to the upstream with this machine's Git
