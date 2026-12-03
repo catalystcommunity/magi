@@ -480,6 +480,25 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 		return false
 	}
 	if res.Assignment != nil {
+		if r.updating.Load() {
+			// The claim was in flight when the update started. A step that
+			// starts now holds the update back until it ends, an hour for a
+			// work step, and each other step of the runner waits for the
+			// update. Give it back: the new release takes it in a moment.
+			a := *res.Assignment
+			st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
+			bctx, done := context.WithTimeout(ctx, 30*time.Second)
+			_, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack})
+			done()
+			if err != nil {
+				// Not given back: the step runs, and the update waits for it.
+				r.Log.Warn("an update waits: could not give back a step that a claim gave", "run", a.Run, "step", a.Step, "err", err)
+				r.handle(ctx, a, h)
+				return true
+			}
+			r.Log.Info("an update waits: gave back a step that a claim gave", "run", a.Run, "step", a.Step)
+			return false
+		}
 		r.handle(ctx, *res.Assignment, h)
 	}
 	return true
