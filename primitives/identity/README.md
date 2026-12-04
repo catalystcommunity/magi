@@ -13,7 +13,7 @@ Contract: `contracts/identity.csil`, service `IdentityService`.
 | `begin-login` | none | `login_id` (secret), `url`, `expires_ms` (10 minutes). Optional `return_url`: a page on the Magi origin, or a reverse-DNS app scheme (`org.example.app:/path`, RFC 8252). Loopback addresses are refused: the browser is often on another machine. After the sign in, the browser goes there with the query parameter `code`. Without `return_url`, the page shows the code. |
 | `poll-login` | none | Waits up to `wait_ms` (default 25 s, maximum 30 s). Status `pending`, `needs_code`, `complete`, `failed`, or `expired`. `needs_code`: the browser part is complete; poll again with `code`. The token comes once, on the first poll with the correct code. A wrong code fails the login. |
 | `who-am-i` | any | Subject, kind, scopes, and expiry of the caller |
-| `refresh` | user or machine | New token for the same subject. User: the login session must be active (7 days from login). Machine (`inference:<name>`, `runner:<name>`): same scopes, 30 days; see "Machine tokens". |
+| `refresh` | user or machine | New token for the same subject. User: the login session must be active. The refresh is a use of the session: its end moves to the idle time after the refresh (`MAGI_SESSION_IDLE`, 24 hours by default). Machine (`inference:<name>`, `runner:<name>`): same scopes, 30 days; see "Machine tokens". |
 | `issue-service-token` | `identity:admin` | Token for `service:<name>` with the given scopes |
 | `application` | any | Magi's LinkKeys application identity (`MAGI_APP_KEYS`) |
 | `begin-grant` | user, or `identity:act-as` with `owner` | Starts an act-as grant: the owner lets Magi act as them at an audience application. Give the `signed_scope_set` that the audience signed for Magi. Result: the consent `url` at the owner's home domain (15 minutes) |
@@ -35,7 +35,7 @@ transaction: rows that stay keep `granted_by` and `granted_ms`, and new
 rows name the caller as `granted_by`. Duplicates in the request count
 once. Table `identity_roles` holds the assignments.
 
-User tokens last 12 hours and have no scopes. The subject is
+A login session ends when no token of it was issued or refreshed for the idle time (`MAGI_SESSION_IDLE`, 24 hours by default). Each issue and each refresh moves the end of the session. A user token lasts until that end, or shorter when the request asks for less. User tokens have no scopes. The subject is
 `user:<user_id>@<domain>`, in lowercase. `<user_id>` is the LinkKeys user
 ID from the verified assertion. It does not change. The token also has a
 `name` for display: the LinkKeys display name or the optional `handle`
@@ -95,8 +95,7 @@ Flags have environment defaults.
 | `MAGI_ALLOWED_DOMAINS` | required | Identity domains that can sign in, comma-separated |
 | `MAGI_LINKKEYS_RUNTIME` | required | Private RP file (below) |
 | `MAGI_DATABASE_URL` | required | PostgreSQL URL |
-| `MAGI_TOKEN_TTL` | `12h` | User token lifetime |
-| `MAGI_SESSION_TTL` | `168h` | Login session lifetime |
+| `MAGI_SESSION_IDLE` | `24h` | A login session ends after this time with no token issue or refresh. User tokens last this long |
 | `MAGI_APP_KEYS` | empty | Magi's LinkKeys application key file. Turns on act-as grants. The application account is on the RP domain; renewal of the key attestations runs at start and every 6 hours |
 | `MAGI_CREDENTIAL_KEY` | empty | 32-byte base64 key file that encrypts credentials (AES-256-GCM). Turns on credentials |
 

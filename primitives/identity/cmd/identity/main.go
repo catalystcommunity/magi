@@ -161,8 +161,7 @@ func serve(args []string) error {
 	domains := fs.String("allowed-domains", env("MAGI_ALLOWED_DOMAINS", ""), "comma-separated admitted identity domains")
 	runtime := fs.String("linkkeys-runtime", env("MAGI_LINKKEYS_RUNTIME", ""), "private LinkKeys RP runtime JSON file")
 	dbURL := fs.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
-	tokenTTL := fs.Duration("token-ttl", durEnv("MAGI_TOKEN_TTL", server.DefaultTokenTTL), "user token lifetime")
-	sessionTTL := fs.Duration("session-ttl", durEnv("MAGI_SESSION_TTL", server.DefaultSessionTTL), "login session lifetime")
+	sessionIdle := fs.Duration("session-idle", durEnv("MAGI_SESSION_IDLE", server.DefaultSessionIdle), "a login session ends after this time with no token issue or refresh")
 	appKeysFile := fs.String("app-keys", env("MAGI_APP_KEYS", ""), "optional LinkKeys application key file (act-as grants)")
 	credKeyFile := fs.String("credential-key", env("MAGI_CREDENTIAL_KEY", ""), "optional credential encryption key file")
 	fs.Parse(args)
@@ -219,7 +218,7 @@ func serve(args []string) error {
 		}
 	}()
 	svc := &server.Service{
-		DB: db, Issuer: iss, PublicURL: pub, Domains: allowed, TokenTTL: *tokenTTL, SessionTTL: *sessionTTL, Log: log,
+		DB: db, Issuer: iss, PublicURL: pub, Domains: allowed, SessionIdle: *sessionIdle, Log: log,
 		LinkKeys: &linkkeys.Client{RP: linkkeys.NewRpClient(rt.Transport()), RPDomain: rt.RPDomain},
 	}
 	if *appKeysFile != "" {

@@ -19,7 +19,26 @@ export const hasToken = () => token !== null;
 // authToken is for the one call that is not an RPC: the terminal WebSocket
 // sends it in its first message.
 export const authToken = () => token;
-export function setToken(t: string | null) { token = t; store.set(TOKEN_KEY, t); }
+export function setToken(t: string | null) {
+  token = t;
+  store.set(TOKEN_KEY, t);
+  store.set(REFRESHED_KEY, t === null ? null : String(Date.now()));
+}
+
+// A sign in ends after a time with no use (24 hours by default, the idle
+// time of the identity service). Each call of the app is a use: at most
+// every 10 minutes, a call also refreshes the token, and the refresh moves
+// the end of the sign in.
+const REFRESHED_KEY = "magi.token.refreshed";
+const REFRESH_EVERY_MS = 10 * 60 * 1000;
+let refreshing = false;
+function keepSignedIn() {
+  const at = Number(store.get(REFRESHED_KEY) ?? "0");
+  if (refreshing || token === null || Date.now() - at < REFRESH_EVERY_MS) return;
+  refreshing = true;
+  identity.refresh({}).then((r) => setToken(r.token), () => { /* the next call tries again */ })
+    .finally(() => { refreshing = false; });
+}
 
 const transport = {
   async call(service: string, op: string, req: Uint8Array): Promise<Uint8Array> {
@@ -32,6 +51,7 @@ const transport = {
       if (r.status === 401 && service !== "IdentityService") signOut();
       throw new RpcError(r.status, msg);
     }
+    if (service !== "IdentityService") keepSignedIn();
     return new Uint8Array(await r.arrayBuffer());
   },
 };

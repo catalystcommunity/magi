@@ -304,6 +304,7 @@ def render(img, v):
         {"name": "MAGI_PUBLIC_URL", "value": f"https://{v['PUBLIC_HOST']}"},
         {"name": "MAGI_ALLOWED_DOMAINS", "value": v["ALLOWED_DOMAINS"]},
         {"name": "MAGI_LINKKEYS_RUNTIME", "value": "/etc/magi/linkkeys/runtime.json"},
+        *([{"name": "MAGI_SESSION_IDLE", "value": v["SESSION_IDLE"]}] if v.get("SESSION_IDLE") else []),
         *([{"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"},
            {"name": "MAGI_CREDENTIAL_KEY", "value": "/etc/magi/grants/credential-key.txt"}] if grants else [])],
         secrets=[("magi-issuer", "/etc/magi/issuer"), ("magi-linkkeys", "/etc/magi/linkkeys"),

@@ -183,7 +183,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := store.Session{ID: "ses_" + token(), Subject: subject, UserID: v.UserID, Domain: v.Domain, Name: displayName(v),
-		AuthenticatedMs: now.UnixMilli(), ExpiresMs: now.Add(s.sessionTTL()).UnixMilli()}
+		AuthenticatedMs: now.UnixMilli(), ExpiresMs: now.Add(s.sessionIdle()).UnixMilli()}
 	if err := s.DB.CreateSession(ctx, sess); err != nil {
 		s.log().Error("create session", "err", err)
 		finish(http.StatusServiceUnavailable, "Magi could not save the sign in. Try again.")
