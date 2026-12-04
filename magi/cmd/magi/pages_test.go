@@ -28,6 +28,10 @@ type fakePages struct {
 	release *string
 	started *uint64
 	task    magiapi.Task
+	said    magiapi.SayResponse
+	msgs    []magiapi.Message // the stream that read gives
+	tasks   []magiapi.Task
+	know    magiapi.QueryKnowledgeResponse
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {

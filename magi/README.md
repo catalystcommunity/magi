@@ -1131,6 +1131,20 @@ one-time code. Paste it into the terminal, and the client gets its token.
 The client does not listen on a local address, so the browser does not have
 to be on the same machine.
 
+For a script, use `-json`. Do not parse the text: the text can change.
+
+- `say -json` prints each message as one line of JSON: the message that it
+  sent, then each message until the reply of the persona. A message that is
+  not for Magi gives one line with `"ignored": true`.
+- `read -json` prints each message as one line of JSON.
+- `task -json RUN`, `tasks -json`, `know -json`, and `todos -json` print
+  the answer of the API as JSON.
+
+```sh
+magi say -json -persona engineering "Is the build green?" | tail -1 | jq -r .text
+magi task -json RUN | jq -r .status
+```
+
 ## Note taker
 
 In a persona turn that can record knowledge (`remember`), the note taker
