@@ -1,0 +1,22 @@
+[
+ "When 80% of max_steps are used, add a user message before the next model call: \"Budget: N of M model calls are left (and S seconds of the time limit). Finish the work that is necessary, run the check, and call finish with a summary. Do not start new improvements.\"",
+ "When 5 steps are left, add the same budget user message before the next model call.",
+ "For max_seconds at 80%, add the same budget user message (one note) before the next model call.",
+ "Each budget note goes in once.",
+ "Record each budget note in the transcript (kind \"budget_note\").",
+ "When the step limit or the time limit stops the loop and the model did not call finish, make one more model call with no tools: a user message that asks for the finish summary (what changed, how it was verified, what is left undone).",
+ "Put the text from that last call in Result.summary, and keep the status step_limit or time_limit.",
+ "If that last call fails, keep the current summary text.",
+ "In the progress counts in the first user message, add a line \"Budget: M model calls, S seconds.\" after the work directory line.",
+ "Test in primitives/apprentice/tests with the FakeModel: the two step notes (once each, at the right steps).",
+ "Test in primitives/apprentice/tests with the FakeModel: the time note (use the clock that Apprentice takes).",
+ "Test in primitives/apprentice/tests with the FakeModel: the last call at the step limit (summary text from the model, status step_limit).",
+ "Test in primitives/apprentice/tests with the FakeModel: a failed last call.",
+ "Test in primitives/apprentice/tests with the FakeModel: no notes in a short task.",
+ "Update primitives/apprentice/README.md (ASD-STE100) where it explains the limits.",
+ "Keep the change small.",
+ "Do not change the tools.",
+ "Do not change the model client.",
+ "Verify: cd primitives/apprentice && python3 -m unittest discover -s tests -q passes.",
+ "Verify: ./tools/check.sh passes."
+]
