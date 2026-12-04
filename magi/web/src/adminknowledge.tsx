@@ -1,6 +1,6 @@
 // The knowledge graph of all people, for an operator (decision record
 // 0022). The server checks the role of the caller on each call and logs it.
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import { For, Show } from "./flow.ts";
 import type { AdminEntity, AdminFact, AdminKnowledgeEntityResponse } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, store } from "./api.ts";
@@ -20,9 +20,12 @@ export function AdminKnowledge() {
   const [text, setText] = createSignal(store.get("magi.kg.text") ?? "");
   const [kind, setKind] = createSignal(store.get("magi.kg.kind") ?? "");
   const load = () => {
-    store.set("magi.kg.text", text() || null);
-    store.set("magi.kg.kind", kind() || null);
-    magi.adminSearchKnowledge({ text: text() || undefined, kind: kind() || undefined, limit: 100 }).then(
+    // Untracked, as in the entity view: the body of a view must not
+    // depend on its own signals.
+    const [w, k] = untrack(() => [text(), kind()]);
+    store.set("magi.kg.text", w || null);
+    store.set("magi.kg.kind", k || null);
+    magi.adminSearchKnowledge({ text: w || undefined, kind: k || undefined, limit: 100 }).then(
       (r) => { setError(""); setNames(r.names); setEntities(r.entities); }, (e) => setError(errText(e)));
   };
   load();
@@ -91,7 +94,10 @@ export function AdminEntityView(props: { id: string }) {
   const [error, setError] = createSignal("");
   const [depth, setDepth] = createSignal(Number(store.get("magi.kg.depth") ?? "1") || 1);
   let box: HTMLElement | undefined;
-  const load = () => magi.adminKnowledgeEntity({ id: props.id, depth: depth() }).then(
+  // The view is made in a reactive scope (the route): a signal that the
+  // body reads makes the view again, and each new view loads again. So the
+  // body reads its signals untracked, and the graph is drawn after a load.
+  const load = () => magi.adminKnowledgeEntity({ id: props.id, depth: untrack(depth) }).then(
     (v) => { setError(""); setR(v); if (box) draw(box, diagram(v)); }, (e) => setError(errText(e)));
   load();
   const other = (f: AdminFact) => f.object
@@ -116,7 +122,7 @@ export function AdminEntityView(props: { id: string }) {
         <For each={["1", "2", "3"]}>{(d: string) => <option value={d}>{d}</option>}</For>
       </select></label>
     </form>
-    <div class="page-body kg-graph" ref={(e: HTMLElement) => { box = e; const v = r(); if (v) draw(e, diagram(v)); }} />
+    <div class="page-body kg-graph" ref={(e: HTMLElement) => { box = e; }} />
     <Show when={r}>
       <h2>Facts</h2>
       <Show when={() => r()!.facts.length} fallback={<p class="empty">No fact names this entity.</p>}>
