@@ -163,10 +163,27 @@ func TestReportWakesThePersona(t *testing.T) {
 	none := taskStep(sys, "run_none", 0)
 	delete(none.Vars, dispatchVar)
 	sys.report(ctx, none, "normal", "Ready for review", "x")
+	// A pull request that Magi merges itself (gate "task", "ci", or no
+	// gate) needs nothing from the person.
+	for _, g := range []string{"", "task", "ci"} {
+		pr := taskStep(sys, "run_pr_"+g, 0)
+		pr.Vars["gate"] = g
+		sys.report(ctx, pr, "normal", "Pull request", "x")
+	}
+	if n := len(wf.events()); n != 1 {
+		t.Fatalf("event runs %d after merged-by-Magi pull requests, want 1", n)
+	}
+	// With the gate "review", the pull request waits for the person.
+	review := taskStep(sys, "run_pr_review", 0)
+	review.Vars["gate"] = "review"
+	sys.report(ctx, review, "normal", "Pull request", "x")
+	if n := len(wf.events()); n != 2 {
+		t.Fatalf("event runs %d after a pull request for review, want 2", n)
+	}
 	sys.Cfg.Events.Off = true
 	sys.report(ctx, taskStep(sys, "run_off", 0), "normal", "Ready for review", "x")
-	if n := len(wf.events()); n != 1 {
-		t.Fatalf("event runs %d, want 1", n)
+	if n := len(wf.events()); n != 2 {
+		t.Fatalf("event runs %d, want 2", n)
 	}
 }
 
