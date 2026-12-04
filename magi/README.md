@@ -686,6 +686,59 @@ it.
 - The planner runs one time for a task. A planner that fails does not
   stop the task: the work starts without a plan.
 
+### Outside workers
+
+A runner can give the work rounds of a code change to an outside worker: a
+coding agent of the person who owns the runner, in place of the apprentice
+and a model of the catalog (decision record 0023). The GPU of the local
+models is then free for evals.
+
+```json
+"workers": {
+  "claude-opus-5-5-agent": {
+    "command": ["claude", "-p", "--model", "claude-opus-5-5", "--effort", "high",
+      "--tools", "Read,Grep,Glob,Bash,Write,Edit", "--allowedTools", "Read,Grep,Glob,Write,Edit,Bash",
+      "--settings", "SETTINGS", "--output-format", "json"],
+    "timeout_minutes": 90,
+    "read_only": ["~/.local/bin/claude", "SETTINGS", "~/.cache/gomod"],
+    "env": {"PATH": "~/.local/bin:/usr/bin:/bin"},
+    "env_files": {"CLAUDE_CODE_OAUTH_TOKEN": "~/.config/magi-runner/claude-token"}
+  },
+  "codex-agent": {
+    "command": ["codex", "exec", "-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=\"high\"", "-s", "workspace-write",
+      "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", "{out}", "-"],
+    "public_only": true,
+    "timeout_minutes": 90,
+    "writable": ["~/.codex"]
+  }
+},
+"apprentice": {"workers": ["claude-opus-5-5-agent"]},
+"repos": {"magi": {"public": true}}
+```
+
+- `apprentice.workers` is the order of choice for a run that names no
+  model. The first worker that may see the repository does the work.
+  Empty: the apprentice.
+- A run whose model var names a worker (`magi start -model
+  '{"name": "codex-agent"}' ...`) gets that worker. A run that names a
+  model of the catalog (an eval run) gets the apprentice. A question
+  always gets the apprentice.
+- `public_only`: the worker works only on a repository with `"public":
+  true`. The runner refuses a run that names such a worker for another
+  repository.
+- The worker runs in the view of the checker, on a copy of the tree. It
+  never runs in the sandbox of the task. The runner applies the diff of
+  the copy in the work directory of the task.
+- The task, the review comment, the output of a failed check, and the
+  lessons come on standard input (`runner/worker-prompt.md`). `{dir}` is
+  the copy and `{out}` a file for the last message. The runner reads
+  `{out}`, or the printed text, or the JSON object of Claude Code.
+- Then the steps are the same as after a round of the apprentice. A failed
+  check gives the worker a new round. The local review model does not
+  review the work of a worker: the checker does.
+- The sandbox of Codex (`workspace-write`) works in the view: its commands
+  have no network and write only in the copy and in `/tmp`.
+
 ### Runner updates
 
 Magi tells runners which release to run. The service runs the launcher

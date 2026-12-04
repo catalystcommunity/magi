@@ -75,6 +75,9 @@ type Repo struct {
 	// PullRequests, and "task" without. A person can ask for a different
 	// gate for one task.
 	Gate string `json:"gate"`
+	// Public says that the code of the repository is public. Only then can
+	// an outside worker with public_only work on it.
+	Public bool `json:"public"`
 	// Deploy tells how a merged change gets to its users. With it, the
 	// task waits after the merge and tells the person when the change is
 	// deployed (deploy.go). Without it, the task ends at the merge.
@@ -142,6 +145,10 @@ type Config struct {
 		// work round: it writes tests from the task text and runs them on
 		// the change (primitives/apprentice tester.py). It needs WorkReview.
 		Tester bool `json:"tester"`
+		// Workers are the names of outside workers (Config.Workers) for a
+		// run that names no model, in order of choice: the first one that
+		// may see the repository does the work. Empty: the apprentice.
+		Workers []string `json:"workers"`
 	} `json:"apprentice"`
 	// Checker is a command of this host that checks a change after its
 	// checks pass (checker.go), for example the coding agent of the person
@@ -156,6 +163,11 @@ type Config struct {
 	// (toolchains, a module cache). Env are its variables; the variables of
 	// the runner do not go to it.
 	Checker AgentCommand `json:"checker"`
+	// Workers are the outside workers of this host by name (worker.go): a
+	// coding agent that does the work rounds of a code change in place of
+	// the apprentice. A run whose model var names a worker gets it;
+	// apprentice.workers gives the worker of a run that names no model.
+	Workers map[string]Worker `json:"workers"`
 	// Planner is a command of this host that reads the repository before
 	// the first work round and writes acceptance checks and a plan for the
 	// apprentice (planner.go). "{dir}" is the copy of the tree and "{out}"
@@ -225,7 +237,21 @@ func LoadConfig(path string) (Config, error) {
 	for _, p := range []*string{&c.App.Sdk, &c.App.Gradle, &c.App.JavaHome, &c.App.DepCache, &c.App.Voice, &c.App.Keystore, &c.App.KeystorePassFile} {
 		fix(p)
 	}
-	for _, ac := range []*AgentCommand{&c.Checker, &c.Planner} {
+	agents := []*AgentCommand{&c.Checker, &c.Planner}
+	workers := map[string]*Worker{}
+	for name, w := range c.Workers {
+		if len(w.Command) == 0 {
+			return c, fmt.Errorf("%s: worker %s has no command", path, name)
+		}
+		workers[name] = &w
+		agents = append(agents, &workers[name].AgentCommand)
+	}
+	for _, name := range c.Apprentice.Workers {
+		if _, ok := c.Workers[name]; !ok {
+			return c, fmt.Errorf("%s: apprentice.workers names %q, which is not in workers", path, name)
+		}
+	}
+	for _, ac := range agents {
 		for i := range ac.Writable {
 			fix(&ac.Writable[i])
 		}
@@ -240,6 +266,9 @@ func LoadConfig(path string) (Config, error) {
 			// A path list can have more than one home path.
 			ac.Env[k] = strings.ReplaceAll(":"+v, ":~/", ":"+home+"/")[1:]
 		}
+	}
+	for name, w := range workers {
+		c.Workers[name] = *w
 	}
 	for k, v := range c.Sandbox.Env {
 		// A path list can have more than one home path. With only the
