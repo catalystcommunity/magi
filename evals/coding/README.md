@@ -248,6 +248,11 @@ set. `--set long` runs the cases of one set ("Long cases"). Use `--cases`
 or `--set`, not the two. `--max-minutes` sets the time limit of one case
 (the default is 240).
 
+When a case stops at review, `run.py` saves the result and then cancels the
+task. An eval run never merges, and a task that waits for review keeps its
+sandbox VM (about 14 GB of memory on the runner host). Without the cancel,
+the VMs of a series stay until the runner restarts.
+
 `--checks-dir DIR` adds the acceptance checks of `DIR/<id>.md` at the end
 of the instructions, under "Acceptance checks:". A spec step makes these
 checks before the eval (`spec_step.py`, with the prompt of

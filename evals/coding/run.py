@@ -221,6 +221,25 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
     return result
 
 
+def release(client, task):
+    """Cancel a task that waits for review, after its result is saved.
+
+    An eval run never merges, and a waiting task keeps its sandbox VM
+    (about 14 GB of memory on the runner host). Without this step the VMs of
+    a series stay until the runner restarts and can use all the memory.
+    Returns True when the task was cancelled.
+    """
+    if task is None or task.status != "waiting":
+        return False
+    try:
+        call(client, "cancel_task", T.CancelTaskRequest(
+            task=task.id, reason="eval run: the result is saved", confirm=True))
+    except RpcError as e:
+        log("cancel of %s: %s" % (task.id, e))
+        return False
+    return True
+
+
 def summary_line(r):
     check = "-"
     if r["check"]:
@@ -293,6 +312,7 @@ def main(argv=None, client=None, sleep=time.sleep):
         r = collect(client, case, task, model, args.label, started, os.path.join(out_root, case["id"]),
                     timed_out=timed_out)
         log("%s: %s%s" % (case["id"], summary_line(r), " (time limit)" if timed_out else ""))
+        release(client, task)
         results.append(r)
     print()
     for r in results:
