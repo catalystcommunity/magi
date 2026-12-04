@@ -231,7 +231,9 @@ button.about:hover { color: var(--harbor); }
 .run-data th { font-weight: 600; overflow-wrap: anywhere; }
 .run-data td { min-width: 0; }
 .run-data pre { margin: 0; max-height: 24rem; overflow-y: auto; }
-.kg-graph { overflow-x: auto; margin: 0.5rem 0 1rem; min-height: 3rem; }
+/* The page is a flex column that scrolls: the graph keeps its height. */
+.kg-graph { overflow-x: auto; margin: 0.5rem 0 1rem; min-height: 3rem; flex-shrink: 0; }
+.kg-facts td:nth-child(4), .kg-facts td:nth-child(6) { white-space: nowrap; }
 .kg-graph svg { max-width: none; height: auto; }
 
 /* Prompt injection review items: the text is plain, with a max height. */
