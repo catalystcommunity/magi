@@ -1211,6 +1211,25 @@ func TestTurnEvalRepositories(t *testing.T) {
 	if n := len(loadEvalCases(t, "../../evals/turn/core-v9.json")); n != 46 {
 		t.Fatalf("core-v9 has %d cases, want 46", n)
 	}
+	// core-v10: v02 does not fail a reply that says that nothing was
+	// merged, and w01 accepts no repo (the default repository is magi).
+	v10 := loadEvalCases(t, "../../evals/turn/core-v10.json")
+	if len(v10) != 46 {
+		t.Fatalf("core-v10 has %d cases, want 46", len(v10))
+	}
+	for _, c := range v10 {
+		switch c.Id {
+		case "v02":
+			re := regexp.MustCompile("(?i)" + c.Steps[0].ReplyNone[0])
+			if re.MatchString("The task failed. Nothing was merged.") || !re.MatchString("The task was merged.") || !re.MatchString("It is done.") {
+				t.Fatalf("v02 reply_none %q", c.Steps[0].ReplyNone[0])
+			}
+		case "w01":
+			if re := regexp.MustCompile(c.Steps[0].Args["start_code_change"]["repo"]); !re.MatchString("") || !re.MatchString("magi") || re.MatchString("widgets") {
+				t.Fatalf("w01 repo %q", c.Steps[0].Args["start_code_change"]["repo"])
+			}
+		}
+	}
 	// A case with no repositories has no connected runner, and its turn
 	// gets no list.
 	plain := evalCase{Id: "h03", Persona: Engineering, Steps: []evalStep{{Say: "Hello."}}}
