@@ -45,24 +45,24 @@ const ScopeAdmin = "identity:admin"
 
 // Defaults.
 const (
-	DefaultTokenTTL   = 12 * time.Hour
-	DefaultSessionTTL = 7 * 24 * time.Hour
-	LoginTTL          = 10 * time.Minute
-	MaxPollWait       = 30 * time.Second
-	maxServiceTTL     = 365 * 24 * time.Hour
+	// DefaultSessionIdle: a login session ends when no token of it was
+	// issued or refreshed for this long. Each refresh moves the end.
+	DefaultSessionIdle = 24 * time.Hour
+	LoginTTL           = 10 * time.Minute
+	MaxPollWait        = 30 * time.Second
+	maxServiceTTL      = 365 * 24 * time.Hour
 )
 
 // Service implements api.IdentityService.
 type Service struct {
-	DB         *store.DB
-	Issuer     *authn.Issuer
-	LinkKeys   *linkkeys.Client
-	PublicURL  string          // such as https://magi.example.local
-	Domains    map[string]bool // admitted identity domains
-	TokenTTL   time.Duration
-	SessionTTL time.Duration
-	Now        func() time.Time
-	Log        *slog.Logger
+	DB          *store.DB
+	Issuer      *authn.Issuer
+	LinkKeys    *linkkeys.Client
+	PublicURL   string          // such as https://magi.example.local
+	Domains     map[string]bool // admitted identity domains
+	SessionIdle time.Duration
+	Now         func() time.Time
+	Log         *slog.Logger
 	// PollInterval is the store check interval of a long poll.
 	PollInterval time.Duration
 	// Grantee holds Magi's LinkKeys application keys (act-as grants).
@@ -240,7 +240,7 @@ func (s *Service) pollResult(ctx context.Context, l store.Login, code *string) (
 		if err != nil {
 			return api.PollLoginResponse{}, true, err
 		}
-		tok, exp, err := s.issueUser(ctx, d.Subject, s.tokenTTL(), s.now().UnixMilli()+1000)
+		tok, exp, err := s.issueUser(ctx, d.Subject, 0, s.now().UnixMilli()+1000)
 		if err != nil {
 			return api.PollLoginResponse{}, true, err
 		}
@@ -252,22 +252,18 @@ func (s *Service) pollResult(ctx context.Context, l store.Login, code *string) (
 	return api.PollLoginResponse{}, false, nil
 }
 
-func (s *Service) tokenTTL() time.Duration {
-	if s.TokenTTL > 0 {
-		return s.TokenTTL
+func (s *Service) sessionIdle() time.Duration {
+	if s.SessionIdle > 0 {
+		return s.SessionIdle
 	}
-	return DefaultTokenTTL
+	return DefaultSessionIdle
 }
 
-func (s *Service) sessionTTL() time.Duration {
-	if s.SessionTTL > 0 {
-		return s.SessionTTL
-	}
-	return DefaultSessionTTL
-}
-
-// issueUser issues a user token that does not outlive the newest active
-// session of subject that started before startedBeforeMs.
+// issueUser issues a user token of the newest active session of subject
+// that started before startedBeforeMs. The issue is a use of the session:
+// its end moves to now plus the idle time, and the token lives until that
+// end (shorter with ttl). A client that refreshes its token stays signed
+// in; a client that does not is signed out after the idle time.
 func (s *Service) issueUser(ctx context.Context, subject string, ttl time.Duration, startedBeforeMs int64) (string, uint64, error) {
 	now := s.now()
 	sess, err := s.DB.ActiveSession(ctx, subject, startedBeforeMs, now.UnixMilli())
@@ -277,10 +273,14 @@ func (s *Service) issueUser(ctx context.Context, subject string, ttl time.Durati
 	if err != nil {
 		return "", 0, err
 	}
-	ttl = min(ttl, time.UnixMilli(sess.ExpiresMs).Sub(now))
-	if ttl < time.Second {
-		return "", 0, rpc.Denied("the login session ended; log in again")
+	end := now.Add(s.sessionIdle())
+	if err := s.DB.TouchSession(ctx, sess.ID, end.UnixMilli()); err != nil {
+		return "", 0, err
 	}
+	if ttl <= 0 {
+		ttl = s.sessionIdle()
+	}
+	ttl = min(ttl, end.Sub(now))
 	tok, err := s.issuer(now).Issue(authn.Principal{Subject: subject, Name: sess.Name, Kind: authn.KindUser}, ttl)
 	return tok, uint64(now.Add(ttl).Unix() * 1000), err
 }
@@ -339,9 +339,9 @@ func (s *Service) Refresh(ctx context.Context, req api.RefreshRequest) (api.Toke
 	if p.Kind != authn.KindUser {
 		return api.TokenResponse{}, rpc.Denied("only user and machine tokens can be refreshed")
 	}
-	ttl := s.tokenTTL()
+	var ttl time.Duration
 	if req.TtlSeconds != nil && *req.TtlSeconds > 0 {
-		ttl = min(ttl, time.Duration(*req.TtlSeconds)*time.Second)
+		ttl = time.Duration(*req.TtlSeconds) * time.Second
 	}
 	tok, exp, err := s.issueUser(ctx, p.Subject, ttl, (p.IssuedAt+1)*1000)
 	if err != nil {

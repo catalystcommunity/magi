@@ -160,6 +160,14 @@ func (db *DB) CreateSession(ctx context.Context, s Session) error {
 	return err
 }
 
+// TouchSession moves the end of an unrevoked session to expiresMs, when
+// that is later than its end now.
+func (db *DB) TouchSession(ctx context.Context, id string, expiresMs int64) error {
+	_, err := db.pool.Exec(ctx, `UPDATE identity_sessions SET expires_ms = GREATEST(expires_ms, $2)
+	  WHERE session_id = $1 AND revoked_ms IS NULL`, id, expiresMs)
+	return err
+}
+
 // ActiveSession returns the newest unrevoked session of subject that is
 // live at nowMs and started at or before issuedMs.
 func (db *DB) ActiveSession(ctx context.Context, subject string, issuedMs, nowMs int64) (Session, error) {

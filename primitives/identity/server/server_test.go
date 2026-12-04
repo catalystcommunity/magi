@@ -241,7 +241,8 @@ func TestLoginSuccessAndTokenOnce(t *testing.T) {
 		t.Fatalf("who-am-i = %+v, %v", who, err)
 	}
 	exp := time.UnixMilli(int64(who.ExpiresMs))
-	if d := time.Until(exp); d < 11*time.Hour || d > 12*time.Hour+time.Minute {
+	// The token lives as long as the session can: the idle time.
+	if d := time.Until(exp); d < 23*time.Hour || d > 24*time.Hour+time.Minute {
 		t.Fatalf("token lifetime %v", d)
 	}
 
@@ -257,11 +258,23 @@ func TestLoginSuccessAndTokenOnce(t *testing.T) {
 		if err != nil || nt.Subject != "user:uid-alice@example.local" {
 			t.Fatalf("refresh = %+v, %v", nt, err)
 		}
-		// Seven days later the session has ended.
-		e.offset.Store((7*24*time.Hour + time.Minute).Milliseconds())
+		if left := time.Until(time.UnixMilli(int64(nt.ExpiresMs))); left > time.Hour+time.Minute {
+			t.Fatalf("a shorter ttl gave %v", left)
+		}
+		// Each use moves the end of the session: 20 and 40 hours after the
+		// sign in, it is there. The token of the sign in is still valid for
+		// the verifier, which reads the real clock.
 		defer e.offset.Store(0)
-		if _, err := e.client(nt.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-			t.Fatalf("refresh after session end err = %v", err)
+		for _, h := range []time.Duration{20, 40} {
+			e.offset.Store((h * time.Hour).Milliseconds())
+			if _, err := e.client(*p.Token).Refresh(ctx, api.RefreshRequest{}); err != nil {
+				t.Fatalf("refresh %v hours after the sign in: %v", h, err)
+			}
+		}
+		// 24 hours with no use end the session.
+		e.offset.Store((64*time.Hour + time.Minute).Milliseconds())
+		if _, err := e.client(*p.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
+			t.Fatalf("refresh after 24 hours with no use err = %v", err)
 		}
 	})
 	t.Run("start link works once", func(t *testing.T) {

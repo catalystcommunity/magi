@@ -84,6 +84,7 @@ SPEECH_TTS_URL=http://speech.example.local:8093
 SPEECH_TURN_URL=              # optional: speech detection and turn classifier engine (speech engine host, port 8095)
 SPEECH_SPEAKER_URL=           # optional: voice print and extraction engine (speech engine host, port 8096)
 ALLOWED_DOMAINS=example.local
+SESSION_IDLE=                 # optional: a sign in ends after this time with no use (Go duration, for example 24h or 72h); empty: 24h
 ENV_IMAGE=localhost:30500/magi/dev-env:TAG
 RUNNER=                       # optional: default runner for code changes
 PUBLISHER=                    # optional: runner that pushes merged changes upstream
