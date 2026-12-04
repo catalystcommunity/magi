@@ -175,6 +175,7 @@ type cli struct {
 	magi *magiapi.MagiClient
 	id   *identityapi.IdentityClient
 	spin *spinner // while a reply is built (waitReply)
+	json bool     // messages as lines of JSON (say -json, read -json)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -225,7 +226,9 @@ func (c *cli) run(cmd string, args []string) error {
 	case "say":
 		persona, audio, speak := fs.String("persona", "", "persona"), fs.String("audio", "", "audio file to send"), fs.Bool("speak", false, "ask for a spoken reply")
 		wake := fs.Bool("wake", false, "only when the message starts with a persona name")
+		asJSON := fs.Bool("json", false, "print each message as one line of JSON: the message sent, then the messages until the reply")
 		fs.Parse(args)
+		c.json = *asJSON
 		req := magiapi.SayRequest{Persona: optional(personaID(*persona)), SpeakReply: speak, WakeWord: wake}
 		if t := strings.Join(fs.Args(), " "); t != "" {
 			req.Text = &t
@@ -242,10 +245,13 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		if deref(res.Ignored) {
+			if c.json {
+				return json.NewEncoder(os.Stdout).Encode(res)
+			}
 			fmt.Println("(not for Magi: nothing was kept)")
 			return nil
 		}
-		printMessage(res.Message)
+		c.printMessage(res.Message)
 		// A message that names a persona ("Engineering, ...") goes to it.
 		return c.waitReply(firstNonEmpty(res.Message.Persona, personaID(*persona)), res.Message)
 	case "search":
@@ -522,13 +528,15 @@ func (c *cli) run(cmd string, args []string) error {
 		return c.usage(time.Now().Add(-time.Duration(*days) * 24 * time.Hour))
 	case "read":
 		persona, n, follow := fs.String("persona", "", "persona"), fs.Uint64("n", 20, "messages"), fs.Bool("follow", false, "wait for new messages")
+		asJSON := fs.Bool("json", false, "print each message as one line of JSON")
 		fs.Parse(args)
+		c.json = *asJSON
 		res, err := c.magi.Read(c.ctx, magiapi.ReadRequest{Persona: optional(personaID(*persona)), BeforeSeq: ptr(uint64(1) << 62), Limit: n})
 		if err != nil {
 			return err
 		}
 		for _, m := range res.Messages {
-			printMessage(m)
+			c.printMessage(m)
 		}
 		if !*follow {
 			return nil
@@ -671,20 +679,30 @@ func (c *cli) run(cmd string, args []string) error {
 		}
 		fmt.Printf("%s  %s  %s\n", t.Id, t.State, t.Title)
 	case "tasks":
+		asJSON := fs.Bool("json", false, "print JSON")
+		fs.Parse(args)
 		res, err := c.magi.ListTasks(c.ctx, magiapi.ListTasksRequest{})
 		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(res.Tasks)
 		}
 		for _, t := range res.Tasks {
 			fmt.Printf("%s  %-10s %-8s %s\n", t.Id, t.Status, t.CurrentStep, t.Title)
 		}
 	case "task":
-		if len(args) != 1 {
-			return errors.New("task ID")
+		asJSON := fs.Bool("json", false, "print JSON")
+		fs.Parse(args)
+		if fs.NArg() != 1 {
+			return errors.New("task [-json] ID")
 		}
-		t, err := c.magi.GetTask(c.ctx, magiapi.GetTaskRequest{Id: args[0]})
+		t, err := c.magi.GetTask(c.ctx, magiapi.GetTaskRequest{Id: fs.Arg(0)})
 		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(t)
 		}
 		printTask(t)
 	case "terminal":
@@ -771,10 +789,14 @@ func (c *cli) run(cmd string, args []string) error {
 		printTask(t)
 	case "know":
 		past := fs.Bool("past", false, "also facts that are no longer true")
+		asJSON := fs.Bool("json", false, "print JSON")
 		fs.Parse(args)
 		res, err := c.magi.QueryKnowledge(c.ctx, magiapi.QueryKnowledgeRequest{Text: optional(strings.Join(fs.Args(), " ")), IncludeEnded: past})
 		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(res)
 		}
 		printKnowledge(res.Items, res.Records)
 	case "remember":
@@ -1133,7 +1155,7 @@ func (c *cli) read(persona string, after uint64, follow bool, stop func(magiapi.
 			return err
 		}
 		for _, m := range res.Messages {
-			c.spin.clear(func() { printMessage(m) })
+			c.spin.clear(func() { c.printMessage(m) })
 			after = m.Seq
 			if stop != nil && stop(m) {
 				return nil
@@ -1243,6 +1265,15 @@ func (c *cli) chat(persona string) error {
 			fmt.Fprintln(os.Stderr, "magi:", err)
 		}
 	}
+}
+
+// printMessage prints one message: a line of JSON with -json, else text.
+func (c *cli) printMessage(m magiapi.Message) {
+	if c.json {
+		json.NewEncoder(os.Stdout).Encode(m)
+		return
+	}
+	printMessage(m)
 }
 
 func printMessage(m magiapi.Message) {
