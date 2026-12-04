@@ -2,7 +2,7 @@
 import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
-import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, questionCount, networkCount, refreshCounts, errText, personaName, operator, setOperator, type View } from "./api.ts";
+import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, personaName, operator, setOperator, type View } from "./api.ts";
 import { Conversation, PersonaList, PersonaOrb, startConversation } from "./conversation.tsx";
 import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
@@ -160,6 +160,9 @@ function Shell() {
         <div class="talk-wrap" hidden={() => route().view !== "talk"}><Conversation /></div>
       </main>
     </div>
+    <Show when={updated}>
+      <div class="update-bar" role="status">Magi was updated. Reload the page to use the new version. <button onClick={() => location.reload()}>Reload</button></div>
+    </Show>
     <Show when={notice}>
       <div class={() => "notice" + (notice()?.bad ? " bad" : "")} role="status">{() => notice()?.text}</div>
     </Show>

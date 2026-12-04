@@ -114,6 +114,24 @@ export async function refreshCounts() {
     }
 }
 // --- Notices --------------------------------------------------------------
+// A page keeps the code of the build that it loaded. After a new build, an
+// open page still runs the old code (also its bugs) until it loads again:
+// it compares the hash of its own files (/s/<hash>/...) with the hash that
+// the server has now (/web-version), and the person gets a reload.
+const ownBuild = new URL(import.meta.url).pathname.split("/")[2] ?? "";
+export const [updated, setUpdated] = createSignal(false);
+export async function checkBuild() {
+    try {
+        const r = await fetch("/web-version", { cache: "no-store" });
+        const now = r.ok ? (await r.text()).trim() : "";
+        if (now && ownBuild && now !== ownBuild)
+            setUpdated(true);
+    }
+    catch { /* offline: the next check tries again */ }
+}
+setInterval(checkBuild, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible")
+    checkBuild(); });
 export const [notice, setNotice] = createSignal(null);
 let noticeTimer = 0;
 export function notify(text, bad = false) {
