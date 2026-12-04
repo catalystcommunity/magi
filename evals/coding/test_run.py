@@ -94,6 +94,36 @@ class TestAtEnd(unittest.TestCase):
             self.assertTrue(R.at_end(task(status, [])), status)
 
 
+class TestRelease(unittest.TestCase):
+    def client(self, error=None):
+        class C:
+            calls = []
+            def cancel_task(self, req):
+                C.calls.append(req)
+                if error:
+                    raise error
+        return C()
+
+    def test_a_waiting_task_is_cancelled_with_confirm(self):
+        c = self.client()
+        self.assertTrue(R.release(c, task("waiting", [])))
+        self.assertEqual(len(c.calls), 1)
+        self.assertTrue(c.calls[0].confirm)
+
+    def test_an_ended_task_is_not_cancelled(self):
+        for status in ("succeeded", "failed", "cancelled"):
+            c = self.client()
+            self.assertFalse(R.release(c, task(status, [])))
+            self.assertEqual(c.calls, [])
+
+    def test_no_task_is_not_cancelled(self):
+        self.assertFalse(R.release(self.client(), None))
+
+    def test_an_error_is_logged_not_raised(self):
+        c = self.client(error=RpcError(500, "boom"))
+        self.assertFalse(R.release(c, task("waiting", [])))
+
+
 class TestWithChecks(unittest.TestCase):
     def test_checks_go_at_the_end_without_their_own_heading(self):
         with tempfile.TemporaryDirectory() as d:
@@ -281,6 +311,9 @@ class TestMain(unittest.TestCase):
             def get_task_diff(self, req):
                 return T.TaskDiff(task=req.id, patch="", truncated=False, files=[])
 
+            def cancel_task(self, req):
+                return None
+
             def get_task_output(self, req):
                 raise RpcError(404, "no output")
 
@@ -342,6 +375,9 @@ class TestMain(unittest.TestCase):
                 return T.TaskDiff(task=req.id, patch="--- a/f\n+++ b/f\n", truncated=False,
                                   files=[T.FileChange(path="f", additions=1, deletions=0)])
 
+            def cancel_task(self, req):
+                self.cancelled = req
+
             def get_task_output(self, req):
                 self.output = req
                 return T.TaskOutput(task=req.id, name=req.name, media_type="text/plain",
@@ -356,6 +392,8 @@ class TestMain(unittest.TestCase):
         self.assertEqual(req.base, "c347c04a923a3ad3c435265bcd3345d5572fb552")
         self.assertEqual(json.loads(req.model), {"name": "m1", "context_tokens": 60000})
         self.assertIn("Project instructions", req.instructions)
+        # The result is saved, then the waiting task is cancelled to free its sandbox.
+        self.assertEqual(c.cancelled.task, "run_1")
         d = os.path.join(self.out, "cand", "pr2")
         with open(os.path.join(d, "result.json")) as f:
             r = json.load(f)
@@ -418,6 +456,9 @@ class TestMain(unittest.TestCase):
             def get_task_diff(self, req):
                 return T.TaskDiff(task=req.id, patch="", truncated=False, files=[])
 
+            def cancel_task(self, req):
+                return None
+
             def get_task_output(self, req):
                 raise RpcError(404, "no check.output")
 
@@ -453,6 +494,9 @@ class TestMain(unittest.TestCase):
                 return T.TaskDiff(task=req.id, patch="--- a/g\n+++ b/g\n", truncated=False, partial=True,
                                   files=[T.FileChange(path="g", additions=3, deletions=0)])
 
+            def cancel_task(self, req):
+                return None
+
             def get_task_output(self, req):
                 raise RpcError(404, "task run_1 has no check.output yet")
 
@@ -477,6 +521,9 @@ class TestMain(unittest.TestCase):
 
             def get_task_diff(self, req):
                 raise RpcError(409, "the task has no checked change yet")
+
+            def cancel_task(self, req):
+                return None
 
             def get_task_output(self, req):
                 raise RpcError(404, "task run_1 has no check.output yet")
