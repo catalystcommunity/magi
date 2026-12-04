@@ -34,6 +34,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0020](0020-restarts.md) | A task lives through a restart of each other part | accepted |
 | [0021](0021-release-turn.md) | A release has each change that is on the default branch before it | done |
 | [0022](0022-operator-reads-knowledge.md) | An operator can read the knowledge of all people | accepted |
+| [0023](0023-outside-worker.md) | An outside coding agent can do the work of a code change | accepted |
 
 ## Who decides
 

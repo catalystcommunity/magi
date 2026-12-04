@@ -202,6 +202,13 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 			return Result{}, err
 		}
 	}
+	name, worker, err := r.outsideWorker(a)
+	if err != nil {
+		return Result{}, err
+	}
+	if name != "" {
+		return r.outsideWork(ctx, a, st, name, worker)
+	}
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "apprentice-")
 	if err != nil {
 		return Result{}, err
@@ -416,7 +423,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		return Result{Outcome: "done", Outputs: outputs}, nil
 	}
 	// Each round sets it, so that a later round does not see an old value.
-	outputs["apprentice.blocked"], outputs["apprentice.guard_stop"] = "", ""
+	outputs["apprentice.blocked"], outputs["apprentice.guard_stop"], outputs["apprentice.worker"] = "", "", ""
 	if (out.Status == "loop" || out.Status == "stalled") && r.changed(ctx, a) {
 		// The model made a change and then sent the same call again and
 		// again, or gave replies with no call. The change can be complete,
@@ -506,6 +513,11 @@ const modelReviewTimeout = 40 * time.Minute
 // its reviews. With a different model on the same host, each review would
 // make the host change its engine.
 func (r *Runner) reviewModel(vars map[string]string) string {
+	if vars["apprentice.worker"] != "" {
+		// An outside worker did the work: the checker of the host reviews
+		// it, and the local review model stays free for other work.
+		return ""
+	}
 	var m struct {
 		ReviewModel string `json:"review_model"`
 	}

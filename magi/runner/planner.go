@@ -119,18 +119,8 @@ func (r *Runner) plan(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		return a.Vars["plan"], false
 	}
 	r.note(ctx, st, "The planner started.")
-	env, w := a.Vars["environment"], r.Boxes.Work(a.Vars["environment"])
 	text, err := func() (string, error) {
-		// The tree as it is, not a commit: prepare can leave files that are
-		// not in a commit. The .git directory is not a part of the plan.
-		res, err := r.exec(ctx, env, a.Vars["workdir"], "tar -czf "+shellQuote(w+"/plan-tree.tgz")+" --exclude=./.git .", 120000)
-		if err != nil {
-			return "", err
-		}
-		if res.ExitCode != 0 {
-			return "", fmt.Errorf("archive of the tree: %s", tail(string(res.Stdout)+string(res.Stderr), 300))
-		}
-		tree, err := r.readFile(ctx, env, w+"/plan-tree.tgz", 64<<20)
+		tree, err := r.treeArchive(ctx, a, "plan-tree.tgz")
 		if err != nil {
 			return "", err
 		}
