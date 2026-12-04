@@ -47,8 +47,9 @@ func (e Engine) variantBody(b []byte) (string, []byte, error) {
 	return model, out, err
 }
 
-// writeModels answers GET /v1/models with the base model and the variants.
-func (e Engine) writeModels(w http.ResponseWriter) {
+// writeModels answers GET /v1/models with the base model, the variants,
+// and the agents of the host.
+func (e Engine) writeModels(w http.ResponseWriter, agents []Agent) {
 	type entry struct {
 		Id          string `json:"id"`
 		Object      string `json:"object"`
@@ -58,6 +59,9 @@ func (e Engine) writeModels(w http.ResponseWriter) {
 	list := []entry{{Id: e.Model, Object: "model", OwnedBy: "magi-inference", Description: e.Description}}
 	for _, n := range e.names()[1:] {
 		list = append(list, entry{Id: n, Object: "model", OwnedBy: "magi-inference", Description: e.Models[n].Description})
+	}
+	for _, a := range agents {
+		list = append(list, entry{Id: a.Model, Object: "model", OwnedBy: "magi-inference", Description: a.Description})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": list})

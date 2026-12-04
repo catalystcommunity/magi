@@ -34,7 +34,10 @@ type config struct {
 	Engine   host.Engine `json:"engine"`
 	// Engines are more engines; the host runs one engine at a time (README,
 	// "More than one engine").
-	Engines   []host.Engine `json:"engines"`
+	Engines []host.Engine `json:"engines"`
+	// Agents are model names that a command-line coding agent answers
+	// (README, "Agents").
+	Agents    []host.Agent  `json:"agents"`
 	Rules     *host.Rules   `json:"rules"`
 	IdleStop  host.Duration `json:"idle_stop"`
 	KeepWarm  bool          `json:"keep_warm"`
@@ -95,6 +98,9 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	if err := host.CheckEngines(cfg.Engine, cfg.Engines); err != nil {
 		return err
 	}
+	if err := host.CheckAgents(append([]host.Engine{cfg.Engine}, cfg.Engines...), cfg.Agents); err != nil {
+		return err
+	}
 	if cfg.Connect != nil && (cfg.Connect.URL == "" || cfg.Connect.TokenFile == "") {
 		return errors.New("connect needs url and token_file")
 	}
@@ -115,7 +121,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	h := host.New(host.Config{
-		Engine: cfg.Engine, Engines: cfg.Engines, Rules: rules, IdleStop: time.Duration(cfg.IdleStop), KeepWarm: cfg.KeepWarm,
+		Engine: cfg.Engine, Engines: cfg.Engines, Agents: cfg.Agents, Rules: rules, IdleStop: time.Duration(cfg.IdleStop), KeepWarm: cfg.KeepWarm,
 		StartWait: time.Duration(cfg.StartWait), LogFile: cfg.LogFile,
 	}, host.System{}, ver, log)
 	done := make(chan struct{})

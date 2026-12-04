@@ -117,6 +117,58 @@ with the `lora` field, and the answer names `gemma-4-12b-notetaker`. A
 request for the base model has no adapter. A request with its own `lora`
 field gets status 400: use a model name.
 
+## Agents
+
+A host can answer a model name with a command-line coding agent of the
+person who owns the host, not with an engine: Claude Code (`claude -p`) or
+Codex (`codex exec`), with the sign-in that this person made on the host
+(`docs/decisions/0024-agent-models.md`). An agent uses no GPU and needs
+no load. It answers also while the machine is busy and while a different
+engine runs. Give each agent in `agents`:
+
+```json
+"agents": [
+  {"model": "claude-opus-5-5-cli", "kind": "claude",
+   "command": ["/path/to/claude", "-p", "--model", "claude-opus-5-5", "--effort", "medium",
+     "--tools", "", "--output-format", "json", "--json-schema", "{schema_json}",
+     "--system-prompt-file", "{system_file}", "--no-session-persistence",
+     "--disable-slash-commands", "--strict-mcp-config"],
+   "env_files": {"CLAUDE_CODE_OAUTH_TOKEN": "~/.config/magi-inference/claude-token"},
+   "max_concurrent": 2, "timeout": "5m",
+   "description": "Claude Opus 5.5 through Claude Code. No GPU."},
+  {"model": "codex-cli", "kind": "codex",
+   "command": ["/path/to/codex", "exec", "-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=\"medium\"",
+     "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+     "--color", "never", "--output-schema", "{schema}", "-o", "{out}", "-"],
+   "env": {"CODEX_HOME": "~/.codex"},
+   "description": "GPT-6.2 through Codex. No GPU."}
+]
+```
+
+- For each request the host starts the command one time, in an empty
+  directory. The text of the conversation and of the tools goes to it on
+  standard input. `{schema}` is a file with the JSON Schema of the answer,
+  `{schema_json}` the same schema as text, `{out}` the file of the answer,
+  and `{system_file}` a file with the system messages of the request.
+  With `{system_file}` in the command, the system messages are not in the
+  text.
+- `kind` tells where the answer is: `claude` reads `structured_output` of
+  the JSON on standard output, `codex` reads the file `{out}`.
+- The command gets only `PATH`, `HOME` (an empty directory), `TMPDIR`,
+  `env`, and `env_files`. A value of `env_files` is the content of the
+  file. `~/` is the home directory of the host. The variables of the host
+  do not go to the agent.
+- The answer is the content and the tool calls of the assistant. A tool
+  call that the request does not give is an error (status 502). A request
+  with `response_format` of type `json_schema` gets the JSON of that
+  schema as its content. A request with `stream` gets the whole answer in
+  one chunk. Sampling fields have no effect.
+- `max_concurrent` (default 2) limits the requests at a time. A request
+  over the limit gets status 503 with the type `host_busy`, and Magi uses
+  the next model. `timeout` (default `5m`) limits one request.
+- An agent name must not be a model name of an engine. `status` with
+  detail lists the agents in `models`. `load` of an agent changes nothing.
+
 ## Decide
 
 `InferenceService/decide` answers typed questions about one state with
