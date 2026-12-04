@@ -1302,6 +1302,7 @@ export function fromPutGroupRequestCbor(bytes: Uint8Array): PutGroupRequest {
 
 export function toSearchRequestCborValue(v: SearchRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", v.all);
   if (v.kind !== undefined) csilMap.set("kind", v.kind);
   if (v.text !== undefined) csilMap.set("text", v.text);
   if (v.atMs !== undefined) csilMap.set("at_ms", v.atMs);
@@ -1323,6 +1324,7 @@ export function fromSearchRequestCborValue(value: CborValue): SearchRequest {
     includeEnded: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "include_ended")),
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
   };
 }
 
@@ -1389,6 +1391,7 @@ export function fromSearchResponseCbor(bytes: Uint8Array): SearchResponse {
 export function toAboutRequestCborValue(v: AboutRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
+  if (v.all !== undefined) csilMap.set("all", v.all);
   if (v.atMs !== undefined) csilMap.set("at_ms", v.atMs);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.includeEnded !== undefined) csilMap.set("include_ended", v.includeEnded);
@@ -1401,6 +1404,7 @@ export function fromAboutRequestCborValue(value: CborValue): AboutRequest {
     atMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "at_ms")),
     includeEnded: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "include_ended")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
   };
 }
 
@@ -1447,6 +1451,7 @@ export function fromAboutResponseCbor(bytes: Uint8Array): AboutResponse {
 export function toNeighborsRequestCborValue(v: NeighborsRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
+  if (v.all !== undefined) csilMap.set("all", v.all);
   if (v.depth !== undefined) csilMap.set("depth", v.depth);
   if (v.limit !== undefined) csilMap.set("limit", v.limit);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
@@ -1461,6 +1466,7 @@ export function fromNeighborsRequestCborValue(value: CborValue): NeighborsReques
     depth: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "depth")),
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
   };
 }
 

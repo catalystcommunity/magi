@@ -4030,6 +4030,231 @@ class AdminTurnLogResponse:
 
 
 @dataclass
+class AdminEntity:
+    id: str
+    kind: str
+    label: str
+    aliases: List[str]
+    owners: List[str]
+    updated_ms: int
+    summary: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'kind') and self.kind is not None:
+            result['kind'] = self.kind
+        if hasattr(self, 'label') and self.label is not None:
+            result['label'] = self.label
+        if hasattr(self, 'aliases') and self.aliases is not None:
+            result['aliases'] = self.aliases
+        if hasattr(self, 'summary') and self.summary is not None:
+            result['summary'] = self.summary
+        if hasattr(self, 'owners') and self.owners is not None:
+            result['owners'] = self.owners
+        if hasattr(self, 'updated_ms') and self.updated_ms is not None:
+            result['updated_ms'] = self.updated_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminEntity':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), owners=data.get('owners'), updated_ms=data.get('updated_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminEntity':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminFact:
+    id: str
+    subject: str
+    subject_label: str
+    relation: str
+    status: str
+    owners: List[str]
+    created_ms: int
+    object: Optional[str] = None
+    object_label: Optional[str] = None
+    value: Optional[str] = None
+    valid_from_ms: Optional[int] = None
+    valid_to_ms: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'subject') and self.subject is not None:
+            result['subject'] = self.subject
+        if hasattr(self, 'subject_label') and self.subject_label is not None:
+            result['subject_label'] = self.subject_label
+        if hasattr(self, 'relation') and self.relation is not None:
+            result['relation'] = self.relation
+        if hasattr(self, 'object') and self.object is not None:
+            result['object'] = self.object
+        if hasattr(self, 'object_label') and self.object_label is not None:
+            result['object_label'] = self.object_label
+        if hasattr(self, 'value') and self.value is not None:
+            result['value'] = self.value
+        if hasattr(self, 'status') and self.status is not None:
+            result['status'] = self.status
+        if hasattr(self, 'owners') and self.owners is not None:
+            result['owners'] = self.owners
+        if hasattr(self, 'valid_from_ms') and self.valid_from_ms is not None:
+            result['valid_from_ms'] = self.valid_from_ms
+        if hasattr(self, 'valid_to_ms') and self.valid_to_ms is not None:
+            result['valid_to_ms'] = self.valid_to_ms
+        if hasattr(self, 'created_ms') and self.created_ms is not None:
+            result['created_ms'] = self.created_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminFact':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), subject=data.get('subject'), subject_label=data.get('subject_label'), relation=data.get('relation'), object=data.get('object'), object_label=data.get('object_label'), value=data.get('value'), status=data.get('status'), owners=data.get('owners'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), created_ms=data.get('created_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminFact':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminSearchKnowledgeRequest:
+    text: Optional[str] = None
+    kind: Optional[str] = None
+    limit: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'text') and self.text is not None:
+            result['text'] = self.text
+        if hasattr(self, 'kind') and self.kind is not None:
+            result['kind'] = self.kind
+        if hasattr(self, 'limit') and self.limit is not None:
+            result['limit'] = self.limit
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminSearchKnowledgeRequest':
+        """Create instance from dictionary."""
+        return cls(text=data.get('text'), kind=data.get('kind'), limit=data.get('limit'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminSearchKnowledgeRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminSearchKnowledgeResponse:
+    entities: List[AdminEntity]
+    names: Dict[str, str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'entities') and self.entities is not None:
+            result['entities'] = [item0.to_dict() for item0 in self.entities]
+        if hasattr(self, 'names') and self.names is not None:
+            result['names'] = self.names
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminSearchKnowledgeResponse':
+        """Create instance from dictionary."""
+        return cls(entities=(None if data.get('entities') is None else [AdminEntity.from_dict(item0) for item0 in data['entities']]), names=data.get('names'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminSearchKnowledgeResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminKnowledgeEntityRequest:
+    id: str
+    depth: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'depth') and self.depth is not None:
+            result['depth'] = self.depth
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminKnowledgeEntityRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), depth=data.get('depth'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminKnowledgeEntityRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminKnowledgeEntityResponse:
+    entity: AdminEntity
+    facts: List[AdminFact]
+    neighbors: List[AdminEntity]
+    links: List[AdminFact]
+    names: Dict[str, str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'entity') and self.entity is not None:
+            result['entity'] = self.entity.to_dict()
+        if hasattr(self, 'facts') and self.facts is not None:
+            result['facts'] = [item0.to_dict() for item0 in self.facts]
+        if hasattr(self, 'neighbors') and self.neighbors is not None:
+            result['neighbors'] = [item0.to_dict() for item0 in self.neighbors]
+        if hasattr(self, 'links') and self.links is not None:
+            result['links'] = [item0.to_dict() for item0 in self.links]
+        if hasattr(self, 'names') and self.names is not None:
+            result['names'] = self.names
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminKnowledgeEntityResponse':
+        """Create instance from dictionary."""
+        return cls(entity=(None if data.get('entity') is None else AdminEntity.from_dict(data['entity'])), facts=(None if data.get('facts') is None else [AdminFact.from_dict(item0) for item0 in data['facts']]), neighbors=(None if data.get('neighbors') is None else [AdminEntity.from_dict(item0) for item0 in data['neighbors']]), links=(None if data.get('links') is None else [AdminFact.from_dict(item0) for item0 in data['links']]), names=data.get('names'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminKnowledgeEntityResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class PutRunnerPackageRequest:
     version: str
     os: str

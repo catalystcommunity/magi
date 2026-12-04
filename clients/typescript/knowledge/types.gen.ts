@@ -363,6 +363,10 @@ export interface SearchRequest {
   includeEnded?: boolean;
   limit?: number;
   actFor?: string;
+  /**
+   * all: the records of all owners (knowledge:read-all or knowledge:admin).
+   */
+  all?: boolean;
 }
 
 /**
@@ -388,6 +392,7 @@ export interface AboutRequest {
   atMs?: number;
   includeEnded?: boolean;
   actFor?: string;
+  all?: boolean;
 }
 
 export interface AboutResponse {
@@ -409,6 +414,7 @@ export interface NeighborsRequest {
   depth?: number;
   limit?: number;
   actFor?: string;
+  all?: boolean;
 }
 
 export interface NeighborsResponse {

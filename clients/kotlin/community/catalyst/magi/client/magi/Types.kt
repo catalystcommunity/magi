@@ -1184,6 +1184,68 @@ data class AdminTurnLogResponse(
     val log: String? = null
 )
 
+/** AdminEntity record. */
+data class AdminEntity(
+    val id: String,
+    val kind: String,
+    val label: String,
+    val aliases: List<String>,
+    val summary: String? = null,
+    val owners: List<String>,
+    // wire key: updated_ms
+    val updatedMs: ULong
+)
+
+/** AdminFact record. */
+data class AdminFact(
+    val id: String,
+    val subject: String,
+    // wire key: subject_label
+    val subjectLabel: String,
+    val relation: String,
+    // wire key: object
+    val `object`: String? = null,
+    // wire key: object_label
+    val objectLabel: String? = null,
+    val value: String? = null,
+    val status: String,
+    val owners: List<String>,
+    // wire key: valid_from_ms
+    val validFromMs: ULong? = null,
+    // wire key: valid_to_ms
+    val validToMs: ULong? = null,
+    // wire key: created_ms
+    val createdMs: ULong
+)
+
+/** AdminSearchKnowledgeRequest record. */
+data class AdminSearchKnowledgeRequest(
+    val text: String? = null,
+    val kind: String? = null,
+    val limit: ULong? = null
+)
+
+/** AdminSearchKnowledgeResponse record. */
+data class AdminSearchKnowledgeResponse(
+    val entities: List<AdminEntity>,
+    val names: Map<String, String>
+)
+
+/** AdminKnowledgeEntityRequest record. */
+data class AdminKnowledgeEntityRequest(
+    val id: String,
+    val depth: ULong? = null
+)
+
+/** AdminKnowledgeEntityResponse record. */
+data class AdminKnowledgeEntityResponse(
+    val entity: AdminEntity,
+    val facts: List<AdminFact>,
+    val neighbors: List<AdminEntity>,
+    val links: List<AdminFact>,
+    val names: Map<String, String>
+)
+
 /** PutRunnerPackageRequest record. */
 data class PutRunnerPackageRequest(
     val version: String,

@@ -10,6 +10,7 @@ import { PageView } from "./page.tsx";
 import { TerminalView } from "./terminal.tsx";
 import { Knowledge, Words } from "./knowledge.tsx";
 import { Admin, AdminRuns, AdminRunView } from "./admin.tsx";
+import { AdminKnowledge, AdminEntityView } from "./adminknowledge.tsx";
 import { tray, dismiss, startAttention, askForNotifications } from "./attention.ts";
 import type { Notice } from "../../../clients/typescript/magi/types.gen.ts";
 
@@ -151,6 +152,8 @@ function Shell() {
           <Match when={() => route().view === "admin"}><Admin /></Match>
           <Match when={() => route().view === "admin-runs"}><AdminRuns /></Match>
           <Match when={() => route().view === "admin-run"}>{() => <AdminRunView id={route().arg} />}</Match>
+          <Match when={() => route().view === "admin-knowledge"}><AdminKnowledge /></Match>
+          <Match when={() => route().view === "admin-entity"}>{() => <AdminEntityView id={route().arg} />}</Match>
           <Match when={() => route().view === "injections"}><Injections /></Match>
         </Switch>
         {/* The conversation stays mounted, so its long poll and scroll position stay. */}

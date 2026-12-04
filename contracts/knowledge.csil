@@ -11,7 +11,9 @@ options {
 ;;; change, and dispute a record. Readers read and dispute it. A caller can
 ;;; set owners only to the self and to groups that the caller is a member of;
 ;;; knowledge:act-as permits all owners and acts as the subject in "act_for".
-;;; knowledge:admin permits all operations.
+;;; knowledge:admin permits all operations. knowledge:read-all permits
+;;; "all" on search, about, and neighbors: the records of all owners, with
+;;; no write (the admin views of an operator).
 
 ;;; A reference to a record in another system. system is a stable system
 ;;; name or the id of an entity of kind "system". locator is the address of
@@ -280,6 +282,8 @@ SearchRequest = {
   ? include_ended: bool,
   ? limit: uint,
   ? act_for: text,
+  ;;; all: the records of all owners (knowledge:read-all or knowledge:admin).
+  ? all: bool,
 }
 ;;; A hit is one record. The entities that the claims, episodes, and
 ;;; procedures refer to are in entities.
@@ -292,7 +296,7 @@ SearchResponse = {
   procedures: [* Procedure],
 }
 
-AboutRequest = { id: text, ? at_ms: uint, ? include_ended: bool, ? act_for: text }
+AboutRequest = { id: text, ? at_ms: uint, ? include_ended: bool, ? act_for: text, ? all: bool }
 AboutResponse = {
   entity: Entity,
   ;;; Claims with the entity as subject or object, and the entities they name.
@@ -304,7 +308,7 @@ AboutResponse = {
   disputes: [* Dispute],
 }
 
-NeighborsRequest = { id: text, ? relation: text, ? depth: uint, ? limit: uint, ? act_for: text }
+NeighborsRequest = { id: text, ? relation: text, ? depth: uint, ? limit: uint, ? act_for: text, ? all: bool }
 NeighborsResponse = { entities: [* Entity], claims: [* Claim] }
 
 TimelineRequest = { ? entity: text, from_ms: uint, to_ms: uint, ? limit: uint, ? act_for: text }

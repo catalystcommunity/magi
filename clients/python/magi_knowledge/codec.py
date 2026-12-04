@@ -1521,6 +1521,9 @@ PutGroupRequest.from_cbor = staticmethod(_put_group_request_from_cbor)
 
 def _encode_search_request_value(v: "SearchRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
     csil_x = v.kind
     if csil_x is not None:
         csil_m["kind"] = csil_x
@@ -1558,6 +1561,7 @@ def _decode_search_request_value(tree: Any) -> "SearchRequest":
         include_ended=(None if tree.get("include_ended") is None else _csil_expect_bool(tree["include_ended"])),
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
     )
 
 
@@ -1633,6 +1637,9 @@ SearchResponse.from_cbor = staticmethod(_search_response_from_cbor)
 def _encode_about_request_value(v: "AboutRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
     csil_x = v.at_ms
     if csil_x is not None:
         csil_m["at_ms"] = csil_x
@@ -1651,6 +1658,7 @@ def _decode_about_request_value(tree: Any) -> "AboutRequest":
         at_ms=(None if tree.get("at_ms") is None else _csil_expect_uint(tree["at_ms"])),
         include_ended=(None if tree.get("include_ended") is None else _csil_expect_bool(tree["include_ended"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
     )
 
 
@@ -1703,6 +1711,9 @@ AboutResponse.from_cbor = staticmethod(_about_response_from_cbor)
 def _encode_neighbors_request_value(v: "NeighborsRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
     csil_x = v.depth
     if csil_x is not None:
         csil_m["depth"] = csil_x
@@ -1725,6 +1736,7 @@ def _decode_neighbors_request_value(tree: Any) -> "NeighborsRequest":
         depth=(None if tree.get("depth") is None else _csil_expect_uint(tree["depth"])),
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
     )
 
 

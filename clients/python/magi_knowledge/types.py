@@ -1133,6 +1133,7 @@ class SearchRequest:
     include_ended: Optional[bool] = None
     limit: Optional[int] = None
     act_for: Optional[str] = None
+    all: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1152,12 +1153,14 @@ class SearchRequest:
             result['limit'] = self.limit
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'SearchRequest':
         """Create instance from dictionary."""
-        return cls(text=data.get('text'), types=data.get('types'), kind=data.get('kind'), relation=data.get('relation'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), limit=data.get('limit'), act_for=data.get('act_for'))
+        return cls(text=data.get('text'), types=data.get('types'), kind=data.get('kind'), relation=data.get('relation'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -1243,6 +1246,7 @@ class AboutRequest:
     at_ms: Optional[int] = None
     include_ended: Optional[bool] = None
     act_for: Optional[str] = None
+    all: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1254,12 +1258,14 @@ class AboutRequest:
             result['include_ended'] = self.include_ended
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AboutRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), act_for=data.get('act_for'), all=data.get('all'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -1321,6 +1327,7 @@ class NeighborsRequest:
     depth: Optional[int] = None
     limit: Optional[int] = None
     act_for: Optional[str] = None
+    all: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1334,12 +1341,14 @@ class NeighborsRequest:
             result['limit'] = self.limit
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'NeighborsRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), relation=data.get('relation'), depth=data.get('depth'), limit=data.get('limit'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), relation=data.get('relation'), depth=data.get('depth'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

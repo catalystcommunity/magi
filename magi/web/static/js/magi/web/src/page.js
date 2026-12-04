@@ -8,7 +8,7 @@ import { Show } from "./flow.js";
 import { magi, go, errText, time, personaName } from "./api.js";
 import { el, markdown } from "./markdown.js";
 let mermaidLoad = null;
-function loadMermaid() {
+export function loadMermaid() {
     mermaidLoad ??= new Promise((ok, fail) => {
         const s = document.createElement("script");
         // The vendor directory is beside js/ under the same content-hash prefix.

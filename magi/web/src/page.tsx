@@ -8,9 +8,9 @@ import type { Page } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, go, errText, time, personaName } from "./api.ts";
 import { el, markdown, type Diagram } from "./markdown.ts";
 
-type Mermaid = { initialize(o: object): void; render(id: string, code: string): Promise<{ svg: string }> };
+export type Mermaid = { initialize(o: object): void; render(id: string, code: string): Promise<{ svg: string }> };
 let mermaidLoad: Promise<Mermaid> | null = null;
-function loadMermaid(): Promise<Mermaid> {
+export function loadMermaid(): Promise<Mermaid> {
   mermaidLoad ??= new Promise((ok, fail) => {
     const s = document.createElement("script");
     // The vendor directory is beside js/ under the same content-hash prefix.

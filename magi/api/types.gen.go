@@ -968,6 +968,61 @@ type AdminTurnLogResponse struct {
 	Log     *string `json:"log,omitempty" yaml:"log,omitempty"`
 }
 
+// AdminEntity represents a structured data type
+type AdminEntity struct {
+	Id        string   `json:"id" yaml:"id"`
+	Kind      string   `json:"kind" yaml:"kind"`
+	Label     string   `json:"label" yaml:"label"`
+	Aliases   []string `json:"aliases" yaml:"aliases"`
+	Summary   *string  `json:"summary,omitempty" yaml:"summary,omitempty"`
+	Owners    []string `json:"owners" yaml:"owners"`
+	UpdatedMs uint64   `json:"updated_ms" yaml:"updated_ms"`
+}
+
+// AdminFact represents a structured data type
+type AdminFact struct {
+	Id           string   `json:"id" yaml:"id"`
+	Subject      string   `json:"subject" yaml:"subject"`
+	SubjectLabel string   `json:"subject_label" yaml:"subject_label"`
+	Relation     string   `json:"relation" yaml:"relation"`
+	Object       *string  `json:"object,omitempty" yaml:"object,omitempty"`
+	ObjectLabel  *string  `json:"object_label,omitempty" yaml:"object_label,omitempty"`
+	Value        *string  `json:"value,omitempty" yaml:"value,omitempty"`
+	Status       string   `json:"status" yaml:"status"`
+	Owners       []string `json:"owners" yaml:"owners"`
+	ValidFromMs  *uint64  `json:"valid_from_ms,omitempty" yaml:"valid_from_ms,omitempty"`
+	ValidToMs    *uint64  `json:"valid_to_ms,omitempty" yaml:"valid_to_ms,omitempty"`
+	CreatedMs    uint64   `json:"created_ms" yaml:"created_ms"`
+}
+
+// AdminSearchKnowledgeRequest represents a structured data type
+type AdminSearchKnowledgeRequest struct {
+	Text  *string `json:"text,omitempty" yaml:"text,omitempty"`
+	Kind  *string `json:"kind,omitempty" yaml:"kind,omitempty"`
+	Limit *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+}
+
+// AdminSearchKnowledgeResponse represents a structured data type
+type AdminSearchKnowledgeResponse struct {
+	Entities []AdminEntity     `json:"entities" yaml:"entities"`
+	Names    map[string]string `json:"names" yaml:",inline"`
+}
+
+// AdminKnowledgeEntityRequest represents a structured data type
+type AdminKnowledgeEntityRequest struct {
+	Id    string  `json:"id" yaml:"id"`
+	Depth *uint64 `json:"depth,omitempty" yaml:"depth,omitempty"`
+}
+
+// AdminKnowledgeEntityResponse represents a structured data type
+type AdminKnowledgeEntityResponse struct {
+	Entity    AdminEntity       `json:"entity" yaml:"entity"`
+	Facts     []AdminFact       `json:"facts" yaml:"facts"`
+	Neighbors []AdminEntity     `json:"neighbors" yaml:"neighbors"`
+	Links     []AdminFact       `json:"links" yaml:"links"`
+	Names     map[string]string `json:"names" yaml:",inline"`
+}
+
 // PutRunnerPackageRequest represents a structured data type
 type PutRunnerPackageRequest struct {
 	Version string `json:"version" yaml:"version"`

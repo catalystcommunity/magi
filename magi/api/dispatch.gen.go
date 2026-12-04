@@ -761,6 +761,28 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeAdminTurnLogResponse(resp)
 		},
+		"admin-search-knowledge": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeAdminSearchKnowledgeRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.AdminSearchKnowledge(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAdminSearchKnowledgeResponse(resp)
+		},
+		"admin-knowledge-entity": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeAdminKnowledgeEntityRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.AdminKnowledgeEntity(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAdminKnowledgeEntityResponse(resp)
+		},
 		"put-runner-package": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutRunnerPackageRequest(b)
 			if err != nil {

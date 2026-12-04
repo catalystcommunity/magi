@@ -81,6 +81,8 @@ func testDB(t *testing.T, setup ...string) *store.Store {
 type env struct {
 	st                      *store.Store
 	alice, bob, carol, magi *api.KnowledgeClient
+	// operator reads with knowledge:read-all (the admin views of Magi).
+	operator *api.KnowledgeClient
 }
 
 const (
@@ -105,10 +107,11 @@ func newEnv(t *testing.T, setup ...string) env {
 		return api.NewKnowledgeClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok)))
 	}
 	return env{st: st,
-		alice: client(authn.Principal{Subject: alice, Kind: authn.KindUser}),
-		bob:   client(authn.Principal{Subject: bob, Kind: authn.KindUser}),
-		carol: client(authn.Principal{Subject: carol, Kind: authn.KindUser}),
-		magi:  client(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{ScopeActAs}}),
+		alice:    client(authn.Principal{Subject: alice, Kind: authn.KindUser}),
+		bob:      client(authn.Principal{Subject: bob, Kind: authn.KindUser}),
+		carol:    client(authn.Principal{Subject: carol, Kind: authn.KindUser}),
+		magi:     client(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{ScopeActAs}}),
+		operator: client(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{ScopeActAs, ScopeReadAll}}),
 	}
 }
 
@@ -465,6 +468,43 @@ func TestAccess(t *testing.T) {
 	if !slices.Equal(x.Owners, []string{alice}) {
 		t.Fatalf("act_for owners: %v", x.Owners)
 	}
+}
+
+// knowledge:read-all reads the records of all owners with "all", on
+// search, about, and neighbors. It changes nothing, and "all" without the
+// scope is refused.
+func TestReadAll(t *testing.T) {
+	e := newEnv(t)
+	me := must(e.alice.Self(ctx, api.SelfRequest{}))
+	bike := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: "Bike"}))
+	gift := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "gift-for-bob", Object: ptr(bike.Id)}))
+
+	r := must(e.operator.Search(ctx, api.SearchRequest{Text: ptr("bike"), Types: []string{"entity"}, All: ptr(true)}))
+	if len(r.Entities) != 1 || r.Entities[0].Id != bike.Id || !slices.Equal(r.Entities[0].Owners, []string{alice}) {
+		t.Fatalf("all search: %+v", r.Entities)
+	}
+	a := must(e.operator.About(ctx, api.AboutRequest{Id: bike.Id, All: ptr(true)}))
+	if len(a.Claims) != 1 || a.Claims[0].Id != gift.Id {
+		t.Fatalf("all about: %+v", a.Claims)
+	}
+	n := must(e.operator.Neighbors(ctx, api.NeighborsRequest{Id: bike.Id, All: ptr(true)}))
+	if len(n.Entities) != 2 || len(n.Claims) != 1 {
+		t.Fatalf("all neighbors: %d entities, %d claims", len(n.Entities), len(n.Claims))
+	}
+	// Without "all", the scope reads only the records of the caller.
+	if r := must(e.operator.Search(ctx, api.SearchRequest{Text: ptr("bike"), Types: []string{"entity"}})); len(r.Entities) != 0 {
+		t.Fatal("read-all without all read alice's record")
+	}
+	// "all" needs the scope.
+	_, err := e.magi.Search(ctx, api.SearchRequest{Text: ptr("bike"), All: ptr(true)})
+	code(t, err, 403)
+	_, err = e.bob.About(ctx, api.AboutRequest{Id: bike.Id, All: ptr(true)})
+	code(t, err, 403)
+	_, err = e.bob.Neighbors(ctx, api.NeighborsRequest{Id: bike.Id, All: ptr(true)})
+	code(t, err, 403)
+	// The scope changes nothing that it cannot change without it.
+	_, err = e.operator.Change(ctx, api.ChangeRequest{Id: gift.Id, Operation: "retract"})
+	code(t, err, 404)
 }
 
 func TestMerge(t *testing.T) {

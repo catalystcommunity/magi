@@ -3332,6 +3332,162 @@ export function toAdminTurnLogResponseCbor(v) {
 export function fromAdminTurnLogResponseCbor(bytes) {
     return fromAdminTurnLogResponseCborValue(decode(bytes));
 }
+export function toAdminEntityCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    csilMap.set("kind", v.kind);
+    csilMap.set("label", v.label);
+    csilMap.set("owners", v.owners);
+    csilMap.set("aliases", v.aliases);
+    if (v.summary !== undefined)
+        csilMap.set("summary", v.summary);
+    csilMap.set("updated_ms", v.updatedMs);
+    return csilMap;
+}
+export function fromAdminEntityCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        kind: asString(requireKey(value, "kind")),
+        label: asString(requireKey(value, "label")),
+        aliases: asArray(requireKey(value, "aliases")).map((csilE) => asString(csilE)),
+        summary: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "summary")),
+        owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
+        updatedMs: asNumber(requireKey(value, "updated_ms")),
+    };
+}
+export function toAdminEntityCbor(v) {
+    return encodeValue(toAdminEntityCborValue(v));
+}
+export function fromAdminEntityCbor(bytes) {
+    return fromAdminEntityCborValue(decode(bytes));
+}
+export function toAdminFactCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    if (v.value !== undefined)
+        csilMap.set("value", v.value);
+    if (v.object !== undefined)
+        csilMap.set("object", v.object);
+    csilMap.set("owners", v.owners);
+    csilMap.set("status", v.status);
+    csilMap.set("subject", v.subject);
+    csilMap.set("relation", v.relation);
+    csilMap.set("created_ms", v.createdMs);
+    if (v.validToMs !== undefined)
+        csilMap.set("valid_to_ms", v.validToMs);
+    if (v.objectLabel !== undefined)
+        csilMap.set("object_label", v.objectLabel);
+    csilMap.set("subject_label", v.subjectLabel);
+    if (v.validFromMs !== undefined)
+        csilMap.set("valid_from_ms", v.validFromMs);
+    return csilMap;
+}
+export function fromAdminFactCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        subject: asString(requireKey(value, "subject")),
+        subjectLabel: asString(requireKey(value, "subject_label")),
+        relation: asString(requireKey(value, "relation")),
+        object: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "object")),
+        objectLabel: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "object_label")),
+        value: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "value")),
+        status: asString(requireKey(value, "status")),
+        owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
+        validFromMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "valid_from_ms")),
+        validToMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "valid_to_ms")),
+        createdMs: asNumber(requireKey(value, "created_ms")),
+    };
+}
+export function toAdminFactCbor(v) {
+    return encodeValue(toAdminFactCborValue(v));
+}
+export function fromAdminFactCbor(bytes) {
+    return fromAdminFactCborValue(decode(bytes));
+}
+export function toAdminSearchKnowledgeRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.kind !== undefined)
+        csilMap.set("kind", v.kind);
+    if (v.text !== undefined)
+        csilMap.set("text", v.text);
+    if (v.limit !== undefined)
+        csilMap.set("limit", v.limit);
+    return csilMap;
+}
+export function fromAdminSearchKnowledgeRequestCborValue(value) {
+    return {
+        text: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "text")),
+        kind: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "kind")),
+        limit: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
+    };
+}
+export function toAdminSearchKnowledgeRequestCbor(v) {
+    return encodeValue(toAdminSearchKnowledgeRequestCborValue(v));
+}
+export function fromAdminSearchKnowledgeRequestCbor(bytes) {
+    return fromAdminSearchKnowledgeRequestCborValue(decode(bytes));
+}
+export function toAdminSearchKnowledgeResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("names", new Map(Object.entries(v.names).map(([csilK, csilV]) => [csilK, csilV])));
+    csilMap.set("entities", v.entities.map((csilE) => toAdminEntityCborValue(csilE)));
+    return csilMap;
+}
+export function fromAdminSearchKnowledgeResponseCborValue(value) {
+    return {
+        entities: asArray(requireKey(value, "entities")).map((csilE) => fromAdminEntityCborValue(csilE)),
+        names: Object.fromEntries(Array.from(asMap(requireKey(value, "names")), ([csilK, csilV]) => [asString(csilK), asString(csilV)])),
+    };
+}
+export function toAdminSearchKnowledgeResponseCbor(v) {
+    return encodeValue(toAdminSearchKnowledgeResponseCborValue(v));
+}
+export function fromAdminSearchKnowledgeResponseCbor(bytes) {
+    return fromAdminSearchKnowledgeResponseCborValue(decode(bytes));
+}
+export function toAdminKnowledgeEntityRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    if (v.depth !== undefined)
+        csilMap.set("depth", v.depth);
+    return csilMap;
+}
+export function fromAdminKnowledgeEntityRequestCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        depth: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "depth")),
+    };
+}
+export function toAdminKnowledgeEntityRequestCbor(v) {
+    return encodeValue(toAdminKnowledgeEntityRequestCborValue(v));
+}
+export function fromAdminKnowledgeEntityRequestCbor(bytes) {
+    return fromAdminKnowledgeEntityRequestCborValue(decode(bytes));
+}
+export function toAdminKnowledgeEntityResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("facts", v.facts.map((csilE) => toAdminFactCborValue(csilE)));
+    csilMap.set("links", v.links.map((csilE) => toAdminFactCborValue(csilE)));
+    csilMap.set("names", new Map(Object.entries(v.names).map(([csilK, csilV]) => [csilK, csilV])));
+    csilMap.set("entity", toAdminEntityCborValue(v.entity));
+    csilMap.set("neighbors", v.neighbors.map((csilE) => toAdminEntityCborValue(csilE)));
+    return csilMap;
+}
+export function fromAdminKnowledgeEntityResponseCborValue(value) {
+    return {
+        entity: fromAdminEntityCborValue(requireKey(value, "entity")),
+        facts: asArray(requireKey(value, "facts")).map((csilE) => fromAdminFactCborValue(csilE)),
+        neighbors: asArray(requireKey(value, "neighbors")).map((csilE) => fromAdminEntityCborValue(csilE)),
+        links: asArray(requireKey(value, "links")).map((csilE) => fromAdminFactCborValue(csilE)),
+        names: Object.fromEntries(Array.from(asMap(requireKey(value, "names")), ([csilK, csilV]) => [asString(csilK), asString(csilV)])),
+    };
+}
+export function toAdminKnowledgeEntityResponseCbor(v) {
+    return encodeValue(toAdminKnowledgeEntityResponseCborValue(v));
+}
+export function fromAdminKnowledgeEntityResponseCbor(bytes) {
+    return fromAdminKnowledgeEntityResponseCborValue(decode(bytes));
+}
 export function toPutRunnerPackageRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("os", v.os);

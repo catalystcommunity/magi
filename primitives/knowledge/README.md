@@ -64,6 +64,10 @@ that time. `include_ended` also gives the ended claims.
   member of. A caller with `knowledge:act-as` acts for the subject in
   `act_for` and can set all owners.
 - `knowledge:admin` permits all operations.
+- `knowledge:read-all` permits `all` on `search`, `about`, and `neighbors`:
+  the records of all owners. It permits no write. The admin views of an
+  operator use it (decision record 0022). `all` without the scope gives
+  "denied".
 - A record that the caller cannot read gives "not found".
 - A claim needs a subject and an object that the caller can read. Its owners
   are the caller by default, also when the entity has other owners. This is

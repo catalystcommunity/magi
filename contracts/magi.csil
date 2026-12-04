@@ -699,6 +699,43 @@ AdminReadChatResponse = { chat: AdminChat, messages: [* Message] }
 AdminTurnLogRequest = { message: text }
 AdminTurnLogResponse = { message: text, ? log: text }
 
+;;; The knowledge graph of all people (role "admin.knowledge", decision
+;;; record 0022). owners are the subjects and groups that own a record.
+;;; names gives the display name of each owner that signed in.
+AdminEntity = { id: text, kind: text, label: text, aliases: [* text], ? summary: text, owners: [* text], updated_ms: uint }
+;;; A fact: the subject, the relation, and an object (an entity) or a value.
+;;; status: "current", "ended", "replaced", or "retracted".
+AdminFact = {
+  id: text,
+  subject: text,
+  subject_label: text,
+  relation: text,
+  ? object: text,
+  ? object_label: text,
+  ? value: text,
+  status: text,
+  owners: [* text],
+  ? valid_from_ms: uint,
+  ? valid_to_ms: uint,
+  created_ms: uint,
+}
+;;; text: words of a label, an alias, or a summary; empty: the entities
+;;; that changed last. kind: only entities of that kind. limit: default 50,
+;;; at most 500.
+AdminSearchKnowledgeRequest = { ? text: text, ? kind: text, ? limit: uint }
+AdminSearchKnowledgeResponse = { entities: [* AdminEntity], names: { * text => text } }
+;;; facts: the facts with the entity as subject or object, also the facts
+;;; that ended. neighbors: the entities that facts link to the entity, to
+;;; depth (default 1, at most 3); links: the current facts between them.
+AdminKnowledgeEntityRequest = { id: text, ? depth: uint }
+AdminKnowledgeEntityResponse = {
+  entity: AdminEntity,
+  facts: [* AdminFact],
+  neighbors: [* AdminEntity],
+  links: [* AdminFact],
+  names: { * text => text },
+}
+
 ;;; Operator calls (scope "magi:operate", or a subject in MAGI_ADMINS).
 ;;; A runner package is a gzip tar file with magi-runner and apprentice/.
 ;;; set-runner-release tells runners to update to version; each runner
@@ -948,6 +985,8 @@ service MagiService {
   admin-list-chats: AdminListChatsRequest -> AdminListChatsResponse,
   admin-read-chat: AdminReadChatRequest -> AdminReadChatResponse,
   admin-turn-log: AdminTurnLogRequest -> AdminTurnLogResponse,
+  admin-search-knowledge: AdminSearchKnowledgeRequest -> AdminSearchKnowledgeResponse,
+  admin-knowledge-entity: AdminKnowledgeEntityRequest -> AdminKnowledgeEntityResponse,
   put-runner-package: PutRunnerPackageRequest -> PutRunnerPackageResponse,
   set-runner-release: SetRunnerReleaseRequest -> SetRunnerReleaseResponse,
   put-app-release: PutAppReleaseRequest -> AppRelease,

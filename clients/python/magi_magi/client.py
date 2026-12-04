@@ -279,6 +279,14 @@ class MagiClient:
         """admin-turn-log"""
         return AdminTurnLogResponse.from_cbor(self._transport.call("MagiService", "admin-turn-log", req.to_cbor()))
 
+    def admin_search_knowledge(self, req: AdminSearchKnowledgeRequest) -> AdminSearchKnowledgeResponse:
+        """admin-search-knowledge"""
+        return AdminSearchKnowledgeResponse.from_cbor(self._transport.call("MagiService", "admin-search-knowledge", req.to_cbor()))
+
+    def admin_knowledge_entity(self, req: AdminKnowledgeEntityRequest) -> AdminKnowledgeEntityResponse:
+        """admin-knowledge-entity"""
+        return AdminKnowledgeEntityResponse.from_cbor(self._transport.call("MagiService", "admin-knowledge-entity", req.to_cbor()))
+
     def put_runner_package(self, req: PutRunnerPackageRequest) -> PutRunnerPackageResponse:
         """put-runner-package"""
         return PutRunnerPackageResponse.from_cbor(self._transport.call("MagiService", "put-runner-package", req.to_cbor()))

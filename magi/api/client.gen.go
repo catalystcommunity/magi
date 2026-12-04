@@ -849,6 +849,32 @@ func (c *MagiClient) AdminTurnLog(ctx context.Context, req AdminTurnLogRequest) 
 	return DecodeAdminTurnLogResponse(csilResp)
 }
 
+func (c *MagiClient) AdminSearchKnowledge(ctx context.Context, req AdminSearchKnowledgeRequest) (AdminSearchKnowledgeResponse, error) {
+	var csilZero AdminSearchKnowledgeResponse
+	csilReq, csilErr := EncodeAdminSearchKnowledgeRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "admin-search-knowledge", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAdminSearchKnowledgeResponse(csilResp)
+}
+
+func (c *MagiClient) AdminKnowledgeEntity(ctx context.Context, req AdminKnowledgeEntityRequest) (AdminKnowledgeEntityResponse, error) {
+	var csilZero AdminKnowledgeEntityResponse
+	csilReq, csilErr := EncodeAdminKnowledgeEntityRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "admin-knowledge-entity", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAdminKnowledgeEntityResponse(csilResp)
+}
+
 func (c *MagiClient) PutRunnerPackage(ctx context.Context, req PutRunnerPackageRequest) (PutRunnerPackageResponse, error) {
 	var csilZero PutRunnerPackageResponse
 	csilReq, csilErr := EncodePutRunnerPackageRequest(req)
