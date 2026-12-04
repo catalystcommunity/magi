@@ -5,9 +5,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 )
 
 const projectMessage = "Corndogs is our task-state service. It is a Go server with a CLI, and it speaks RPC on port 5080. Reactorcide and TallyOwl use Corndogs. The current version is 0.8.1."
@@ -238,5 +240,29 @@ func TestRememberRefusesASentenceAsTheObject(t *testing.T) {
 	out = sys.toolGate(ctx, gate, "remember", map[string]string{"subject": "Corndogs", "relation": "description", "value": strings.Repeat("word ", longValue+1)})
 	if !strings.HasPrefix(out.Out, "Not recorded:") {
 		t.Fatalf("a long value: %q", out.Out)
+	}
+}
+
+// "Miticase has no production environment yet" is a fact: the value
+// "none", kept only when the message says no. The fact line tells the
+// model that there is none. Another negative object still goes.
+func TestThingNotesNone(t *testing.T) {
+	text := "Miticase is a risk register product for organizations. Miticase has no production environment yet."
+	out := guardThingNotes([]noteItem{
+		{Subject: "Miticase", Relation: "deployed-at", Value: "none"},
+		{Subject: "Miticase", Relation: "uses", Object: "not Reactorcide"},
+	}, text)
+	if len(out) != 1 || out[0].Value != "none" || out[0].Object != "" {
+		t.Fatalf("kept %+v", out)
+	}
+	if out := guardThingNotes([]noteItem{{Subject: "Miticase", Relation: "deployed-at", Value: "none"}}, "Miticase is a risk register product for organizations."); len(out) != 0 {
+		t.Fatalf("none with no word of no: %+v", out)
+	}
+	line := factLine(knowledgeapi.Claim{Subject: "ent_m", Relation: "deployed-at", Value: ptr("none"), Supported: true, Owners: []string{"me"}}, map[string]string{"ent_m": "Miticase"}, "me", time.Now())
+	if !strings.Contains(line, "Miticase deployed-at none (there is no such thing: the person said so") {
+		t.Fatalf("line %q", line)
+	}
+	if line := factLine(knowledgeapi.Claim{Subject: "ent_m", Relation: "deployed-at", Value: ptr("miticase.example.local"), Supported: true, Owners: []string{"me"}}, map[string]string{"ent_m": "Miticase"}, "me", time.Now()); strings.Contains(line, "no such thing") {
+		t.Fatalf("line %q", line)
 	}
 }

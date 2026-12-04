@@ -187,6 +187,10 @@ var thingSingle = map[string]bool{"is-a": true, "started-on": true, "formerly-na
 // notObject matches an object or a value that says what is not the case.
 var notObject = regexp.MustCompile(`(?i)^(not|no|never|none)\b`)
 
+// noneValue matches an object or a value that says that the subject has
+// no such thing. A fact with the value "none" says it.
+var noneValue = regexp.MustCompile(`(?i)^(none|none yet|nothing|no)$`)
+
 // thingChange matches the words of a change or a correction that the note
 // taker needs before Magi applies its change to a message about things.
 var thingChange = regexp.MustCompile(`(?i)\b(switched|moved|changed|instead|anymore|any more|no longer|not anymore|stopped|renamed|replaced|removed|forget|there is no)\b`)
@@ -239,7 +243,14 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		if other == "" {
 			other = it.Value
 		}
+		// "Miticase has no production environment yet": the model gives
+		// "deployed-at none". It is a fact, and without it a question about
+		// production found only the test deployment, and the answer was
+		// "yes". The message must say it with a word of "no".
+		none := noneValue.MatchString(other) && negated.MatchString(text)
 		switch {
+		case none:
+			it.Object, it.Value = "", "none"
 		case thingText[it.Relation] || numberFirst.MatchString(other):
 			it.Object, it.Value = "", other
 		case len(strings.Fields(other)) > 5:
@@ -262,7 +273,7 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 				it.Subject = thing
 			}
 		}
-		if !strings.Contains(folded, foldText(it.Subject)) || !inWords(folded, it.Object+it.Value) {
+		if !strings.Contains(folded, foldText(it.Subject)) || (!none && !inWords(folded, it.Object+it.Value)) {
 			continue
 		}
 		// What a thing is has a few words, not a paragraph.
@@ -273,7 +284,7 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 			continue
 		}
 		// "X uses not Reactorcide": a thing that is not there is no object.
-		if notObject.MatchString(it.Object + it.Value) {
+		if !none && notObject.MatchString(it.Object+it.Value) {
 			continue
 		}
 		key := foldText(it.Subject) + "|" + it.Relation + "|" + foldText(it.Object+it.Value)

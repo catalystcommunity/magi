@@ -105,6 +105,11 @@ func factLine(c knowledgeapi.Claim, label map[string]string, owner string, now t
 	}
 	line := fmt.Sprintf("%s %s %s", firstNonEmpty(label[c.Subject], c.Subject), c.Relation, other)
 	var notes []string
+	// "Miticase deployed-at none": a model read it as a deployment, and
+	// answered that Miticase has production.
+	if c.Object == nil && noneValue.MatchString(other) {
+		notes = append(notes, "there is no such thing: the person said so")
+	}
 	if n := ageNote(c.Relation, other, now); n != "" && c.Status != "ended" {
 		notes = append(notes, n)
 	}
