@@ -60,3 +60,9 @@ On 2026-12-03 two such changes got their approvals one after the other.
 The first got the turn. The second waited in `merge-wait` two times,
 then merged onto the default branch with the first change, and its
 release had both changes.
+
+On 2026-12-04 a change with the gate `review` merged on the forge while
+a change with the gate `task` had the turn. The first change waited in
+`rebuild-wait` three times. Then it got the turn, and the runner built
+the newest default branch. That build had both changes, and
+`pr-release` released it.
