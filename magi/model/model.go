@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +22,10 @@ type Message struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
+	// ReasoningContent is the thinking of a reasoning model (llama-server
+	// gives it apart from the content). A client with KeepReasoning sends
+	// it back in the assistant messages of the turn; others drop it.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 	// Served and Skipped are not sent. Served is the model that wrote the
 	// reply. Skipped has one "model: error" entry for each endpoint of a
 	// Chain that failed before it.
@@ -51,6 +56,60 @@ type Client struct {
 	HTTP    *http.Client
 	// Attempts is the number of tries. 0 means 4.
 	Attempts int
+	// Sampling is the sampling of the model (from its model card). A field
+	// that is nil is not sent, except the temperature: its default is 0.3.
+	Sampling Sampling
+	// KeepReasoning sends the reasoning of earlier assistant messages back
+	// to the model (Qwen4 "preserve_thinking"). Without it, Magi drops it.
+	KeepReasoning bool
+}
+
+// Sampling is the sampling of one model.
+type Sampling struct {
+	Temperature     *float64
+	TopP            *float64
+	TopK            *int
+	MinP            *float64
+	PresencePenalty *float64
+}
+
+// defaultTemperature is the temperature of a model with no sampling in
+// the catalog.
+const defaultTemperature = 0.3
+
+// FromAttributes reads the sampling and the reasoning rule of a model from
+// its catalog attributes: "sampling.temperature", "sampling.top_p",
+// "sampling.top_k", "sampling.min_p", "sampling.presence_penalty", and
+// "reasoning.keep" ("true"). A value that is not a number is an error.
+func FromAttributes(attrs map[string]string) (Sampling, bool, error) {
+	var s Sampling
+	num := func(k string) (*float64, error) {
+		v, ok := attrs[k]
+		if !ok || strings.TrimSpace(v) == "" {
+			return nil, nil
+		}
+		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return nil, fmt.Errorf("attribute %s: %q is not a number", k, v)
+		}
+		return &f, nil
+	}
+	var err error
+	for _, f := range []struct {
+		key string
+		to  **float64
+	}{{"sampling.temperature", &s.Temperature}, {"sampling.top_p", &s.TopP}, {"sampling.min_p", &s.MinP}, {"sampling.presence_penalty", &s.PresencePenalty}} {
+		if *f.to, err = num(f.key); err != nil {
+			return Sampling{}, false, err
+		}
+	}
+	if k, err := num("sampling.top_k"); err != nil {
+		return Sampling{}, false, err
+	} else if k != nil {
+		n := int(*k)
+		s.TopK = &n
+	}
+	return s, strings.TrimSpace(attrs["reasoning.keep"]) == "true", nil
 }
 
 // Chatter is one model endpoint or a chain of endpoints.
@@ -172,6 +231,10 @@ type request struct {
 	Tools       []map[string]any `json:"tools,omitempty"`
 	MaxTokens   int              `json:"max_tokens,omitempty"`
 	Temperature float64          `json:"temperature"`
+	TopP        *float64         `json:"top_p,omitempty"`
+	TopK        *int             `json:"top_k,omitempty"`
+	MinP        *float64         `json:"min_p,omitempty"`
+	Presence    *float64         `json:"presence_penalty,omitempty"`
 	// ResponseFormat limits the answer (see ChatSchema).
 	ResponseFormat map[string]any `json:"response_format,omitempty"`
 }
@@ -190,7 +253,7 @@ type response struct {
 // Chat sends one request and returns the assistant message.
 // It retries on connection errors, 429, and 5xx responses.
 func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool, maxTokens int) (Message, error) {
-	req := request{Model: c.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: 0.3}
+	req := c.request(msgs, maxTokens)
 	for _, t := range tools {
 		req.Tools = append(req.Tools, map[string]any{"type": "function", "function": map[string]any{
 			"name": t.Name, "description": t.Description, "parameters": t.Parameters,
@@ -202,9 +265,36 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool, maxToke
 // ChatSchema is Chat with no tools, where the answer is JSON that agrees
 // with schema.
 func (c *Client) ChatSchema(ctx context.Context, msgs []Message, schema map[string]any, maxTokens int) (Message, error) {
-	req := request{Model: c.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: 0.3,
-		ResponseFormat: map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "strict": true, "schema": schema}}}
+	req := c.request(msgs, maxTokens)
+	req.ResponseFormat = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "strict": true, "schema": schema}}
 	return c.send(ctx, req)
+}
+
+// request is a request with the sampling of the client. The reasoning of
+// earlier assistant messages goes only to a client with KeepReasoning.
+func (c *Client) request(msgs []Message, maxTokens int) request {
+	if !c.KeepReasoning {
+		// A copy: the caller keeps its messages as they are.
+		var kept []Message
+		for i, m := range msgs {
+			if m.ReasoningContent != "" {
+				if kept == nil {
+					kept = append([]Message(nil), msgs...)
+				}
+				kept[i].ReasoningContent = ""
+			}
+		}
+		if kept != nil {
+			msgs = kept
+		}
+	}
+	s := c.Sampling
+	temp := defaultTemperature
+	if s.Temperature != nil {
+		temp = *s.Temperature
+	}
+	return request{Model: c.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: temp,
+		TopP: s.TopP, TopK: s.TopK, MinP: s.MinP, Presence: s.PresencePenalty}
 }
 
 func (c *Client) send(ctx context.Context, req request) (Message, error) {

@@ -314,3 +314,23 @@ func TestDecision(t *testing.T) {
 		t.Fatalf("gate no: %+v %v", g, on)
 	}
 }
+
+// The sampling of a model card is in its catalog attributes; the client
+// sends it. A value that is not a number skips the model.
+func TestModelClientSampling(t *testing.T) {
+	r := &ModelRouter{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m := modelsapi.Model{Name: "qwen4", Endpoint: modelsapi.Endpoint{BaseUrl: "http://m.example.local/v1/", Model: "qwen4"},
+		Attributes: map[string]string{"sampling.temperature": "1.0", "sampling.top_k": "20", "reasoning.keep": "true"}}
+	c, ok := r.client(m)
+	if !ok || c.Sampling.Temperature == nil || *c.Sampling.Temperature != 1.0 || c.Sampling.TopK == nil || *c.Sampling.TopK != 20 || !c.KeepReasoning {
+		t.Fatalf("client %+v %v", c, ok)
+	}
+	m.Attributes = map[string]string{"sampling.temperature": "warm"}
+	if _, ok := r.client(m); ok {
+		t.Fatal("a bad sampling value made a client")
+	}
+	m.Attributes = nil
+	if c, ok := r.client(m); !ok || c.Sampling.Temperature != nil || c.KeepReasoning {
+		t.Fatalf("no attributes: %+v", c)
+	}
+}

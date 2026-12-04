@@ -147,6 +147,26 @@ tag that puts it in the chain of a different task. When its host must load
 it, the load takes the GPU from the usual model for the time of the round
 and 20 minutes after it.
 
+## Sampling of a model
+
+The catalog entry of a model can give the sampling of its model card in
+its attributes. Magi sends it in each request to that model:
+
+| Attribute | Request field |
+| --- | --- |
+| `sampling.temperature` | `temperature` (default 0.3 when the entry has none) |
+| `sampling.top_p` | `top_p` |
+| `sampling.top_k` | `top_k` |
+| `sampling.min_p` | `min_p` |
+| `sampling.presence_penalty` | `presence_penalty` |
+| `reasoning.keep` | `true`: the reasoning of earlier assistant messages of the turn goes back to the model (`reasoning_content`) |
+
+A value that is not a number makes Magi skip the model, with a warning in
+the log. Set the values of the model card: a thinking model that runs at
+a different temperature, or with its reasoning dropped, scores lower than
+it can. The turn eval takes the same attributes in
+`MAGI_TURN_EVAL_ATTRS` (`key=value`, with commas).
+
 ## One request
 
 `MagiService/say` and `MagiService/decision` take `model`, a selector for

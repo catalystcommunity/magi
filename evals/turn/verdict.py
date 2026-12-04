@@ -33,7 +33,8 @@ def run_eval(tree, args, out, log):
     """Runs TestTurnEval in a source tree. The results go to out."""
     env = dict(os.environ, MAGI_TURN_EVAL_URL=args.url, MAGI_TURN_EVAL_MODEL=args.model,
                MAGI_TURN_EVAL_CASES=str(Path(args.set).resolve()), MAGI_TURN_EVAL_OUT=str(out),
-               MAGI_TURN_EVAL_RUNS=str(args.runs), MAGI_TURN_EVAL_ONLY=args.only or "")
+               MAGI_TURN_EVAL_RUNS=str(args.runs), MAGI_TURN_EVAL_ONLY=args.only or "",
+               MAGI_TURN_EVAL_ATTRS=args.attrs or "")
     # The path is absolute: tools/test-db.sh runs its command from its own
     # repository, which is the candidate.
     test = f"cd '{Path(tree).resolve()}/magi' && GOWORK=off go test -count=1 -timeout 0 ./compose/ -run '^TestTurnEval$' -v"
@@ -126,6 +127,8 @@ def main(argv=None):
     ap.add_argument("--model", required=True)
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--only", help="case ids, with commas")
+    ap.add_argument("--attrs", help="catalog attributes of the model (sampling of its card), key=value with commas, "
+                    "for example sampling.temperature=1.0,sampling.top_p=0.95,reasoning.keep=true")
     ap.add_argument("--out", default=str(ROOT / "evals/turn/results"))
     ap.add_argument("--label", default="")
     args = ap.parse_args(argv)
