@@ -9607,6 +9607,542 @@ func DecodeAdminTurnLogResponse(csilData []byte) (AdminTurnLogResponse, error) {
 	return csilDecAdminTurnLogResponse(csilRoot)
 }
 
+// csilEncAdminEntity builds the canonical CBOR value tree for a AdminEntity.
+func csilEncAdminEntity(csilV AdminEntity, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 7)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
+	csilEntries = append(csilEntries, cborEntry{cborText("label"), cborText(csilV.Label)})
+	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("aliases"), csilE.val(cborEncArray(csilV.Aliases, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Summary != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("summary"), cborText((*csilV.Summary))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminEntity reconstructs a AdminEntity from a decoded CBOR value tree.
+func csilDecAdminEntity(csilRoot cborValue) (AdminEntity, error) {
+	var csilOut AdminEntity
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "kind")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Kind = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "label")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Label = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "aliases")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Aliases = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "summary"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Summary = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "owners")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Owners = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "updated_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UpdatedMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminEntity encodes a AdminEntity to canonical CSIL CBOR bytes.
+func EncodeAdminEntity(csilV AdminEntity) ([]byte, error) {
+	return cborEncodeE(csilEncAdminEntity(csilV, 0))
+}
+
+// DecodeAdminEntity decodes canonical CSIL CBOR bytes into a AdminEntity.
+func DecodeAdminEntity(csilData []byte) (AdminEntity, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminEntity
+		return csilZero, csilErr
+	}
+	return csilDecAdminEntity(csilRoot)
+}
+
+// csilEncAdminFact builds the canonical CBOR value tree for a AdminFact.
+func csilEncAdminFact(csilV AdminFact, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 12)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Value != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("value"), cborText((*csilV.Value))})
+	}
+	if csilV.Object != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("object"), cborText((*csilV.Object))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	csilEntries = append(csilEntries, cborEntry{cborText("subject"), cborText(csilV.Subject)})
+	csilEntries = append(csilEntries, cborEntry{cborText("relation"), cborText(csilV.Relation)})
+	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
+	if csilV.ValidToMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("valid_to_ms"), cborUint((*csilV.ValidToMs))})
+	}
+	if csilV.ObjectLabel != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("object_label"), cborText((*csilV.ObjectLabel))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("subject_label"), cborText(csilV.SubjectLabel)})
+	if csilV.ValidFromMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("valid_from_ms"), cborUint((*csilV.ValidFromMs))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminFact reconstructs a AdminFact from a decoded CBOR value tree.
+func csilDecAdminFact(csilRoot cborValue) (AdminFact, error) {
+	var csilOut AdminFact
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "subject")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Subject = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "subject_label")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.SubjectLabel = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "relation")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Relation = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "object"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Object = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "object_label"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ObjectLabel = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "value"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Value = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "status")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Status = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "owners")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Owners = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "valid_from_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ValidFromMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "valid_to_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ValidToMs = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "created_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CreatedMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminFact encodes a AdminFact to canonical CSIL CBOR bytes.
+func EncodeAdminFact(csilV AdminFact) ([]byte, error) {
+	return cborEncodeE(csilEncAdminFact(csilV, 0))
+}
+
+// DecodeAdminFact decodes canonical CSIL CBOR bytes into a AdminFact.
+func DecodeAdminFact(csilData []byte) (AdminFact, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminFact
+		return csilZero, csilErr
+	}
+	return csilDecAdminFact(csilRoot)
+}
+
+// csilEncAdminSearchKnowledgeRequest builds the canonical CBOR value tree for a AdminSearchKnowledgeRequest.
+func csilEncAdminSearchKnowledgeRequest(csilV AdminSearchKnowledgeRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	if csilV.Kind != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText((*csilV.Kind))})
+	}
+	if csilV.Text != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText((*csilV.Text))})
+	}
+	if csilV.Limit != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("limit"), cborUint((*csilV.Limit))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecAdminSearchKnowledgeRequest reconstructs a AdminSearchKnowledgeRequest from a decoded CBOR value tree.
+func csilDecAdminSearchKnowledgeRequest(csilRoot cborValue) (AdminSearchKnowledgeRequest, error) {
+	var csilOut AdminSearchKnowledgeRequest
+	if csilField, csilOk := cborMapGet(csilRoot, "text"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Text = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "kind"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Kind = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "limit"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Limit = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminSearchKnowledgeRequest encodes a AdminSearchKnowledgeRequest to canonical CSIL CBOR bytes.
+func EncodeAdminSearchKnowledgeRequest(csilV AdminSearchKnowledgeRequest) ([]byte, error) {
+	return cborEncodeE(csilEncAdminSearchKnowledgeRequest(csilV, 0))
+}
+
+// DecodeAdminSearchKnowledgeRequest decodes canonical CSIL CBOR bytes into a AdminSearchKnowledgeRequest.
+func DecodeAdminSearchKnowledgeRequest(csilData []byte) (AdminSearchKnowledgeRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminSearchKnowledgeRequest
+		return csilZero, csilErr
+	}
+	return csilDecAdminSearchKnowledgeRequest(csilRoot)
+}
+
+// csilEncAdminSearchKnowledgeResponse builds the canonical CBOR value tree for a AdminSearchKnowledgeResponse.
+func csilEncAdminSearchKnowledgeResponse(csilV AdminSearchKnowledgeResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("names"), csilE.val(cborEncMap(csilV.Names, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("entities"), csilE.val(cborEncArray(csilV.Entities, func(csilElem AdminEntity) (cborValue, error) { return csilEncAdminEntity(csilElem, csilDepth+1) }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminSearchKnowledgeResponse reconstructs a AdminSearchKnowledgeResponse from a decoded CBOR value tree.
+func csilDecAdminSearchKnowledgeResponse(csilRoot cborValue) (AdminSearchKnowledgeResponse, error) {
+	var csilOut AdminSearchKnowledgeResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "entities")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminEntity, error) { return cborDecArray(csilV, csilDecAdminEntity) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Entities = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "names")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) (map[string]string, error) { return cborDecMap(csilV, cborAsText, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Names = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminSearchKnowledgeResponse encodes a AdminSearchKnowledgeResponse to canonical CSIL CBOR bytes.
+func EncodeAdminSearchKnowledgeResponse(csilV AdminSearchKnowledgeResponse) ([]byte, error) {
+	return cborEncodeE(csilEncAdminSearchKnowledgeResponse(csilV, 0))
+}
+
+// DecodeAdminSearchKnowledgeResponse decodes canonical CSIL CBOR bytes into a AdminSearchKnowledgeResponse.
+func DecodeAdminSearchKnowledgeResponse(csilData []byte) (AdminSearchKnowledgeResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminSearchKnowledgeResponse
+		return csilZero, csilErr
+	}
+	return csilDecAdminSearchKnowledgeResponse(csilRoot)
+}
+
+// csilEncAdminKnowledgeEntityRequest builds the canonical CBOR value tree for a AdminKnowledgeEntityRequest.
+func csilEncAdminKnowledgeEntityRequest(csilV AdminKnowledgeEntityRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Depth != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("depth"), cborUint((*csilV.Depth))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecAdminKnowledgeEntityRequest reconstructs a AdminKnowledgeEntityRequest from a decoded CBOR value tree.
+func csilDecAdminKnowledgeEntityRequest(csilRoot cborValue) (AdminKnowledgeEntityRequest, error) {
+	var csilOut AdminKnowledgeEntityRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "depth"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Depth = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminKnowledgeEntityRequest encodes a AdminKnowledgeEntityRequest to canonical CSIL CBOR bytes.
+func EncodeAdminKnowledgeEntityRequest(csilV AdminKnowledgeEntityRequest) ([]byte, error) {
+	return cborEncodeE(csilEncAdminKnowledgeEntityRequest(csilV, 0))
+}
+
+// DecodeAdminKnowledgeEntityRequest decodes canonical CSIL CBOR bytes into a AdminKnowledgeEntityRequest.
+func DecodeAdminKnowledgeEntityRequest(csilData []byte) (AdminKnowledgeEntityRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminKnowledgeEntityRequest
+		return csilZero, csilErr
+	}
+	return csilDecAdminKnowledgeEntityRequest(csilRoot)
+}
+
+// csilEncAdminKnowledgeEntityResponse builds the canonical CBOR value tree for a AdminKnowledgeEntityResponse.
+func csilEncAdminKnowledgeEntityResponse(csilV AdminKnowledgeEntityResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 5)
+	csilEntries = append(csilEntries, cborEntry{cborText("facts"), csilE.val(cborEncArray(csilV.Facts, func(csilElem AdminFact) (cborValue, error) { return csilEncAdminFact(csilElem, csilDepth+1) }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("links"), csilE.val(cborEncArray(csilV.Links, func(csilElem AdminFact) (cborValue, error) { return csilEncAdminFact(csilElem, csilDepth+1) }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("names"), csilE.val(cborEncMap(csilV.Names, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("entity"), csilE.val(csilEncAdminEntity(csilV.Entity, csilDepth+1))})
+	csilEntries = append(csilEntries, cborEntry{cborText("neighbors"), csilE.val(cborEncArray(csilV.Neighbors, func(csilElem AdminEntity) (cborValue, error) { return csilEncAdminEntity(csilElem, csilDepth+1) }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminKnowledgeEntityResponse reconstructs a AdminKnowledgeEntityResponse from a decoded CBOR value tree.
+func csilDecAdminKnowledgeEntityResponse(csilRoot cborValue) (AdminKnowledgeEntityResponse, error) {
+	var csilOut AdminKnowledgeEntityResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "entity")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (csilDecAdminEntity)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Entity = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "facts")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminFact, error) { return cborDecArray(csilV, csilDecAdminFact) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Facts = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "neighbors")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminEntity, error) { return cborDecArray(csilV, csilDecAdminEntity) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Neighbors = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "links")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminFact, error) { return cborDecArray(csilV, csilDecAdminFact) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Links = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "names")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) (map[string]string, error) { return cborDecMap(csilV, cborAsText, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Names = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminKnowledgeEntityResponse encodes a AdminKnowledgeEntityResponse to canonical CSIL CBOR bytes.
+func EncodeAdminKnowledgeEntityResponse(csilV AdminKnowledgeEntityResponse) ([]byte, error) {
+	return cborEncodeE(csilEncAdminKnowledgeEntityResponse(csilV, 0))
+}
+
+// DecodeAdminKnowledgeEntityResponse decodes canonical CSIL CBOR bytes into a AdminKnowledgeEntityResponse.
+func DecodeAdminKnowledgeEntityResponse(csilData []byte) (AdminKnowledgeEntityResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminKnowledgeEntityResponse
+		return csilZero, csilErr
+	}
+	return csilDecAdminKnowledgeEntityResponse(csilRoot)
+}
+
 // csilEncPutRunnerPackageRequest builds the canonical CBOR value tree for a PutRunnerPackageRequest.
 func csilEncPutRunnerPackageRequest(csilV PutRunnerPackageRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

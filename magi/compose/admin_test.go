@@ -42,7 +42,7 @@ func adminEnv(t *testing.T, cfg Config, services map[string]map[string]func(cont
 	}
 	// The scopes of the service token of magi (deploy/README.md).
 	svcTok := tok("service:magi", authn.KindService,
-		"conversation:act-as", "conversation:admin", "knowledge:act-as", "artifacts:act-as", "workflow:act-as", "workflow:worker",
+		"conversation:act-as", "conversation:admin", "knowledge:act-as", "knowledge:read-all", "artifacts:act-as", "workflow:act-as", "workflow:worker",
 		"execution:act-as", "source:act-as", "release:operate", "release:read", "speech:lexicon")
 	// Each service name maps to the Config URL field of that service. The
 	// harness sets a field only when it is empty, so a test can point one

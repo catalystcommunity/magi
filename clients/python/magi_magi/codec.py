@@ -4351,6 +4351,214 @@ def _admin_turn_log_response_from_cbor(data: bytes) -> "AdminTurnLogResponse":
 AdminTurnLogResponse.to_cbor = _admin_turn_log_response_to_cbor
 AdminTurnLogResponse.from_cbor = staticmethod(_admin_turn_log_response_from_cbor)
 
+def _encode_admin_entity_value(v: "AdminEntity") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_m["kind"] = v.kind
+    csil_m["label"] = v.label
+    csil_m["owners"] = v.owners
+    csil_m["aliases"] = v.aliases
+    csil_x = v.summary
+    if csil_x is not None:
+        csil_m["summary"] = csil_x
+    csil_m["updated_ms"] = v.updated_ms
+    return csil_m
+
+def _decode_admin_entity_value(tree: Any) -> "AdminEntity":
+    tree = _csil_expect_map(tree)
+    return AdminEntity(
+        id=_csil_expect_text(tree["id"]),
+        kind=_csil_expect_text(tree["kind"]),
+        label=_csil_expect_text(tree["label"]),
+        aliases=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["aliases"])],
+        summary=(None if tree.get("summary") is None else _csil_expect_text(tree["summary"])),
+        owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
+        updated_ms=_csil_expect_uint(tree["updated_ms"]),
+    )
+
+
+def _admin_entity_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_entity_value(self))
+
+
+def _admin_entity_from_cbor(data: bytes) -> "AdminEntity":
+    return _decode_admin_entity_value(cbor_decode(data))
+
+
+AdminEntity.to_cbor = _admin_entity_to_cbor
+AdminEntity.from_cbor = staticmethod(_admin_entity_from_cbor)
+
+def _encode_admin_fact_value(v: "AdminFact") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_x = v.value
+    if csil_x is not None:
+        csil_m["value"] = csil_x
+    csil_x = v.object
+    if csil_x is not None:
+        csil_m["object"] = csil_x
+    csil_m["owners"] = v.owners
+    csil_m["status"] = v.status
+    csil_m["subject"] = v.subject
+    csil_m["relation"] = v.relation
+    csil_m["created_ms"] = v.created_ms
+    csil_x = v.valid_to_ms
+    if csil_x is not None:
+        csil_m["valid_to_ms"] = csil_x
+    csil_x = v.object_label
+    if csil_x is not None:
+        csil_m["object_label"] = csil_x
+    csil_m["subject_label"] = v.subject_label
+    csil_x = v.valid_from_ms
+    if csil_x is not None:
+        csil_m["valid_from_ms"] = csil_x
+    return csil_m
+
+def _decode_admin_fact_value(tree: Any) -> "AdminFact":
+    tree = _csil_expect_map(tree)
+    return AdminFact(
+        id=_csil_expect_text(tree["id"]),
+        subject=_csil_expect_text(tree["subject"]),
+        subject_label=_csil_expect_text(tree["subject_label"]),
+        relation=_csil_expect_text(tree["relation"]),
+        object=(None if tree.get("object") is None else _csil_expect_text(tree["object"])),
+        object_label=(None if tree.get("object_label") is None else _csil_expect_text(tree["object_label"])),
+        value=(None if tree.get("value") is None else _csil_expect_text(tree["value"])),
+        status=_csil_expect_text(tree["status"]),
+        owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
+        valid_from_ms=(None if tree.get("valid_from_ms") is None else _csil_expect_uint(tree["valid_from_ms"])),
+        valid_to_ms=(None if tree.get("valid_to_ms") is None else _csil_expect_uint(tree["valid_to_ms"])),
+        created_ms=_csil_expect_uint(tree["created_ms"]),
+    )
+
+
+def _admin_fact_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_fact_value(self))
+
+
+def _admin_fact_from_cbor(data: bytes) -> "AdminFact":
+    return _decode_admin_fact_value(cbor_decode(data))
+
+
+AdminFact.to_cbor = _admin_fact_to_cbor
+AdminFact.from_cbor = staticmethod(_admin_fact_from_cbor)
+
+def _encode_admin_search_knowledge_request_value(v: "AdminSearchKnowledgeRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.kind
+    if csil_x is not None:
+        csil_m["kind"] = csil_x
+    csil_x = v.text
+    if csil_x is not None:
+        csil_m["text"] = csil_x
+    csil_x = v.limit
+    if csil_x is not None:
+        csil_m["limit"] = csil_x
+    return csil_m
+
+def _decode_admin_search_knowledge_request_value(tree: Any) -> "AdminSearchKnowledgeRequest":
+    tree = _csil_expect_map(tree)
+    return AdminSearchKnowledgeRequest(
+        text=(None if tree.get("text") is None else _csil_expect_text(tree["text"])),
+        kind=(None if tree.get("kind") is None else _csil_expect_text(tree["kind"])),
+        limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
+    )
+
+
+def _admin_search_knowledge_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_search_knowledge_request_value(self))
+
+
+def _admin_search_knowledge_request_from_cbor(data: bytes) -> "AdminSearchKnowledgeRequest":
+    return _decode_admin_search_knowledge_request_value(cbor_decode(data))
+
+
+AdminSearchKnowledgeRequest.to_cbor = _admin_search_knowledge_request_to_cbor
+AdminSearchKnowledgeRequest.from_cbor = staticmethod(_admin_search_knowledge_request_from_cbor)
+
+def _encode_admin_search_knowledge_response_value(v: "AdminSearchKnowledgeResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["names"] = v.names
+    csil_m["entities"] = [_encode_admin_entity_value(csil_e) for csil_e in v.entities]
+    return csil_m
+
+def _decode_admin_search_knowledge_response_value(tree: Any) -> "AdminSearchKnowledgeResponse":
+    tree = _csil_expect_map(tree)
+    return AdminSearchKnowledgeResponse(
+        entities=[_decode_admin_entity_value(csil_e) for csil_e in _csil_expect_array(tree["entities"])],
+        names={_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["names"]).items()},
+    )
+
+
+def _admin_search_knowledge_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_search_knowledge_response_value(self))
+
+
+def _admin_search_knowledge_response_from_cbor(data: bytes) -> "AdminSearchKnowledgeResponse":
+    return _decode_admin_search_knowledge_response_value(cbor_decode(data))
+
+
+AdminSearchKnowledgeResponse.to_cbor = _admin_search_knowledge_response_to_cbor
+AdminSearchKnowledgeResponse.from_cbor = staticmethod(_admin_search_knowledge_response_from_cbor)
+
+def _encode_admin_knowledge_entity_request_value(v: "AdminKnowledgeEntityRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_x = v.depth
+    if csil_x is not None:
+        csil_m["depth"] = csil_x
+    return csil_m
+
+def _decode_admin_knowledge_entity_request_value(tree: Any) -> "AdminKnowledgeEntityRequest":
+    tree = _csil_expect_map(tree)
+    return AdminKnowledgeEntityRequest(
+        id=_csil_expect_text(tree["id"]),
+        depth=(None if tree.get("depth") is None else _csil_expect_uint(tree["depth"])),
+    )
+
+
+def _admin_knowledge_entity_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_knowledge_entity_request_value(self))
+
+
+def _admin_knowledge_entity_request_from_cbor(data: bytes) -> "AdminKnowledgeEntityRequest":
+    return _decode_admin_knowledge_entity_request_value(cbor_decode(data))
+
+
+AdminKnowledgeEntityRequest.to_cbor = _admin_knowledge_entity_request_to_cbor
+AdminKnowledgeEntityRequest.from_cbor = staticmethod(_admin_knowledge_entity_request_from_cbor)
+
+def _encode_admin_knowledge_entity_response_value(v: "AdminKnowledgeEntityResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["facts"] = [_encode_admin_fact_value(csil_e) for csil_e in v.facts]
+    csil_m["links"] = [_encode_admin_fact_value(csil_e) for csil_e in v.links]
+    csil_m["names"] = v.names
+    csil_m["entity"] = _encode_admin_entity_value(v.entity)
+    csil_m["neighbors"] = [_encode_admin_entity_value(csil_e) for csil_e in v.neighbors]
+    return csil_m
+
+def _decode_admin_knowledge_entity_response_value(tree: Any) -> "AdminKnowledgeEntityResponse":
+    tree = _csil_expect_map(tree)
+    return AdminKnowledgeEntityResponse(
+        entity=_decode_admin_entity_value(tree["entity"]),
+        facts=[_decode_admin_fact_value(csil_e) for csil_e in _csil_expect_array(tree["facts"])],
+        neighbors=[_decode_admin_entity_value(csil_e) for csil_e in _csil_expect_array(tree["neighbors"])],
+        links=[_decode_admin_fact_value(csil_e) for csil_e in _csil_expect_array(tree["links"])],
+        names={_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["names"]).items()},
+    )
+
+
+def _admin_knowledge_entity_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_knowledge_entity_response_value(self))
+
+
+def _admin_knowledge_entity_response_from_cbor(data: bytes) -> "AdminKnowledgeEntityResponse":
+    return _decode_admin_knowledge_entity_response_value(cbor_decode(data))
+
+
+AdminKnowledgeEntityResponse.to_cbor = _admin_knowledge_entity_response_to_cbor
+AdminKnowledgeEntityResponse.from_cbor = staticmethod(_admin_knowledge_entity_response_from_cbor)
+
 def _encode_put_runner_package_request_value(v: "PutRunnerPackageRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["os"] = v.os

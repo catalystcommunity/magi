@@ -22,6 +22,9 @@ import (
 const (
 	ScopeActAs = "knowledge:act-as"
 	ScopeAdmin = "knowledge:admin"
+	// ScopeReadAll permits "all" on search, about, and neighbors: an
+	// operator view of the records of all owners, with no write.
+	ScopeReadAll = "knowledge:read-all"
 
 	defaultLimit = 50
 	maxLimit     = 500
@@ -60,6 +63,21 @@ func (s *Service) who(ctx context.Context, actFor *string) (store.Who, error) {
 		return store.Who{}, err
 	}
 	return store.Who{Subject: subject, Principals: ps, All: p.Has(ScopeAdmin)}, nil
+}
+
+// readWho is who for a read. With all, the caller reads the records of
+// all owners: it needs knowledge:read-all or knowledge:admin.
+func (s *Service) readWho(ctx context.Context, actFor *string, all *bool) (store.Who, error) {
+	w, err := s.who(ctx, actFor)
+	if err != nil || all == nil || !*all {
+		return w, err
+	}
+	p, _ := rpc.Caller(ctx)
+	if !p.Has(ScopeReadAll) && !p.Has(ScopeAdmin) {
+		return store.Who{}, rpc.Denied("all needs %s", ScopeReadAll)
+	}
+	w.All = true
+	return w, nil
 }
 
 // trusted reports whether the caller can set any owners.
@@ -461,7 +479,7 @@ func (s *Service) Search(ctx context.Context, req api.SearchRequest) (api.Search
 			return api.SearchResponse{}, rpc.Invalid("types must be from %s", strings.Join(recordTypes, ", "))
 		}
 	}
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.readWho(ctx, req.ActFor, req.All)
 	if err != nil {
 		return api.SearchResponse{}, err
 	}
@@ -483,7 +501,7 @@ func (s *Service) Search(ctx context.Context, req api.SearchRequest) (api.Search
 }
 
 func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutResponse, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.readWho(ctx, req.ActFor, req.All)
 	if err != nil {
 		return api.AboutResponse{}, err
 	}
@@ -492,7 +510,7 @@ func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutRes
 }
 
 func (s *Service) Neighbors(ctx context.Context, req api.NeighborsRequest) (api.NeighborsResponse, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.readWho(ctx, req.ActFor, req.All)
 	if err != nil {
 		return api.NeighborsResponse{}, err
 	}

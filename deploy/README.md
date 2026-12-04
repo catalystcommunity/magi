@@ -43,7 +43,7 @@ Make the issuer key and the service tokens with the identity command:
 ```sh
 identity keygen --issuer magi --out issuer.json --public issuer-public.json
 identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
-  --scopes conversation:act-as,conversation:admin,knowledge:act-as,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,identity:roles
+  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,identity:roles
 identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
   --scopes workflow:worker,execution:act-as,artifacts:act-as
 ```

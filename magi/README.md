@@ -809,11 +809,18 @@ any signed-in person can read it.
 | `admin-list-chats` | The chats of all people, newest first | `admin.chats` |
 | `admin-read-chat` | One chat: summary and the newest messages | `admin.chats` |
 | `admin-turn-log` | The turn log (the model calls) of a persona reply | `admin.chats` |
+| `admin-search-knowledge` | The entities of all people that match words or a kind; the names of the owners | `admin.knowledge` |
+| `admin-knowledge-entity` | One entity: its facts (also ended ones), the linked entities to a depth of 1 to 3, the facts between them | `admin.knowledge` |
 
 Magi reads the records with its service token (`workflow:act-as`). The runs
 come newest first. The limit is 50 by default and 500 at most. There is no
 filter on the owner: the workflow service does not offer one. Magi cuts each
 value of the run data at 4096 bytes and adds a mark that says that it is cut.
+
+The knowledge views read the knowledge service with `all` and the scope
+`knowledge:read-all` of the service token of Magi: the records of all
+owners, with no write (decision record 0022). The web client draws the
+linked entities of an entity as a mermaid graph.
 
 The chat views read the conversation service with the service token of Magi
 (`conversation:act-as`). `admin-list-chats` filters by `person` or `persona`.

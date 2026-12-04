@@ -1216,6 +1216,74 @@ export interface AdminTurnLogResponse {
 }
 
 /**
+ * The knowledge graph of all people (role "admin.knowledge", decision
+ * record 0022). owners are the subjects and groups that own a record.
+ * names gives the display name of each owner that signed in.
+ */
+export interface AdminEntity {
+  id: string;
+  kind: string;
+  label: string;
+  aliases: string[];
+  summary?: string;
+  owners: string[];
+  updatedMs: number;
+}
+
+/**
+ * A fact: the subject, the relation, and an object (an entity) or a value.
+ * status: "current", "ended", "replaced", or "retracted".
+ */
+export interface AdminFact {
+  id: string;
+  subject: string;
+  subjectLabel: string;
+  relation: string;
+  object?: string;
+  objectLabel?: string;
+  value?: string;
+  status: string;
+  owners: string[];
+  validFromMs?: number;
+  validToMs?: number;
+  createdMs: number;
+}
+
+/**
+ * text: words of a label, an alias, or a summary; empty: the entities
+ * that changed last. kind: only entities of that kind. limit: default 50,
+ * at most 500.
+ */
+export interface AdminSearchKnowledgeRequest {
+  text?: string;
+  kind?: string;
+  limit?: number;
+}
+
+export interface AdminSearchKnowledgeResponse {
+  entities: AdminEntity[];
+  names: Record<string, string>;
+}
+
+/**
+ * facts: the facts with the entity as subject or object, also the facts
+ * that ended. neighbors: the entities that facts link to the entity, to
+ * depth (default 1, at most 3); links: the current facts between them.
+ */
+export interface AdminKnowledgeEntityRequest {
+  id: string;
+  depth?: number;
+}
+
+export interface AdminKnowledgeEntityResponse {
+  entity: AdminEntity;
+  facts: AdminFact[];
+  neighbors: AdminEntity[];
+  links: AdminFact[];
+  names: Record<string, string>;
+}
+
+/**
  * Operator calls (scope "magi:operate", or a subject in MAGI_ADMINS).
  * A runner package is a gzip tar file with magi-runner and apprentice/.
  * set-runner-release tells runners to update to version; each runner

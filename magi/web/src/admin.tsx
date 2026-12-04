@@ -17,6 +17,8 @@ export function Admin() {
     <p class="lede">The state of this Magi. The run views check the role of the caller on the server; the runner list is open to every signed-in person.</p>
     <h2>Runs</h2>
     <p><a href="#/admin-runs">Runs</a>: the runs of all people, with their steps and outputs.</p>
+    <h2>Knowledge</h2>
+    <p><a href="#/admin-knowledge">Knowledge graph</a>: what Magi knows for all people, with the facts and links of each thing.</p>
     <h2>Runners</h2>
     <Show when={error}><p class="error">Could not read the runners: {error}</p></Show>
     <Show when={() => release()}><p class="quiet">Runner release {() => release()}.</p></Show>

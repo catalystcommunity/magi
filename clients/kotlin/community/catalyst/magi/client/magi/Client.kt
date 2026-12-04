@@ -212,6 +212,12 @@ class MagiClient(private val transport: Transport) {
     fun adminTurnLog(request: AdminTurnLogRequest): AdminTurnLogResponse {
         return decode<AdminTurnLogResponse>(transport.call("MagiService", "admin-turn-log", encode(request)))
     }
+    fun adminSearchKnowledge(request: AdminSearchKnowledgeRequest): AdminSearchKnowledgeResponse {
+        return decode<AdminSearchKnowledgeResponse>(transport.call("MagiService", "admin-search-knowledge", encode(request)))
+    }
+    fun adminKnowledgeEntity(request: AdminKnowledgeEntityRequest): AdminKnowledgeEntityResponse {
+        return decode<AdminKnowledgeEntityResponse>(transport.call("MagiService", "admin-knowledge-entity", encode(request)))
+    }
     fun putRunnerPackage(request: PutRunnerPackageRequest): PutRunnerPackageResponse {
         return decode<PutRunnerPackageResponse>(transport.call("MagiService", "put-runner-package", encode(request)))
     }

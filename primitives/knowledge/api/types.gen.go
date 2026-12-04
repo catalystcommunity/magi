@@ -302,6 +302,7 @@ type SearchRequest struct {
 	IncludeEnded *bool    `json:"include_ended,omitempty" yaml:"include_ended,omitempty"`
 	Limit        *uint64  `json:"limit,omitempty" yaml:"limit,omitempty"`
 	ActFor       *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	All          *bool    `json:"all,omitempty" yaml:"all,omitempty"`
 }
 
 // Hit represents a structured data type
@@ -326,6 +327,7 @@ type AboutRequest struct {
 	AtMs         *uint64 `json:"at_ms,omitempty" yaml:"at_ms,omitempty"`
 	IncludeEnded *bool   `json:"include_ended,omitempty" yaml:"include_ended,omitempty"`
 	ActFor       *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	All          *bool   `json:"all,omitempty" yaml:"all,omitempty"`
 }
 
 // AboutResponse represents a structured data type
@@ -346,6 +348,7 @@ type NeighborsRequest struct {
 	Depth    *uint64 `json:"depth,omitempty" yaml:"depth,omitempty"`
 	Limit    *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
 	ActFor   *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	All      *bool   `json:"all,omitempty" yaml:"all,omitempty"`
 }
 
 // NeighborsResponse represents a structured data type

@@ -3547,6 +3547,170 @@ fun adminTurnLogResponseFromCborValue(cbor: CborValue): AdminTurnLogResponse {
 /** Decode CSIL CBOR bytes into a AdminTurnLogResponse. */
 fun adminTurnLogResponseFromCbor(bytes: ByteArray): AdminTurnLogResponse = adminTurnLogResponseFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a AdminEntity (deep, canonical key order). */
+fun AdminEntity.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    csilEntries.add(CborValue.CText("kind") to CborValue.CText(this.kind))
+    csilEntries.add(CborValue.CText("label") to CborValue.CText(this.label))
+    csilEntries.add(CborValue.CText("owners") to CborValue.CArray((this.owners).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("aliases") to CborValue.CArray((this.aliases).map { csilE -> CborValue.CText(csilE) }))
+    this.summary?.let { csilV -> csilEntries.add(CborValue.CText("summary") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminEntity to canonical CSIL CBOR bytes. */
+fun AdminEntity.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminEntity from a decoded CBOR value tree. */
+fun adminEntityFromCborValue(cbor: CborValue): AdminEntity {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val kind = CsilCbor.asText(CsilCbor.require(cbor, "kind"))
+    val label = CsilCbor.asText(CsilCbor.require(cbor, "label"))
+    val aliases = CsilCbor.asArray(CsilCbor.require(cbor, "aliases")).map { csilE -> CsilCbor.asText(csilE) }
+    val summary = CsilCbor.mapGet(cbor, "summary")?.let { csilV -> CsilCbor.asText(csilV) }
+    val owners = CsilCbor.asArray(CsilCbor.require(cbor, "owners")).map { csilE -> CsilCbor.asText(csilE) }
+    val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
+    return AdminEntity(id = id, kind = kind, label = label, aliases = aliases, summary = summary, owners = owners, updatedMs = updatedMs)
+}
+
+/** Decode CSIL CBOR bytes into a AdminEntity. */
+fun adminEntityFromCbor(bytes: ByteArray): AdminEntity = adminEntityFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminFact (deep, canonical key order). */
+fun AdminFact.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.value?.let { csilV -> csilEntries.add(CborValue.CText("value") to CborValue.CText(csilV)) }
+    this.`object`?.let { csilV -> csilEntries.add(CborValue.CText("object") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("owners") to CborValue.CArray((this.owners).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
+    csilEntries.add(CborValue.CText("subject") to CborValue.CText(this.subject))
+    csilEntries.add(CborValue.CText("relation") to CborValue.CText(this.relation))
+    csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
+    this.validToMs?.let { csilV -> csilEntries.add(CborValue.CText("valid_to_ms") to CborValue.CUint(csilV)) }
+    this.objectLabel?.let { csilV -> csilEntries.add(CborValue.CText("object_label") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("subject_label") to CborValue.CText(this.subjectLabel))
+    this.validFromMs?.let { csilV -> csilEntries.add(CborValue.CText("valid_from_ms") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminFact to canonical CSIL CBOR bytes. */
+fun AdminFact.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminFact from a decoded CBOR value tree. */
+fun adminFactFromCborValue(cbor: CborValue): AdminFact {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val subject = CsilCbor.asText(CsilCbor.require(cbor, "subject"))
+    val subjectLabel = CsilCbor.asText(CsilCbor.require(cbor, "subject_label"))
+    val relation = CsilCbor.asText(CsilCbor.require(cbor, "relation"))
+    val `object` = CsilCbor.mapGet(cbor, "object")?.let { csilV -> CsilCbor.asText(csilV) }
+    val objectLabel = CsilCbor.mapGet(cbor, "object_label")?.let { csilV -> CsilCbor.asText(csilV) }
+    val value = CsilCbor.mapGet(cbor, "value")?.let { csilV -> CsilCbor.asText(csilV) }
+    val status = CsilCbor.asText(CsilCbor.require(cbor, "status"))
+    val owners = CsilCbor.asArray(CsilCbor.require(cbor, "owners")).map { csilE -> CsilCbor.asText(csilE) }
+    val validFromMs = CsilCbor.mapGet(cbor, "valid_from_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val validToMs = CsilCbor.mapGet(cbor, "valid_to_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
+    return AdminFact(id = id, subject = subject, subjectLabel = subjectLabel, relation = relation, `object` = `object`, objectLabel = objectLabel, value = value, status = status, owners = owners, validFromMs = validFromMs, validToMs = validToMs, createdMs = createdMs)
+}
+
+/** Decode CSIL CBOR bytes into a AdminFact. */
+fun adminFactFromCbor(bytes: ByteArray): AdminFact = adminFactFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminSearchKnowledgeRequest (deep, canonical key order). */
+fun AdminSearchKnowledgeRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.kind?.let { csilV -> csilEntries.add(CborValue.CText("kind") to CborValue.CText(csilV)) }
+    this.text?.let { csilV -> csilEntries.add(CborValue.CText("text") to CborValue.CText(csilV)) }
+    this.limit?.let { csilV -> csilEntries.add(CborValue.CText("limit") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminSearchKnowledgeRequest to canonical CSIL CBOR bytes. */
+fun AdminSearchKnowledgeRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminSearchKnowledgeRequest from a decoded CBOR value tree. */
+fun adminSearchKnowledgeRequestFromCborValue(cbor: CborValue): AdminSearchKnowledgeRequest {
+    val text = CsilCbor.mapGet(cbor, "text")?.let { csilV -> CsilCbor.asText(csilV) }
+    val kind = CsilCbor.mapGet(cbor, "kind")?.let { csilV -> CsilCbor.asText(csilV) }
+    val limit = CsilCbor.mapGet(cbor, "limit")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminSearchKnowledgeRequest(text = text, kind = kind, limit = limit)
+}
+
+/** Decode CSIL CBOR bytes into a AdminSearchKnowledgeRequest. */
+fun adminSearchKnowledgeRequestFromCbor(bytes: ByteArray): AdminSearchKnowledgeRequest = adminSearchKnowledgeRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminSearchKnowledgeResponse (deep, canonical key order). */
+fun AdminSearchKnowledgeResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("names") to CborValue.CMap((this.names).map { (csilK, csilV) -> CborValue.CText(csilK) to CborValue.CText(csilV) }))
+    csilEntries.add(CborValue.CText("entities") to CborValue.CArray((this.entities).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminSearchKnowledgeResponse to canonical CSIL CBOR bytes. */
+fun AdminSearchKnowledgeResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminSearchKnowledgeResponse from a decoded CBOR value tree. */
+fun adminSearchKnowledgeResponseFromCborValue(cbor: CborValue): AdminSearchKnowledgeResponse {
+    val entities = CsilCbor.asArray(CsilCbor.require(cbor, "entities")).map { csilE -> adminEntityFromCborValue(csilE) }
+    val names = CsilCbor.asMap(CsilCbor.require(cbor, "names")).associate { (csilK, csilV) -> CsilCbor.asText(csilK) to CsilCbor.asText(csilV) }
+    return AdminSearchKnowledgeResponse(entities = entities, names = names)
+}
+
+/** Decode CSIL CBOR bytes into a AdminSearchKnowledgeResponse. */
+fun adminSearchKnowledgeResponseFromCbor(bytes: ByteArray): AdminSearchKnowledgeResponse = adminSearchKnowledgeResponseFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminKnowledgeEntityRequest (deep, canonical key order). */
+fun AdminKnowledgeEntityRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.depth?.let { csilV -> csilEntries.add(CborValue.CText("depth") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminKnowledgeEntityRequest to canonical CSIL CBOR bytes. */
+fun AdminKnowledgeEntityRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminKnowledgeEntityRequest from a decoded CBOR value tree. */
+fun adminKnowledgeEntityRequestFromCborValue(cbor: CborValue): AdminKnowledgeEntityRequest {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val depth = CsilCbor.mapGet(cbor, "depth")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminKnowledgeEntityRequest(id = id, depth = depth)
+}
+
+/** Decode CSIL CBOR bytes into a AdminKnowledgeEntityRequest. */
+fun adminKnowledgeEntityRequestFromCbor(bytes: ByteArray): AdminKnowledgeEntityRequest = adminKnowledgeEntityRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminKnowledgeEntityResponse (deep, canonical key order). */
+fun AdminKnowledgeEntityResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("facts") to CborValue.CArray((this.facts).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("links") to CborValue.CArray((this.links).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("names") to CborValue.CMap((this.names).map { (csilK, csilV) -> CborValue.CText(csilK) to CborValue.CText(csilV) }))
+    csilEntries.add(CborValue.CText("entity") to this.entity.toCborValue())
+    csilEntries.add(CborValue.CText("neighbors") to CborValue.CArray((this.neighbors).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminKnowledgeEntityResponse to canonical CSIL CBOR bytes. */
+fun AdminKnowledgeEntityResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminKnowledgeEntityResponse from a decoded CBOR value tree. */
+fun adminKnowledgeEntityResponseFromCborValue(cbor: CborValue): AdminKnowledgeEntityResponse {
+    val entity = adminEntityFromCborValue(CsilCbor.require(cbor, "entity"))
+    val facts = CsilCbor.asArray(CsilCbor.require(cbor, "facts")).map { csilE -> adminFactFromCborValue(csilE) }
+    val neighbors = CsilCbor.asArray(CsilCbor.require(cbor, "neighbors")).map { csilE -> adminEntityFromCborValue(csilE) }
+    val links = CsilCbor.asArray(CsilCbor.require(cbor, "links")).map { csilE -> adminFactFromCborValue(csilE) }
+    val names = CsilCbor.asMap(CsilCbor.require(cbor, "names")).associate { (csilK, csilV) -> CsilCbor.asText(csilK) to CsilCbor.asText(csilV) }
+    return AdminKnowledgeEntityResponse(entity = entity, facts = facts, neighbors = neighbors, links = links, names = names)
+}
+
+/** Decode CSIL CBOR bytes into a AdminKnowledgeEntityResponse. */
+fun adminKnowledgeEntityResponseFromCbor(bytes: ByteArray): AdminKnowledgeEntityResponse = adminKnowledgeEntityResponseFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a PutRunnerPackageRequest (deep, canonical key order). */
 fun PutRunnerPackageRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -5573,6 +5737,12 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is AdminReadChatResponse -> value.toCborValue()
     is AdminTurnLogRequest -> value.toCborValue()
     is AdminTurnLogResponse -> value.toCborValue()
+    is AdminEntity -> value.toCborValue()
+    is AdminFact -> value.toCborValue()
+    is AdminSearchKnowledgeRequest -> value.toCborValue()
+    is AdminSearchKnowledgeResponse -> value.toCborValue()
+    is AdminKnowledgeEntityRequest -> value.toCborValue()
+    is AdminKnowledgeEntityResponse -> value.toCborValue()
     is PutRunnerPackageRequest -> value.toCborValue()
     is PutRunnerPackageResponse -> value.toCborValue()
     is SetRunnerReleaseRequest -> value.toCborValue()
@@ -5788,6 +5958,12 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     AdminReadChatResponse::class -> adminReadChatResponseFromCborValue(cbor)
     AdminTurnLogRequest::class -> adminTurnLogRequestFromCborValue(cbor)
     AdminTurnLogResponse::class -> adminTurnLogResponseFromCborValue(cbor)
+    AdminEntity::class -> adminEntityFromCborValue(cbor)
+    AdminFact::class -> adminFactFromCborValue(cbor)
+    AdminSearchKnowledgeRequest::class -> adminSearchKnowledgeRequestFromCborValue(cbor)
+    AdminSearchKnowledgeResponse::class -> adminSearchKnowledgeResponseFromCborValue(cbor)
+    AdminKnowledgeEntityRequest::class -> adminKnowledgeEntityRequestFromCborValue(cbor)
+    AdminKnowledgeEntityResponse::class -> adminKnowledgeEntityResponseFromCborValue(cbor)
     PutRunnerPackageRequest::class -> putRunnerPackageRequestFromCborValue(cbor)
     PutRunnerPackageResponse::class -> putRunnerPackageResponseFromCborValue(cbor)
     SetRunnerReleaseRequest::class -> setRunnerReleaseRequestFromCborValue(cbor)

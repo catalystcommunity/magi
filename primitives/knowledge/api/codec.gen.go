@@ -3445,7 +3445,10 @@ func csilEncSearchRequest(csilV SearchRequest, csilDepth int) (cborValue, error)
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 8)
+	csilEntries := make(cborMap, 0, 9)
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
 	if csilV.Kind != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText((*csilV.Kind))})
 	}
@@ -3531,6 +3534,13 @@ func csilDecSearchRequest(csilRoot cborValue) (SearchRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
 	}
 	return csilOut, nil
 }
@@ -3712,8 +3722,11 @@ func csilEncAboutRequest(csilV AboutRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
 	if csilV.AtMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint((*csilV.AtMs))})
 	}
@@ -3760,6 +3773,13 @@ func csilDecAboutRequest(csilRoot cborValue) (AboutRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
 	}
 	return csilOut, nil
 }
@@ -3899,8 +3919,11 @@ func csilEncNeighborsRequest(csilV NeighborsRequest, csilDepth int) (cborValue, 
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
 	if csilV.Depth != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("depth"), cborUint((*csilV.Depth))})
 	}
@@ -3957,6 +3980,13 @@ func csilDecNeighborsRequest(csilRoot cborValue) (NeighborsRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
 	}
 	return csilOut, nil
 }
