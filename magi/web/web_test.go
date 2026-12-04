@@ -27,6 +27,13 @@ func TestVersionedFiles(t *testing.T) {
 			t.Fatalf("%s: %d", f[1], rec.Code)
 		}
 	}
+	// /web-version gives the hash of the files that the page names, and no
+	// cache keeps it.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/web-version", nil))
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(m[1], "/s/"+rec.Body.String()+"/") {
+		t.Fatalf("web-version %d %q %q for %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String(), m[1])
+	}
 	if !strings.Contains(page, `"solid-js": "/s/`) {
 		t.Fatalf("no import map for solid-js: %s", page)
 	}

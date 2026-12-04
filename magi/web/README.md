@@ -26,6 +26,10 @@ build does not need TypeScript.
   `solid-js/h/jsx-runtime` to `src/jsx-runtime.ts`, not to Solid's file.
 - `web.go` changes each `/s/@/` in `index.html` to `/s/<content hash>/`. A
   new build has new file URLs, so caches never mix two builds.
+- `/web-version` gives the content hash of the build. An open page compares
+  it with the hash of its own files every 5 minutes and when the tab is
+  visible again. After a new build, the page shows a bar with a Reload
+  button: an open page runs its old code until it loads again.
 
 ## Rules for the JSX
 

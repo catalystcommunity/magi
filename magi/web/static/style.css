@@ -232,6 +232,8 @@ button.about:hover { color: var(--harbor); }
 .run-data td { min-width: 0; }
 .run-data pre { margin: 0; max-height: 24rem; overflow-y: auto; }
 /* The page is a flex column that scrolls: the graph keeps its height. */
+/* After a new build: the page offers a reload. */
+.update-bar { position: fixed; left: 50%; top: 4.5rem; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--harbor); color: var(--sky); border: 1px solid var(--apricot); box-shadow: 0 4px 16px rgba(0,0,0,.15); max-width: calc(100vw - 2rem); }
 .kg-graph { overflow-x: auto; margin: 0.5rem 0 1rem; min-height: 3rem; flex-shrink: 0; }
 .kg-facts td:nth-child(4), .kg-facts td:nth-child(6) { white-space: nowrap; }
 .kg-graph svg { max-width: none; height: auto; }
