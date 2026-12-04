@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -108,6 +109,74 @@ func TestGuardThingNotes(t *testing.T) {
 	// The is-a value is also the summary of a thing with none.
 	if tool, args := out[0].toolCall(""); tool != "remember" || args["summary"] != "task-state service" || args["value"] != "task-state service" {
 		t.Fatalf("is-a call: %s %v", tool, args)
+	}
+}
+
+// The model gave parts as subjects (the items of a live message about
+// Miticase): the fact is of the thing that the message names. What a part
+// is does not say what the thing is.
+func TestGuardThingNotesPartAsSubject(t *testing.T) {
+	text := "The first is Miticase. Miticase is a risk register product for organizations. The API is defined in CSIL and the API is the authority. The tenant API and the dashboard API are written in Go, and the web apps are TypeScript with Zest."
+	out := guardThingNotes([]noteItem{
+		{Subject: "Miticase", Relation: "is-a", Value: "risk register product for organizations"},
+		{Subject: "Miticase API", Relation: "defined-in", Value: "CSIL"},
+		{Subject: "Miticase API", Relation: "is-a", Value: "authority"},
+		{Subject: "Miticase tenant API", Relation: "written-in", Value: "Go"},
+		{Subject: "Miticase dashboard API", Relation: "written-in", Value: "Go"},
+		{Subject: "Miticase web apps", Relation: "written-in", Value: "TypeScript"},
+		{Subject: "Miticase web apps", Relation: "built-with", Value: "Zest"},
+		{Subject: "frontend apps", Relation: "uses", Value: "Zest"}, // not in the message, no name at the start
+	}, text)
+	var got []string
+	for _, it := range out {
+		got = append(got, it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+	}
+	want := "Miticase is-a risk register product for organizations; Miticase defined-in CSIL; Miticase written-in Go; Miticase written-in TypeScript; Miticase built-with Zest"
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("kept:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
+	}
+}
+
+// seqFake gives its answers in order.
+type seqFake struct {
+	answers []string
+	got     [][]model.Message
+}
+
+func (f *seqFake) Chat(context.Context, []model.Message, []model.Tool, int) (model.Message, error) {
+	return model.Message{}, nil
+}
+
+func (f *seqFake) ChatSchema(_ context.Context, msgs []model.Message, _ map[string]any, _ int) (model.Message, error) {
+	f.got = append(f.got, msgs)
+	a := f.answers[0]
+	f.answers = f.answers[1:]
+	return model.Message{Role: "assistant", Content: a}, nil
+}
+
+// One item with most of the message in it is a failure of the model: one
+// more call with a correction. A second such answer stays (the checks drop
+// it), and a short message with one fact is no failure.
+func TestThingNotesBlobGetsOneMoreCall(t *testing.T) {
+	blobItem := func(v string) string {
+		return `{"items":[{"subject":"Corndogs","subject_kind":"","relation":"is-a","object":"","object_kind":"","value":` + strconv.Quote(v) + `}]}`
+	}
+	good := `{"items":[{"subject":"Corndogs","subject_kind":"","relation":"port","object":"","object_kind":"","value":"5080"},{"subject":"Reactorcide","subject_kind":"","relation":"uses","object":"Corndogs","object_kind":"","value":""}]}`
+	f := &seqFake{answers: []string{blobItem(projectMessage), good}}
+	items, _, err := takeThingNotesWith(context.Background(), f, projectMessage, nil)
+	if err != nil || len(items) != 2 || len(f.got) != 2 {
+		t.Fatalf("items %+v, calls %d, err %v", items, len(f.got), err)
+	}
+	if second := f.got[1]; len(second) != 4 || second[2].Role != "assistant" || !strings.Contains(second[3].Content, "one item for each fact") {
+		t.Fatalf("second call: %+v", second)
+	}
+	f = &seqFake{answers: []string{blobItem(projectMessage), blobItem(projectMessage)}}
+	if items, _, _ := takeThingNotesWith(context.Background(), f, projectMessage, nil); len(items) != 1 || len(f.got) != 2 {
+		t.Fatalf("two blobs: items %d, calls %d", len(items), len(f.got))
+	}
+	f = &seqFake{answers: []string{blobItem("task-state service")}}
+	if _, _, _ = takeThingNotesWith(context.Background(), f, projectMessage, nil); len(f.got) != 1 {
+		t.Fatalf("a short value got a second call")
 	}
 }
 

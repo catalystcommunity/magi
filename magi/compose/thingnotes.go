@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -111,17 +112,39 @@ func (s *System) takeThingNotes(ctx context.Context, text string, before []conve
 }
 
 func takeThingNotesWith(ctx context.Context, sc model.SchemaChatter, text string, before []conversationapi.Utterance) ([]noteItem, string, error) {
-	m, err := sc.ChatSchema(ctx, []model.Message{{Role: "system", Content: thingNotesPrompt}, {Role: "user", Content: thingInput(text, before)}}, thingSchema, 6000)
-	if err != nil {
-		return nil, m.Served, err
+	msgs := []model.Message{{Role: "system", Content: thingNotesPrompt}, {Role: "user", Content: thingInput(text, before)}}
+	for try := 0; ; try++ {
+		m, err := sc.ChatSchema(ctx, msgs, thingSchema, 6000)
+		if err != nil {
+			return nil, m.Served, err
+		}
+		var out struct {
+			Items []noteItem `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(m.Content)), &out); err != nil {
+			return nil, m.Served, fmt.Errorf("thing notes answer is not JSON: %w", err)
+		}
+		if try > 0 || !blob(out.Items, text) {
+			return out.Items, m.Served, nil
+		}
+		msgs = append(msgs, model.Message{Role: "assistant", Content: m.Content}, model.Message{Role: "user", Content: blobFixed})
 	}
-	var out struct {
-		Items []noteItem `json:"items"`
+}
+
+// A model that usually gives one item for each fact sometimes gave one item
+// with most of the message as its value (live, 2026-12-04: a message about
+// Longhouse with 11 facts). The checks drop such an item, so the message
+// recorded nothing. The same call again gave the 11 items: one more call
+// with a correction.
+const blobFixed = "(Magi check) Your answer put most of the message into one item. Give one item for each fact of the message, as the rules say: a subject, a relation, and a name or a short value."
+
+// blob tells if items is one item that holds most of the words of text.
+func blob(items []noteItem, text string) bool {
+	if len(items) != 1 {
+		return false
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(m.Content)), &out); err != nil {
-		return nil, m.Served, fmt.Errorf("thing notes answer is not JSON: %w", err)
-	}
-	return out.Items, m.Served, nil
+	n := len(strings.Fields(items[0].Object + " " + items[0].Value))
+	return n > 14 && 2*n >= len(strings.Fields(text))
 }
 
 // thingInput is the user message: the conversation before (so that "it"
@@ -230,6 +253,15 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		// second thing for a second kind. The kind "thing" agrees with each
 		// kind that is there.
 		it.SubjectKind, it.ObjectKind = "", ""
+		// A part as the subject ("Miticase tenant API written-in Go", for
+		// "the tenant API ... are written in Go"): the message has no such
+		// name, and the fact is of the thing. What the part is (is-a) is not
+		// what the thing is.
+		if !strings.Contains(folded, foldText(it.Subject)) {
+			if thing := namedPrefix(folded, it.Subject); thing != "" && it.Relation != "is-a" {
+				it.Subject = thing
+			}
+		}
 		if !strings.Contains(folded, foldText(it.Subject)) || !inWords(folded, it.Object+it.Value) {
 			continue
 		}
@@ -253,6 +285,22 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		out = append(out, it)
 	}
 	return out
+}
+
+// namedPrefix gives the longest start of subject, shorter than subject,
+// that the folded text has and that starts with a capital letter (a name),
+// or "".
+func namedPrefix(folded, subject string) string {
+	ws := strings.Fields(subject)
+	if len(ws) < 2 || !unicode.IsUpper([]rune(ws[0])[0]) {
+		return ""
+	}
+	for n := len(ws) - 1; n >= 1; n-- {
+		if p := strings.Join(ws[:n], " "); strings.Contains(folded, foldText(p)) {
+			return p
+		}
+	}
+	return ""
 }
 
 // mergeThingNotes gives the items to apply for one message. With fewer
