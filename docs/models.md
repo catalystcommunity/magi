@@ -14,7 +14,7 @@ Each model has:
 | `name` | `gemma-4-12b-notetaker` |
 | `description` | "Tuned for the note taker. Other tasks: not measured." |
 | `endpoint` | `base_url` (`http://<host name>.revconn/v1` for an inference host that connects out), `model`, `key_ref` |
-| `tags` | `local`, `hosted`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker` |
+| `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker` |
 | `attributes` | `base: gemma-4-12b`, `gpu: rx7600`, `context: 32768` |
 | `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price |
 | `scores` | eval results, for example `notetaker/data5-test: 0.93` |
@@ -197,6 +197,32 @@ Magi caches a selection for 30 seconds. Its log has the task, the models,
 and the reason of each (`model selection`). Each answer has the model that
 gave it (`Served`, in the turn log).
 
+## Agents for text conversations
+
+An inference host can answer a model name with a command-line coding
+agent: Claude Code or Codex, with the sign-in of the person who owns the
+host (`primitives/inference/README.md`, "Agents";
+`docs/decisions/0024-agent-models.md`). Give such a model the tag
+`agent`, not `hosted`: it costs no money for each token, so a selector
+with `"none": ["hosted"]` can choose it.
+
+- `persona-turn` and `persona.engineering` name the Claude agent:
+  `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}`.
+  The local models with tools come after it. Thus the conversations
+  continue while the evals use the GPUs.
+- The background tasks of a turn keep the local model first. `thing-notes`
+  names the local model, and the agent with the tag `schema` comes after
+  it. `note-taker` ranks the tuned adapter first.
+- The Codex agent has only the tags `agent` and `codex`, so no task
+  selects it. A persona conversation has private data, and the person
+  permits Codex only for public repositories.
+- Speech to text, text to speech, and the decision models stay local.
+  Give no agent the tag `decide`.
+- An agent answers in seconds to a minute. Give its catalog entry
+  `timeout_s` above the `timeout` of the agent on the host, and
+  `attempts` 1: a failed agent goes to the next model, not to the same
+  agent again.
+
 ## Decisions on small GPUs
 
 A decision model reads a prompt once and gives probabilities of a few
@@ -221,8 +247,8 @@ date.
 
 | Task | Selector | Why |
 | --- | --- | --- |
-| `persona-turn` | `{"name": "gemma-4-12b-vr1", "all": ["tools"]}` | The local models first (free), then the hosted models |
-| `persona.engineering` | `{"name": "glm-5.3", "all": ["tools"]}` | Archimedes does engineering work, which needs the large model; then the local models |
+| `persona-turn` | `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}` | The Claude agent first: it needs no GPU, so the conversations continue while evals use the GPUs. Then the local models |
+| `persona.engineering` | `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}` | Archimedes does engineering work, which needs the large model; then the local models |
 
 ## Scores from evals
 

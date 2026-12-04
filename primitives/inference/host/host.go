@@ -67,7 +67,10 @@ type Config struct {
 	// Engines are more engines of the host. One engine runs at a time:
 	// Engine, until Magi loads a different one (Load). After the hold of a
 	// load ends, the host goes back to Engine.
-	Engines  []Engine
+	Engines []Engine
+	// Agents are model names that a command-line coding agent answers
+	// (agent.go). They run next to the engine, and use no GPU.
+	Agents   []Agent
 	Rules    Rules
 	IdleStop time.Duration // stop the engine after this time without requests
 	// KeepWarm: start the engine when the host starts and each time the
@@ -94,6 +97,8 @@ type Host struct {
 	// each one.
 	engines []Engine
 	proxies []*httputil.ReverseProxy
+	// agents are the agents by model name.
+	agents map[string]*agentRunner
 
 	// checkMu protects the entire check operation so only one check runs at
 	// a time. This ensures the sample that the host read last is stored last.
@@ -144,6 +149,10 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	}
 	h := &Host{cfg: cfg, sampler: s, ver: v, log: log, now: time.Now}
 	h.engines = append([]Engine{cfg.Engine}, cfg.Engines...)
+	h.agents = map[string]*agentRunner{}
+	for _, a := range cfg.Agents {
+		h.agents[a.Model] = newAgentRunner(a)
+	}
 	for _, e := range h.engines {
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", e.Port))
 		proxy := httputil.NewSingleHostReverseProxy(target)
@@ -255,6 +264,12 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, ok := h.agents[req.Model]; ok {
+		// An agent is always there: the engine of the host stays.
+		st := h.statusLocked()
+		h.detailLocked(&st)
+		return st, nil
+	}
 	i, ok := h.engineOf(req.Model)
 	if !ok || req.Model == "" {
 		return api.Status{}, rpc.NotFound("no model %q on this host", req.Model)
@@ -530,6 +545,9 @@ func (h *Host) detailLocked(st *api.Status) {
 		st.EngineMib = ptr(uint64(h.sample.EngineMiB))
 	}
 	st.Models = h.engines[h.active].names()
+	for _, a := range h.cfg.Agents {
+		st.Models = append(st.Models, a.Model)
+	}
 	if len(h.engines) > 1 {
 		st.Loadable = []string{}
 		for _, e := range h.engines {
@@ -599,6 +617,13 @@ func (h *Host) OpenAI() http.Handler {
 			r.Body.Close()
 			setBody(r, b)
 			model = modelOf(b)
+			if a, ok := h.agents[model]; ok {
+				// An agent needs no engine: it answers also while the
+				// machine is busy or a different engine runs.
+				r.Header.Del("Authorization")
+				h.serveAgent(w, r, a, b)
+				return
+			}
 		}
 		i, err := h.acquire(r.Context(), model)
 		if err != nil {
@@ -614,7 +639,7 @@ func (h *Host) OpenAI() http.Handler {
 		e, proxy := h.engines[i], h.proxies[i]
 		r.Header.Del("Authorization")
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
-			e.writeModels(w)
+			e.writeModels(w, h.cfg.Agents)
 			return
 		}
 		if r.Method == http.MethodPost && len(e.Models) > 0 {
