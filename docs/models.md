@@ -150,7 +150,10 @@ and 20 minutes after it.
 ## Sampling of a model
 
 The catalog entry of a model can give the sampling of its model card in
-its attributes. Magi sends it in each request to that model:
+its attributes. Magi sends it in each request to that model: the calls of
+the personas, and the calls of the apprentice through the model proxy of
+the runners (the proxy puts the values of the card in place of the
+sampling of the apprentice):
 
 | Attribute | Request field |
 | --- | --- |

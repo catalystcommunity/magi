@@ -435,3 +435,40 @@ func TestModelProxyStreamsCatalog(t *testing.T) {
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The proxy sends the sampling of the model card (catalog attributes) in
+// place of the sampling of the runner, to each model of the chain with its
+// own values. A model with no sampling attributes gets the body as it is.
+func TestModelProxySampling(t *testing.T) {
+	var got []map[string]any
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer provider.Close()
+	body := map[string]any{"model": "m", "temperature": 0.2, "messages": []any{}}
+	card := &runnerModel{BaseURL: provider.URL, Model: "qwen4", Attributes: map[string]string{
+		"sampling.temperature": "1.0", "sampling.top_p": "0.95", "sampling.top_k": "20", "sampling.min_p": "0", "host": "gpu-1"}}
+	plain := &runnerModel{BaseURL: provider.URL, Model: "other", Attributes: map[string]string{"host": "gpu-1"}}
+	bad := &runnerModel{BaseURL: provider.URL, Model: "bad", Attributes: map[string]string{"sampling.top_k": "many"}}
+	for _, m := range []*runnerModel{card, plain, bad} {
+		resp, err := postModel(context.Background(), provider.Client(), m, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if g := got[0]; g["temperature"] != 1.0 || g["top_p"] != 0.95 || g["top_k"] != 20.0 || g["min_p"] != 0.0 || g["presence_penalty"] != nil {
+		t.Fatalf("card model got %v", g)
+	}
+	for _, g := range got[1:] {
+		if g["temperature"] != 0.2 || g["top_p"] != nil || g["top_k"] != nil {
+			t.Fatalf("model without card sampling got %v", g)
+		}
+	}
+	if body["temperature"] != 0.2 || body["top_k"] != nil {
+		t.Fatalf("the body of the runner changed: %v", body)
+	}
+}

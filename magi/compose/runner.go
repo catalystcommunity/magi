@@ -388,7 +388,7 @@ func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 // postModel sends body to one model endpoint, with the model name of that
 // endpoint.
 func postModel(ctx context.Context, hc *http.Client, m *runnerModel, body map[string]any) (*http.Response, error) {
-	b, err := json.Marshal(body)
+	b, err := json.Marshal(withSampling(body, m.Attributes))
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +407,46 @@ func postModel(ctx context.Context, hc *http.Client, m *runnerModel, body map[st
 		return m.HTTP.Do(out)
 	}
 	return hc.Do(out)
+}
+
+// withSampling gives body with the sampling of the model card (the
+// sampling.* attributes of the catalog entry, docs/models.md) in place of
+// the sampling of the runner. The catalog has the settings of each model;
+// the apprentice sends one temperature for each model. A copy: the next
+// model of the chain gets its own sampling. With no such attributes, or a
+// bad value (the router skips such a model), body stays as it is.
+func withSampling(body map[string]any, attrs map[string]string) map[string]any {
+	s, _, err := model.FromAttributes(attrs)
+	if err != nil {
+		return body
+	}
+	set := map[string]any{}
+	if s.Temperature != nil {
+		set["temperature"] = *s.Temperature
+	}
+	if s.TopP != nil {
+		set["top_p"] = *s.TopP
+	}
+	if s.TopK != nil {
+		set["top_k"] = *s.TopK
+	}
+	if s.MinP != nil {
+		set["min_p"] = *s.MinP
+	}
+	if s.PresencePenalty != nil {
+		set["presence_penalty"] = *s.PresencePenalty
+	}
+	if len(set) == 0 {
+		return body
+	}
+	out := make(map[string]any, len(body)+len(set))
+	for k, v := range body {
+		out[k] = v
+	}
+	for k, v := range set {
+		out[k] = v
+	}
+	return out
 }
 
 // runnerModel is one endpoint of the chain of the proxy.
