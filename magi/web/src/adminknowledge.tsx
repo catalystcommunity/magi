@@ -126,7 +126,7 @@ export function AdminEntityView(props: { id: string }) {
     <Show when={r}>
       <h2>Facts</h2>
       <Show when={() => r()!.facts.length} fallback={<p class="empty">No fact names this entity.</p>}>
-        <div class="page-body"><div class="table-wrap"><table class="run-data">
+        <div class="page-body"><div class="table-wrap"><table class="run-data kg-facts">
           <thead><tr><th>Subject</th><th>Relation</th><th>Object or value</th><th>State</th><th>Owners</th><th>Since</th></tr></thead>
           <tbody>
             <For each={() => r()!.facts}>{(f: AdminFact) =>
