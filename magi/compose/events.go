@@ -132,6 +132,13 @@ func (s *System) eventRuns(ctx context.Context, owner string) ([]workflowapi.Run
 // turn acts with the dispatch of the work. A run with no persona, or of no
 // person, starts no turn.
 func (s *System) wake(ctx context.Context, a workflowapi.Assignment, report string) {
+	// Magi merges the pull request of the gates "task" and "ci" itself, some
+	// seconds later. A turn about it told the person to review a pull
+	// request that was merged already. Only with the gate "review" does the
+	// pull request wait for the person.
+	if report == "Pull request" && a.Vars["gate"] != "review" {
+		return
+	}
 	if what, ok := eventTitles[report]; ok {
 		s.wakeFor(ctx, a, report, what)
 	}
