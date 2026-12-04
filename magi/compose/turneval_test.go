@@ -619,6 +619,8 @@ func checkEvalStep(step evalStep, calls []map[string]any, reply string) []string
 //	MAGI_TURN_EVAL_OUT    the result file (JSON lines)
 //	MAGI_TURN_EVAL_RUNS   runs of each case (default 1)
 //	MAGI_TURN_EVAL_ONLY   case ids, with commas (default all)
+//	MAGI_TURN_EVAL_ATTRS  catalog attributes of the model, as key=value
+//	                      with commas ("sampling.temperature=1.0,reasoning.keep=true")
 func TestTurnEval(t *testing.T) {
 	base, name := os.Getenv("MAGI_TURN_EVAL_URL"), os.Getenv("MAGI_TURN_EVAL_MODEL")
 	if base == "" || name == "" {
@@ -639,7 +641,19 @@ func TestTurnEval(t *testing.T) {
 	defer w.Flush()
 	s := turnSystem(t)
 	evalReleaseController(t, s)
-	s.Model = &model.Client{BaseURL: strings.TrimRight(base, "/"), Model: name, HTTP: &http.Client{Timeout: 5 * time.Minute}}
+	// The same attributes as in the catalog, so that the eval runs the model
+	// as Magi runs it.
+	attrs := map[string]string{}
+	for _, kv := range strings.FieldsFunc(os.Getenv("MAGI_TURN_EVAL_ATTRS"), func(r rune) bool { return r == ',' }) {
+		k, v, _ := strings.Cut(kv, "=")
+		attrs[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	sampling, keep, err := model.FromAttributes(attrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Model = &model.Client{BaseURL: strings.TrimRight(base, "/"), Model: name, HTTP: &http.Client{Timeout: 5 * time.Minute},
+		Sampling: sampling, KeepReasoning: keep}
 	for run := 1; run <= runs; run++ {
 		for _, c := range cases {
 			if len(only) > 0 && !slices.Contains(only, c.Id) {

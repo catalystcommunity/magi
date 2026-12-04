@@ -245,8 +245,16 @@ func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 	if m.Endpoint.Attempts != nil {
 		att = int(*m.Endpoint.Attempts)
 	}
+	// The sampling of the model card is in the attributes of the catalog
+	// entry. A bad value skips the model: a wrong sampling makes a worse
+	// model, with no error to see.
+	sampling, keep, err := model.FromAttributes(m.Attributes)
+	if err != nil {
+		r.log().Warn("model catalog: sampling", "model", m.Name, "err", err)
+		return nil, false
+	}
 	return &model.Client{BaseURL: strings.TrimRight(m.Endpoint.BaseUrl, "/"), Model: m.Endpoint.Model, APIKey: key,
-		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}}, true
+		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep}, true
 }
 
 func (r *ModelRouter) log() *slog.Logger {

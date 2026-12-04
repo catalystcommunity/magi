@@ -104,8 +104,9 @@ type modelCall struct {
 }
 
 // personaTokens is the budget of one persona model call. A reasoning
-// model uses some of it to think.
-const personaTokens = 4096
+// model uses some of it to think: with a reasoning budget of 4096 tokens
+// on the server, a budget of 4096 here left no tokens for the answer.
+const personaTokens = 8192
 
 // personaAttempts is the number of times that a turn can start.
 const personaAttempts = 2
