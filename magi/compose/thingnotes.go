@@ -30,7 +30,7 @@ const thingNotesPrompt = `You keep the notes of one person. Read the newest mess
 
 Each item is one fact: subject, relation, and an object or a value.
 - subject: the name of the thing that the fact is about, in the words of the person ("Reactorcide", "Longhouse", "Dr. Rivera"). Use "me" only for a fact about the person: "my dentist is Dr. Rivera" is me, dentist, Dr. Rivera. A fact about a project, a system, a tool, a place, or an organization has that thing as its subject, also when the person says "our" or "we": "our CI system is Reactorcide" is Reactorcide, is-a, value "CI/CD system".
-- relation: short, lower case, with "-". Use one of these when it fits: is-a, uses, written-in, defined-in, generated-with, built-with, signs-in-with, integrates-with, deployed-at, test-deployment-at, runs-on, hosts, version, port, started-on, formerly-named, builds, has-part, published-at, origin. Else make a short one in the same style.
+- relation: short, lower case, with "-". Use one of these when it fits: is-a, uses, ci, written-in, defined-in, generated-with, built-with, signs-in-with, integrates-with, deployed-at, test-deployment-at, runs-on, hosts, version, port, started-on, formerly-named, builds, has-part, published-at, origin. Else make a short one in the same style.
 - object: a thing with a name (a project, system, tool, language, place, person, organization, host name). Only the name, never a sentence.
 - value: text that is not a named thing: a version, a number, a port, a date, or the few words that say what the subject is (for is-a).
 - An item has an object or a value, not the two.
@@ -39,6 +39,7 @@ Rules:
 - A part of a thing (its server, CLI, web app, test deployment, production site, website) is not a subject. The subject stays the thing, and the relation or the value names the part: "the Reactorcide coordinator is Go and its web UI uses Zest" is Reactorcide, written-in, Go and Reactorcide, web-ui-built-with, Zest. "Production is vcsstar.example.com and the test instance is vcsstar.test.example.com" is VCSStar, deployed-at, vcsstar.example.com and VCSStar, test-deployment-at, vcsstar.test.example.com.
 - The subject is the thing that does or has. "Reactorcide, TallyOwl and VCSStar use Corndogs" is three items: Reactorcide uses Corndogs, TallyOwl uses Corndogs, VCSStar uses Corndogs. Never turn it around.
 - "Zest is the UI toolkit for Longhouse and Tinku" says who uses it: Longhouse, uses, Zest and Tinku, uses, Zest.
+- A role that a thing has for the subject is the relation, not "uses": "its CI is Reactorcide" is Miticase, ci, Reactorcide.
 - A list gives one item for each member: "it is deployed at a.example.com and b.example.com" is two items.
 - Give a thing one is-a item only when the message says what it is. The value of is-a is a few words, with no list of other things in it.
 - Each item has a subject, a relation, and an object or a value. Stop when each fact of the message has its item.
