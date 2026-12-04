@@ -1,0 +1,13 @@
+[
+ "Keep the change small: change only primitives/apprentice/magi_apprentice/apprentice.py, its tests, and one README line if a behavior changes.",
+ "Context._shrink does not change the arguments of finish calls (_shrink_args does not compact the finish summary).",
+ "When the model calls finish with a summary that starts with \"[compacted\", reject that finish with a tool result that asks for the full summary.",
+ "The rejection of a finish with a \"[compacted\" stub summary does not count as a failed check.",
+ "Test: compaction keeps a finish summary.",
+ "Test: a stub summary is rejected and the next finish is accepted.",
+ "At the end of DIFF_SCRIPT, remove the intent-to-add entries again with git reset -q, so that the index is as it was before the review.",
+ "Test: the script (DIFF_SCRIPT) ends with the reset after the diff commands.",
+ "Test against a real git repository with LocalExecution (following the LocalStartContextTest pattern): after workdir_diff, a new file is still untracked (git status --short shows ??) and git stash -u works.",
+ "Verify: cd primitives/apprentice && python3 -m unittest discover -s tests -q passes.",
+ "Verify: ./tools/check.sh passes."
+]

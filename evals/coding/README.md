@@ -34,8 +34,8 @@ comments: the eval measures how good the first attempt is.
 2. **Review.** A judge model grades the diff of the candidate against the
    instructions, the approved diff, and the review lessons
    (`magi/compose/baseknowledge/review-lessons.md`): approve, small
-   comments, or reject, with the reasons. A person reads a sample of the
-   grades.
+   comments, revise, or reject, with the reasons. A person reads a sample
+   of the grades. Use `judge.py` ("Judge grade").
 3. **Hidden tests.** The test files of the approved change, put on top of
    the change of the candidate. This score is weak: the instructions tell
    the behavior, not the names, so a correct change can fail a hidden test
@@ -341,6 +341,56 @@ two. The grade of pr3 for Qwen3.6-35B-A3B did not see that the usage
 leaves out the last call. The grade of pr2 did not see that the change
 reads the instructions file with the `read_file` tool of the model, which
 cuts the text at `tool_output_chars`.
+
+### Judge grade
+
+`judge.py` gives the review score (score 2). The judge does not know the
+model or the label of a run:
+
+```sh
+python3 -I evals/coding/judge.py prepare --out DIR LABEL...
+python3 -I evals/coding/judge.py grade --out DIR --judge claude
+python3 -I evals/coding/judge.py grade --out DIR --judge codex
+python3 -I evals/coding/judge.py table --out DIR
+```
+
+- `prepare` makes one item for each run with a diff, in
+  `DIR/items/<random id>/`. An item has the instructions, the
+  requirements, the approved diff, the review lessons at the base commit,
+  the diff of the run, and `tree/` (the base with the diff of the run).
+  `DIR/map.json` keeps the label and the case of each id. Put `DIR`
+  outside the repository. A run with no diff gets the grade `reject` with
+  no judge. Run `prepare` again after more runs end; it makes only the
+  new items.
+- `grade` gives each requirement a status (done, partly, not done), lists
+  the defects (requirement, quality, edge), and gives a grade (approve,
+  small comments, revise, reject). `--judge claude` is Claude Code with
+  Opus 5.5 and only the tools that read files: it does not run the code of
+  the change, because its commands have network. `--judge codex` is Codex
+  with gpt-6.2-astra in its sandbox with no network, in a copy of the
+  item: it can run the tests. An item that failed is tried again at the
+  next `grade`.
+- `table` gives the grades of each label for each judge.
+
+The two judges are not equally strict. On the pr7 runs of three models
+(2026-12-04), Opus gave approve or small comments in 30 to 45 seconds,
+and Codex gave small comments or revise in 3 to 6 minutes. Codex ran the
+code and found crashes that Opus did not find. Compare models with one
+judge at a time, and give the agreement of the two judges.
+
+Each case has a fixed list of requirements in `requirements/<id>.json`.
+Each run of each model gets its grade against the same list. A judge
+that splits the task itself gives a different number of requirements
+for each run. To make the list of a new case:
+
+```sh
+python3 -I evals/coding/judge.py requirements pr8
+```
+
+A model makes the list from the instructions only. Read the list before
+you commit it: it must keep the words of the task and add nothing. A judge
+that cannot run code marks a "passes" requirement (tests, the check) as
+partly. This is the same for each model; the check score measures it.
 
 Grade each run, then close it:
 

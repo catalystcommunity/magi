@@ -1,0 +1,20 @@
+[
+ "Keep the change small: this is a small task (lower the model cost of apprentice tasks: fewer model calls, and the cost of each task in its result).",
+ "SYSTEM_PROMPT in primitives/apprentice/magi_apprentice/apprentice.py: add one rule after the rule \"Use the tools to inspect...\": \"Each model call costs money. When tool calls do not depend on each other, make them in one reply: for example, read three files, or read a file and search, in one reply. Read the files that the task names before you search.\"",
+ "In Apprentice.run, add the cost of each answer (the \"cost\" field, US dollars, float, in the usage of each answer) to usage[\"cost\"] as a float, next to prompt_tokens and completion_tokens.",
+ "In Apprentice.run, also add the cost of the last call at a limit to usage[\"cost\"].",
+ "In Apprentice.run, add the cached prompt tokens as usage[\"cached_tokens\"], from usage.prompt_tokens_details.cached_tokens.",
+ "A missing cost or cached_tokens field counts as 0.",
+ "primitives/apprentice/magi_apprentice/__main__.py: the JSON result line also has \"usage\" (the usage dict from Apprentice.run).",
+ "magi/runner/steps.go (work step): read usage from that JSON line.",
+ "magi/runner/steps.go (work step): add the output apprentice.cost_usd (format %.3f).",
+ "magi/runner/steps.go (work step): add the output apprentice.prompt_tokens.",
+ "magi/runner/steps.go (work step): add \" (cost $X.XXX)\" to the note \"apprentice ... after N steps\".",
+ "When there is no cost, leave the outputs (apprentice.cost_usd, apprentice.prompt_tokens) and the \" (cost $X.XXX)\" text out.",
+ "Test: a FakeModel test that two answers with cost 0.01 and 0.02 give usage[\"cost\"] 0.03 and the cached tokens.",
+ "Test: a test in magi/runner for the note and the outputs with and without a cost (use the existing tests of the work step as the pattern).",
+ "README: one line in primitives/apprentice/README.md where the result is described.",
+ "Verify: cd primitives/apprentice && python3 -m unittest discover -s tests -q passes.",
+ "Verify: cd magi && GOWORK=off go test -count=1 ./runner/ passes.",
+ "Verify: ./tools/check.sh passes."
+]
