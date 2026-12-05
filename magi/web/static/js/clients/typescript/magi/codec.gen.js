@@ -4628,11 +4628,14 @@ export function fromRunnerRunStatusRequestCbor(bytes) {
 export function toRunnerRunStatusResponseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("status", v.status);
+    if (v.release !== undefined)
+        csilMap.set("release", v.release);
     return csilMap;
 }
 export function fromRunnerRunStatusResponseCborValue(value) {
     return {
         status: asString(requireKey(value, "status")),
+        release: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "release")),
     };
 }
 export function toRunnerRunStatusResponseCbor(v) {

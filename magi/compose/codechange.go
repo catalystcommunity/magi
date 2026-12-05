@@ -362,8 +362,16 @@ git rev-parse HEAD`, msg, a.Vars["base_commit"], branch)
 	if base := a.Vars["base"]; base != "" {
 		// An eval run never merges: the grade of the eval decides, so the
 		// reviewer must not approve it.
-		review = fmt.Sprintf("The checks passed. This is an eval run (base %s): it ends at review and never merges. Reject it after the grade. The change on %s is ready for your review.", base, branch)
-		note("Eval run (base " + base + "): it ends at review; approve is refused.")
+		review = fmt.Sprintf("The checks passed. This is an eval run (base %s): it ends at review and never merges, and its environment is released. Reject it after the grade. The change on %s is ready for your review.", base, branch)
+		note("Eval run (base " + base + "): it ends at review; approve and revise are refused, and its environment is released.")
+		// No step uses the environment again: the change is on the branch
+		// and the check output is an artifact. The empty var tells cleanup
+		// and cancel that nothing is left to remove.
+		if _, err := s.Execution.Destroy(ctx, executionapi.DestroyRequest{Id: envID}); err != nil {
+			s.Log.Warn("destroy environment", "env", envID, "err", err)
+		} else {
+			out["environment"] = ""
+		}
 	}
 	s.report(ctx, a, "normal", "Ready for review", review)
 	return Result{Outcome: "pass", Outputs: out}, nil

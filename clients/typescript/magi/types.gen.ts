@@ -1737,7 +1737,9 @@ export interface RunnerPostRequest {
 
 /**
  * Status of a run whose steps this runner ran: the runner removes the
- * environments of finished runs.
+ * environments of finished runs. release is true when the run did not
+ * end but no step uses its environment again (an eval run that waits at
+ * review): the runner removes that environment too.
  */
 export interface RunnerRunStatusRequest {
   run: string;
@@ -1745,6 +1747,7 @@ export interface RunnerRunStatusRequest {
 
 export interface RunnerRunStatusResponse {
   status: string;
+  release?: boolean;
 }
 
 /**

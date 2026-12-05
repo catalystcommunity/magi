@@ -4974,6 +4974,7 @@ fun runnerRunStatusRequestFromCbor(bytes: ByteArray): RunnerRunStatusRequest = r
 fun RunnerRunStatusResponse.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
+    this.release?.let { csilV -> csilEntries.add(CborValue.CText("release") to CborValue.CBool(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -4983,7 +4984,8 @@ fun RunnerRunStatusResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborVal
 /** Reconstruct a RunnerRunStatusResponse from a decoded CBOR value tree. */
 fun runnerRunStatusResponseFromCborValue(cbor: CborValue): RunnerRunStatusResponse {
     val status = CsilCbor.asText(CsilCbor.require(cbor, "status"))
-    return RunnerRunStatusResponse(status = status)
+    val release = CsilCbor.mapGet(cbor, "release")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return RunnerRunStatusResponse(status = status, release = release)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerRunStatusResponse. */

@@ -808,7 +808,9 @@ func (r *Runner) report(ctx context.Context, st magiapi.RunnerStep, urgency, tit
 }
 
 // collect removes the environments of runs that ended, also after a
-// cancel, when no cleanup step runs.
+// cancel, when no cleanup step runs. It also removes the environment of a
+// run that Magi releases (an eval run at review), because a waiting run
+// keeps a VM of many GB.
 func (r *Runner) collect(ctx context.Context) {
 	for ctx.Err() == nil {
 		for _, id := range r.Boxes.List() {
@@ -816,8 +818,8 @@ func (r *Runner) collect(ctx context.Context) {
 			switch {
 			// Only Magi itself can say that a run is not there: a gateway
 			// answers 404 too while Magi starts, and the work must stay.
-			case rpc.CodeOf(err) == 404 && rpc.FromService(err), err == nil && (st.Status == "succeeded" || st.Status == "failed" || st.Status == "cancelled"):
-				r.Log.Info("removing environment of an ended run", "run", id)
+			case rpc.CodeOf(err) == 404 && rpc.FromService(err), err == nil && (st.Status == "succeeded" || st.Status == "failed" || st.Status == "cancelled" || deref(st.Release)):
+				r.Log.Info("removing environment of an ended or released run", "run", id, "status", st.Status)
 				if err := r.removeBox(id); err != nil {
 					r.Log.Warn("remove environment", "run", id, "err", err)
 				}

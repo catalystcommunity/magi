@@ -198,7 +198,16 @@ func (r *Runners) RunStatus(ctx context.Context, req magiapi.RunnerRunStatusRequ
 	if run.Vars["runner"] != name {
 		return magiapi.RunnerRunStatusResponse{}, rpc.NotFound("run %s not found", req.Run)
 	}
-	return magiapi.RunnerRunStatusResponse{Status: run.Status}, nil
+	res := magiapi.RunnerRunStatusResponse{Status: run.Status}
+	if run.Status == "waiting" && run.CurrentStep == "review" && run.Vars["base"] != "" {
+		// An eval run at review: approve and revise are refused, so only
+		// reject and cancel are left, and they do not use the environment.
+		// The change and the outputs are on the branch and in artifacts.
+		// A series of eval runs kept a VM for each waiting run and used all
+		// the memory of the runner host (2026-12-04).
+		res.Release = ptr(true)
+	}
+	return res, nil
 }
 
 func (r *Runners) Hello(ctx context.Context, req magiapi.RunnerHelloRequest) (magiapi.RunnerHelloResponse, error) {

@@ -959,8 +959,8 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	if base := a.Vars["base"]; base != "" {
 		// An eval run never merges: the grade of the eval decides, so the
 		// reviewer must not approve it.
-		review = fmt.Sprintf("The checks passed. This is an eval run (base %s): it ends at review and never merges. Reject it after the grade. The change on %s is ready for your review.", base, branch)
-		r.note(ctx, st, "Eval run (base "+base+"): it ends at review; approve is refused.")
+		review = fmt.Sprintf("The checks passed. This is an eval run (base %s): it ends at review and never merges, and its environment is released. Reject it after the grade. The change on %s is ready for your review.", base, branch)
+		r.note(ctx, st, "Eval run (base "+base+"): it ends at review; approve and revise are refused, and the runner releases its environment.")
 	}
 	r.report(ctx, st, "normal", "Ready for review", review+hint)
 	return Result{Outcome: "pass", Outputs: out}, nil
