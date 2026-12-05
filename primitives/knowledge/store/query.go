@@ -68,19 +68,22 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // an other thing holds many words of the question. A shorter label ("CLI")
 // is often a common word, so it does not get this part.
 //
-// The link part is a tie-breaker. Many one-off mentions can share the words
-// of the thing of the person ("calendar service from a friend's side
-// project"), and they fill the items before it. The thing of the person has
-// many links to the other things of the person. Thus each entity adds 0.5 *
-// ln(1 + L), where L is the count of current claims that the caller can read
-// and that link the entity to a different entity. A value is not a link: its
-// object is NULL, so "c.object <> c.subject" is not true. The logarithm keeps
-// the part small. One more word of the description (1.5) wins over up to 19
-// links. The name part adds 3 more than a description can add, and that wins
-// over up to 400 links.
+// The link part puts the thing of the person before one-off mentions. Many
+// mentions can share the words of the thing of the person, and they can
+// have one more word of the question ("calendar service from a friend's side
+// project" for "the calendar project"). But a question about "the calendar
+// project" means the thing of the person, and that thing has many links to
+// the other things of the person. Thus each entity adds min(ln(L), 2), where
+// L is the count of current claims that the caller can read and that link
+// the entity to a different entity. A value is not a link: its object is
+// NULL, so "c.object <> c.subject" is not true. A mention has one link
+// (written-in a language), and ln(1) is 0. Six links add 1.79: more than one
+// more word of the description (1.5) and the small label and rank parts
+// that a mention can get from it. The limit of 2 keeps two more words of
+// the description (3) and the name part above the link part.
 const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
-	+ 0.5 * ln(1 + (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
-		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))
+	+ least(ln(greatest(1, (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
+		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))), 2.0)
 	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
 	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN ' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ') > 0
 		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END

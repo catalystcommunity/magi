@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -119,49 +120,31 @@ func calendarGraph(g graph) (daybook api.Entity, mentions []api.Entity) {
 	return daybook, mentions
 }
 
-// TestSearchLinksBreakTie: when the words tie, the thing with more links
-// to the graph of the person is first. The question has the words
-// "calendar" and "service", and all eight summaries have both. The labels
-// of the mentions ("Days 1") are a little more similar to the question
-// than "Daybook", so only the links put Daybook first.
-func TestSearchLinksBreakTie(t *testing.T) {
+// TestSearchLinkedThing: the thing of the person with more links is first.
+// The question of the eval has the word "project", and only the summaries
+// of the mentions have it (1.5). The six links of Daybook (ln 6 = 1.79)
+// win over that word. One link of a mention adds nothing (ln 1 = 0).
+func TestSearchLinkedThing(t *testing.T) {
 	g := newGraph(t)
-	daybook, _ := calendarGraph(g)
-	hits := g.search("Which calendar service do we run?", 4)
+	daybook, mentions := calendarGraph(g)
+	hits := g.search("What database does the calendar project use?", 4)
 	if len(hits) != 4 || hits[0].Id != daybook.Id {
 		t.Fatalf("want Daybook first of 4, got %+v", hits)
 	}
-}
-
-// TestSearchLinksNoTie: the words of the question of the eval do not tie.
-// "project" is in the summaries of the mentions and not in the summary of
-// Daybook. One more word of the description (1.5) wins over the link part,
-// so the mentions stay before Daybook. The link part only makes the gap
-// smaller.
-func TestSearchLinksNoTie(t *testing.T) {
-	g := newGraph(t)
-	daybook, mentions := calendarGraph(g)
-	hits := g.search("What database does the calendar project use?", 8)
-	sd, ok := score(hits, daybook.Id)
-	if !ok {
-		t.Fatalf("Daybook is not in %+v", hits)
-	}
-	sm, ok := score(hits, mentions[0].Id)
-	if !ok {
-		t.Fatalf("Days 1 is not in %+v", hits)
-	}
-	if sm <= sd || sm-sd >= 1.5 {
-		t.Fatalf("want Days 1 above Daybook by less than 1.5, got %v and %v", sm, sd)
+	// The mentions match the question too: the test compares Daybook with
+	// them, not with nothing.
+	if !slices.ContainsFunc(mentions, func(m api.Entity) bool { return m.Id == hits[1].Id }) {
+		t.Fatalf("want a mention after Daybook, got %+v", hits)
 	}
 }
 
 // TestSearchLinksNamedThing: a thing that the question names is first,
-// also when a different thing has more links.
+// also when a different thing has 20 links.
 func TestSearchLinksNamedThing(t *testing.T) {
 	g := newGraph(t)
 	corndogs := g.thing("Corndogs", "task-state service")
 	busy := g.thing("Taskboard", "task-state service")
-	g.link(busy, 12)
+	g.link(busy, 20)
 	hits := g.search("Which task-state service is Corndogs?", 4)
 	if hits[0].Id != corndogs.Id {
 		t.Fatalf("want Corndogs first, got %+v", hits)
@@ -171,13 +154,13 @@ func TestSearchLinksNamedThing(t *testing.T) {
 	}
 }
 
-// TestSearchLinksOneMoreWord: one more word of the description wins over
-// more links.
-func TestSearchLinksOneMoreWord(t *testing.T) {
+// TestSearchLinksTwoMoreWords: two more words of the description (3.0) win
+// over 20 links, because the link part is at most 2.0.
+func TestSearchLinksTwoMoreWords(t *testing.T) {
 	g := newGraph(t)
-	lone := g.thing("Kestrel", "CLI for K3s clusters")
-	busy := g.thing("Foundry", "CLI tool")
-	g.link(busy, 15)
+	lone := g.thing("Kestrel", "CLI that sets up K3s clusters")
+	busy := g.thing("Foundry", "cluster tool")
+	g.link(busy, 20)
 	hits := g.search("Which CLI sets up the clusters?", 4)
 	if hits[0].Id != lone.Id {
 		t.Fatalf("want Kestrel first, got %+v", hits)

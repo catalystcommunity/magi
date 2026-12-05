@@ -141,15 +141,17 @@ The persona and programs use typed operations, not a query language:
   label is whole words of the question ("Corndogs", "Dr. Chen"). Then it
   adds 3, and 1.5 for each word of the question. No description part and
   label part of an other entity can add that much.
-- The link part: 0.5 × ln(1 + L). L is the count of the current claims
-  that link the entity to a different entity. Only the claims that the
-  caller can read count. Ended claims, retracted claims, and values do not
-  count. This part is a tie-breaker. One more word of the description adds
-  1.5, and that is more than the link part of up to 19 links. The name part
-  is more than the link part of up to 400 links. Thus the link part puts
-  the thing of the person first only when the words tie. A one-off mention
-  that has one more word of the question ("calendar service from a
-  friend's side project" for "the calendar project") stays before it.
+- The link part: min(ln(L), 2). L is the count of the current claims that
+  link the entity to a different entity. Only the claims that the caller
+  can read count. Ended claims, retracted claims, and values do not count.
+  An entity with no links or one link gets 0. A one-off mention usually has
+  one link (`written-in` a language), so it gets 0. Six links add 1.79.
+  That is more than one more word of the description (1.5). Thus the thing
+  of the person is before a one-off mention that has one more word of the
+  question ("calendar service from a friend's side project" for "the
+  calendar project"). A question about "the calendar project" means the
+  thing of the person. The part is at most 2. Thus two more words of the
+  description (3) and the name part are more than the link part.
 
 Thus a thing that two words of the question describe ("git forge") is
 before a thing with a short label that shares one word. A thing that the
@@ -165,9 +167,9 @@ forge") gave four things with short labels and not the thing.
 
 An eval with 411 things found the reason for the link part. Seven one-off
 mentions had the summary "calendar service from a friend's side project"
-and one link each. They matched the words of the question, and they filled
-the items. The calendar of the person has more than 10 links. The link part
-puts such a thing first when the words tie.
+and one link each. They matched one more word of the question ("project")
+than the calendar of the person, and they filled the items. The calendar of
+the person has more than 10 links. The link part puts such a thing first.
 
 Claims are current by default. `at_ms` gives the claims that were true at a
 time. `include_ended` also gives ended claims.
