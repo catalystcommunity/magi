@@ -741,6 +741,8 @@ models is then free for evals.
 - Then the steps are the same as after a round of the apprentice. A failed
   check gives the worker a new round. The local review model does not
   review the work of a worker: the checker does.
+- A runner runs one work step at a time by default. Set `"work_loops": 2`
+  to let the work step of a worker run while a work step of an eval runs.
 - The sandbox of Codex (`workspace-write`) works in the view: its commands
   have no network and write only in the copy and in `/tmp`.
 

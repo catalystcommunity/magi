@@ -119,6 +119,10 @@ type Config struct {
 	// name (for example "vcsstar.example.local"). A repository whose
 	// upstream is on such a host has its pull requests there.
 	Forges map[string]Forge `json:"forges"`
+	// WorkLoops is the number of work steps that run at the same time
+	// (default 1). A work step of an outside worker does not use the GPU
+	// of the local models, so it need not wait for a work step of an eval.
+	WorkLoops int `json:"work_loops"`
 	// Author is the Git author of the commits that the runner makes.
 	Author struct {
 		Name  string `json:"name"`
@@ -452,11 +456,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
 	go r.giveBackOld(ctx, old)
 	for _, step := range Steps {
-		r.loops.Add(1)
-		go func() {
-			defer r.loops.Done()
-			r.loop(ctx, step, handlers[step])
-		}()
+		for range r.loopsOf(step) {
+			r.loops.Add(1)
+			go func() {
+				defer r.loops.Done()
+				r.loop(ctx, step, handlers[step])
+			}()
+		}
 	}
 	go r.collect(ctx)
 	go r.terminalLoop(ctx)
@@ -478,6 +484,15 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.Log.Warn("a step did not stop in time; its lease will expire")
 	}
 	return end
+}
+
+// loopsOf is the number of claim loops of a step: one, or work_loops for
+// the work step.
+func (r *Runner) loopsOf(step string) int {
+	if step == "work" && r.Cfg.WorkLoops > 1 {
+		return r.Cfg.WorkLoops
+	}
+	return 1
 }
 
 // stopWait is how long a runner that stops waits for its steps to stop and

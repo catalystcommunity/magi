@@ -240,3 +240,25 @@ func TestLoadConfigWorkers(t *testing.T) {
 		t.Error("a worker with no command: no error")
 	}
 }
+
+// work_loops gives more claim loops to the work step only: a work step of
+// an outside worker does not wait for a long work step of an eval.
+func TestWorkLoops(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "runner.json")
+	body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "work_loops": 2}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: c}
+	if r.loopsOf("work") != 2 || r.loopsOf("check") != 1 || r.loopsOf("investigate") != 1 {
+		t.Errorf("loops: work %d, check %d", r.loopsOf("work"), r.loopsOf("check"))
+	}
+	r.Cfg.WorkLoops = 0
+	if r.loopsOf("work") != 1 {
+		t.Errorf("default work loops: %d", r.loopsOf("work"))
+	}
+}
