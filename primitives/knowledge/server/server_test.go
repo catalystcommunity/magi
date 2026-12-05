@@ -343,11 +343,10 @@ func TestSearchNamedThing(t *testing.T) {
 	}
 }
 
-// TestSearchLinkedThing: when the words tie, the thing with more links to
-// the graph of the person is first. One-off mentions with the same words
-// ("calendar", "service") do not fill the items. The labels of the
-// mentions are a little more similar to the question than "Daybook", so
-// only the links put Daybook first.
+// TestSearchLinkedThing: the thing of the person with more links is first.
+// Seven one-off mentions have one more word of the question ("project")
+// and one link each. They do not fill the items: the six links of Daybook
+// win over that word.
 func TestSearchLinkedThing(t *testing.T) {
 	e := newEnv(t)
 	parts := 0
@@ -360,13 +359,18 @@ func TestSearchLinkedThing(t *testing.T) {
 		}
 		return x
 	}
+	var mentions []string
 	for i := range 7 {
-		thing(fmt.Sprintf("Days %d", i+1), "calendar service from a friend's side project", 1)
+		mentions = append(mentions, thing(fmt.Sprintf("Days %d", i+1), "calendar service from a friend's side project", 1).Id)
 	}
 	daybook := thing("Daybook", "calendar service", 6)
-	r := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("Which calendar service do we run?"), Types: []string{"entity"}, Limit: ptr(uint64(4))}))
+	r := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("What database does the calendar project use?"), Types: []string{"entity"}, Limit: ptr(uint64(4))}))
 	if len(r.Hits) != 4 || r.Hits[0].Id != daybook.Id {
 		t.Fatalf("want Daybook first of 4, got %+v", r.Hits)
+	}
+	// The mentions match the question too, so Daybook is first of them.
+	if !slices.Contains(mentions, r.Hits[1].Id) {
+		t.Fatalf("want a mention after Daybook, got %+v", r.Hits)
 	}
 }
 
