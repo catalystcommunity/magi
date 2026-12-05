@@ -374,6 +374,40 @@ func TestSearchLinkedThing(t *testing.T) {
 	}
 }
 
+// TestSearchSlashWord: "CI" of the question matches "CI/CD" of a summary.
+// Five one-off mentions have "CI runner" in the summary. Reactorcide gets
+// 1.5 for "ci" and 1.79 for six links, a mention 1.5 and 0. Without the
+// slash parts, Reactorcide does not match, and the mentions fill the items.
+func TestSearchSlashWord(t *testing.T) {
+	e := newEnv(t)
+	parts := 0
+	thing := func(label, summary string, links int) api.Entity {
+		x := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label, Summary: ptr(summary)}))
+		for range links {
+			parts++
+			to := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("part %d", parts)}))
+			must(e.alice.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "uses", Object: &to.Id}))
+		}
+		return x
+	}
+	reactorcide := thing("Reactorcide", "CI/CD system", 6)
+	var mentions []string
+	for i := range 5 {
+		mentions = append(mentions, thing(fmt.Sprintf("Runner %d", i+1), "CI runner from a friend's side project", 1).Id)
+	}
+	r := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("Which CI should I expect a new repo to use?"), Types: []string{"entity"}, Limit: ptr(uint64(4))}))
+	if len(r.Hits) != 4 || r.Hits[0].Id != reactorcide.Id {
+		t.Fatalf("want Reactorcide first of 4, got %+v", r.Hits)
+	}
+	if !slices.Contains(mentions, r.Hits[1].Id) {
+		t.Fatalf("want a mention after Reactorcide, got %+v", r.Hits)
+	}
+	r = must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("cd"), Types: []string{"entity"}}))
+	if !slices.ContainsFunc(r.Hits, func(h api.Hit) bool { return h.Id == reactorcide.Id }) {
+		t.Fatalf(`"cd" does not find "CI/CD system": %+v`, r.Hits)
+	}
+}
+
 // TestChanges checks the three operations (docs/knowledge.md, "Changes").
 func TestChanges(t *testing.T) {
 	e := newEnv(t)

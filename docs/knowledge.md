@@ -164,6 +164,17 @@ a common word. It does not get the name part.
 Search also finds an entity when only its `is-a` claims match. It uses
 only the claims that the caller can read.
 
+A word with a slash ("CI/CD", "TCP/IP") also matches its parts ("CI").
+The english parser of PostgreSQL reads "CI/CD" as one token, and a search
+for "CI" does not find it. Thus the search text of entities and claims,
+and the description part, also have each word with a slash, with spaces
+for the slashes. The original word stays, so a URL or a path matches as
+before. At each start, the store computes the search text again only for
+the rows with a slash, and it writes only a changed text. A retrieval eval
+found the reason. The question "Which CI should I expect a new repo to
+use?" did not find the CI/CD system of the person, and one-off mentions
+with "CI runner" filled the results.
+
 A retrieval eval on a graph of software projects found the reason for the
 description part. Before it, a question that described a thing ("the git
 forge") gave four things with short labels and not the thing.
