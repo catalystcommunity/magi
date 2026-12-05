@@ -729,6 +729,11 @@ models is then free for evals.
 - The worker runs in the view of the checker, on a copy of the tree. It
   never runs in the sandbox of the task. The runner applies the diff of
   the copy in the work directory of the task.
+- The copy has the files that git does not ignore. Build outputs of an
+  earlier check stay out.
+- The runner removes new empty files at the top of the copy before the
+  diff. The sandbox of Claude Code makes empty files there (`.env`,
+  `package.json`, `.npmrc` and more) to block writes to them.
 - The task, the review comment, the output of a failed check, and the
   lessons come on standard input (`runner/worker-prompt.md`). `{dir}` is
   the copy and `{out}` a file for the last message. The runner reads

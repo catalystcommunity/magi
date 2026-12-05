@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -151,6 +153,48 @@ func TestOutsideWorkerRound(t *testing.T) {
 	}
 	if m := r.reviewModel(map[string]string{}); m != "qwen" {
 		t.Errorf("review model after the apprentice: %q", m)
+	}
+}
+
+// The empty files that the sandbox of an agent leaves at the top of the
+// tree are not part of the change. Ignored build outputs of an earlier
+// check do not go to the worker. Empty files in a directory stay.
+func TestOutsideWorkerPlaceholdersAndIgnored(t *testing.T) {
+	res, err, r, vars, _, _ := workWithWorker(t,
+		": > package.json\n: > .env\nmkdir -p sub && : > sub/__init__.py\nprintf 'hi\\n' > greeting.txt", 0,
+		map[string]string{"check_output": "FAIL"})
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	ctx := context.Background()
+	for _, p := range []string{"package.json", ".env"} {
+		if _, err := r.readFile(ctx, vars["environment"], vars["workdir"]+"/"+p, 1<<20); err == nil {
+			t.Errorf("the placeholder %s is in the task", p)
+		}
+	}
+	if _, err := r.readFile(ctx, vars["environment"], vars["workdir"]+"/sub/__init__.py", 1<<20); err != nil {
+		t.Errorf("sub/__init__.py is not in the task: %v", err)
+	}
+	// A second round: the work directory now has an ignored build output.
+	env, wd := vars["environment"], vars["workdir"]
+	if err := r.writeFile(ctx, env, wd+"/.gitignore", []byte("target/\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeFile(ctx, env, wd+"/target/big.bin", []byte("build output")); err != nil {
+		t.Fatal(err)
+	}
+	tgz, err := r.treeArchive(ctx, magiapi.RunnerAssignment{Vars: vars}, "t.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("tar", "-tzf", "-")
+	cmd.Stdin = bytes.NewReader(tgz)
+	names, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(names), "target/") || !strings.Contains(string(names), "greeting.txt") || strings.Contains(string(names), ".git/") {
+		t.Errorf("the archive has:\n%s", names)
 	}
 }
 

@@ -159,10 +159,14 @@ func gitCopy(ctx context.Context, gitDir, tree string, args ...string) ([]byte, 
 
 // treeArchive gives a gzip tar of the files of the work directory (with no
 // .git directory), as it is: prepare and earlier rounds can leave files
-// that are not in a commit.
+// that are not in a commit. Files that git ignores stay out: after a check
+// the build outputs (Rust target directories, caches) are gigabytes, and
+// the archive of them did not end in time.
 func (r *Runner) treeArchive(ctx context.Context, a magiapi.RunnerAssignment, name string) ([]byte, error) {
 	env, w := a.Vars["environment"], r.Boxes.Work(a.Vars["environment"])
-	res, err := r.exec(ctx, env, a.Vars["workdir"], "tar -czf "+shellQuote(w+"/"+name)+" --exclude=./.git .", 120000)
+	// A file that a round removed is still in the index: tar skips it.
+	res, err := r.exec(ctx, env, a.Vars["workdir"], "git ls-files -z --cached --others --exclude-standard | "+
+		"tar -czf "+shellQuote(w+"/"+name)+" --null --ignore-failed-read --no-recursion -T -", 120000)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +174,36 @@ func (r *Runner) treeArchive(ctx context.Context, a magiapi.RunnerAssignment, na
 		return nil, fmt.Errorf("archive of the tree: %s", tail(string(res.Stdout)+string(res.Stderr), 300))
 	}
 	return r.readFile(ctx, env, w+"/"+name, 64<<20)
+}
+
+// dropPlaceholders removes new empty files at the top of the copy. The
+// sandbox of an agent puts empty files there to block writes to them (for
+// example .env, package.json, .npmrc), and the list changes with each
+// agent version. A real change almost never adds an empty top-level file.
+func dropPlaceholders(ctx context.Context, gitDir, tree string) error {
+	base, err := gitCopy(ctx, gitDir, tree, "ls-tree", "--name-only", "HEAD")
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, n := range strings.Split(string(base), "\n") {
+		known[n] = true
+	}
+	entries, err := os.ReadDir(tree)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if known[e.Name()] || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.Size() == 0 {
+			if err := os.Remove(filepath.Join(tree, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // outsideWork does one work round with an outside worker.
@@ -246,6 +280,9 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	select {
 	case stopped = <-stopWhy:
 	default:
+	}
+	if err := dropPlaceholders(ctx, gitDir, work); err != nil {
+		return Result{}, err
 	}
 	if _, err := gitCopy(ctx, gitDir, work, "add", "-A"); err != nil {
 		return Result{}, err
