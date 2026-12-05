@@ -3,6 +3,8 @@
 The fake client records the calls and answers with task views that the
 code-change workflow of Magi produces.
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -80,6 +82,73 @@ class TestCheckView(unittest.TestCase):
 
     def test_no_check_step(self):
         self.assertIsNone(R.check_view(task("failed", [step("prepare", "failed", ["no runner"])])))
+
+
+READERS_NOTE = ("Checks passed. Readers of the change: the checker found defects; "
+                "the model review found defects. Waiting for review.")
+
+
+class TestReaders(unittest.TestCase):
+    def test_both_readers_found_defects(self):
+        got = R.readers(task("waiting", [
+            step("check", "done", ["Checks passed. The checker started.", READERS_NOTE,
+                                   "Eval run (base c347c04): it ends at review."], outcome="pass"),
+        ]))
+        self.assertEqual(got, {"checker": "revise", "model_review": "revise"})
+
+    def test_one_reader_with_no_defect(self):
+        got = R.readers(task("waiting", [step("check", "done", [
+            "Checks passed. Readers of the change: the model review found no defect. Waiting for review."], outcome="pass")]))
+        self.assertEqual(got, {"checker": None, "model_review": "approve"})
+
+    def test_no_readers_note(self):
+        got = R.readers(task("waiting", [step("check", "done", ["Checks passed. Waiting for review."], outcome="pass")]))
+        self.assertEqual(got, {"checker": None, "model_review": None})
+        self.assertEqual(R.readers(task("failed", [step("prepare", "failed", ["no runner"])])),
+                         {"checker": None, "model_review": None})
+
+    def test_the_last_check_step_decides(self):
+        """A note of an earlier check is not the verdict of the last check."""
+        got = R.readers(task("waiting", [
+            step("check", "done", [READERS_NOTE], outcome="pass"),
+            step("work", "done", WORK_NOTES),
+            step("check", "done", ["Checks passed. Readers of the change: the checker found no defect. Waiting for review."],
+                 outcome="pass"),
+        ]))
+        self.assertEqual(got, {"checker": "approve", "model_review": None})
+
+
+def result(readers=None, **more):
+    r = {"id": "long1", "status": "waiting", "check": {"outcome": "pass", "attempts": 2, "step_outcome": "pass"},
+         "apprentice": {"status": "finished", "steps": 40, "tool_calls": 80, "cost": None}, "minutes": 12.0}
+    if readers is not None:
+        r["readers"] = readers
+    r.update(more)
+    return r
+
+
+class TestSummaryLine(unittest.TestCase):
+    def test_a_reader_with_defects_is_shown(self):
+        line = R.summary_line(result({"checker": "revise", "model_review": "revise"}))
+        self.assertIn(" pass (2, readers: revise) ", line)
+        line = R.summary_line(result({"checker": None, "model_review": "revise"}))
+        self.assertIn(" pass (2, readers: revise) ", line)
+
+    def test_readers_with_no_defect_give_the_plain_check(self):
+        line = R.summary_line(result({"checker": "approve", "model_review": None}))
+        self.assertIn(" pass (2) ", line)
+        self.assertNotIn("readers", line)
+
+    def test_an_old_result_file_without_readers(self):
+        """A result.json of a run before the readers were recorded."""
+        path = os.path.join(tempfile.mkdtemp(), "result.json")
+        self.addCleanup(os.remove, path)
+        with open(path, "w") as f:
+            json.dump(result(), f)
+        with open(path) as f:
+            old = json.load(f)
+        self.assertNotIn("readers", old)
+        self.assertEqual(R.summary_line(old), "long1 waiting    pass (2)      40 steps  -    12.0 min")
 
 
 class TestAtEnd(unittest.TestCase):
@@ -404,6 +473,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(r["status"], "waiting")
         self.assertEqual(r["step"], "review")
         self.assertEqual(r["check"], {"outcome": "pass", "attempts": 1, "step_outcome": "pass"})
+        self.assertEqual(r["readers"], {"checker": None, "model_review": None})
         self.assertEqual(r["apprentice"], {"status": "finished", "steps": 42, "tool_calls": 87, "cost": 2.647})
         self.assertEqual(r["minutes"], 0.0)
         self.assertFalse(r["diff_partial"])
@@ -416,6 +486,40 @@ class TestMain(unittest.TestCase):
         self.assertEqual(c.output.name, "check.output")
         with open(os.path.join(d, "check.output.txt")) as f:
             self.assertEqual(f.read(), "ALL CHECKS PASSED\n")
+
+    def test_a_pass_with_readers_that_found_defects(self):
+        """The check passed after the round of the checker, but the readers
+        found defects: result.json and the summary line tell it."""
+        class C:
+            def start_task(self, req):
+                return task("running", [], "prepare")
+
+            def get_task(self, req):
+                return task("waiting", [
+                    step("work", "done", WORK_NOTES),
+                    step("check", "done", ["Checks passed. The checker started."], outcome="fail-checks"),
+                    step("work", "done", WORK_NOTES),
+                    step("check", "done", [READERS_NOTE], outcome="pass"),
+                    step("review", "waiting"),
+                ], "review")
+
+            def get_task_diff(self, req):
+                return T.TaskDiff(task=req.id, patch="", truncated=False, files=[])
+
+            def cancel_task(self, req):
+                return None
+
+            def get_task_output(self, req):
+                raise RpcError(404, "no output")
+
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.run_main(C())
+        with open(os.path.join(self.out, "cand", "pr2", "result.json")) as f:
+            r = json.load(f)
+        self.assertEqual(r["check"]["outcome"], "pass")
+        self.assertEqual(r["readers"], {"checker": "revise", "model_review": "revise"})
+        self.assertIn("pass (2, readers: revise)", printed.getvalue().splitlines()[-1])
 
     def test_401_stops_the_run_with_a_message(self):
         """The script stops with a clear message when the token expired."""

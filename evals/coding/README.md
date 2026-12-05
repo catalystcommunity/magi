@@ -43,6 +43,12 @@ comments: the eval measures how good the first attempt is.
 
 Also record the model calls, the time, and the cost of each case.
 
+A pass of the check with a reader verdict "revise" is not a clean pass.
+The check can pass after one round of corrections when the checker or
+the model review still finds defects. `run.py` writes these verdicts to
+`readers` in `result.json`, and the summary line shows
+"pass (2, readers: revise)". The probes decide the grade.
+
 ## Results: Qwen3.6-35B-A3B on an RTX 3090 with MTP, model review on (2026-11-18)
 
 The candidate is `qwen3.6-35b-a3b-vr1` (MTP n3, about 200 tokens/s), with

@@ -126,6 +126,35 @@ def check_view(task):
     return {"outcome": "pass" if last == "pass" else "fail", "attempts": attempts, "step_outcome": last}
 
 
+# A check step that ends with "pass" tells the verdicts of the readers of the
+# change in its last note (magi/runner/steps.go, the words of ReaderVerdicts
+# in magi/compose/personas.go): "Checks passed. Readers of the change: the
+# checker found defects; the model review found no defect. Waiting for review."
+READERS_NOTE = re.compile(r"Readers of the change: (.*?)\. Waiting for review\.")
+READER_WORDS = re.compile(r"^the (checker|model review) found (defects|no defect)$")
+
+
+def readers(task):
+    """The verdict of each reader at the last check: "approve", "revise",
+    or None for a reader that did not run or has no verdict."""
+    out = {"checker": None, "model_review": None}
+    last = None
+    for st in task.steps:
+        if st.step == "check":
+            last = st
+    if last is None:
+        return out
+    for note in last.notes:
+        m = READERS_NOTE.search(note)
+        if not m:
+            continue
+        for part in m.group(1).split("; "):
+            w = READER_WORDS.match(part)
+            if w:
+                out[w.group(1).replace(" ", "_")] = "revise" if w.group(2) == "defects" else "approve"
+    return out
+
+
 def at_end(task):
     """True when the task waits for a human decision or the run is over.
 
@@ -202,6 +231,7 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
         "step": task.current_step if task else "",
         "error": task.error or ("the case did not end within the time limit" if timed_out else None),
         "check": check_view(task) if task else None,
+        "readers": readers(task) if task else {"checker": None, "model_review": None},
         "apprentice": work,
         "minutes": round((time.monotonic() - started) / 60, 1),
         "files": sorted(set(files) | set(case.get("changed", []))),
@@ -244,7 +274,10 @@ def release(client, task):
 def summary_line(r):
     check = "-"
     if r["check"]:
-        check = "%s (%d)" % (r["check"]["outcome"], r["check"]["attempts"])
+        # A pass with a reader that found defects is not a clean pass. A
+        # result file of an earlier run has no "readers".
+        found = "revise" in (r.get("readers") or {}).values()
+        check = "%s (%d%s)" % (r["check"]["outcome"], r["check"]["attempts"], ", readers: revise" if found else "")
     cost = "$%.3f" % r["apprentice"]["cost"] if r["apprentice"]["cost"] is not None else "-"
     return "%-5s %-10s %-11s %4d steps  %s  %6.1f min" % (
         r["id"], r["status"], check, r["apprentice"]["steps"], cost, r["minutes"])

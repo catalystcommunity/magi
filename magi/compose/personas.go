@@ -735,6 +735,22 @@ func askedInReply(hist []conversationapi.Utterance, utt conversationapi.Utteranc
 // when a reader found defects, and a persona must not tell the person
 // that the reviews passed then.
 func reviewWords(vars map[string]string) string {
+	words := ReaderVerdicts(vars)
+	if words == "" {
+		return ""
+	}
+	out := "Readers of the change at the last check: " + words + "."
+	if strings.Contains(out, "found defects") {
+		out += " The findings are in the message that asked for the review. Do not say that the reviews passed."
+	}
+	return out + "\n"
+}
+
+// ReaderVerdicts gives the verdict of each reader that has one in vars, for
+// example "the checker found defects; the model review found no defect",
+// or "". The check step of the runner puts the same words in its notes,
+// and evals/coding/run.py reads them there.
+func ReaderVerdicts(vars map[string]string) string {
 	var parts []string
 	for _, r := range [][2]string{{"checker.verdict", "the checker"}, {"review.model_verdict", "the model review"}} {
 		switch vars[r[0]] {
@@ -744,14 +760,7 @@ func reviewWords(vars map[string]string) string {
 			parts = append(parts, r[1]+" found defects")
 		}
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	out := "Readers of the change at the last check: " + strings.Join(parts, "; ") + "."
-	if strings.Contains(out, "found defects") {
-		out += " The findings are in the message that asked for the review. Do not say that the reviews passed."
-	}
-	return out + "\n"
+	return strings.Join(parts, "; ")
 }
 
 func describeTask(run workflowapi.Run) string {
