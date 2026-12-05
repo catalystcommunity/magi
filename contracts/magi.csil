@@ -1044,9 +1044,11 @@ RunnerPutArtifactResponse = { digest: text }
 ;;; default), or "high".
 RunnerPostRequest = { step: RunnerStep, text: text, ? notice: text, ? urgency: text }
 ;;; Status of a run whose steps this runner ran: the runner removes the
-;;; environments of finished runs.
+;;; environments of finished runs. release is true when the run did not
+;;; end but no step uses its environment again (an eval run that waits at
+;;; review): the runner removes that environment too.
 RunnerRunStatusRequest = { run: text }
-RunnerRunStatusResponse = { status: text }
+RunnerRunStatusResponse = { status: text, ? release: bool }
 ;;; stop is in the answer to a heartbeat when Magi wants the step to end
 ;;; with its work kept (the stall check): the runner stops the apprentice,
 ;;; stores the change of the work directory, and completes the step. The

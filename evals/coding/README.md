@@ -249,9 +249,11 @@ or `--set`, not the two. `--max-minutes` sets the time limit of one case
 (the default is 240).
 
 When a case stops at review, `run.py` saves the result and then cancels the
-task. An eval run never merges, and a task that waits for review keeps its
-sandbox VM (about 14 GB of memory on the runner host). Without the cancel,
-the VMs of a series stay until the runner restarts.
+task. An eval run never merges. Magi releases its environment (the sandbox
+VM, about 12 GB of memory on the runner host) when the run gets to review.
+The cancel of `run.py` is a second guard: it also ends the task when the
+release did not occur. On 2026-12-04 a series of eval runs kept one VM for
+each waiting task and used all the memory of the runner host.
 
 `--checks-dir DIR` adds the acceptance checks of `DIR/<id>.md` at the end
 of the instructions, under "Acceptance checks:". A spec step makes these
@@ -541,8 +543,12 @@ apprentice to it. Without the flag, the task default of
 The `-base` flag needs an operator too. It is the commit of the default
 branch where the change of the case started. A run with a base is an eval
 run: it starts at that commit, it ends at review, and it never merges or
-publishes. Magi refuses the decision approve on such a run. Grade the run,
-then close it:
+publishes. At review, Magi releases the environment of the run. The diff
+(`magi diff RUN`), the check output (`magi output RUN check`), and the
+transcript of the apprentice (`magi output RUN transcript`) stay after the
+release. Magi refuses the decisions
+approve and revise on such a run: a revise needs the environment. Grade
+the run, then close it:
 
 ```
 magi decide RUN reject

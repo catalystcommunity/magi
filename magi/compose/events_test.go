@@ -413,6 +413,39 @@ func TestEventTurnResumesABlockedTask(t *testing.T) {
 	}
 }
 
+// A persona cannot revise an eval run at review: its environment is
+// released there. A normal task at review gets the revise.
+func TestPersonaRefusesReviseOfEvalRun(t *testing.T) {
+	sys, _, wf := eventEnv(t, nil)
+	ctx := sys.AsService(context.Background())
+	utt := conversationapi.Utterance{Id: "utt_p", Stream: "str_1", Author: turnOwner, AuthorKind: "human", Text: "Send it back: add a test."}
+	for _, base := range []string{"0123456789abcdef", ""} {
+		a := taskStep(sys, "", 0)
+		if base != "" {
+			a.Vars["base"] = base
+		}
+		started, err := wf.Start(ctx, workflowapi.StartRequest{Definition: CodeChange, Owner: ptr(turnOwner), Vars: a.Vars})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := wf.byID[started.Id]
+		run.Status, run.CurrentStep = "waiting", "review"
+		g := &toolTurn{a: taskStep(sys, run.Id, 0), as: conversationLens{person: turnOwner, persona: Engineering}, utt: utt,
+			ts: &turnState{pages: map[string]bool{}}, tools: profiles[Engineering].tools}
+		out := sys.toolGate(ctx, g, "decide_task", map[string]string{"task": run.Id, "outcome": "revise", "comment": "Add a test."})
+		if base != "" {
+			assertRefusal(t, out, "releases its environment at review, and a revise needs it")
+			if run.Vars["test.decided"] != "" {
+				t.Fatalf("the eval run got a decision: %q", run.Vars["test.decided"])
+			}
+			continue
+		}
+		if !toolDone(out.Out) || !strings.HasPrefix(run.Vars["test.decided"], "revise: Add a test.\n") {
+			t.Fatalf("revise of a normal task: %s (%q)", out.Out, run.Vars["test.decided"])
+		}
+	}
+}
+
 // A message of the person that tells the decision needs no confirmation.
 func TestToldDecisionNeedsNoConfirmation(t *testing.T) {
 	for text, want := range map[string]bool{

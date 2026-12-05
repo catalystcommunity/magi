@@ -425,6 +425,9 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if outcome == "approve" && run.Vars["base"] != "" {
 			return refusal(fmt.Sprintf("task %s was not approved.", run.Id), fmt.Sprintf("An eval run (base %s) ends at review and is never merged.", run.Vars["base"]), "Reject the task after the grade, with outcome reject."), nil, true
 		}
+		if outcome == "revise" && run.Vars["base"] != "" {
+			return refusal(fmt.Sprintf("task %s was not revised.", run.Id), fmt.Sprintf("An eval run (base %s) releases its environment at review, and a revise needs it.", run.Vars["base"]), "Reject the task after the grade, with outcome reject."), nil, true
+		}
 		switch outcome {
 		case "revise", "resume":
 			if strings.TrimSpace(args["comment"]) == "" {

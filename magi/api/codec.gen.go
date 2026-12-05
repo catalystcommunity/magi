@@ -13689,8 +13689,11 @@ func csilEncRunnerRunStatusResponse(csilV RunnerRunStatusResponse, csilDepth int
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 1)
+	csilEntries := make(cborMap, 0, 2)
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	if csilV.Release != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("release"), cborBool((*csilV.Release))})
+	}
 	return csilEntries, nil
 }
 
@@ -13707,6 +13710,13 @@ func csilDecRunnerRunStatusResponse(csilRoot cborValue) (RunnerRunStatusResponse
 			return csilOut, csilErr
 		}
 		csilOut.Status = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "release"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Release = &csilVal
 	}
 	return csilOut, nil
 }

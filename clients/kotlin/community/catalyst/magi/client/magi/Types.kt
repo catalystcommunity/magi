@@ -1759,7 +1759,8 @@ data class RunnerRunStatusRequest(
 
 /** RunnerRunStatusResponse record. */
 data class RunnerRunStatusResponse(
-    val status: String
+    val status: String,
+    val release: Boolean? = null
 )
 
 /** RunnerAck record. */

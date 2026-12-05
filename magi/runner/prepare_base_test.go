@@ -127,7 +127,7 @@ func TestPrepareWithBase(t *testing.T) {
 	if _, err := r.check(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	if !hasNote(fake.notes, "Eval run (base "+base[:7]+"): it ends at review; approve is refused.") {
+	if !hasNote(fake.notes, "Eval run (base "+base[:7]+"): it ends at review; approve and revise are refused, and the runner releases its environment.") {
 		t.Fatalf("no note of the eval run: %q", fake.notes)
 	}
 }

@@ -419,3 +419,60 @@ func TestEgressTunnelNeedsRunner(t *testing.T) {
 		}
 	}
 }
+
+// statusMagi answers run-status for each run of status, and sends each run
+// that the runner asks about to asked.
+type statusMagi struct {
+	*fakeMagi
+	status map[string]magiapi.RunnerRunStatusResponse
+	asked  chan string
+}
+
+func (f *statusMagi) RunStatus(_ context.Context, r magiapi.RunnerRunStatusRequest) (magiapi.RunnerRunStatusResponse, error) {
+	defer func() { f.asked <- r.Run }()
+	return f.status[r.Run], nil
+}
+
+// collect removes the environment of a run that Magi releases (an eval run
+// at review), as for a run that ended. The environment of a normal task
+// that waits for review stays: a revise needs it.
+func TestCollectRemovesReleasedEnvironment(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	fake := &statusMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}, asked: make(chan string, 8), status: map[string]magiapi.RunnerRunStatusResponse{
+		"run_eval":   {Status: "waiting", Release: ptr(true)},
+		"run_normal": {Status: "waiting"},
+	}}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
+	ts := httptest.NewServer(rpc.Mux(srv, nil))
+	defer ts.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
+	boxes := &sandbox.Sandboxes{Cfg: sandbox.Config{Root: t.TempDir()}}
+	for id := range fake.status {
+		if err := os.MkdirAll(filepath.Join(boxes.WorkDir(id), "repo"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{Cfg: Config{StateDir: t.TempDir(), Name: "test"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Magi: magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok))), Boxes: boxes}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.collect(ctx); close(done) }()
+	// One pass asks about each environment, then waits two minutes.
+	for range fake.status {
+		select {
+		case <-fake.asked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("collect did not ask about each environment")
+		}
+	}
+	cancel()
+	<-done
+	if boxes.Exists("run_eval") {
+		t.Fatal("the environment of the released eval run is still there")
+	}
+	if !dirExists(filepath.Join(boxes.WorkDir("run_normal"), "repo")) {
+		t.Fatal("the environment of the normal task at review was removed")
+	}
+}

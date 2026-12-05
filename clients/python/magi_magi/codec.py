@@ -6124,12 +6124,16 @@ RunnerRunStatusRequest.from_cbor = staticmethod(_runner_run_status_request_from_
 def _encode_runner_run_status_response_value(v: "RunnerRunStatusResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["status"] = v.status
+    csil_x = v.release
+    if csil_x is not None:
+        csil_m["release"] = csil_x
     return csil_m
 
 def _decode_runner_run_status_response_value(tree: Any) -> "RunnerRunStatusResponse":
     tree = _csil_expect_map(tree)
     return RunnerRunStatusResponse(
         status=_csil_expect_text(tree["status"]),
+        release=(None if tree.get("release") is None else _csil_expect_bool(tree["release"])),
     )
 
 

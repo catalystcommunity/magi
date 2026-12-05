@@ -345,6 +345,17 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     its pull request (step `pr-release`), not before: nothing approved it
     before.
   - An eval run always ends at the review step of the task.
+  - An eval run releases its environment when it gets to review. The
+    release is the same as at the end of a task. A runner removes the
+    environment at its next look at the runs (`run-status` gives
+    `release`). Without runners, the check step of Magi removes it. The
+    diff, the check output, and the transcript of the apprentice stay:
+    they are in artifacts and on the task branch. Magi refuses approve
+    and revise on an eval run, because a revise needs the environment.
+    Reject and cancel work. `evals/coding/run.py` cancels each task
+    after it saves the result. That cancel is now a second guard.
+  - A task that is not an eval run keeps its environment at review. A
+    revise needs it.
 - A change with the gate `task` merges, builds, and releases before it is
   on the default branch. Two such changes of one repository at the same
   time build from the same default branch, and each build does not have
@@ -432,6 +443,7 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   A repository with no `deploy` field skips the step.
 - The review diff is the patch that the runner uploads.
 - A runner removes the environments of runs that ended, also after a cancel.
+  It also removes the environment of an eval run that waits at review.
 - The commits of a task have the author in `author` (`name`, `email`) of
   the runner configuration. `tools/install-runner.sh` sets
   `Magi <magi@MAGI_HOST>`.

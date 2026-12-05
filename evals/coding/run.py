@@ -224,10 +224,11 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
 def release(client, task):
     """Cancel a task that waits for review, after its result is saved.
 
-    An eval run never merges, and a waiting task keeps its sandbox VM
-    (about 14 GB of memory on the runner host). Without this step the VMs of
-    a series stay until the runner restarts and can use all the memory.
-    Returns True when the task was cancelled.
+    An eval run never merges. Magi releases its sandbox VM (about 12 GB of
+    memory on the runner host) at review. This cancel is a second guard: it
+    ends the task also when the release did not occur, so that the VMs of a
+    series cannot use all the memory. Returns True when the task was
+    cancelled.
     """
     if task is None or task.status != "waiting":
         return False
