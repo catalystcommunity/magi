@@ -126,7 +126,7 @@ The persona and programs use typed operations, not a query language:
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record. Owners only. |
 
-`search` ranks an entity by the sum of three parts (`entityScore` in
+`search` ranks an entity by the sum of four parts (`entityScore` in
 `primitives/knowledge/store/query.go`):
 
 - The full-text rank of all the text of the entity. This part is small:
@@ -137,10 +137,16 @@ The persona and programs use typed operations, not a query language:
   for "git").
 - The description part: 1.5 for each word of the question that is in the
   summary or in a current `is-a` value of the entity.
+- The name part. A label of 4 or more letters names the thing when the
+  label is whole words of the question ("Corndogs", "Dr. Chen"). Then it
+  adds 3, and 1.5 for each word of the question. No description part and
+  label part of an other entity can add that much.
 
 Thus a thing that two words of the question describe ("git forge") is
 before a thing with a short label that shares one word. A thing that the
-question names is before a thing that one word of the question describes.
+question names is first, also when many other words of the question
+describe an other thing. A label of fewer than 4 letters ("CLI") is often
+a common word. It does not get the name part.
 Search also finds an entity when only its `is-a` claims match. It uses
 only the claims that the caller can read.
 
