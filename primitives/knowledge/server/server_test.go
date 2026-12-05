@@ -239,6 +239,78 @@ func TestMemory(t *testing.T) {
 	}
 }
 
+// TestSearchDescribedThing: a question that describes a thing (its summary
+// or its is-a facts) finds that thing before things with a short label
+// that shares one word of the question. The shapes are the misses of a
+// retrieval eval on a graph of software projects.
+func TestSearchDescribedThing(t *testing.T) {
+	e := newEnv(t)
+	thing := func(label, summary string, isa ...string) api.Entity {
+		x := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label, Summary: ptr(summary), Readers: []string{carol}}))
+		for _, v := range isa {
+			must(e.alice.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "is-a", Value: ptr(v)}))
+		}
+		return x
+	}
+	ember := thing("Ember", "forum for communities", "forum for communities")
+	thing("frontend/theme.css", "")
+	thing("Robin Vale", "")
+	thing("endorsements", "")
+	lantern := thing("Lantern", "static site generator", "static site generator")
+	// Only the is-a fact describes Quarry: its summary has other words.
+	quarry := thing("Quarry", "code hosting for the team", "git forge")
+	for _, l := range []string{"GitLab", "GitHub", "GitHub events", "GitHub Actions"} {
+		thing(l, "")
+	}
+	kestrel := thing("Kestrel", "CLI for K3s clusters", "CLI for K3s clusters")
+	for _, l := range []string{"CLI", "Foundry cluster", "client", "web client"} {
+		thing(l, "")
+	}
+	tessera := thing("Tessera", "web components library", "web components library")
+	for _, l := range []string{"Compose", "websocks", "src/index.ts"} {
+		thing(l, "")
+	}
+	corndogs := thing("Corndogs", "task-state service", "task-state service")
+	must(e.alice.Assert(ctx, api.AssertRequest{Subject: corndogs.Id, Relation: "written-in", Value: ptr("Go")}))
+	// One describing word of a naming question does not win over the name.
+	thing("Gleam", "functional language", "functional language")
+
+	labels := map[string]string{}
+	for _, c := range []struct {
+		text string
+		want api.Entity
+	}{
+		{"What front-end framework does the forum project use?", ember},
+		{"Where is the git forge deployed for testing?", quarry},
+		{"Which secrets store does our cluster CLI set up?", kestrel},
+		{"What is the web component library published under?", tessera},
+		{"What language is Corndogs written in?", corndogs},
+	} {
+		r := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr(c.text), Limit: ptr(uint64(4))}))
+		for _, x := range r.Entities {
+			labels[x.Id] = x.Label
+		}
+		if len(r.Hits) == 0 || r.Hits[0].Type != "entity" || r.Hits[0].Id != c.want.Id {
+			var got []string
+			for _, h := range r.Hits {
+				got = append(got, h.Type+" "+labels[h.Id])
+			}
+			t.Errorf("%q: want %s first, got %v", c.text, c.want.Label, got)
+		}
+	}
+
+	// An is-a fact that the person cannot read does not describe the thing
+	// for that person. Carol reads Lantern and has an own is-a fact of it.
+	must(e.carol.Assert(ctx, api.AssertRequest{Subject: lantern.Id, Relation: "is-a", Value: ptr("chat bridge")}))
+	found := func(c *api.KnowledgeClient) bool {
+		r := must(c.Search(ctx, api.SearchRequest{Text: ptr("Which chat bridge do we run?"), Types: []string{"entity"}}))
+		return slices.ContainsFunc(r.Hits, func(h api.Hit) bool { return h.Id == lantern.Id })
+	}
+	if !found(e.carol) || found(e.alice) {
+		t.Fatalf("is-a fact of carol: carol finds Lantern %v, alice finds Lantern %v", found(e.carol), found(e.alice))
+	}
+}
+
 // TestChanges checks the three operations (docs/knowledge.md, "Changes").
 func TestChanges(t *testing.T) {
 	e := newEnv(t)

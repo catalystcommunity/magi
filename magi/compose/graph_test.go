@@ -151,6 +151,35 @@ func TestContextFollowsTwoSteps(t *testing.T) {
 	}
 }
 
+// A question that describes a thing gets that thing first, before things
+// with a short label that shares one word. A question that names a thing
+// gets that thing first.
+func TestContextDescribedThing(t *testing.T) {
+	s := graphSystem(t)
+	ctx := context.Background()
+	rememberAll(t, s,
+		fact{subject: "Ember", relation: "is-a", value: "forum for communities", summary: "forum for communities"},
+		fact{subject: "Lantern", relation: "is-a", value: "static site generator", summary: "static site generator"},
+		fact{subject: "Corndogs", relation: "is-a", value: "task-state service", summary: "task-state service"},
+		fact{subject: "Corndogs", relation: "written-in", object: "Go"},
+		fact{subject: "Gleam", relation: "is-a", value: "functional language", summary: "functional language"},
+	)
+	for _, l := range []string{"frontend/theme.css", "endorsements", "Robin Vale"} {
+		if _, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: l, ActFor: ptr(graphOwner)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for text, want := range map[string]string{
+		"What front-end framework does the forum project use?": "Ember",
+		"What language is Corndogs written in?":                "Corndogs",
+	} {
+		got := s.knowledgeContext(ctx, graphOwner, text)
+		if !regexp.MustCompile(`^- \[ent_[^\]]+\] ` + want + ` \(`).MatchString(got) {
+			t.Errorf("%q: want %s first:\n%s", text, want, got)
+		}
+	}
+}
+
 // A fix with "X at Y" keeps the shape of the graph.
 func TestFixShapesObject(t *testing.T) {
 	s := graphSystem(t)

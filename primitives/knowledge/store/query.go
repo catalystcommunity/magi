@@ -49,11 +49,29 @@ func (s *Store) claimTime(at *uint64, includeEnded bool, args *[]any) string {
 	return fmt.Sprintf(`c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $%d)`, len(*args))
 }
 
+// isaClaims are the current is-a claims of entity e that the caller can
+// read (ISAVIS): what the entity is ("forum for communities").
+const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' AND c.status = 'current' AND ISAVIS`
+
+// entityScore ranks an entity for the words of a question. A label that
+// is similar to a part of the text adds up to 2: a whole name ("Corndogs")
+// adds 2, and a short label that shares one word adds almost as much
+// ("CLI", "GitHub" for "git"). ts_rank of a summary match adds only 0 to
+// 0.1. Thus each word of the question ($WORDS, one tsquery each) that the
+// summary or the is-a claims contain adds 1.5: two describing words ("git
+// forge") rank above a label that shares one word, and a name with no
+// describing word ranks above a thing with one.
+const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
+	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
+	+ 1.5 * (SELECT count(*) FROM (SELECT to_tsvector('english', concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') ` + isaClaims + `))) v) d,
+		unnest((SELECT array_agg(DISTINCT x) FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0)) q WHERE d.v @@ q)`
+
 const latestProcedure = `NOT r.retracted AND NOT EXISTS (SELECT 1 FROM procedures n WHERE n.name = r.name AND n.owners = r.owners AND n.revision > r.revision AND NOT n.retracted)`
 
 // Search finds records with any of the words of the text (full-text
-// search), and entities whose label is similar to a part of the text.
-// Without text it gives the records that changed last.
+// search), entities whose label is similar to a part of the text, and
+// entities whose is-a claims match (entityScore ranks them). Without text
+// it gives the records that changed last.
 func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchResponse, error) {
 	out := api.SearchResponse{Hits: []api.Hit{}, Entities: []api.Entity{}, Claims: []api.Claim{}, Episodes: []api.Episode{}, Procedures: []api.Procedure{}}
 	want := func(t string) bool { return len(in.Types) == 0 || slices.Contains(in.Types, t) }
@@ -65,8 +83,7 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 		if in.Kind != "" {
 			cond += ` AND e.kind = $KIND`
 		}
-		parts = append(parts, part{"entity", "entities", "e", cond,
-			`ts_rank(e.search, to_tsquery('english', $Q)) + CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END`})
+		parts = append(parts, part{"entity", "entities", "e", cond, entityScore})
 	}
 	if want("claim") {
 		cond := "CLAIMTIME"
@@ -109,7 +126,11 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 			}
 			match := fmt.Sprintf(`%s.search @@ to_tsquery('english', %s)`, p.alias, named(q))
 			if p.typ == "entity" {
-				match = fmt.Sprintf(`(%s OR (length(e.label) >= 3 AND word_similarity(lower(e.label), lower(%s)) >= 0.6))`, match, named(in.Text))
+				score = strings.ReplaceAll(score, "$WORDS", named(strings.Split(q, " | ")))
+				match = fmt.Sprintf(`(%s OR (length(e.label) >= 3 AND word_similarity(lower(e.label), lower(%s)) >= 0.6)
+					OR EXISTS (SELECT 1 %s AND c.search @@ to_tsquery('english', %s)))`, match, named(in.Text), isaClaims, named(q))
+				vis := access(w, "c", false, &args)
+				score, match = strings.ReplaceAll(score, "ISAVIS", vis), strings.ReplaceAll(match, "ISAVIS", vis)
 			}
 			sql = fmt.Sprintf(`SELECT id, score FROM (SELECT %s.id, (%s)::float8 AS score FROM %s %s WHERE %s AND %s) x ORDER BY score DESC LIMIT %d`,
 				p.alias, score, p.table, p.alias, cond, match, in.Limit)

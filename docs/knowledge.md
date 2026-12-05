@@ -126,6 +126,28 @@ The persona and programs use typed operations, not a query language:
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record. Owners only. |
 
+`search` ranks an entity by the sum of three parts (`entityScore` in
+`primitives/knowledge/store/query.go`):
+
+- The full-text rank of all the text of the entity. This part is small:
+  0 to 0.1.
+- The label part: 2 times the similarity of the label to a part of the
+  question. A label that is a whole name in the question ("Corndogs") adds
+  2. A short label that shares one word adds almost 2 ("CLI", or "GitHub"
+  for "git").
+- The description part: 1.5 for each word of the question that is in the
+  summary or in a current `is-a` value of the entity.
+
+Thus a thing that two words of the question describe ("git forge") is
+before a thing with a short label that shares one word. A thing that the
+question names is before a thing that one word of the question describes.
+Search also finds an entity when only its `is-a` claims match. It uses
+only the claims that the caller can read.
+
+A retrieval eval on a graph of software projects found the reason for the
+description part. Before it, a question that described a thing ("the git
+forge") gave four things with short labels and not the thing.
+
 Claims are current by default. `at_ms` gives the claims that were true at a
 time. `include_ended` also gives ended claims.
 
