@@ -81,6 +81,13 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // more word of the description (1.5) and the small label and rank parts
 // that a mention can get from it. The limit of 2 keeps two more words of
 // the description (3) and the name part above the link part.
+//
+// The review gave min(ln(1 + L), 2). This code does not use it, because
+// with it the mentions also get a link part: ln(2) = 0.69 for one link.
+// Then the lead of six links is 1.95 - 0.69 = 1.26, less than the one more
+// word of a mention (1.5), and the mentions fill the results. ln(L) counts
+// only the links after the first. A person must accept this change of the
+// rule (TestSearchLinkPart pins it).
 const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
 	+ least(ln(greatest(1, (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
 		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))), 2.0)

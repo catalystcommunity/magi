@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -135,6 +136,36 @@ func TestSearchLinkedThing(t *testing.T) {
 	// them, not with nothing.
 	if !slices.ContainsFunc(mentions, func(m api.Entity) bool { return m.Id == hits[1].Id }) {
 		t.Fatalf("want a mention after Daybook, got %+v", hits)
+	}
+}
+
+// TestSearchLinkPart pins the link part to min(ln(L), 2) and not to
+// min(ln(1 + L), 2), the rule of the review. With ln(1 + L), one link of a
+// mention adds 0.69, and TestSearchLinkedThing fails (see entityScore).
+func TestSearchLinkPart(t *testing.T) {
+	g := newGraph(t)
+	b := g.thing("Birch", "calendar service")
+	text := "Which calendar service?"
+	at := func(links int) float64 {
+		t.Helper()
+		s, ok := score(g.search(text, 4), b.Id)
+		if !ok {
+			t.Fatalf("Birch with %d links is not in the hits", links)
+		}
+		return s
+	}
+	s0 := at(0)
+	g.link(b, 1)
+	if got := at(1); math.Abs(got-s0) > 1e-9 {
+		t.Fatalf("one link: want the score of no links %v, got %v", s0, got)
+	}
+	g.link(b, 5)
+	if got := at(6); math.Abs(got-s0-math.Log(6)) > 1e-9 {
+		t.Fatalf("six links: want %v + ln 6, got %v", s0, got)
+	}
+	g.link(b, 2)
+	if got := at(8); math.Abs(got-s0-2) > 1e-9 {
+		t.Fatalf("eight links: want %v + 2 (the limit), got %v", s0, got)
 	}
 }
 

@@ -152,6 +152,9 @@ The persona and programs use typed operations, not a query language:
   calendar project"). A question about "the calendar project" means the
   thing of the person. The part is at most 2. Thus two more words of the
   description (3) and the name part are more than the link part.
+- The link part does not use ln(1 + L). With ln(1 + L), one link of a
+  mention adds 0.69. Then six links lead by only 1.26. That is less than
+  one more word of the description (1.5), and the mentions are first.
 
 Thus a thing that two words of the question describe ("git forge") is
 before a thing with a short label that shares one word. A thing that the
