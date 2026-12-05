@@ -954,7 +954,6 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		r.report(ctx, st, "low", "Checks passed", fmt.Sprintf("The checks passed for %q. I open a pull request for the change.%s%s", a.Vars["title"], why, hint))
 		return Result{Outcome: "gated", Outputs: out}, nil
 	}
-	r.note(ctx, st, "Checks passed. Waiting for review.")
 	review := fmt.Sprintf("The checks passed. The change on %s is ready for your review: approve, revise with a comment, or reject.", branch)
 	if base := a.Vars["base"]; base != "" {
 		// An eval run never merges: the grade of the eval decides, so the
@@ -962,6 +961,14 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		review = fmt.Sprintf("The checks passed. This is an eval run (base %s): it ends at review and never merges, and its environment is released. Reject it after the grade. The change on %s is ready for your review.", base, branch)
 		r.note(ctx, st, "Eval run (base "+base+"): it ends at review; approve and revise are refused, and the runner releases its environment.")
 	}
+	// The check can pass when a reader found defects (after its one round of
+	// corrections). The last note tells it, so that a person who reads the
+	// task and the coding eval (evals/coding/run.py) do not see a clean pass.
+	readers := ""
+	if v := compose.ReaderVerdicts(out); v != "" {
+		readers = " Readers of the change: " + v + "."
+	}
+	r.note(ctx, st, "Checks passed."+readers+" Waiting for review.")
 	r.report(ctx, st, "normal", "Ready for review", review+hint)
 	return Result{Outcome: "pass", Outputs: out}, nil
 }

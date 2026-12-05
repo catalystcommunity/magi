@@ -243,6 +243,48 @@ func TestCheckerApprovalAndFailure(t *testing.T) {
 	}
 }
 
+// A check that passes after the round of corrections of the checker tells
+// the verdicts of the readers in its last note: a person who reads the task
+// and the coding eval must not see a clean pass.
+func TestCheckPassNotesTheVerdictsOfTheReaders(t *testing.T) {
+	res, _, fake := checkWithChecker(t, checkerRevise, "1")
+	want := "Checks passed. Readers of the change: the checker found defects. Waiting for review."
+	if res.Outcome != "pass" || len(fake.notes) == 0 || fake.notes[len(fake.notes)-1] != want {
+		t.Fatalf("checker: %s, notes %q", res.Outcome, fake.notes)
+	}
+	// The eval run note is still there, before the note of the readers.
+	if !hasNote(fake.notes, "Eval run (base ") {
+		t.Fatalf("no note of the eval run: %q", fake.notes)
+	}
+	python, path := fakeApprentice(t, `{"verdict": "revise", "summary": "The model review found a blocker."}`)
+	res, _, fake = checkWith(t, checkerRevise, map[string]string{"checker.rounds": "1", "checker.for": "none"}, func(r *Runner) {
+		r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
+	})
+	want = "Checks passed. Readers of the change: the checker found defects; the model review found defects. Waiting for review."
+	if res.Outcome != "pass" || res.Outputs["review.model_verdict"] != "revise" || len(fake.notes) == 0 || fake.notes[len(fake.notes)-1] != want {
+		t.Fatalf("checker and model review: %+v, notes %q", res, fake.notes)
+	}
+}
+
+// A note tells only the readers that ran: with no checker command the
+// note has no words for the checker.
+func TestCheckPassNotesNoCheckerThatDidNotRun(t *testing.T) {
+	res, _, fake := checkWith(t, checkerRevise, nil, func(r *Runner) { r.Cfg.Checker.Command = nil })
+	if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "" || len(fake.notes) == 0 ||
+		fake.notes[len(fake.notes)-1] != "Checks passed. Waiting for review." || hasNote(fake.notes, "Readers of the change") {
+		t.Fatalf("no reader: %s, notes %q", res.Outcome, fake.notes)
+	}
+	python, path := fakeApprentice(t, `{"verdict": "approve", "summary": "The model review found no blocker."}`)
+	res, _, fake = checkWith(t, checkerRevise, nil, func(r *Runner) {
+		r.Cfg.Checker.Command = nil
+		r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
+	})
+	want := "Checks passed. Readers of the change: the model review found no defect. Waiting for review."
+	if res.Outcome != "pass" || len(fake.notes) == 0 || fake.notes[len(fake.notes)-1] != want {
+		t.Fatalf("model review only: %s, notes %q", res.Outcome, fake.notes)
+	}
+}
+
 // needView skips a test on a Linux host where bubblewrap cannot make a
 // view (not installed, or no user namespaces).
 func needView(t *testing.T) {
