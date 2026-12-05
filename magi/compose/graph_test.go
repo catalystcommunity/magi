@@ -163,6 +163,8 @@ func TestContextDescribedThing(t *testing.T) {
 		fact{subject: "Corndogs", relation: "is-a", value: "task-state service", summary: "task-state service"},
 		fact{subject: "Corndogs", relation: "written-in", object: "Go"},
 		fact{subject: "Gleam", relation: "is-a", value: "functional language", summary: "functional language"},
+		// Two words of the naming question describe Lark: the name still wins.
+		fact{subject: "Lark", relation: "is-a", value: "language server written in Rust", summary: "language server written in Rust"},
 	)
 	for _, l := range []string{"frontend/theme.css", "endorsements", "Robin Vale"} {
 		if _, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: l, ActFor: ptr(graphOwner)}); err != nil {

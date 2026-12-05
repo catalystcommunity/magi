@@ -59,10 +59,19 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // ("CLI", "GitHub" for "git"). ts_rank of a summary match adds only 0 to
 // 0.1. Thus each word of the question ($WORDS, one tsquery each) that the
 // summary or the is-a claims contain adds 1.5: two describing words ("git
-// forge") rank above a label that shares one word, and a name with no
-// describing word ranks above a thing with one.
+// forge") rank above a label that shares one word.
+//
+// A label of 4 or more letters that is whole words of the question names
+// the thing ("Corndogs", "Dr. Chen"). It adds 3 + 1.5 for each word of the
+// question: more than the description and the label parts of any other
+// entity can add, so the named thing comes first also when the summary of
+// an other thing holds many words of the question. A shorter label ("CLI")
+// is often a common word, so it does not get this part.
 const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
 	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
+	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN ' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ') > 0
+		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END
+		FROM (SELECT trim(regexp_replace(lower(e.label), '[^[:alnum:]]+', ' ', 'g')) n) l)
 	+ 1.5 * (SELECT count(*) FROM (SELECT to_tsvector('english', concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') ` + isaClaims + `))) v) d,
 		unnest((SELECT array_agg(DISTINCT x) FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0)) q WHERE d.v @@ q)`
 

@@ -311,6 +311,38 @@ func TestSearchDescribedThing(t *testing.T) {
 	}
 }
 
+// TestSearchNamedThing: a question that names a thing gets that thing
+// first, also when the summary of an other thing holds many other words of
+// the question.
+func TestSearchNamedThing(t *testing.T) {
+	e := newEnv(t)
+	thing := func(label, summary string) api.Entity {
+		return must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label, Summary: ptr(summary)}))
+	}
+	corndogs := thing("Corndogs", "task-state service")
+	lark := thing("Lark", "language server written in Rust")
+	vault := thing("Vaultkeeper", "secrets store that the cluster sets up")
+	owl := thing("Night Owl", "pager for the on-call team")
+	for _, c := range []struct {
+		text        string
+		want, other api.Entity
+	}{
+		{"What language is Corndogs written in?", corndogs, lark},
+		{"Which secrets store does Corndogs set up for the cluster?", corndogs, vault},
+		// A name of two words.
+		{"Which language server written in Rust does Night Owl use?", owl, lark},
+	} {
+		r := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr(c.text), Types: []string{"entity"}, Limit: ptr(uint64(4))}))
+		if len(r.Hits) == 0 || r.Hits[0].Id != c.want.Id {
+			t.Errorf("%q: want %s first, got %+v", c.text, c.want.Label, r.Hits)
+		}
+		// The thing that the other words describe is still in the items.
+		if !slices.ContainsFunc(r.Hits, func(h api.Hit) bool { return h.Id == c.other.Id }) {
+			t.Errorf("%q: %s is not in %+v", c.text, c.other.Label, r.Hits)
+		}
+	}
+}
+
 // TestChanges checks the three operations (docs/knowledge.md, "Changes").
 func TestChanges(t *testing.T) {
 	e := newEnv(t)
