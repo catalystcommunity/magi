@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,5 +249,142 @@ func TestSearchLinksCurrentOnly(t *testing.T) {
 	hits = g.search(text, 4)
 	if got, _ := score(hits, b.Id); got <= sb {
 		t.Fatalf("Birch with two links: want a score above %v, got %v", sb, got)
+	}
+}
+
+// ciGraph is the shape of a miss of a retrieval eval: Reactorcide, the
+// thing of the person, with the summary "CI/CD system" and six links, and
+// five one-off mentions with "CI runner" in the summary and one link each.
+func ciGraph(g graph) (reactorcide api.Entity, mentions []api.Entity) {
+	reactorcide = g.thing("Reactorcide", "CI/CD system")
+	g.link(reactorcide, 6)
+	for i := range 5 {
+		m := g.thing(fmt.Sprintf("Runner %d", i+1), "CI runner from a friend's side project")
+		g.link(m, 1)
+		mentions = append(mentions, m)
+	}
+	return reactorcide, mentions
+}
+
+// TestSearchSlashWord: "CI" of the question matches "CI/CD" of a summary.
+// With withSlashParts, Reactorcide gets 1.5 for "ci" and 1.79 for the six
+// links (ln 6). A mention gets 1.5 for "ci" and 0 for one link. Without
+// withSlashParts, PostgreSQL reads "CI/CD" as one token: Reactorcide does
+// not match the question, and the five mentions fill the 4 items.
+func TestSearchSlashWord(t *testing.T) {
+	g := newGraph(t)
+	reactorcide, mentions := ciGraph(g)
+	hits := g.search("Which CI should I expect a new repo to use?", 4)
+	if len(hits) != 4 || hits[0].Id != reactorcide.Id {
+		t.Fatalf("want Reactorcide first of 4, got %+v", hits)
+	}
+	if !slices.ContainsFunc(mentions, func(m api.Entity) bool { return m.Id == hits[1].Id }) {
+		t.Fatalf("want a mention after Reactorcide, got %+v", hits)
+	}
+	if s := hits[0].Score - hits[1].Score; s < math.Log(6)-0.1 {
+		t.Fatalf("want Reactorcide about ln 6 above a mention, got %v (%+v)", s, hits)
+	}
+}
+
+// TestSearchSlashPart: the second part of a word with a slash also matches.
+func TestSearchSlashPart(t *testing.T) {
+	g := newGraph(t)
+	x := g.thing("Reactorcide", "CI/CD system")
+	if _, ok := score(g.search("cd", 4), x.Id); !ok {
+		t.Fatal(`"cd" does not find "CI/CD system"`)
+	}
+}
+
+// TestSearchURLValue: a search for a whole URL still finds the claim with
+// the URL in its value.
+func TestSearchURLValue(t *testing.T) {
+	g := newGraph(t)
+	x := g.thing("Reactorcide", "CI/CD system")
+	u := "https://git.example.local/catalyst/reactorcide"
+	c, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: x.Id, Relation: "source-at", Value: &u, Owners: []string{alice}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := g.st.Search(ctx, g.w, SearchInput{Text: u, Types: []string{"claim"}, Limit: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Claims) != 1 || r.Claims[0].Id != c.Id {
+		t.Fatalf("want the claim with the URL, got %+v", r.Claims)
+	}
+}
+
+// TestMigrateSlashWords: the migration gives the new form to a row of the
+// form before withSlashParts. It writes only the rows with a slash, and
+// only one time.
+func TestMigrateSlashWords(t *testing.T) {
+	g := newGraph(t)
+	x := g.thing("Reactorcide", "CI/CD system")
+	v := "CI/CD system"
+	c, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: x.Id, Relation: "is-a", Value: &v, Owners: []string{alice}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := g.thing("Birch", "calendar service")
+	text := func(table, id string) (search, xmin string) {
+		t.Helper()
+		if err := g.st.DB.QueryRow(ctx, `SELECT search_text, xmin::text FROM `+table+` WHERE id = $1`, id).Scan(&search, &xmin); err != nil {
+			t.Fatal(err)
+		}
+		return search, xmin
+	}
+	newEntity, _ := text("entities", x.Id)
+	newClaim, _ := text("claims", c.Id)
+	if !strings.Contains(newEntity, "CI/CD system") || !strings.Contains(newEntity, "CI CD") {
+		t.Fatalf("entity search_text: %q", newEntity)
+	}
+
+	// The rows as the store wrote them before withSlashParts.
+	if _, err := g.st.DB.Exec(ctx, `UPDATE entities SET search_text = 'thing Reactorcide  CI/CD system' WHERE id = $1`, x.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.DB.Exec(ctx, `UPDATE claims SET search_text = 'Reactorcide  is a CI/CD system' WHERE id = $1`, c.Id); err != nil {
+		t.Fatal(err)
+	}
+	ciClaims := func() []api.Claim {
+		t.Helper()
+		r, err := g.st.Search(ctx, g.w, SearchInput{Text: "ci", Types: []string{"claim"}, Limit: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Claims
+	}
+	if cs := ciClaims(); len(cs) != 0 {
+		t.Fatalf("the old form matches \"ci\": %+v", cs)
+	}
+	_, plainBefore := text("entities", plain.Id)
+
+	if err := g.st.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e1, ex1 := text("entities", x.Id)
+	c1, cx1 := text("claims", c.Id)
+	if e1 != newEntity || c1 != newClaim {
+		t.Fatalf("after the migration: entity %q (want %q), claim %q (want %q)", e1, newEntity, c1, newClaim)
+	}
+	if cs := ciClaims(); len(cs) != 1 || cs[0].Id != c.Id {
+		t.Fatalf("\"ci\" after the migration: %+v", cs)
+	}
+	if _, ok := score(g.search("ci", 4), x.Id); !ok {
+		t.Fatal("\"ci\" does not find the entity after the migration")
+	}
+	if _, after := text("entities", plain.Id); after != plainBefore {
+		t.Fatal("the migration wrote a row without a slash")
+	}
+
+	// A second start writes no rows.
+	if err := g.st.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ex2 := text("entities", x.Id); ex2 != ex1 {
+		t.Fatal("the second migration wrote the entity again")
+	}
+	if _, cx2 := text("claims", c.Id); cx2 != cx1 {
+		t.Fatal("the second migration wrote the claim again")
 	}
 }

@@ -12,15 +12,25 @@ import (
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
 )
 
+// withSlashParts is the SQL text of the text expression t, followed by each
+// word of t that has a slash, with spaces for the slashes. The english
+// parser of PostgreSQL reads "CI/CD" as one token (a file), and a search
+// for "ci" does not match it. "CI CD" after it gives the words "ci" and
+// "cd". The original text stays, so a URL or a path matches as before.
+func withSlashParts(t string) string {
+	return `(SELECT concat_ws(' ', t, (SELECT string_agg(replace(m[1], '/', ' '), ' ') FROM regexp_matches(t, '\S*/\S*', 'g') m))
+		FROM (SELECT ` + t + ` t) s)`
+}
+
 // entitySearch and claimSearch compute search_text in an UPDATE of the
 // table (claims with the alias c).
-const entitySearch = `concat_ws(' ', kind, label, array_to_string(aliases, ' '), summary,
-	(SELECT string_agg(value, ' ') FROM jsonb_each_text(properties)))`
-const claimSearch = `concat_ws(' ',
+var entitySearch = withSlashParts(`concat_ws(' ', kind, label, array_to_string(aliases, ' '), summary,
+	(SELECT string_agg(value, ' ') FROM jsonb_each_text(properties)))`)
+var claimSearch = withSlashParts(`concat_ws(' ',
 	(SELECT label || ' ' || array_to_string(aliases, ' ') FROM entities WHERE id = c.subject),
 	replace(c.relation, '-', ' '),
 	(SELECT label || ' ' || array_to_string(aliases, ' ') FROM entities WHERE id = c.object),
-	c.value)`
+	c.value)`)
 
 const entityCols = `e.id, e.kind, e.label, e.aliases, e.summary, e.properties, e.ext_system, e.ext_locator, e.ext_context,
 	e.owners, e.readers, e.confidence, e.merged_into, e.created_ms, e.updated_ms`

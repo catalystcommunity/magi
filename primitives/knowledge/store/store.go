@@ -109,10 +109,15 @@ func (s *Store) migrate(ctx context.Context) error {
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE entities SET search_text = `+entitySearch+` WHERE search_text = ''`); err != nil {
+		// A search_text with a slash can be of the form before withSlashParts.
+		// Only these rows are computed again, and only a changed text is
+		// written, so a start after the first one writes no rows.
+		if _, err := tx.Exec(ctx, `UPDATE entities SET search_text = `+entitySearch+`
+			WHERE search_text = '' OR (search_text LIKE '%/%' AND search_text <> `+entitySearch+`)`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE claims c SET search_text = `+claimSearch+` WHERE c.search_text = ''`)
+		_, err := tx.Exec(ctx, `UPDATE claims c SET search_text = `+claimSearch+`
+			WHERE c.search_text = '' OR (c.search_text LIKE '%/%' AND c.search_text <> `+claimSearch+`)`)
 		return err
 	})
 }

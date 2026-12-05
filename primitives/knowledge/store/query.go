@@ -88,14 +88,17 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // word of a mention (1.5), and the mentions fill the results. ln(L) counts
 // only the links after the first. A person must accept this change of the
 // rule (TestSearchLinkPart pins it).
-const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
+//
+// The description part also has the parts of the words with a slash
+// (withSlashParts): "CI" is a word of the description "CI/CD system".
+var entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
 	+ least(ln(greatest(1, (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
 		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))), 2.0)
 	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
 	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN ' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ') > 0
 		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END
 		FROM (SELECT trim(regexp_replace(lower(e.label), '[^[:alnum:]]+', ' ', 'g')) n) l)
-	+ 1.5 * (SELECT count(*) FROM (SELECT to_tsvector('english', concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') ` + isaClaims + `))) v) d,
+	+ 1.5 * (SELECT count(*) FROM (SELECT to_tsvector('english', ` + withSlashParts(`concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') `+isaClaims+`))`) + `) v) d,
 		unnest((SELECT array_agg(DISTINCT x) FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0)) q WHERE d.v @@ q)`
 
 const latestProcedure = `NOT r.retracted AND NOT EXISTS (SELECT 1 FROM procedures n WHERE n.name = r.name AND n.owners = r.owners AND n.revision > r.revision AND NOT n.retracted)`
