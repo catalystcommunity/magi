@@ -105,29 +105,53 @@ func score(hits []api.Hit, id string) (float64, bool) {
 	return 0, false
 }
 
+// calendarGraph is the shape of a miss of a retrieval eval: seven one-off
+// mentions with one link each, and Daybook, the thing of the person, with
+// six links.
+func calendarGraph(g graph) (daybook api.Entity, mentions []api.Entity) {
+	for i := range 7 {
+		m := g.thing(fmt.Sprintf("Days %d", i+1), "calendar service from a friend's side project")
+		g.link(m, 1)
+		mentions = append(mentions, m)
+	}
+	daybook = g.thing("Daybook", "calendar service")
+	g.link(daybook, 6)
+	return daybook, mentions
+}
+
 // TestSearchLinksBreakTie: when the words tie, the thing with more links
-// to the graph of the person is first. The shape is a miss of a retrieval
-// eval: one-off mentions that share the words filled the items.
-//
-// The words must tie: "project" of the summary of a mention is a second
-// word of the question. Thus an is-a value of Daybook has that word. A
-// value is not a link. The labels of the mentions ("Days 1") are a little
-// more similar to the question than "Daybook", so only the links put
-// Daybook first.
+// to the graph of the person is first. The question has the words
+// "calendar" and "service", and all eight summaries have both. The labels
+// of the mentions ("Days 1") are a little more similar to the question
+// than "Daybook", so only the links put Daybook first.
 func TestSearchLinksBreakTie(t *testing.T) {
 	g := newGraph(t)
-	for i := range 7 {
-		g.link(g.thing(fmt.Sprintf("Days %d", i+1), "calendar service from a friend's side project"), 1)
-	}
-	daybook := g.thing("Daybook", "calendar service")
-	isa := "calendar project"
-	if _, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: daybook.Id, Relation: "is-a", Value: &isa, Owners: []string{alice}}); err != nil {
-		t.Fatal(err)
-	}
-	g.link(daybook, 6)
-	hits := g.search("What database does the calendar project use?", 4)
+	daybook, _ := calendarGraph(g)
+	hits := g.search("Which calendar service do we run?", 4)
 	if len(hits) != 4 || hits[0].Id != daybook.Id {
 		t.Fatalf("want Daybook first of 4, got %+v", hits)
+	}
+}
+
+// TestSearchLinksNoTie: the words of the question of the eval do not tie.
+// "project" is in the summaries of the mentions and not in the summary of
+// Daybook. One more word of the description (1.5) wins over the link part,
+// so the mentions stay before Daybook. The link part only makes the gap
+// smaller.
+func TestSearchLinksNoTie(t *testing.T) {
+	g := newGraph(t)
+	daybook, mentions := calendarGraph(g)
+	hits := g.search("What database does the calendar project use?", 8)
+	sd, ok := score(hits, daybook.Id)
+	if !ok {
+		t.Fatalf("Daybook is not in %+v", hits)
+	}
+	sm, ok := score(hits, mentions[0].Id)
+	if !ok {
+		t.Fatalf("Days 1 is not in %+v", hits)
+	}
+	if sm <= sd || sm-sd >= 1.5 {
+		t.Fatalf("want Days 1 above Daybook by less than 1.5, got %v and %v", sm, sd)
 	}
 }
 

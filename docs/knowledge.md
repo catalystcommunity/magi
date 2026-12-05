@@ -146,7 +146,10 @@ The persona and programs use typed operations, not a query language:
   caller can read count. Ended claims, retracted claims, and values do not
   count. This part is a tie-breaker. One more word of the description adds
   1.5, and that is more than the link part of up to 19 links. The name part
-  is more than the link part of up to 400 links.
+  is more than the link part of up to 400 links. Thus the link part puts
+  the thing of the person first only when the words tie. A one-off mention
+  that has one more word of the question ("calendar service from a
+  friend's side project" for "the calendar project") stays before it.
 
 Thus a thing that two words of the question describe ("git forge") is
 before a thing with a short label that shares one word. A thing that the
