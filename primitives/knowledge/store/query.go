@@ -67,7 +67,20 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // entity can add, so the named thing comes first also when the summary of
 // an other thing holds many words of the question. A shorter label ("CLI")
 // is often a common word, so it does not get this part.
+//
+// The link part is a tie-breaker. Many one-off mentions can share the words
+// of the thing of the person ("calendar service from a friend's side
+// project"), and they fill the items before it. The thing of the person has
+// many links to the other things of the person. Thus each entity adds 0.5 *
+// ln(1 + L), where L is the count of current claims that the caller can read
+// and that link the entity to a different entity. A value is not a link: its
+// object is NULL, so "c.object <> c.subject" is not true. The logarithm keeps
+// the part small. One more word of the description (1.5) wins over up to 19
+// links. The name part adds 3 more than a description can add, and that wins
+// over up to 400 links.
 const entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
+	+ 0.5 * ln(1 + (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
+		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))
 	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
 	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN ' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ') > 0
 		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END
@@ -136,6 +149,7 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 			match := fmt.Sprintf(`%s.search @@ to_tsquery('english', %s)`, p.alias, named(q))
 			if p.typ == "entity" {
 				score = strings.ReplaceAll(score, "$WORDS", named(strings.Split(q, " | ")))
+				score = strings.ReplaceAll(score, "$NOW", named(s.now()))
 				match = fmt.Sprintf(`(%s OR (length(e.label) >= 3 AND word_similarity(lower(e.label), lower(%s)) >= 0.6)
 					OR EXISTS (SELECT 1 %s AND c.search @@ to_tsquery('english', %s)))`, match, named(in.Text), isaClaims, named(q))
 				vis := access(w, "c", false, &args)

@@ -126,7 +126,7 @@ The persona and programs use typed operations, not a query language:
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record. Owners only. |
 
-`search` ranks an entity by the sum of four parts (`entityScore` in
+`search` ranks an entity by the sum of five parts (`entityScore` in
 `primitives/knowledge/store/query.go`):
 
 - The full-text rank of all the text of the entity. This part is small:
@@ -141,6 +141,12 @@ The persona and programs use typed operations, not a query language:
   label is whole words of the question ("Corndogs", "Dr. Chen"). Then it
   adds 3, and 1.5 for each word of the question. No description part and
   label part of an other entity can add that much.
+- The link part: 0.5 × ln(1 + L). L is the count of the current claims
+  that link the entity to a different entity. Only the claims that the
+  caller can read count. Ended claims, retracted claims, and values do not
+  count. This part is a tie-breaker. One more word of the description adds
+  1.5, and that is more than the link part of up to 19 links. The name part
+  is more than the link part of up to 400 links.
 
 Thus a thing that two words of the question describe ("git forge") is
 before a thing with a short label that shares one word. A thing that the
@@ -153,6 +159,12 @@ only the claims that the caller can read.
 A retrieval eval on a graph of software projects found the reason for the
 description part. Before it, a question that described a thing ("the git
 forge") gave four things with short labels and not the thing.
+
+An eval with 411 things found the reason for the link part. Seven one-off
+mentions had the summary "calendar service from a friend's side project"
+and one link each. They matched the words of the question, and they filled
+the items. The calendar of the person has more than 10 links. The link part
+puts such a thing first when the words tie.
 
 Claims are current by default. `at_ms` gives the claims that were true at a
 time. `include_ended` also gives ended claims.
