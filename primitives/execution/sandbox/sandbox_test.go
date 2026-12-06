@@ -96,6 +96,22 @@ func TestSandbox(t *testing.T) {
 	if err := (&envd.Client{Base: c.Base, Token: strings.Repeat("w", 32), HTTP: c.HTTP}).Ping(ctx); err == nil {
 		t.Fatal("envd accepted a wrong token")
 	}
+	// A client for each call, as the runner makes them, leaves no
+	// connection open.
+	if fds := openFiles(); fds >= 0 {
+		for i := 0; i < 40; i++ {
+			c, err := s.Client("env1", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Exec(ctx, api.ExecRequest{Argv: []string{"true"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := openFiles(); n > fds+5 {
+			t.Fatalf("open files grew from %d to %d over 40 clients", fds, n)
+		}
+	}
 	// Resume after envd stops (a runner restart) keeps the work directory.
 	if err := s.Remove("env1"); err != nil || s.Exists("env1") {
 		t.Fatalf("remove: %v", err)
@@ -205,4 +221,14 @@ func TestSandboxProxy(t *testing.T) {
 	if r := run(`grep CapEff /proc/self/status`); !strings.Contains(string(r.Stdout), "0000000000000000") {
 		t.Fatalf("capabilities: %q", r.Stdout)
 	}
+}
+
+// openFiles is the number of open files of this process, or -1 where
+// /proc/self/fd is not there.
+func openFiles() int {
+	e, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return -1
+	}
+	return len(e)
 }

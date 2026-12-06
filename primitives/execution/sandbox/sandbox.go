@@ -508,19 +508,22 @@ func (s *Sandboxes) Client(id string, timeout time.Duration) (*envd.Client, erro
 	if err != nil {
 		return nil, err
 	}
+	// Each call makes a new transport, and nothing closes an old one: with
+	// keep-alive, each call would leave its connection open in the runner
+	// and in the VM monitor, until the monitor has no file descriptors left.
 	hc := &http.Client{Timeout: 30 * time.Minute}
 	if port, ok := strings.CutPrefix(base, "vsock:"); ok {
 		p, err := strconv.Atoi(port)
 		if err != nil {
 			return nil, fmt.Errorf("envd address %q", base)
 		}
-		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		hc.Transport = &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return s.dialVM(ctx, id, p)
 		}}
 		base = "http://envd"
 	} else if path, ok := strings.CutPrefix(base, "unix:"); ok {
 		dir, name := filepath.Split(path)
-		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		hc.Transport = &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var c net.Conn
 			err := unixAt(dir, name, func(p string) (err error) {
 				var d net.Dialer
