@@ -79,6 +79,35 @@ Step rules:
 Use one Corndogs installation, or one queue prefix, for each workflow
 database.
 
+## Write probe
+
+`workflow probe-queue` is a second container in the pod of Corndogs
+(`deploy/render.py`). Corndogs can accept connections and fail each
+write, for example when its volume has an input/output error. Then the
+TCP readiness probe of Corndogs passes.
+
+- For each `GET /healthz/write`, the probe submits one task to the queue
+  `magi.probe.write` and closes it. No workflow uses that prefix, so no
+  worker claims a probe task.
+- The status is 200 when the two writes end in 5 seconds. Else the status
+  is 503, and the body gives the error.
+- The readiness probe of the container calls it each 20 seconds. After 3
+  failures the pod is not ready. The watch of the release controller
+  restarts a pod that stays not ready (`docs/decisions/0015-health.md`).
+- The probe does not check the features of Corndogs at start. Corndogs
+  can start after the probe.
+- A probe that fails after its submit can leave one open task in
+  `magi.probe.write`. That task holds no work.
+
+| Flag | Variable | Default |
+| --- | --- | --- |
+| `-listen` | `MAGI_LISTEN` | `:8081` |
+| `-corndogs-url` | `MAGI_CORNDOGS_URL` | `127.0.0.1:5080` |
+
+The release controller changes only the `workflow` container of the
+`workflow` Deployment. The probe container gets a new image when you apply
+the output of `deploy/render.py`.
+
 ## Run
 
 ```sh

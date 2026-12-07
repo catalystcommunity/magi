@@ -264,6 +264,11 @@ A service with a volume (`artifacts`, `source`, `release`, `corndogs`) uses
 `Recreate`, because its volume is ReadWriteOnce. Calls to it fail while its
 pod restarts.
 
+The pod of `corndogs` has a second container, `probe`, with the workflow
+image. Its readiness probe writes to the queue. When the volume cannot
+write, the pod becomes not ready, and the release controller restarts it
+(`primitives/workflow/README.md`, "Write probe").
+
 A task must live through a restart of each other part. Record 0020
 (`docs/decisions/0020-restarts.md`) has the rules and what is not done
 yet.

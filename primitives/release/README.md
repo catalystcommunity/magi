@@ -20,7 +20,7 @@ non-2xx status with a JSON body `{"code": <status>, "message": "..."}`.
 | `list-targets` | `release:read` | The configured targets. |
 | `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. |
 | `list-incidents` | `release:read` | The incidents of the watch after a sequence number, the oldest first. |
-| `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log, the last 10 events. |
+| `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log of each container, the last 10 events. |
 | `restart-workload` | `release:operate` | Deletes the pods of one workload that are not ready, and records the incident `restarted`. Only a workload that the watch saw. |
 
 `release:admin`, `release:*`, and `*` permit all operations. The owner of a
@@ -102,6 +102,14 @@ broken.
 - The incidents are in `incidents.jsonl` in the data directory.
 - Magi reads `list-incidents` and sends each incident to the admins as a
   notice (`magi/compose/health.go`).
+- A pod is ready when all its containers are ready. Thus a container in
+  the pod can make the readiness signal for a part. The pod of the queue
+  (Corndogs) has a write probe: `workflow probe-queue`
+  (`primitives/workflow`). When the queue accepts connections but cannot
+  write, the pod is not ready, and this rule restarts it.
+- `diagnose` reads the log of each container. A pod with more than one
+  container gets the line `--- container <name>` before the log of each
+  container.
 - Example: the volume of an instance gets an input/output error. The pod
   of the instance starts again and again, and it does not become ready.
   After 90 seconds the controller deletes the pod (`restarted`). With two

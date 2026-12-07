@@ -174,15 +174,26 @@ impl Workloads for KubeWorkloads {
         for p in self.pods_of(subject).await? {
             let name = p.metadata.name.clone().unwrap_or_default();
             let (state, last_exit) = container_state(&p);
-            // The log of the container that runs, or of the one before it
-            // when this one did not start.
+            // The log of each container that runs, or of the one before it
+            // when this one did not start. The API gives no log of a pod
+            // with more than one container without the name of the
+            // container (the pod of the queue has a write probe).
+            let containers: Vec<String> = p.spec.iter().flat_map(|s| s.containers.iter().map(|c| c.name.clone())).collect();
             let mut log = String::new();
-            for previous in [false, true] {
-                let lp = LogParams { tail_lines: Some(LOG_LINES), previous, ..Default::default() };
-                if let Ok(l) = self.pods().logs(&name, &lp).await {
-                    if !l.trim().is_empty() {
-                        log = l;
-                        break;
+            for c in &containers {
+                for previous in [false, true] {
+                    let lp = LogParams { container: Some(c.clone()), tail_lines: Some(LOG_LINES), previous, ..Default::default() };
+                    if let Ok(l) = self.pods().logs(&name, &lp).await {
+                        if !l.trim().is_empty() {
+                            if containers.len() > 1 {
+                                if !log.is_empty() && !log.ends_with('\n') {
+                                    log.push('\n');
+                                }
+                                log.push_str(&format!("--- container {c}\n"));
+                            }
+                            log.push_str(&l);
+                            break;
+                        }
                     }
                 }
             }
@@ -582,5 +593,107 @@ mod tests {
         assert_eq!(w[0].role.as_deref(), Some("primary"));
         let (state, last) = container_state(&pods[0]);
         assert_eq!((state.as_str(), last.as_deref()), ("waiting: CrashLoopBackOff back-off", Some("Error exit code 1")));
+    }
+
+    /// The queue answers, but it cannot write (dev, 2026-12-07). The pod
+    /// runs, and Corndogs accepts connections, but the write probe fails, so
+    /// the pod is not ready. A fake API server has the pod: the watch
+    /// restarts it one time, then records "unhealthy", and the facts for
+    /// level 3 have the log of each container.
+    #[tokio::test]
+    async fn a_queue_that_cannot_write_is_restarted() {
+        use axum::body::Bytes;
+        use axum::extract::{Path, Query, State};
+        use axum::http::{StatusCode, Uri};
+        use axum::routing::get;
+
+        #[derive(Default)]
+        struct FakeApi {
+            /// The names of the deleted pods, and the query and the body of
+            /// each delete.
+            deleted: Mutex<Vec<(String, String)>>,
+        }
+        type S = State<Arc<FakeApi>>;
+        let api = Arc::new(FakeApi::default());
+        let pods = |State(a): S| async move {
+            // The platform makes a new pod after each delete. Its volume
+            // still fails.
+            let n = a.deleted.lock().unwrap().len() + 1;
+            axum::Json(serde_json::json!({"apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [{
+                "metadata": {"name": format!("corndogs-{n}"), "labels": {"app.kubernetes.io/part-of": "magi", "app.kubernetes.io/name": "corndogs"}},
+                "spec": {"containers": [{"name": "corndogs"}, {"name": "probe"}]},
+                "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "False"}],
+                    "containerStatuses": [
+                        {"name": "corndogs", "ready": true, "restartCount": 0, "image": "i", "imageID": "i", "state": {"running": {}}},
+                        {"name": "probe", "ready": false, "restartCount": 0, "image": "i", "imageID": "i", "state": {"running": {}}}]},
+            }]}))
+        };
+        let delete = |State(a): S, Path(name): Path<String>, uri: Uri, body: Bytes| async move {
+            let sent = format!("{} {}", uri.query().unwrap_or_default(), String::from_utf8_lossy(&body));
+            a.deleted.lock().unwrap().push((name.clone(), sent));
+            axum::Json(serde_json::json!({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name}}))
+        };
+        // As the real API: no log of a pod with two containers without the
+        // name of the container.
+        let logs = |Query(q): Query<HashMap<String, String>>| async move {
+            match q.get("container").map(String::as_str) {
+                Some("corndogs") => (StatusCode::OK, "level=error msg=\"write /data/corndogs.bolt: input/output error\"\n".to_string()),
+                Some("probe") => (StatusCode::OK, "{\"msg\":\"queue write probe failed\",\"err\":\"submit: input/output error\"}\n".to_string()),
+                _ => (StatusCode::BAD_REQUEST, "a container name must be specified".to_string()),
+            }
+        };
+        let events = || async {
+            axum::Json(serde_json::json!({"apiVersion": "v1", "kind": "EventList", "metadata": {}, "items": [{
+                "metadata": {"name": "e1"}, "involvedObject": {"name": "corndogs-2"}, "type": "Warning", "reason": "Unhealthy",
+                "message": "Readiness probe failed: HTTP probe failed with statuscode: 503",
+            }]}))
+        };
+        let app = axum::Router::new()
+            .route("/api/v1/namespaces/magi/pods", get(pods))
+            .route("/api/v1/namespaces/magi/pods/{name}", axum::routing::delete(delete))
+            .route("/api/v1/namespaces/magi/pods/{name}/log", get(logs))
+            .route("/api/v1/namespaces/magi/events", get(events))
+            .with_state(api.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+        let cfg = kube::Config::new(url.parse().unwrap());
+        let k = KubeWorkloads { client: kube::Client::try_from(cfg).unwrap(), namespace: "magi".into(), database: None,
+            services: Some(("app.kubernetes.io/part-of".into(), "magi".into())) };
+        let mut w = watch();
+        let incidents = Incidents::open(None).unwrap();
+        let kinds = || incidents.after(0, 10).iter().map(|i| (i.kind.clone(), i.subject.clone())).collect::<Vec<_>>();
+
+        // Less than 3 minutes: a queue that is only slow is not restarted.
+        look_once(&k, &mut w, &incidents, 0, false).await;
+        look_once(&k, &mut w, &incidents, 2 * MIN, false).await;
+        assert_eq!(incidents.status().unwrap().iter().map(|w| (subject(w), w.ready)).collect::<Vec<_>>(), [("service/corndogs".to_string(), false)]);
+        assert!(kinds().is_empty() && api.deleted.lock().unwrap().is_empty());
+
+        look_once(&k, &mut w, &incidents, 3 * MIN, false).await;
+        {
+            let deleted = api.deleted.lock().unwrap();
+            assert_eq!(deleted.len(), 1);
+            assert_eq!(deleted[0].0, "corndogs-1");
+            let sent = &deleted[0].1;
+            assert!(sent.contains("\"gracePeriodSeconds\":30") || sent.contains("gracePeriodSeconds=30"), "{sent}");
+        }
+        assert_eq!(kinds(), [("restarted".to_string(), "service/corndogs".to_string())]);
+        assert_eq!(incidents.after(0, 1)[0].message, "Service corndogs was not ready for 3.0 minutes. The controller restarted it.");
+
+        // The new pod cannot write either: no second restart, and after 10
+        // minutes the rules give it to level 3.
+        look_once(&k, &mut w, &incidents, 8 * MIN, false).await;
+        look_once(&k, &mut w, &incidents, 13 * MIN, false).await;
+        assert_eq!(api.deleted.lock().unwrap().len(), 1);
+        assert_eq!(kinds().last().unwrap(), &("unhealthy".to_string(), "service/corndogs".to_string()));
+
+        let d = k.diagnose("service/corndogs").await.unwrap();
+        let p = &d.pods[0];
+        assert_eq!((p.name.as_str(), p.ready), ("corndogs-2", false));
+        assert!(p.log.starts_with("--- container corndogs\n") && p.log.contains("corndogs.bolt: input/output error"), "{}", p.log);
+        assert!(p.log.contains("--- container probe\n{\"msg\":\"queue write probe failed\""), "{}", p.log);
+        assert_eq!(p.events, ["Warning Unhealthy: Readiness probe failed: HTTP probe failed with statuscode: 503"]);
     }
 }

@@ -244,11 +244,23 @@ def render(img, v):
     out = [pvc(v, "artifacts", "20Gi"), pvc(v, "source", "10Gi"), pvc(v, "corndogs", "2Gi")]
     # Corndogs holds workflow task state. Only the workflow service talks to it.
     cd_labels = {**LABELS, "app.kubernetes.io/name": "corndogs"}
+    # Corndogs can accept connections and fail or hang on each write (a
+    # volume with an input/output error). The probe container writes one
+    # task for each readiness probe (5 s limit, "workflow probe-queue").
+    # After 3 failed probes the pod is not ready, and the watch of the
+    # release controller restarts it (docs/decisions/0015-health.md).
+    write_probe = {"name": "probe", "image": img["IMAGE_WORKFLOW"], "args": ["probe-queue"],
+                   "env": [{"name": "MAGI_LISTEN", "value": ":8081"}, {"name": "MAGI_CORNDOGS_URL", "value": "127.0.0.1:5080"}],
+                   "ports": [{"name": "probe", "containerPort": 8081}],
+                   "readinessProbe": {"httpGet": {"path": "/healthz/write", "port": "probe"}, "periodSeconds": 20, "timeoutSeconds": 8, "failureThreshold": 3},
+                   "resources": {"requests": {"cpu": "5m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}},
+                   "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}
     out += [
         {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "corndogs", "namespace": ns, "labels": cd_labels},
          "spec": {"replicas": 1, "strategy": {"type": "Recreate"}, "selector": {"matchLabels": {"app.kubernetes.io/name": "corndogs"}},
                   "template": {"metadata": {"labels": cd_labels}, "spec": {
                       "automountServiceAccountToken": False, "nodeSelector": {"kubernetes.io/arch": "amd64"},
+                      "imagePullSecrets": [{"name": "magi-registry"}],
                       "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
                       "containers": [{"name": "corndogs", "image": img["IMAGE_CORNDOGS"],
                                       "env": [{"name": "STORAGE_BACKEND", "value": "file"}, {"name": "CORNDOGS_FILESTORE_DIR", "value": "/data"},
@@ -257,7 +269,8 @@ def render(img, v):
                                       "readinessProbe": {"tcpSocket": {"port": "rpc"}, "periodSeconds": 10},
                                       "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "500m", "memory": "256Mi"}},
                                       "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
-                                      "volumeMounts": [{"name": "data", "mountPath": "/data"}]}],
+                                      "volumeMounts": [{"name": "data", "mountPath": "/data"}]},
+                                     write_probe],
                       "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "corndogs"}}]}}}},
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "corndogs", "namespace": ns, "labels": cd_labels},
          "spec": {"selector": {"app.kubernetes.io/name": "corndogs"}, "ports": [{"name": "rpc", "port": 5080, "targetPort": "rpc"}]}},
