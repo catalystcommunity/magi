@@ -86,18 +86,25 @@ database.
 write, for example when its volume has an input/output error. Then the
 TCP readiness probe of Corndogs passes.
 
-- For each `GET /healthz/write`, the probe submits one task to the queue
-  `magi.probe.write` and closes it. No workflow uses that prefix, so no
-  worker claims a probe task.
-- The status is 200 when the two writes end in 5 seconds. Else the status
-  is 503, and the body gives the error.
+- The queue `magi.probe.write` has one open probe task. For each
+  `GET /healthz/write`, the probe writes that task again in its place
+  (an update with the same state). Thus each probe is a write to the
+  volume, and the file of the queue does not grow.
+- The probe finds its task with a fixed submission key. When the task is
+  gone, for example after a restore of the queue, the probe submits it
+  again. A restart of the probe container finds the same task.
+- The task has no timeout, so the clean-up of timed-out tasks does not
+  touch it. No workflow uses the prefix `magi.probe.`, so no worker
+  claims the task.
+- The probe does not close its task. The file store of Corndogs keeps
+  each closed task, and one closed task for each probe fills the volume.
+- The status is 200 when the write ends in 5 seconds. Else the status is
+  503, and the body gives the error.
 - The readiness probe of the container calls it each 20 seconds. After 3
   failures the pod is not ready. The watch of the release controller
   restarts a pod that stays not ready (`docs/decisions/0015-health.md`).
 - The probe does not check the features of Corndogs at start. Corndogs
   can start after the probe.
-- A probe that fails after its submit can leave one open task in
-  `magi.probe.write`. That task holds no work.
 
 | Flag | Variable | Default |
 | --- | --- | --- |

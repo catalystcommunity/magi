@@ -57,6 +57,17 @@ func (m *MemQueue) Finish(_ context.Context, _ string, tk Ticket) error {
 	return nil
 }
 
+func (m *MemQueue) Touch(_ context.Context, _ string, tk Ticket) (Ticket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.find(func(t *memTask) bool { return t.uuid == tk.UUID })
+	if t == nil || t.state == "completed" {
+		return tk, ErrTaskGone
+	}
+	t.rev++
+	return Ticket{UUID: t.uuid, Revision: t.rev}, nil
+}
+
 func (m *MemQueue) Release(_ context.Context, _ string, tk Ticket) (Ticket, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
