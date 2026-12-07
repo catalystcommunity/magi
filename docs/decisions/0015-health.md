@@ -21,6 +21,11 @@ before it did not repair the problem.
      ready for 3 minutes: the watch deletes the pods that are not ready,
      one time (`restarted`). The platform makes them again with the same
      data.
+   - The queue (Corndogs) accepts connections, but its writes fail or
+     hang. A write probe in the pod of the queue fails 3 times (about 1
+     minute), so the pod is not ready. Then the rule for a service applies.
+     A write that ends in 5 seconds passes: a queue that is only slow is
+     not restarted.
    - The watch does not act on a service while the database has no
      primary that is ready, or while a release runs: the cause is there.
    - The part is still not ready 10 minutes after the restart: the watch
@@ -71,6 +76,31 @@ A model is not the first tool for this. A rule that is always correct is
 faster and works while the model does not. A model is for a problem that
 needs reading: a log with an error that no rule names.
 
+On 7 December 2026 the volume of the queue gave `input/output error` for
+each write for 1 h 45 min, and later its writes hung. The pod stayed ready,
+because its readiness probe only opened a TCP connection. Thus the watch
+did nothing. The runner logged about 12000 `claim failed` warnings, and
+each task stopped in its step. A delete of the pod repaired it two times.
+
+Three places can find this problem. The readiness of the queue pod is the
+correct place:
+
+- A readiness probe that writes (the selected way). A second container in
+  the pod of the queue (`workflow probe-queue`) writes one task and closes
+  it for each probe. Corndogs is an image from another repository, and it
+  has no shell, so its own container cannot do this probe. The probe tests
+  the volume of this pod. The watch already restarts a service that stays
+  not ready. It needs no new client, no new network path, and no new rule.
+  The probe writes in its own queue (`magi.probe.write`), and no worker
+  claims from that queue.
+- A check in the watch. The controller needs a Corndogs client in Rust and
+  a network path to the queue. A failure of that path looks the same as a
+  failure of the queue.
+- A report from the runner. The runner gets to the queue through the
+  workflow service and Magi. When one of them stops, the report stops too,
+  and the watch must work without them. Many causes give `claim failed`,
+  so it is not a clear signal for one pod.
+
 A test in the development installation showed one more fact. A primary
 with processes that do not answer keeps the default time to stop of 30
 minutes, and the operator does not promote the standby before the old
@@ -81,6 +111,8 @@ primary is gone. Thus the watch deletes a pod with 30 seconds to stop.
 - [x] The database has two instances, and the watch records a failover.
 - [x] The watch restarts a database instance or a service that stays not
       ready.
+- [x] The watch restarts the queue when it accepts connections but cannot
+      write.
 - [x] Magi sends each incident to the admins.
 - [x] For an `unhealthy` incident, a model names the cause and Magi does
       the action that the code rules permit.
