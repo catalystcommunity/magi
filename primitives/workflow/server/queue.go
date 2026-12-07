@@ -37,6 +37,10 @@ type Queue interface {
 	Release(ctx context.Context, queue string, t Ticket) (Ticket, bool, error)
 }
 
+// ErrTaskGone is the error of Touch for a task that the queue does not
+// have open, for example after a restore of the queue.
+var ErrTaskGone = errors.New("queue task is gone")
+
 const (
 	statePending = "pending"
 	stateWorking = "pending-working"
@@ -152,4 +156,39 @@ func (c *Corndogs) Release(ctx context.Context, queue string, t Ticket) (Ticket,
 		return t, false, err
 	}
 	return Ticket{UUID: t.UUID, Revision: r.Task.Revision}, true, nil
+}
+
+// Touch writes an open task again in its place, with the same state and
+// no timeout. It is a write to the store of the queue that adds no task.
+// The error is ErrTaskGone when the queue has no open task t.UUID.
+func (c *Corndogs) Touch(ctx context.Context, queue string, t Ticket) (Ticket, error) {
+	ctx, cancel := c.deadline(ctx)
+	defer cancel()
+	q := c.Prefix + queue
+	for range 3 {
+		r, err := c.Client.UpdateGuardedTask(ctx, corndogs.UpdateGuardedTaskRequest{
+			OperationId: corndogs.NewOperationID(), Uuid: t.UUID, Queue: q, ExpectedRevision: t.Revision,
+			NewState: statePending, AutoTargetState: stateWorking, Timeout: -1,
+		})
+		code, ok := corndogs.ServiceErrorCode(err)
+		switch {
+		case err == nil:
+			return Ticket{UUID: t.UUID, Revision: r.Task.Revision}, nil
+		case ok && code == corndogs.CodeTaskNotFound:
+			return t, ErrTaskGone
+		case !ok || code != corndogs.CodeRevisionConflict:
+			return t, err
+		}
+		// A replayed submit, or an update whose reply was lost, leaves an
+		// old revision here.
+		g, err := c.Client.GetGuardedTask(ctx, corndogs.GetGuardedTaskRequest{Uuid: t.UUID, Queue: q})
+		if err != nil {
+			return t, err
+		}
+		if g.Task == nil || g.Task.Terminal {
+			return t, ErrTaskGone
+		}
+		t.Revision = g.Task.Revision
+	}
+	return t, errors.New("corndogs: task revision keeps changing")
 }

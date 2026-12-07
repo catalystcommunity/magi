@@ -86,13 +86,15 @@ Three places can find this problem. The readiness of the queue pod is the
 correct place:
 
 - A readiness probe that writes (the selected way). A second container in
-  the pod of the queue (`workflow probe-queue`) writes one task and closes
-  it for each probe. Corndogs is an image from another repository, and it
+  the pod of the queue (`workflow probe-queue`) writes one task again in
+  its place for each probe. Corndogs is an image from another repository, and it
   has no shell, so its own container cannot do this probe. The probe tests
   the volume of this pod. The watch already restarts a service that stays
   not ready. It needs no new client, no new network path, and no new rule.
   The probe writes in its own queue (`magi.probe.write`), and no worker
-  claims from that queue.
+  claims from that queue. The probe keeps one open task and does not close
+  it: the file store of Corndogs keeps each closed task, and a new task
+  for each probe fills the volume.
 - A check in the watch. The controller needs a Corndogs client in Rust and
   a network path to the queue. A failure of that path looks the same as a
   failure of the queue.
