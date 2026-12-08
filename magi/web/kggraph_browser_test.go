@@ -70,7 +70,7 @@ for (const [n, m] of [[100, 150], [200, 400]]) {
   check(getComputedStyle(c[0].querySelector("circle")).fill !== getComputedStyle(as[1].querySelector("circle")).fill, "center color");
   as[3].focus();
   check(document.activeElement === as[3], "focus");
-  check(!svg.querySelector("img, b") && window.bad === undefined && [...svg.querySelectorAll("text")].some((t) => t.textContent === evil), "markup in a label");
+  check(!svg.querySelector("img, b") && window.bad === undefined && [...svg.querySelectorAll("a > title")].some((t) => t.textContent === evil), "markup in a label");
   const quads = [...svg.querySelectorAll("a text")].map(quad);
   let covered = 0;
   for (let i = 0; i < quads.length; i++) for (let j = i + 1; j < quads.length; j++) if (!apart(quads[i], quads[j])) covered++;
