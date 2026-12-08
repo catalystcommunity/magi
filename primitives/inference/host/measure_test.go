@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -188,4 +189,42 @@ func TestNoMeasureForTwoEnginesThatStartTogether(t *testing.T) {
 			t.Fatalf("engine %s = %+v (used %s by %q), want no measure and the need 6000", m, es, usedText(es), deref(es.UsedMeasure))
 		}
 	}
+}
+
+// A load that stops an engine for its own start (a GPU of AMD, where each
+// engine runs alone): the last sample of check began before the stop. The
+// host takes a new sample after the stopped engine ended, and the new
+// engine uses it as its base.
+func TestMeasureAfterTheStopOfAnOtherEngine(t *testing.T) {
+	g := fakeGPUs(t, false)
+	e, c := twoEngines(t, quiet)
+	ctx := context.Background()
+	g.amd("card0", 500)
+	g.check(e)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first request: %d %s", code, model)
+	}
+	g.amd("card0", 4500)
+	g.check(e)
+	measured(t, e, "local", 4000, "gpu_used")
+	// The card has the memory of local while its process runs, and gives
+	// it back when the process ended.
+	free := fakeGPUs(t, false)
+	free.amd("card0", 500)
+	local := e.pid("local")
+	e.s.setBy(func(pids []int) Sample {
+		if slices.Contains(pids, local) {
+			return g.sys.Sample(ctx, pids)
+		}
+		return free.sys.Sample(ctx, pids)
+	})
+	st, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	if err != nil || engineList(st) != "local:stopping,careful:starting" {
+		t.Fatalf("load = %+v, %v", st, err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	e.s.setBy(nil)
+	g.amd("card0", 6500)
+	g.check(e)
+	measured(t, e, "careful", 6000, "gpu_used")
 }

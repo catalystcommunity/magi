@@ -161,7 +161,8 @@ type slot struct {
 	// of all GPUs less baseMiB).
 	usedMeasure string
 	// baseMiB is the used memory of all GPUs in the last sample before the
-	// start of the process. It is -1 when that sample did not hold all the
+	// start of the process (of check, or of startAfter after a stop). It
+	// is -1 when that sample did not hold all the
 	// memory of the other engines, or when the memory of an other engine
 	// changed after the start: then the difference is not of this engine.
 	baseMiB int
@@ -231,6 +232,10 @@ type Host struct {
 	busy      string    // current busy reason, or ""
 	quietFrom time.Time // when the machine became quiet
 	changeSeq uint64    // seq when the GPU memory of an engine changed last (changedLocked)
+	// startUsedMiB is the used memory of all GPUs in the last sample of
+	// startAfter, and startUsedSeq is the number of that sample.
+	startUsedMiB int
+	startUsedSeq uint64
 }
 
 // engineEndWait is how long Run waits for the engines to end when the host
@@ -596,16 +601,12 @@ func (h *Host) check(ctx context.Context) {
 	h.mu.Lock()
 	h.seq++
 	seq := h.seq
-	var pids []int
+	pids := h.samplePIDsLocked()
 	running, active := false, h.inFlight > 0
 	for _, sl := range h.slots {
-		if sl.stoppingLocked() {
-			pids = append(pids, sl.stopPid)
-		}
 		if sl.cmd == nil {
 			continue
 		}
-		pids = append(pids, sl.pid)
 		// GPU use is the engine's own while it loads, while it answers,
 		// and for a short time after an answer (the utilization sample
 		// lags).
@@ -687,6 +688,21 @@ func (h *Host) check(ctx context.Context) {
 	}
 }
 
+// samplePIDsLocked gives the engine processes for a sample: the processes
+// that run and those that stop. h.mu is held.
+func (h *Host) samplePIDsLocked() []int {
+	var pids []int
+	for _, sl := range h.slots {
+		if sl.stoppingLocked() {
+			pids = append(pids, sl.stopPid)
+		}
+		if sl.cmd != nil {
+			pids = append(pids, sl.pid)
+		}
+	}
+	return pids
+}
+
 // stoppingLocked gives the exits of the processes that stop. h.mu is held.
 func (h *Host) stoppingLocked() []chan struct{} {
 	var out []chan struct{}
@@ -725,11 +741,15 @@ func (h *Host) startLocked(i int) {
 		h.log.Error("engine start", "model", e.Model, "err", err)
 		return
 	}
-	// The base of a measure with no memory of each process: the last sample
-	// must have begun after the last change of the memory of an engine, and
-	// no other engine loads now.
-	base := h.sample.allUsedMiB()
-	if h.sampleSeq <= h.changeSeq {
+	// The base of a measure with no memory of each process: the newest
+	// sample (of check, or of startAfter after a stop) must have begun after
+	// the last change of the memory of an engine, and no other engine loads
+	// now.
+	base, seq := h.sample.allUsedMiB(), h.sampleSeq
+	if h.startUsedSeq > seq {
+		base, seq = h.startUsedMiB, h.startUsedSeq
+	}
+	if seq <= h.changeSeq {
 		base = -1
 	}
 	for _, o := range h.slots {
@@ -746,9 +766,11 @@ func (h *Host) startLocked(i int) {
 	pid := cmd.Process.Pid
 	go func() {
 		err := cmd.Wait()
-		close(exited)
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		// A start that waits for this exit (startAfter) samples after the
+		// change of the memory below, not before it.
+		defer close(exited)
 		// The process gave its memory back. Also a new process of this
 		// engine that started before this line cannot use a sample from
 		// before as its base.
@@ -767,13 +789,30 @@ func (h *Host) startLocked(i int) {
 	go h.waitReady(i, cmd, e.Port, readyCh, exited)
 }
 
-// startAfter starts engine i when the processes that stop ended.
+// startAfter starts engine i when the processes that stop ended. Before
+// the start it takes a new sample of the machine: the last sample of check
+// began before the stop, so it cannot be the base of a measure with no
+// memory of each process (startLocked). The new sample does not have the
+// memory of the processes that ended.
 func (h *Host) startAfter(i int, waits []chan struct{}) {
 	for _, c := range waits {
 		<-c
 	}
 	h.mu.Lock()
+	if !h.slots[i].pending {
+		h.mu.Unlock()
+		return
+	}
+	h.seq++
+	seq := h.seq
+	pids := h.samplePIDsLocked()
+	h.mu.Unlock()
+	s := h.sampler.Sample(h.life, pids)
+	h.mu.Lock()
 	defer h.mu.Unlock()
+	// The busy rules and the room of a start use the samples of check
+	// (h.sample) only: this sample is for the base.
+	h.startUsedMiB, h.startUsedSeq = s.allUsedMiB(), seq
 	sl := h.slots[i]
 	if !sl.pending {
 		// The engine stopped while it waited.
