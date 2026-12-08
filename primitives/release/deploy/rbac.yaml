@@ -19,6 +19,11 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["get", "list"]
+  # For the watch: a StatefulSet of the services tells the pods that it
+  # wants, also when it has no pod.
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
@@ -27,7 +32,8 @@ rules:
   # deletes it. This gives no more access than the patch of a Deployment.
   # For the watch (MAGI_RELEASE_DATABASE, MAGI_RELEASE_SERVICES): the
   # controller deletes a pod that stays not ready, and it reads the log and
-  # the events of a pod for a diagnosis.
+  # the events of a pod, a Deployment, a StatefulSet, and a ReplicaSet for
+  # a diagnosis.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["create", "delete"]

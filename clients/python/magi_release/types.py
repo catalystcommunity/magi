@@ -339,6 +339,7 @@ class Workload:
     ready: bool
     restarts: int
     role: Optional[str] = None
+    state: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -352,12 +353,14 @@ class Workload:
             result['ready'] = self.ready
         if hasattr(self, 'restarts') and self.restarts is not None:
             result['restarts'] = self.restarts
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Workload':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), kind=data.get('kind'), role=data.get('role'), ready=data.get('ready'), restarts=data.get('restarts'))
+        return cls(name=data.get('name'), kind=data.get('kind'), role=data.get('role'), ready=data.get('ready'), restarts=data.get('restarts'), state=data.get('state'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -587,6 +590,7 @@ class DiagnoseRequest:
 class Diagnosis:
     subject: str
     pods: List[PodFacts]
+    workload: Optional[List[str]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -594,12 +598,14 @@ class Diagnosis:
             result['subject'] = self.subject
         if hasattr(self, 'pods') and self.pods is not None:
             result['pods'] = [item0.to_dict() for item0 in self.pods]
+        if hasattr(self, 'workload') and self.workload is not None:
+            result['workload'] = self.workload
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Diagnosis':
         """Create instance from dictionary."""
-        return cls(subject=data.get('subject'), pods=(None if data.get('pods') is None else [PodFacts.from_dict(item0) for item0 in data['pods']]))
+        return cls(subject=data.get('subject'), pods=(None if data.get('pods') is None else [PodFacts.from_dict(item0) for item0 in data['pods']]), workload=data.get('workload'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

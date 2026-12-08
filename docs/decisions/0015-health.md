@@ -21,6 +21,19 @@ before it did not repair the problem.
      ready for 3 minutes: the watch deletes the pods that are not ready,
      one time (`restarted`). The platform makes them again with the same
      data.
+   - The watch also lists the Deployments and StatefulSets with the label
+     of the services. A service is not ready when it has fewer ready pods
+     than `spec.replicas`, also when it has no pod. Examples: the
+     ReplicaSet cannot make a pod (a quota, a missing ServiceAccount, an
+     admission refusal), or the pods were deleted and not made again. A
+     restart deletes pods, so it can do nothing for a pod that is missing.
+     After 3 minutes the watch records `unhealthy` at once, with the facts
+     of the Deployment: its conditions, the conditions of its newest
+     ReplicaSet (for example `FailedCreate` and its message), and their
+     last events. `diagnose` gives the same facts.
+   - A Deployment with `spec.replicas` 0 is not an incident. The status
+     shows it as `scaled to 0`. The watch never changes the replicas: a
+     person or a later rule decides the size.
    - The queue (Corndogs) accepts connections, but its writes fail or
      hang. A write probe in the pod of the queue fails 3 times (about 1
      minute), so the pod is not ready. Then the rule for a service applies.
@@ -122,4 +135,5 @@ primary is gone. Thus the watch deletes a pod with 30 seconds to stop.
 - [ ] Magi records an incident when one of its own calls to a service
       fails for some minutes (`/healthz/deps`), and when a queue or a
       worker stops.
-- [ ] A Deployment with no pod is an incident (the watch sees pods only).
+- [x] A Deployment with no pod is an incident. The watch lists the
+      Deployments and StatefulSets of the services, not only their pods.

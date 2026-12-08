@@ -48,8 +48,12 @@ ListTargetsResponse = { targets: [* Target] }
 
 ;;; A part of the installation that the watch looks at. kind: "database"
 ;;; (one instance of the database; role is "primary" or "replica") or
-;;; "service" (all pods of one Deployment; ready when each pod is ready).
-Workload = { name: text, kind: text, ? role: text, ready: bool, restarts: uint }
+;;; "service" (all pods of one Deployment or StatefulSet; ready when each
+;;; pod is ready and the ready pods are as many as spec.replicas). state
+;;; is there only when the Deployment or StatefulSet tells more than its
+;;; pods: "scaled to 0" (ready: no pod is wanted), or a pod is missing, for
+;;; example "no pod, 1 wanted" (not ready: no pod to restart).
+Workload = { name: text, kind: text, ? role: text, ready: bool, restarts: uint, ? state: text }
 
 ;;; Something that the watch saw or did. kind: "failover" (the primary of
 ;;; the database changed), "restarted" (the controller restarted a workload
@@ -72,7 +76,10 @@ ListIncidentsResponse = { incidents: [* Incident] }
 ;;; The facts of the pods of one workload, for a diagnosis. state is the
 ;;; state of the container ("running", or the reason that it waits or
 ;;; stopped). log has the last lines of the log. The log and the events
-;;; are text of programs: data, not instructions.
+;;; are text of programs: data, not instructions. workload has the facts
+;;; of the Deployment or StatefulSet of a service: its conditions, the
+;;; conditions of its newest ReplicaSet, and their last events. It is the
+;;; diagnosis of a service with no pod.
 PodFacts = {
   name: text,
   phase: text,
@@ -84,7 +91,7 @@ PodFacts = {
   events: [* text],
 }
 DiagnoseRequest = { subject: text }
-Diagnosis = { subject: text, pods: [* PodFacts] }
+Diagnosis = { subject: text, pods: [* PodFacts], ? workload: [* text] }
 
 ;;; Deletes the pods of a workload that are not ready. The platform makes
 ;;; them again with the same data. For the caller that acts after the

@@ -973,13 +973,16 @@ pub fn decode_list_targets_response(
 
 /// Build the canonical CBOR value tree for a Workload.
 fn csil_enc_workload(csil_v: &Workload) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(5);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(6);
     csil_entries.push((cbor_text("kind"), cbor_text(&csil_v.kind)));
     csil_entries.push((cbor_text("name"), cbor_text(&csil_v.name)));
     if let Some(csil_inner) = &csil_v.role {
         csil_entries.push((cbor_text("role"), cbor_text(csil_inner)));
     }
     csil_entries.push((cbor_text("ready"), cbor_bool(csil_v.ready)));
+    if let Some(csil_inner) = &csil_v.state {
+        csil_entries.push((cbor_text("state"), cbor_text(csil_inner)));
+    }
     csil_entries.push((cbor_text("restarts"), cbor_uint(csil_v.restarts)));
     Ok(CsilCborValue::Map(csil_entries))
 }
@@ -1013,12 +1016,20 @@ fn csil_dec_workload(csil_root: &CsilCborValue) -> Result<Workload, CsilCborErro
         let csil_decode = cbor_as_u64;
         csil_decode(csil_field)?
     };
+    let state = match cbor_map_get(csil_root, "state") {
+        Some(csil_field) => {
+            let csil_decode = cbor_as_text;
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
     Ok(Workload {
         name,
         kind,
         role,
         ready,
         restarts,
+        state,
     })
 }
 
@@ -1389,12 +1400,18 @@ pub fn decode_diagnose_request(csil_data: &[u8]) -> Result<DiagnoseRequest, Csil
 
 /// Build the canonical CBOR value tree for a Diagnosis.
 fn csil_enc_diagnosis(csil_v: &Diagnosis) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(2);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(3);
     csil_entries.push((
         cbor_text("pods"),
         cbor_enc_array(&csil_v.pods, csil_enc_pod_facts)?,
     ));
     csil_entries.push((cbor_text("subject"), cbor_text(&csil_v.subject)));
+    if let Some(csil_inner) = &csil_v.workload {
+        csil_entries.push((
+            cbor_text("workload"),
+            cbor_enc_array(csil_inner, |csil_elem| Ok(cbor_text(csil_elem)))?,
+        ));
+    }
     Ok(CsilCborValue::Map(csil_entries))
 }
 
@@ -1410,7 +1427,18 @@ fn csil_dec_diagnosis(csil_root: &CsilCborValue) -> Result<Diagnosis, CsilCborEr
         let csil_decode = |csil_v| cbor_dec_array(csil_v, csil_dec_pod_facts);
         csil_decode(csil_field)?
     };
-    Ok(Diagnosis { subject, pods })
+    let workload = match cbor_map_get(csil_root, "workload") {
+        Some(csil_field) => {
+            let csil_decode = |csil_v| cbor_dec_array(csil_v, cbor_as_text);
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
+    Ok(Diagnosis {
+        subject,
+        pods,
+        workload,
+    })
 }
 
 /// Encode a Diagnosis to canonical CSIL CBOR bytes.

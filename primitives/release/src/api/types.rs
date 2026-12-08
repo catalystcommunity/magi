@@ -81,6 +81,7 @@ pub struct Workload {
     pub role: Option<String>,
     pub ready: bool,
     pub restarts: u64,
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,6 +136,7 @@ pub struct DiagnoseRequest {
 pub struct Diagnosis {
     pub subject: String,
     pub pods: Vec<PodFacts>,
+    pub workload: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

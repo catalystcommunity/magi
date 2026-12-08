@@ -17,7 +17,7 @@ pub const ANN_PREVIOUS: &str = "magi.release/previous-image";
 /// Label of preflight pods. It is not a label of the Deployment, so no
 /// Service sends requests to a preflight pod.
 pub const LABEL_PREFLIGHT: &str = "magi.release/preflight";
-const REVISION: &str = "deployment.kubernetes.io/revision";
+pub const REVISION: &str = "deployment.kubernetes.io/revision";
 const POLL: Duration = Duration::from_secs(2);
 /// Waiting reasons that do not recover without a change.
 const FATAL: &[&str] = &["ImagePullBackOff", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "ErrImageNeverPull"];
@@ -88,11 +88,11 @@ impl KubeCluster {
     }
 }
 
-fn selector(labels: Option<&BTreeMap<String, String>>) -> String {
+pub fn selector(labels: Option<&BTreeMap<String, String>>) -> String {
     labels.into_iter().flatten().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")
 }
 
-fn owned_by(m: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta, uid: &str) -> bool {
+pub fn owned_by(m: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta, uid: &str) -> bool {
     m.owner_references.iter().flatten().any(|o| o.uid == uid)
 }
 
