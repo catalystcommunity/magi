@@ -78,6 +78,7 @@ type MagiService interface {
 	SetRunnerRelease(ctx context.Context, req SetRunnerReleaseRequest) (SetRunnerReleaseResponse, error)
 	PutModelFilePart(ctx context.Context, req PutModelFilePartRequest) (PutModelFilePartResponse, error)
 	PutModelFile(ctx context.Context, req PutModelFileRequest) (ModelFileRef, error)
+	AdminResetNeed(ctx context.Context, req AdminResetNeedRequest) (AdminResetNeedResponse, error)
 	PutAppRelease(ctx context.Context, req PutAppReleaseRequest) (AppRelease, error)
 	GetAppRelease(ctx context.Context, req GetAppReleaseRequest) (GetAppReleaseResponse, error)
 	GetAppPackage(ctx context.Context, req GetAppPackageRequest) (GetAppPackageResponse, error)

@@ -260,3 +260,80 @@ func TestMeasure(t *testing.T) {
 		t.Fatalf("put with the measure scope: %v, want 403", err)
 	}
 }
+
+// reset_need removes a learned need at once, so that the next measure
+// sets it again, also a lower one in the window. It does not change a
+// need that an operator set by hand.
+func TestResetNeed(t *testing.T) {
+	ctx := context.Background()
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	now := time.UnixMilli(1_800_000_000_000)
+	db := &memCatalog{models: map[string]api.Model{}}
+	server.Register(s, &server.Service{DB: db, Now: func() time.Time { return now }})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	client := func(scopes ...string) *api.ModelClient {
+		return api.NewModelClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:magi", scopes...))))
+	}
+	adm, magi, user := client(server.ScopeAdmin), client(server.ScopeMeasure), client()
+	learn := api.Model{Name: "gemma-4-12b", Endpoint: api.Endpoint{Model: "gemma-4-12b", KeyRef: ptr("inference")}, Inference: &api.Inference{}, Enabled: true}
+	hand := api.Model{Name: "qwen3.6-35b-a3b", Endpoint: api.Endpoint{Model: "qwen3.6-35b-a3b", KeyRef: ptr("inference")},
+		Inference: &api.Inference{NeedMib: ptr(uint64(23000))}, Enabled: true}
+	provider := api.Model{Name: "glm-5.3", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3"}, Enabled: true}
+	for _, m := range []api.Model{learn, hand, provider} {
+		if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No learned need yet: nothing changes.
+	res, err := magi.ResetNeed(ctx, api.ResetNeedRequest{Name: "gemma-4-12b"})
+	if err != nil || res.Was != nil || res.Model.Inference.NeedMib != nil || res.Model.UpdatedMs != db.models["gemma-4-12b"].UpdatedMs {
+		t.Fatalf("reset with no learned need: %+v, %v", res, err)
+	}
+	if _, err := magi.Measure(ctx, api.MeasureRequest{Name: "gemma-4-12b", Mib: 15000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := user.ResetNeed(ctx, api.ResetNeedRequest{Name: "gemma-4-12b"}); rpc.CodeOf(err) != 403 || !strings.Contains(err.Error(), "reset_need needs "+server.ScopeMeasure) {
+		t.Fatalf("reset with no scope: %v, want 403", err)
+	}
+	now = now.Add(time.Hour)
+	res, err = magi.ResetNeed(ctx, api.ResetNeedRequest{Name: "gemma-4-12b"})
+	if err != nil || res.Was == nil || res.Was.Mib != 15000 || res.Was.AtMs != 1_800_000_000_000 {
+		t.Fatalf("reset: %+v, %v", res, err)
+	}
+	if in := res.Model.Inference; in.NeedMib != nil || in.NeedMeasured != nil || res.Model.UpdatedMs != 1_800_003_600_000 {
+		t.Fatalf("model after the reset: %+v", res.Model)
+	}
+	if in := db.models["gemma-4-12b"].Inference; in.NeedMib != nil || in.NeedMeasured != nil {
+		t.Fatalf("stored need after the reset: %+v", in)
+	}
+	// A lower measure in the window of the old one sets the need again.
+	got, err := magi.Measure(ctx, api.MeasureRequest{Name: "gemma-4-12b", Mib: 9000})
+	if err != nil || deref64(got.Inference.NeedMib) != 9512 || got.Inference.NeedMeasured.Mib != 9000 {
+		t.Fatalf("measure after the reset: %+v, %v", got.Inference, err)
+	}
+	// The scope models:admin also permits it.
+	if res, err := adm.ResetNeed(ctx, api.ResetNeedRequest{Name: "gemma-4-12b"}); err != nil || res.Was == nil || res.Was.Mib != 9000 {
+		t.Fatalf("reset with the admin scope: %+v, %v", res, err)
+	}
+	if _, err := magi.ResetNeed(ctx, api.ResetNeedRequest{Name: "qwen3.6-35b-a3b"}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "an operator set the need of model qwen3.6-35b-a3b by hand (23000 MiB)") {
+		t.Fatalf("reset of a need set by hand: %v, want 400", err)
+	}
+	if deref64(db.models["qwen3.6-35b-a3b"].Inference.NeedMib) != 23000 {
+		t.Fatalf("need set by hand after a refused reset: %+v", db.models["qwen3.6-35b-a3b"].Inference)
+	}
+	if _, err := magi.ResetNeed(ctx, api.ResetNeedRequest{Name: "glm-5.3"}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "not a model of the inference hosts") {
+		t.Fatalf("reset of a provider model: %v, want 400", err)
+	}
+	if _, err := magi.ResetNeed(ctx, api.ResetNeedRequest{Name: "nope"}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("reset of a missing model: %v, want 404", err)
+	}
+}
+
+func deref64(p *uint64) uint64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}

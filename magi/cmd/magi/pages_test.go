@@ -42,6 +42,9 @@ type fakePages struct {
 	// modelFile is the last put-model-file.
 	parts     map[string][]byte
 	modelFile magiapi.PutModelFileRequest
+	// resets are the names of admin-reset-need, and wasMib its answer.
+	resets []string
+	wasMib *uint64
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {

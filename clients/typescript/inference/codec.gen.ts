@@ -543,6 +543,7 @@ export function toEngineStatusCborValue(v: EngineStatus): CborValue {
   if (v.usedMib !== undefined) csilMap.set("used_mib", v.usedMib);
   csilMap.set("in_flight", v.inFlight);
   if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
+  if (v.measuredMs !== undefined) csilMap.set("measured_ms", v.measuredMs);
   if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
   if (v.usedMeasure !== undefined) csilMap.set("used_measure", v.usedMeasure);
   if (v.holdUntilMs !== undefined) csilMap.set("hold_until_ms", v.holdUntilMs);
@@ -560,6 +561,7 @@ export function fromEngineStatusCborValue(value: CborValue): EngineStatus {
     startedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
     usedMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "used_mib")),
     usedMeasure: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "used_measure")),
+    measuredMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "measured_ms")),
     needMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
     holdUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),

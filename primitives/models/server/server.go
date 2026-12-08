@@ -272,12 +272,8 @@ func (s *Service) Score(ctx context.Context, req api.ScoreRequest) (api.Model, e
 // loop, and a put of an operator at the same moment wins or loses as a
 // whole.
 func (s *Service) Measure(ctx context.Context, req api.MeasureRequest) (api.Model, error) {
-	p, err := rpc.Caller(ctx)
-	if err != nil {
+	if err := measureCaller(ctx, "measure"); err != nil {
 		return api.Model{}, err
-	}
-	if !p.Has(ScopeMeasure) && !p.Has(ScopeAdmin) {
-		return api.Model{}, rpc.Denied("measure needs %s", ScopeMeasure)
 	}
 	if req.Mib == 0 {
 		return api.Model{}, rpc.Invalid("mib must be more than 0")
@@ -301,6 +297,49 @@ func (s *Service) Measure(ctx context.Context, req api.MeasureRequest) (api.Mode
 	in.NeedMeasured, in.NeedMib = &api.NeedMeasure{Mib: req.Mib, AtMs: now}, &need
 	m.UpdatedMs = now
 	return m, s.DB.PutModel(ctx, m)
+}
+
+// measureCaller checks that the caller can change a learned need (op is
+// measure or reset_need).
+func measureCaller(ctx context.Context, op string) error {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return err
+	}
+	if !p.Has(ScopeMeasure) && !p.Has(ScopeAdmin) {
+		return rpc.Denied("%s needs %s", op, ScopeMeasure)
+	}
+	return nil
+}
+
+// ResetNeed removes the need that the catalog learned from the measures
+// of a model. A wrong measure (for example GPU memory of other work)
+// otherwise stays for needWindow.
+func (s *Service) ResetNeed(ctx context.Context, req api.ResetNeedRequest) (api.ResetNeedResponse, error) {
+	if err := measureCaller(ctx, "reset_need"); err != nil {
+		return api.ResetNeedResponse{}, err
+	}
+	m, err := s.DB.GetModel(ctx, req.Name)
+	if err != nil {
+		return api.ResetNeedResponse{}, notFound(err, "model", req.Name)
+	}
+	in := m.Inference
+	if in == nil {
+		return api.ResetNeedResponse{}, rpc.Invalid("model %s is not a model of the inference hosts", req.Name)
+	}
+	if in.NeedMib != nil && in.NeedMeasured == nil {
+		return api.ResetNeedResponse{}, rpc.Invalid("an operator set the need of model %s by hand (%d MiB); put the model to change it", req.Name, *in.NeedMib)
+	}
+	out := api.ResetNeedResponse{Was: in.NeedMeasured}
+	if in.NeedMeasured == nil {
+		// No learned need: nothing changes.
+		out.Model = m
+		return out, nil
+	}
+	in.NeedMeasured, in.NeedMib = nil, nil
+	m.UpdatedMs = s.now()
+	out.Model = m
+	return out, s.DB.PutModel(ctx, m)
 }
 
 func (s *Service) PutTask(ctx context.Context, req api.PutTaskRequest) (api.TaskDefault, error) {

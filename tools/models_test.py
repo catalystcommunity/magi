@@ -195,5 +195,37 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(m.to_dict()["inference"]["need_measured"], {"mib": 9000, "at_ms": 1800000000000})
 
 
+class ResetClient:
+    """A catalog whose reset_need answers was."""
+
+    def __init__(self, was):
+        self.was, self.names = was, []
+
+    def reset_need(self, req):
+        self.names.append(req.name)
+        model = tool.model({"name": req.name, "endpoint": {"model": req.name, "key_ref": "inference"}, "inference": {}})
+        return tool.T.ResetNeedResponse(model=model, was=self.was)
+
+
+class ResetNeedTest(unittest.TestCase):
+    def test_reset_tells_the_measure_that_it_removed(self):
+        c, out = ResetClient(tool.T.NeedMeasure(mib=15000, at_ms=1800000000000)), []
+        tool.reset_need(c, "gemma-4-12b", out=out.append)
+        self.assertEqual(c.names, ["gemma-4-12b"])
+        self.assertEqual(out, ["reset the learned need of gemma-4-12b (the measure was 15000 MiB)"])
+
+    def test_reset_with_no_learned_need(self):
+        c, out = ResetClient(None), []
+        tool.reset_need(c, "qwen", out=out.append)
+        self.assertEqual(c.names, ["qwen"])
+        self.assertEqual(out, ["qwen had no learned need"])
+
+    def test_the_command_needs_a_name(self):
+        out = subprocess.run([sys.executable, os.path.join(HERE, "models.py"), "--url", "http://example.local", "--token-file", "t", "reset-need"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("the following arguments are required: name", out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

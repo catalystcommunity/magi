@@ -22,8 +22,11 @@ func (c *cli) admin(args []string) error {
 	if len(args) > 0 && args[0] == "model-file" {
 		return c.adminModelFile(args[1:])
 	}
+	if len(args) > 0 && args[0] == "reset-need" {
+		return c.adminResetNeed(args[1:])
+	}
 	if len(args) == 0 || (args[0] != "hosts" && args[0] != "models") {
-		return errors.New("admin hosts [-json] | admin models [-json] | admin model-file FILE [-name NAME]")
+		return errors.New("admin hosts [-json] | admin models [-json] | admin model-file FILE [-name NAME] | admin reset-need MODEL")
 	}
 	fs := flag.NewFlagSet("admin "+args[0], flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -329,6 +332,24 @@ func sizeText(n uint64) string {
 		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 	}
 	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+}
+
+// adminResetNeed removes the GPU memory need that the model catalog
+// learned for a model (admin-reset-need).
+func (c *cli) adminResetNeed(args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return errors.New("admin reset-need MODEL")
+	}
+	res, err := c.magi.AdminResetNeed(c.ctx, magiapi.AdminResetNeedRequest{Name: args[0]})
+	if err != nil {
+		return err
+	}
+	if res.WasMib == nil {
+		fmt.Printf("%s had no learned need.\n", res.Name)
+		return nil
+	}
+	fmt.Printf("Reset the learned need of %s (the measure was %d MiB). A gpu_used measure sets it again only from an engine that starts after the reset; a per-process measure sets it at once.\n", res.Name, *res.WasMib)
+	return nil
 }
 
 // modelFilePart is the size of a part of "admin model-file": the part of

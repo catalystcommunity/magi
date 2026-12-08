@@ -108,6 +108,10 @@ var usage = `usage: magi [--server URL] <command> [args]
   admin model-file FILE [-name NAME]
                              operator: put a model file in the artifacts in
                              parts; prints the file of an inference host load
+  admin reset-need MODEL     operator: remove the GPU memory need that the model
+                             catalog learned for MODEL (a wrong measure); a
+                             gpu_used measure sets it again only from an
+                             engine that starts after the reset
   usage [-days N]            count Magi replies by model (default 7 days)
   runners                    list connected runners and the runner release
   lessons [-status S]        operator: list the review lessons (proposed, approved,

@@ -121,6 +121,19 @@ func (c *ModelClient) Measure(ctx context.Context, req MeasureRequest) (Model, e
 	return DecodeModel(csilResp)
 }
 
+func (c *ModelClient) ResetNeed(ctx context.Context, req ResetNeedRequest) (ResetNeedResponse, error) {
+	var csilZero ResetNeedResponse
+	csilReq, csilErr := EncodeResetNeedRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ModelService", "reset_need", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeResetNeedResponse(csilResp)
+}
+
 func (c *ModelClient) PutTask(ctx context.Context, req PutTaskRequest) (TaskDefault, error) {
 	var csilZero TaskDefault
 	csilReq, csilErr := EncodePutTaskRequest(req)

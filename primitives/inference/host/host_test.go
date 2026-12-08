@@ -306,6 +306,9 @@ func TestBusyMachineYields(t *testing.T) {
 // make the machine busy. Other GPU use after that does.
 func TestOwnGPUUseIsNotBusy(t *testing.T) {
 	e := setup(t, 20*time.Second)
+	// The first sample of Run must not see the GPU use of the engine with
+	// no engine running: that is a busy machine, and the engine does not start.
+	waitFirstSample(t, e)
 	e.s.set(Sample{GPUUtil: 90, GPUUsedMiB: 9000, GPUTotalMiB: 16000})
 	e.h.mu.Lock()
 	e.h.startLocked(0)

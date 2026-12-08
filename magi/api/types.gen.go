@@ -1213,6 +1213,17 @@ type ModelFileRef struct {
 	Size     uint64 `json:"size" yaml:"size"`
 }
 
+// AdminResetNeedRequest represents a structured data type
+type AdminResetNeedRequest struct {
+	Name string `json:"name" yaml:"name"`
+}
+
+// AdminResetNeedResponse represents a structured data type
+type AdminResetNeedResponse struct {
+	Name   string  `json:"name" yaml:"name"`
+	WasMib *uint64 `json:"was_mib,omitempty" yaml:"was_mib,omitempty"`
+}
+
 // AppRelease represents a structured data type
 type AppRelease struct {
 	VersionCode uint64 `json:"version_code" yaml:"version_code"`

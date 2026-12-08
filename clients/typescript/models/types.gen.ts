@@ -195,6 +195,23 @@ export interface MeasureRequest {
   mib: number;
 }
 
+/**
+ * Removes the need that the catalog learned from the measures of the
+ * hosts (need_mib and need_measured) of the model name, so that a wrong
+ * measure does not stay for 7 days. The next measure of a host sets the
+ * need again. A need that an operator set by hand is an error: put the
+ * model to change it. model: the model after the reset. was: the
+ * measure that the reset removed; absent when the model had none.
+ */
+export interface ResetNeedRequest {
+  name: string;
+}
+
+export interface ResetNeedResponse {
+  model: Model;
+  was?: NeedMeasure;
+}
+
 export interface PutTaskRequest {
   task: TaskDefault;
 }

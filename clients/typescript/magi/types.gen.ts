@@ -1545,6 +1545,26 @@ export interface ModelFileRef {
 }
 
 /**
+ * admin-reset-need removes the GPU memory need that the model catalog
+ * learned for the model name from the measures of the hosts (reset_need
+ * of contracts/models.csil). A per-process measure sets it again at
+ * once. Magi does not send the gpu_used measure of an engine that was
+ * ready before the reset (also a reset through the catalog): the measure
+ * of an engine that starts after it sets the need again. A need that an
+ * operator set by hand is an error. was_mib: the
+ * measure that the reset removed; absent when the model had none.
+ * "magi admin reset-need MODEL" calls it.
+ */
+export interface AdminResetNeedRequest {
+  name: string;
+}
+
+export interface AdminResetNeedResponse {
+  name: string;
+  wasMib?: number;
+}
+
+/**
  * The newest Android app. version_code increases with each build.
  */
 export interface AppRelease {

@@ -233,6 +233,9 @@ class MagiClient(private val transport: Transport) {
     fun putModelFile(request: PutModelFileRequest): ModelFileRef {
         return decode<ModelFileRef>(transport.call("MagiService", "put-model-file", encode(request)))
     }
+    fun adminResetNeed(request: AdminResetNeedRequest): AdminResetNeedResponse {
+        return decode<AdminResetNeedResponse>(transport.call("MagiService", "admin-reset-need", encode(request)))
+    }
     fun putAppRelease(request: PutAppReleaseRequest): AppRelease {
         return decode<AppRelease>(transport.call("MagiService", "put-app-release", encode(request)))
     }

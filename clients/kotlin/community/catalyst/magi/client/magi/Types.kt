@@ -1488,6 +1488,18 @@ data class ModelFileRef(
     val size: ULong
 )
 
+/** AdminResetNeedRequest record. */
+data class AdminResetNeedRequest(
+    val name: String
+)
+
+/** AdminResetNeedResponse record. */
+data class AdminResetNeedResponse(
+    val name: String,
+    // wire key: was_mib
+    val wasMib: ULong? = null
+)
+
 /** AppRelease record. */
 data class AppRelease(
     // wire key: version_code

@@ -63,6 +63,15 @@ const (
 	// a lower measure replaces the measure of the catalog only when that
 	// one is this old. Before, the catalog changes nothing.
 	measureWindow = 7 * 24 * time.Hour
+	// measureJumpPct: a gpu_used measure of a host (the used memory of the
+	// GPU, not of the engine process) can hold the memory of other work.
+	// Magi sends it only when the need that the catalog makes of it (the
+	// measure and needMarginMib) is at most this percent above the need of
+	// the catalog. A per-process measure has no limit.
+	measureJumpPct = 25
+	// needMarginMib is the margin that the catalog adds to a measure
+	// (measure in contracts/models.csil).
+	needMarginMib = 512
 	// placeKeep is the number of moves and incidents that the admin view
 	// shows.
 	placeKeep = 20
@@ -172,6 +181,17 @@ type placeState struct {
 	measureDenied bool
 	// sent is the last measure that Magi sent for each model.
 	sent map[string]sentMeasure
+	// jumps is the last gpu_used measure of each model that Magi did not
+	// send because it was too far above the need; the log told it.
+	jumps map[string]uint64
+	// learned: the catalog had a learned need of the model in the last
+	// round. ready: the engines (host@started_ms) of the model that were ready
+	// in the last round. stale: the engines of the model that were ready
+	// when its learned need was reset. Their gpu_used measure can be the
+	// wrong one, so Magi does not send it until the engine stops.
+	learned map[string]bool
+	ready   map[string][]string
+	stale   map[string][]string
 }
 
 // sentMeasure is a measure that Magi sent: mib, when (at), and the time of
@@ -751,23 +771,103 @@ func (s *System) placeRoles(ctx context.Context) ([]placeRole, error) {
 // set by hand: Magi does not send a measure for such a model. The clocks
 // of Magi and of the catalog can differ: Magi does not send a measure
 // that the catalog refused again before measureAgain, while the measure
-// of the catalog stays the same.
+// of the catalog stays the same. A gpu_used measure that would make the
+// need more than measureJumpPct higher is not sent: the log tells it, and
+// an operator can reset the need (admin-reset-need, or reset_need of the
+// catalog). After a reset, the gpu_used measure of an engine that was
+// ready before it is not sent: it can be the wrong measure. A gpu_used
+// measure that the host took before the start of the engine (measured_ms)
+// is of an earlier start: it is not sent.
 func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, models []modelsapi.Model, now time.Time) {
-	high := map[string]uint64{}
-	for _, st := range reports {
+	// The ready engines of each model, with their measures. key names one
+	// start of an engine: a new start has a new started_ms.
+	type engineMeasure struct {
+		key     string
+		mib     uint64
+		gpuUsed bool
+	}
+	ready := map[string][]engineMeasure{}
+	for host, st := range reports {
 		for _, e := range st.Engines {
-			if e.State != "ready" || deref(e.UsedMib) == 0 {
+			if e.State != "ready" {
 				continue
 			}
+			em := engineMeasure{key: fmt.Sprintf("%s@%d", host, deref(e.StartedMs)), mib: deref(e.UsedMib), gpuUsed: deref(e.UsedMeasure) == "gpu_used"}
+			// The host keeps the measure of an earlier start until this
+			// start takes its own one time after ready: the earlier
+			// measure is not one of this engine, and can be the wrong one
+			// that a reset removed.
+			if em.gpuUsed && deref(e.MeasuredMs) <= deref(e.StartedMs) {
+				em.mib = 0
+			}
 			for _, n := range e.Models {
-				high[n] = max(high[n], *e.UsedMib)
+				ready[n] = append(ready[n], em)
 			}
 		}
 	}
 	r, pc := s.Router, &s.placing
 	for _, m := range models {
-		in, mib := m.Inference, high[m.Endpoint.Model]
-		if in == nil || mib == 0 || (in.NeedMib != nil && in.NeedMeasured == nil) {
+		in := m.Inference
+		if in == nil || (in.NeedMib != nil && in.NeedMeasured == nil) {
+			continue
+		}
+		var keys []string
+		for _, em := range ready[m.Endpoint.Model] {
+			keys = append(keys, em.key)
+		}
+		pc.mu.Lock()
+		if pc.learned == nil {
+			pc.learned, pc.ready, pc.stale = map[string]bool{}, map[string][]string{}, map[string][]string{}
+		}
+		if pc.learned[m.Name] && in.NeedMeasured == nil && len(pc.ready[m.Name]) > 0 {
+			// The need was reset since the last round (through Magi or
+			// the catalog).
+			pc.stale[m.Name] = slices.Clone(pc.ready[m.Name])
+			s.Log.Info("placement: the learned need was reset; Magi waits for a new engine start for a gpu_used measure", "model", m.Name, "engines", strings.Join(pc.ready[m.Name], ","))
+		}
+		// An engine stopped when its host reports it no more. A host with
+		// no report in this round (a short break of its connection) can
+		// still run it.
+		pc.stale[m.Name] = slices.DeleteFunc(pc.stale[m.Name], func(k string) bool {
+			host, _, _ := strings.Cut(k, "@")
+			_, reported := reports[host]
+			return reported && !slices.Contains(keys, k)
+		})
+		if len(pc.stale[m.Name]) == 0 {
+			delete(pc.stale, m.Name)
+		}
+		stale := pc.stale[m.Name]
+		pc.learned[m.Name], pc.ready[m.Name] = in.NeedMeasured != nil, keys
+		pc.mu.Unlock()
+		// The highest per-process measure (also of a host that does not
+		// tell how it measured), and the highest gpu_used measure.
+		var mib, g uint64
+		for _, em := range ready[m.Endpoint.Model] {
+			switch {
+			case !em.gpuUsed:
+				mib = max(mib, em.mib)
+			case !slices.Contains(stale, em.key):
+				g = max(g, em.mib)
+			}
+		}
+		if g > mib {
+			if need := deref(in.NeedMib); need > 0 && (g+needMarginMib)*100 > need*(100+measureJumpPct) {
+				pc.mu.Lock()
+				told := pc.jumps[m.Name] == g
+				if pc.jumps == nil {
+					pc.jumps = map[string]uint64{}
+				}
+				pc.jumps[m.Name] = g
+				pc.mu.Unlock()
+				if !told {
+					s.Log.Warn("placement: a gpu_used measure is too far above the need; Magi does not send it (magi admin reset-need resets the need)",
+						"model", m.Name, "mib", g, "need_mib", need, "limit_pct", measureJumpPct)
+				}
+			} else {
+				mib = g
+			}
+		}
+		if mib == 0 {
 			continue
 		}
 		if mm := in.NeedMeasured; mm != nil {
@@ -812,8 +912,46 @@ func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, 
 			pc.sent = map[string]sentMeasure{}
 		}
 		pc.sent[m.Name] = sentMeasure{mib: mib, storedMs: stored, at: now}
+		// A reset before the next round must find the need that this
+		// measure made.
+		pc.learned[m.Name] = stored > 0
 		pc.mu.Unlock()
 	}
+}
+
+// AdminResetNeed removes the need that the catalog learned for a model
+// (reset_need of the catalog), for example after a wrong measure. Magi
+// forgets what it sent and logged for the model, so that the next round
+// sends a measure again. The next round finds the reset (learnNeeds): a
+// gpu_used measure must come from an engine that starts after it.
+func (m *Service) AdminResetNeed(ctx context.Context, req magiapi.AdminResetNeedRequest) (magiapi.AdminResetNeedResponse, error) {
+	if err := m.S.isOperator(ctx); err != nil {
+		return magiapi.AdminResetNeedResponse{}, err
+	}
+	if req.Name == "" {
+		return magiapi.AdminResetNeedResponse{}, rpc.Invalid("name is required")
+	}
+	r := m.S.Router
+	if r == nil || r.Catalog == nil {
+		return magiapi.AdminResetNeedResponse{}, rpc.Unavailable("this Magi has no model catalog")
+	}
+	cctx, cancel := r.ctx(ctx)
+	res, err := r.Catalog.ResetNeed(cctx, modelsapi.ResetNeedRequest{Name: req.Name})
+	cancel()
+	if err != nil {
+		return magiapi.AdminResetNeedResponse{}, err
+	}
+	pc := &m.S.placing
+	pc.mu.Lock()
+	delete(pc.sent, req.Name)
+	delete(pc.jumps, req.Name)
+	pc.mu.Unlock()
+	out := magiapi.AdminResetNeedResponse{Name: req.Name}
+	if res.Was != nil {
+		out.WasMib = ptr(res.Was.Mib)
+	}
+	m.S.Log.Info("placement: need reset", "model", req.Name, "was_mib", deref(out.WasMib))
+	return out, nil
 }
 
 // notePlacement keeps the result of a round, and opens and ends the

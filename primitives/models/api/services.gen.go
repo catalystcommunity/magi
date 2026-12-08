@@ -15,6 +15,7 @@ type ModelService interface {
 	ListModels(ctx context.Context, req ListModelsRequest) (ListModelsResponse, error)
 	Score(ctx context.Context, req ScoreRequest) (Model, error)
 	Measure(ctx context.Context, req MeasureRequest) (Model, error)
+	ResetNeed(ctx context.Context, req ResetNeedRequest) (ResetNeedResponse, error)
 	PutTask(ctx context.Context, req PutTaskRequest) (TaskDefault, error)
 	GetTask(ctx context.Context, req GetTaskRequest) (TaskDefault, error)
 	ListTasks(ctx context.Context, req ListTasksRequest) (ListTasksResponse, error)

@@ -4030,6 +4030,41 @@ export function toModelFileRefCbor(v) {
 export function fromModelFileRefCbor(bytes) {
     return fromModelFileRefCborValue(decode(bytes));
 }
+export function toAdminResetNeedRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    return csilMap;
+}
+export function fromAdminResetNeedRequestCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+    };
+}
+export function toAdminResetNeedRequestCbor(v) {
+    return encodeValue(toAdminResetNeedRequestCborValue(v));
+}
+export function fromAdminResetNeedRequestCbor(bytes) {
+    return fromAdminResetNeedRequestCborValue(decode(bytes));
+}
+export function toAdminResetNeedResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    if (v.wasMib !== undefined)
+        csilMap.set("was_mib", v.wasMib);
+    return csilMap;
+}
+export function fromAdminResetNeedResponseCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        wasMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "was_mib")),
+    };
+}
+export function toAdminResetNeedResponseCbor(v) {
+    return encodeValue(toAdminResetNeedResponseCborValue(v));
+}
+export function fromAdminResetNeedResponseCbor(bytes) {
+    return fromAdminResetNeedResponseCborValue(decode(bytes));
+}
 export function toAppReleaseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("size", v.size);

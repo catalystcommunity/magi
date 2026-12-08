@@ -124,6 +124,17 @@ type MeasureRequest struct {
 	Mib  uint64 `json:"mib" yaml:"mib"`
 }
 
+// ResetNeedRequest represents a structured data type
+type ResetNeedRequest struct {
+	Name string `json:"name" yaml:"name"`
+}
+
+// ResetNeedResponse represents a structured data type
+type ResetNeedResponse struct {
+	Model Model        `json:"model" yaml:"model"`
+	Was   *NeedMeasure `json:"was,omitempty" yaml:"was,omitempty"`
+}
+
 // PutTaskRequest represents a structured data type
 type PutTaskRequest struct {
 	Task TaskDefault `json:"task" yaml:"task"`

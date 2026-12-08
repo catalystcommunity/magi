@@ -55,6 +55,10 @@ class ModelAsyncClient:
         """measure"""
         return Model.from_cbor(await self._transport.call("ModelService", "measure", req.to_cbor()))
 
+    async def reset_need(self, req: ResetNeedRequest) -> ResetNeedResponse:
+        """reset_need"""
+        return ResetNeedResponse.from_cbor(await self._transport.call("ModelService", "reset_need", req.to_cbor()))
+
     async def put_task(self, req: PutTaskRequest) -> TaskDefault:
         """put_task"""
         return TaskDefault.from_cbor(await self._transport.call("ModelService", "put_task", req.to_cbor()))
