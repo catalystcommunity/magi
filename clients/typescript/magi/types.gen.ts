@@ -1394,8 +1394,10 @@ export interface AdminModelHost {
  * A model of the catalog with no host in its name (docs/models.md):
  * name: its name in the catalog. model: the model name of the engine.
  * pin: the one host that can run it. need_mib: the GPU memory that it
- * needs. hosts: the hosts that have it loaded or that can load it, by
- * name; the hosts with no engine for it are not in the list.
+ * needs. need_measured: true when Magi learned need_mib from the
+ * measures of the hosts, false when an operator set it. hosts: the hosts
+ * that have it loaded or that can load it, by name; the hosts with no
+ * engine for it are not in the list.
  */
 export interface AdminPlacedModel {
   name: string;
@@ -1403,7 +1405,67 @@ export interface AdminPlacedModel {
   enabled: boolean;
   pin?: string;
   needMib?: number;
+  needMeasured?: boolean;
   hosts: AdminModelHost[];
+}
+
+/**
+ * The placement of one role (a task of the model catalog) by the
+ * placement controller (docs/models.md, "Placement controller"), in the
+ * order of importance. state: "ready" (model is loaded on host),
+ * "loading" (a load of model runs on host), "waiting" (host can load
+ * model, but it loads a different model now), "provider" (its first
+ * model has a base URL and needs no host), "on_demand" (importance 0: a
+ * request loads its model), or "none" (no host can load a model of the
+ * role; reason tells why).
+ */
+export interface AdminRolePlacement {
+  role: string;
+  importance: number;
+  state: string;
+  model?: string;
+  host?: string;
+  reason?: string;
+}
+
+/**
+ * A load that the placement controller sent to a host. reason: why, for
+ * example "first placement" or "host a left: no report for 2 minutes".
+ * error: the host refused the load, or did not answer.
+ */
+export interface AdminPlacementMove {
+  atMs: number;
+  role: string;
+  model: string;
+  host: string;
+  reason: string;
+  error?: string;
+}
+
+/**
+ * A health incident of the placement (docs/decisions/0015-health.md):
+ * subject is "inference/<host>" (a host left, and a role has no loaded
+ * model) or "role/<task>" (no GPU model of a decision role can be
+ * placed). repair: the loads for it. ended_ms: when each role of the
+ * incident had a loaded model again.
+ */
+export interface AdminPlacementIncident {
+  subject: string;
+  message: string;
+  sinceMs: number;
+  repair: string[];
+  endedMs?: number;
+}
+
+/**
+ * at_ms: the last round of the controller; absent before the first round.
+ * moves and incidents: the last ones, the newest first.
+ */
+export interface AdminPlacement {
+  atMs?: number;
+  roles: AdminRolePlacement[];
+  moves: AdminPlacementMove[];
+  incidents: AdminPlacementIncident[];
 }
 
 /**
@@ -1412,12 +1474,14 @@ export interface AdminPlacedModel {
  * with a different version updates itself when no request is in flight.
  * A host whose update failed tells why in update_error, and runs its old
  * version. models: the models of the inference hosts in the catalog, by
- * name, from the same reports; empty with no model catalog.
+ * name, from the same reports; empty with no model catalog. placement:
+ * the last round of the placement controller.
  */
 export interface AdminInferenceHostsResponse {
   hosts: AdminInferenceHost[];
   release?: string;
   models: AdminPlacedModel[];
+  placement: AdminPlacement;
 }
 
 /**

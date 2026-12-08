@@ -36,8 +36,12 @@ func (c *cli) admin(args []string) error {
 	}
 	if args[0] == "models" {
 		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(res.Models)
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"placement": res.Placement, "models": res.Models})
 		}
+		if err := printPlacement(os.Stdout, res.Placement); err != nil {
+			return err
+		}
+		fmt.Println()
 		return printModels(os.Stdout, res.Models)
 	}
 	if *asJSON {
@@ -58,8 +62,66 @@ func (c *cli) admin(args []string) error {
 	return printModels(os.Stdout, res.Models)
 }
 
+// printPlacement prints the last round of the placement controller: the
+// model and the host of each role, in the order of importance, then the
+// last moves and the incidents, the newest first.
+func printPlacement(out io.Writer, p magiapi.AdminPlacement) error {
+	if p.AtMs == nil {
+		_, err := fmt.Fprintln(out, "The placement controller did not run yet.")
+		return err
+	}
+	fmt.Fprintf(out, "Placement of %s:\n", time.UnixMilli(int64(*p.AtMs)).Format("15:04:05"))
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ROLE\tIMPORTANCE\tSTATE\tMODEL\tHOST\tREASON")
+	for _, r := range p.Roles {
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\n", r.Role, r.Importance, r.State, orDash(r.Model), orDash(r.Host), orDash(r.Reason))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if len(p.Moves) > 0 {
+		fmt.Fprintln(out, "\nLast moves:")
+		w = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "TIME\tROLE\tMODEL\tHOST\tREASON")
+		for _, m := range p.Moves {
+			reason := m.Reason
+			if m.Error != nil {
+				reason += "; failed: " + *m.Error
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", time.UnixMilli(int64(m.AtMs)).Format("15:04:05"), m.Role, m.Model, m.Host, reason)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(p.Incidents) > 0 {
+		fmt.Fprintln(out, "\nIncidents:")
+		for _, inc := range p.Incidents {
+			state := "open"
+			if inc.EndedMs != nil {
+				state = "ended " + time.UnixMilli(int64(*inc.EndedMs)).Format("15:04:05")
+			}
+			repair := "none yet"
+			if len(inc.Repair) > 0 {
+				repair = strings.Join(inc.Repair, "; ")
+			}
+			fmt.Fprintf(out, "%s %s (%s): %s Repair: %s.\n", time.UnixMilli(int64(inc.SinceMs)).Format("15:04:05"), inc.Subject, state, inc.Message, repair)
+		}
+	}
+	return nil
+}
+
+// orDash gives the text, or "-" for none.
+func orDash(s *string) string {
+	if s == nil || *s == "" {
+		return "-"
+	}
+	return *s
+}
+
 // printModels prints one line for each model of the inference hosts: its
-// engine, its pin, the memory that it needs, and its hosts.
+// engine, its pin, the memory that it needs (measured by the hosts, or set
+// by an operator), and its hosts.
 func printModels(out io.Writer, models []magiapi.AdminPlacedModel) error {
 	if len(models) == 0 {
 		_, err := fmt.Fprintln(out, "The model catalog has no model of the inference hosts.")
@@ -77,6 +139,11 @@ func printModels(out io.Writer, models []magiapi.AdminPlacedModel) error {
 		}
 		if m.NeedMib != nil {
 			need = fmt.Sprintf("%d MiB", *m.NeedMib)
+			if m.NeedMeasured != nil && *m.NeedMeasured {
+				need += " (measured)"
+			} else if m.NeedMeasured != nil {
+				need += " (set)"
+			}
 		}
 		hosts := "none"
 		if len(m.Hosts) > 0 {

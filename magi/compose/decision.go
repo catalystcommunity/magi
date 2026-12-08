@@ -127,10 +127,12 @@ func (s *System) decideWith(ctx context.Context, mdl modelsapi.Model, state stri
 	}
 	// The host root: the base URL without /v1, or the host that the
 	// placement selects for a model of the inference hosts. A decision
-	// makes no room on a host: it must be fast.
+	// makes no room on a host, and it goes only to a host with a GPU: it
+	// must be fast.
 	root := strings.TrimSuffix(strings.TrimRight(deref(mdl.Endpoint.BaseUrl), "/"), "/v1")
 	done := func(int) {}
 	if pm := placedOf(mdl); pm != nil {
+		pm.GPU = true
 		r, d, err := s.Router.Hosts.route(ctx, *pm, false)
 		if err != nil {
 			return magiapi.DecisionResponse{}, err

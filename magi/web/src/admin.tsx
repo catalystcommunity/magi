@@ -2,7 +2,7 @@
 // caller on the server again; the Admin tab only shows the links.
 import { createSignal } from "solid-js";
 import { For, Show } from "./flow.ts";
-import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload, AdminPlacedModel, AdminModelHost } from "../../../clients/typescript/magi/types.gen.ts";
+import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload, AdminPlacedModel, AdminModelHost, AdminPlacement, AdminRolePlacement, AdminPlacementMove, AdminPlacementIncident } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, fail, store, RpcError } from "./api.ts";
 import { Status, Steps } from "./tasks.tsx";
 
@@ -140,15 +140,16 @@ export function AdminRunView(props: { id: string }) {
 export function AdminHosts() {
   const [hosts, setHosts] = createSignal<AdminInferenceHost[] | null>(null);
   const [models, setModels] = createSignal<AdminPlacedModel[]>([]);
+  const [placement, setPlacement] = createSignal<AdminPlacement>({ roles: [], moves: [], incidents: [] });
   const [release, setRelease] = createSignal("");
   const [error, setError] = createSignal("");
   const load = () => magi.adminInferenceHosts({}).then(
-    (r) => { setError(""); setHosts(r.hosts); setModels(r.models); setRelease(r.release ?? ""); }, (e) => setError(errText(e)));
+    (r) => { setError(""); setHosts(r.hosts); setModels(r.models); setPlacement(r.placement); setRelease(r.release ?? ""); }, (e) => setError(errText(e)));
   load();
   return <section class="page">
     <a class="back" href="#/admin">Admin</a>
     <h1>Inference hosts</h1>
-    <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error. Under the hosts: the hosts of each model.</p>
+    <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error. Under the hosts: the placement of the roles, and the hosts of each model.</p>
     <div class="actions"><button onClick={load}>Refresh</button></div>
     <Show when={release}><p>The hosts must run release {release}. A host with a different version updates itself when no request is in flight.</p></Show>
     <Show when={error}><p class="error">Could not read the hosts: {error}</p></Show>
@@ -156,9 +157,76 @@ export function AdminHosts() {
       <Show when={() => hosts()!.length} fallback={<p class="empty">No inference host connected since Magi started.</p>}>
         <For each={() => hosts()!}>{(h: AdminInferenceHost) => <HostReport h={h} />}</For>
       </Show>
+      {placedRoles(placement)}
       <Show when={() => models().length}>{placedModels(models)}</Show>
     </Show>
   </section>;
+}
+
+// placedRoles shows the last round of the placement controller: the
+// model and the host of each role, the last moves, and the incidents.
+function placedRoles(p: () => AdminPlacement) {
+  return <section class="page-body">
+    <h2>Placement</h2>
+    <p class="quiet">{() => p().atMs !== undefined
+      ? `Magi places the model of each role on the hosts, the most important role first. Last round at ${time(p().atMs!)}.`
+      : "The placement controller did not run yet."}</p>
+    <Show when={() => p().roles.length}>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Role</th><th>Importance</th><th>State</th><th>Model</th><th>Host</th><th>Reason</th></tr></thead>
+        <tbody><For each={() => p().roles}>{(r: AdminRolePlacement) =>
+          <tr>
+            <td>{r.role}</td>
+            <td>{String(r.importance)}</td>
+            <td>{roleState(r.state)}</td>
+            <td>{r.model ?? ""}</td>
+            <td>{r.host ?? ""}</td>
+            <td>{r.reason ?? ""}</td>
+          </tr>}
+        </For></tbody>
+      </table></div>
+    </Show>
+    <Show when={() => p().moves.length}>
+      <h3>Last moves</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Time</th><th>Role</th><th>Model</th><th>Host</th><th>Reason</th></tr></thead>
+        <tbody><For each={() => p().moves}>{(m: AdminPlacementMove) =>
+          <tr>
+            <td>{time(m.atMs)}</td>
+            <td>{m.role}</td>
+            <td>{m.model}</td>
+            <td>{m.host}</td>
+            <td>{m.reason + (m.error ? `; failed: ${m.error}` : "")}</td>
+          </tr>}
+        </For></tbody>
+      </table></div>
+    </Show>
+    <Show when={() => p().incidents.length}>
+      <h3>Incidents</h3>
+      <ul>
+        <For each={() => p().incidents}>{(i: AdminPlacementIncident) =>
+          <li>
+            <span>{`${time(i.sinceMs)} ${i.subject}: ${i.message} `}</span>
+            <span class="quiet">{(i.endedMs !== undefined ? `Ended at ${time(i.endedMs)}. ` : "Open. ") +
+              (i.repair.length ? `Repair: ${i.repair.join("; ")}.` : "Repair: none yet.")}</span>
+          </li>}
+        </For>
+      </ul>
+    </Show>
+  </section>;
+}
+
+// roleState tells the state of a role in the placement.
+function roleState(state: string): string {
+  switch (state) {
+    case "ready": return "Loaded";
+    case "loading": return "Loading";
+    case "waiting": return "Waits for the host";
+    case "provider": return "A provider";
+    case "on_demand": return "On request";
+    case "none": return "No model";
+  }
+  return state;
 }
 
 // placedModels shows each model of the inference hosts with the hosts
@@ -175,7 +243,7 @@ function placedModels(models: () => AdminPlacedModel[]) {
           <td>{m.name + (m.enabled ? "" : " (off)")}</td>
           <td>{m.model}</td>
           <td>{m.pin ?? ""}</td>
-          <td>{m.needMib !== undefined ? `${m.needMib} MiB` : "?"}</td>
+          <td>{m.needMib !== undefined ? `${m.needMib} MiB` + (m.needMeasured === true ? " (measured)" : m.needMeasured === false ? " (set)" : "") : "?"}</td>
           <td>{m.hosts.length ? m.hosts.map(modelHost).join("; ") : "No host has an engine for it."}</td>
         </tr>}
       </For></tbody>

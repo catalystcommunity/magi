@@ -43,10 +43,19 @@ type InferenceHosts struct {
 	Wait time.Duration
 	// Every replaces inferenceReportEvery in a test.
 	Every time.Duration
+	// Now replaces the clock of the reports in a test.
+	Now func() time.Time
 
 	mu sync.Mutex
 	// reports are the last status reports with detail, by host name.
 	reports map[string]hostReport
+	// last is the last report of each host. A refusal of a request drops
+	// the report of the host (take), but not this one: the placement
+	// controller tells from it when a host left.
+	last map[string]hostReport
+	// changed gets a value when a host connects, leaves, or reports a
+	// change: then the placement controller runs (placectl.go).
+	changed chan struct{}
 	// inFlight are the requests that this Magi sent to each host and that
 	// did not end.
 	inFlight map[string]int
@@ -73,6 +82,47 @@ func (ih *InferenceHosts) every() time.Duration {
 	return inferenceReportEvery
 }
 
+func (ih *InferenceHosts) clock() time.Time {
+	if ih.Now != nil {
+		return ih.Now()
+	}
+	return time.Now()
+}
+
+// changes gives the channel of the changes of the hosts.
+func (ih *InferenceHosts) changes() <-chan struct{} {
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	return ih.changedLocked()
+}
+
+func (ih *InferenceHosts) changedLocked() chan struct{} {
+	if ih.changed == nil {
+		ih.changed = make(chan struct{}, 1)
+	}
+	return ih.changed
+}
+
+// poke tells the placement controller that the hosts changed. A change
+// that waits already covers this one. ih.mu is held.
+func (ih *InferenceHosts) pokeLocked() {
+	select {
+	case ih.changedLocked() <- struct{}{}:
+	default:
+	}
+}
+
+// reportSig is the part of a report that the placement uses: the state of
+// the host and of each engine.
+func reportSig(st hostStatus) string {
+	var b strings.Builder
+	b.WriteString(st.State)
+	for _, e := range st.Engines {
+		b.WriteString(";" + e.Model + "=" + e.State)
+	}
+	return b.String()
+}
+
 func (ih *InferenceHosts) placer() *placer {
 	ih.mu.Lock()
 	defer ih.mu.Unlock()
@@ -94,14 +144,19 @@ func (ih *InferenceHosts) client(host string) *rpc.Client {
 	return c
 }
 
-// note keeps st as the report of host.
+// note keeps st as the report of host. A new host or a change of the
+// state of the host or of an engine starts the placement controller.
 func (ih *InferenceHosts) note(host string, st hostStatus) {
 	ih.mu.Lock()
 	defer ih.mu.Unlock()
 	if ih.reports == nil {
-		ih.reports = map[string]hostReport{}
+		ih.reports, ih.last = map[string]hostReport{}, map[string]hostReport{}
 	}
-	ih.reports[host] = hostReport{at: time.Now(), st: st}
+	if old, ok := ih.last[host]; !ok || reportSig(old.st) != reportSig(st) {
+		ih.pokeLocked()
+	}
+	r := hostReport{at: ih.clock(), st: st}
+	ih.reports[host], ih.last[host] = r, r
 }
 
 // refresh asks host for its status with detail, and keeps it.
@@ -134,7 +189,7 @@ func (ih *InferenceHosts) current(ctx context.Context) map[string]hostStatus {
 		if !a.Connected {
 			continue
 		}
-		if r, ok := ih.reports[a.Name]; ok && time.Since(r.at) < 2*ih.every() {
+		if r, ok := ih.reports[a.Name]; ok && ih.clock().Sub(r.at) < 2*ih.every() {
 			out[a.Name] = r.st
 		} else {
 			ask = append(ask, a.Name)
@@ -157,16 +212,26 @@ func (ih *InferenceHosts) current(ctx context.Context) map[string]hostStatus {
 }
 
 // Watch asks each connected host for its report until ctx ends, so that
-// the placement of a request has a report of each host.
+// the placement of a request has a report of each host. A host that
+// connects or whose connection ends starts the placement controller.
 func (ih *InferenceHosts) Watch(ctx context.Context) {
+	connected := ""
 	for {
 		var wg sync.WaitGroup
+		var names []string
 		for _, a := range ih.Pool.Agents() {
 			if a.Connected {
+				names = append(names, a.Name)
 				wg.Go(func() { ih.refresh(ctx, a.Name) })
 			}
 		}
 		wg.Wait()
+		if now := strings.Join(names, ","); now != connected {
+			connected = now
+			ih.mu.Lock()
+			ih.pokeLocked()
+			ih.mu.Unlock()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -182,7 +247,7 @@ func (m *Service) AdminInferenceHosts(ctx context.Context, _ magiapi.AdminInfere
 	if err := m.S.adminCall(ctx, RoleAdminInference, "admin-inference-hosts", ""); err != nil {
 		return magiapi.AdminInferenceHostsResponse{}, err
 	}
-	out := magiapi.AdminInferenceHostsResponse{Hosts: []magiapi.AdminInferenceHost{}, Models: []magiapi.AdminPlacedModel{}}
+	out := magiapi.AdminInferenceHostsResponse{Hosts: []magiapi.AdminInferenceHost{}, Models: []magiapi.AdminPlacedModel{}, Placement: m.S.placing.view()}
 	if m.S.Artifacts != nil {
 		if rel, ok, err := m.S.fleetRelease(ctx, inferenceProgram); err == nil && ok {
 			out.Release = ptr(rel.Version)
@@ -244,7 +309,7 @@ func (s *System) placedModels(ctx context.Context, reports map[string]hostStatus
 			pmv.Pin = ptr(pm.Pin)
 		}
 		if pm.NeedMib > 0 {
-			pmv.NeedMib = ptr(pm.NeedMib)
+			pmv.NeedMib, pmv.NeedMeasured = ptr(pm.NeedMib), ptr(m.Inference.NeedMeasured != nil)
 		}
 		for _, h := range hosts {
 			if pm.Pin != "" && h != pm.Pin {

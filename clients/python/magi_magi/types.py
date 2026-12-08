@@ -4576,6 +4576,7 @@ class AdminPlacedModel:
     hosts: List[AdminModelHost]
     pin: Optional[str] = None
     need_mib: Optional[int] = None
+    need_measured: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -4589,6 +4590,8 @@ class AdminPlacedModel:
             result['pin'] = self.pin
         if hasattr(self, 'need_mib') and self.need_mib is not None:
             result['need_mib'] = self.need_mib
+        if hasattr(self, 'need_measured') and self.need_measured is not None:
+            result['need_measured'] = self.need_measured
         if hasattr(self, 'hosts') and self.hosts is not None:
             result['hosts'] = [item0.to_dict() for item0 in self.hosts]
         return result
@@ -4596,7 +4599,7 @@ class AdminPlacedModel:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminPlacedModel':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), model=data.get('model'), enabled=data.get('enabled'), pin=data.get('pin'), need_mib=data.get('need_mib'), hosts=(None if data.get('hosts') is None else [AdminModelHost.from_dict(item0) for item0 in data['hosts']]))
+        return cls(name=data.get('name'), model=data.get('model'), enabled=data.get('enabled'), pin=data.get('pin'), need_mib=data.get('need_mib'), need_measured=data.get('need_measured'), hosts=(None if data.get('hosts') is None else [AdminModelHost.from_dict(item0) for item0 in data['hosts']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -4609,9 +4612,161 @@ class AdminPlacedModel:
 
 
 @dataclass
+class AdminRolePlacement:
+    role: str
+    importance: int
+    state: str
+    model: Optional[str] = None
+    host: Optional[str] = None
+    reason: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'role') and self.role is not None:
+            result['role'] = self.role
+        if hasattr(self, 'importance') and self.importance is not None:
+            result['importance'] = self.importance
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'host') and self.host is not None:
+            result['host'] = self.host
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminRolePlacement':
+        """Create instance from dictionary."""
+        return cls(role=data.get('role'), importance=data.get('importance'), state=data.get('state'), model=data.get('model'), host=data.get('host'), reason=data.get('reason'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminRolePlacement':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminPlacementMove:
+    at_ms: int
+    role: str
+    model: str
+    host: str
+    reason: str
+    error: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'at_ms') and self.at_ms is not None:
+            result['at_ms'] = self.at_ms
+        if hasattr(self, 'role') and self.role is not None:
+            result['role'] = self.role
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'host') and self.host is not None:
+            result['host'] = self.host
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        if hasattr(self, 'error') and self.error is not None:
+            result['error'] = self.error
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminPlacementMove':
+        """Create instance from dictionary."""
+        return cls(at_ms=data.get('at_ms'), role=data.get('role'), model=data.get('model'), host=data.get('host'), reason=data.get('reason'), error=data.get('error'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminPlacementMove':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminPlacementIncident:
+    subject: str
+    message: str
+    since_ms: int
+    repair: List[str]
+    ended_ms: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'subject') and self.subject is not None:
+            result['subject'] = self.subject
+        if hasattr(self, 'message') and self.message is not None:
+            result['message'] = self.message
+        if hasattr(self, 'since_ms') and self.since_ms is not None:
+            result['since_ms'] = self.since_ms
+        if hasattr(self, 'repair') and self.repair is not None:
+            result['repair'] = self.repair
+        if hasattr(self, 'ended_ms') and self.ended_ms is not None:
+            result['ended_ms'] = self.ended_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminPlacementIncident':
+        """Create instance from dictionary."""
+        return cls(subject=data.get('subject'), message=data.get('message'), since_ms=data.get('since_ms'), repair=data.get('repair'), ended_ms=data.get('ended_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminPlacementIncident':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminPlacement:
+    roles: List[AdminRolePlacement]
+    moves: List[AdminPlacementMove]
+    incidents: List[AdminPlacementIncident]
+    at_ms: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'at_ms') and self.at_ms is not None:
+            result['at_ms'] = self.at_ms
+        if hasattr(self, 'roles') and self.roles is not None:
+            result['roles'] = [item0.to_dict() for item0 in self.roles]
+        if hasattr(self, 'moves') and self.moves is not None:
+            result['moves'] = [item0.to_dict() for item0 in self.moves]
+        if hasattr(self, 'incidents') and self.incidents is not None:
+            result['incidents'] = [item0.to_dict() for item0 in self.incidents]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminPlacement':
+        """Create instance from dictionary."""
+        return cls(at_ms=data.get('at_ms'), roles=(None if data.get('roles') is None else [AdminRolePlacement.from_dict(item0) for item0 in data['roles']]), moves=(None if data.get('moves') is None else [AdminPlacementMove.from_dict(item0) for item0 in data['moves']]), incidents=(None if data.get('incidents') is None else [AdminPlacementIncident.from_dict(item0) for item0 in data['incidents']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminPlacement':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class AdminInferenceHostsResponse:
     hosts: List[AdminInferenceHost]
     models: List[AdminPlacedModel]
+    placement: AdminPlacement
     release: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -4622,12 +4777,14 @@ class AdminInferenceHostsResponse:
             result['release'] = self.release
         if hasattr(self, 'models') and self.models is not None:
             result['models'] = [item0.to_dict() for item0 in self.models]
+        if hasattr(self, 'placement') and self.placement is not None:
+            result['placement'] = self.placement.to_dict()
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceHostsResponse':
         """Create instance from dictionary."""
-        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]), release=data.get('release'), models=(None if data.get('models') is None else [AdminPlacedModel.from_dict(item0) for item0 in data['models']]))
+        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]), release=data.get('release'), models=(None if data.get('models') is None else [AdminPlacedModel.from_dict(item0) for item0 in data['models']]), placement=(None if data.get('placement') is None else AdminPlacement.from_dict(data['placement'])))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

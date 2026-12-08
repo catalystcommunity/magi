@@ -115,6 +115,7 @@ class FileRef:
 class Inference:
     host: Optional[str] = None
     need_mib: Optional[int] = None
+    need_measured: Optional[NeedMeasure] = None
     file: Optional[FileRef] = None
     adapters: Optional[List[str]] = None
     def to_dict(self) -> Dict[str, Any]:
@@ -124,6 +125,8 @@ class Inference:
             result['host'] = self.host
         if hasattr(self, 'need_mib') and self.need_mib is not None:
             result['need_mib'] = self.need_mib
+        if hasattr(self, 'need_measured') and self.need_measured is not None:
+            result['need_measured'] = self.need_measured.to_dict()
         if hasattr(self, 'file') and self.file is not None:
             result['file'] = self.file.to_dict()
         if hasattr(self, 'adapters') and self.adapters is not None:
@@ -133,7 +136,7 @@ class Inference:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Inference':
         """Create instance from dictionary."""
-        return cls(host=data.get('host'), need_mib=data.get('need_mib'), file=(None if data.get('file') is None else FileRef.from_dict(data['file'])), adapters=data.get('adapters'))
+        return cls(host=data.get('host'), need_mib=data.get('need_mib'), need_measured=(None if data.get('need_measured') is None else NeedMeasure.from_dict(data['need_measured'])), file=(None if data.get('file') is None else FileRef.from_dict(data['file'])), adapters=data.get('adapters'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -141,6 +144,34 @@ class Inference:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'Inference':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class NeedMeasure:
+    mib: int
+    at_ms: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'mib') and self.mib is not None:
+            result['mib'] = self.mib
+        if hasattr(self, 'at_ms') and self.at_ms is not None:
+            result['at_ms'] = self.at_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'NeedMeasure':
+        """Create instance from dictionary."""
+        return cls(mib=data.get('mib'), at_ms=data.get('at_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'NeedMeasure':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 
@@ -255,6 +286,7 @@ class TaskDefault:
     selector: Selector
     updated_ms: int
     description: Optional[str] = None
+    importance: Optional[int] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -264,6 +296,8 @@ class TaskDefault:
             result['selector'] = self.selector.to_dict()
         if hasattr(self, 'description') and self.description is not None:
             result['description'] = self.description
+        if hasattr(self, 'importance') and self.importance is not None:
+            result['importance'] = self.importance
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
             result['updated_ms'] = self.updated_ms
         return result
@@ -271,7 +305,7 @@ class TaskDefault:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'TaskDefault':
         """Create instance from dictionary."""
-        return cls(task=data.get('task'), selector=(None if data.get('selector') is None else Selector.from_dict(data['selector'])), description=data.get('description'), updated_ms=data.get('updated_ms'))
+        return cls(task=data.get('task'), selector=(None if data.get('selector') is None else Selector.from_dict(data['selector'])), description=data.get('description'), importance=data.get('importance'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -463,6 +497,34 @@ class ScoreRequest:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'ScoreRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class MeasureRequest:
+    name: str
+    mib: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'mib') and self.mib is not None:
+            result['mib'] = self.mib
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'MeasureRequest':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), mib=data.get('mib'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'MeasureRequest':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

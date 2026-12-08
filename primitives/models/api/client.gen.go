@@ -108,6 +108,19 @@ func (c *ModelClient) Score(ctx context.Context, req ScoreRequest) (Model, error
 	return DecodeModel(csilResp)
 }
 
+func (c *ModelClient) Measure(ctx context.Context, req MeasureRequest) (Model, error) {
+	var csilZero Model
+	csilReq, csilErr := EncodeMeasureRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ModelService", "measure", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeModel(csilResp)
+}
+
 func (c *ModelClient) PutTask(ctx context.Context, req PutTaskRequest) (TaskDefault, error) {
 	var csilZero TaskDefault
 	csilReq, csilErr := EncodePutTaskRequest(req)

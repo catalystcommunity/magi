@@ -30,10 +30,17 @@ type FileRef struct {
 
 // Inference represents a structured data type
 type Inference struct {
-	Host     *string  `json:"host,omitempty" yaml:"host,omitempty"`
-	NeedMib  *uint64  `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
-	File     *FileRef `json:"file,omitempty" yaml:"file,omitempty"`
-	Adapters []string `json:"adapters,omitempty" yaml:"adapters,omitempty"`
+	Host         *string      `json:"host,omitempty" yaml:"host,omitempty"`
+	NeedMib      *uint64      `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	NeedMeasured *NeedMeasure `json:"need_measured,omitempty" yaml:"need_measured,omitempty"`
+	File         *FileRef     `json:"file,omitempty" yaml:"file,omitempty"`
+	Adapters     []string     `json:"adapters,omitempty" yaml:"adapters,omitempty"`
+}
+
+// NeedMeasure represents a structured data type
+type NeedMeasure struct {
+	Mib  uint64 `json:"mib" yaml:"mib"`
+	AtMs uint64 `json:"at_ms" yaml:"at_ms"`
 }
 
 // Model represents a structured data type
@@ -69,6 +76,7 @@ type TaskDefault struct {
 	Task        string   `json:"task" yaml:"task"`
 	Selector    Selector `json:"selector" yaml:"selector"`
 	Description *string  `json:"description,omitempty" yaml:"description,omitempty"`
+	Importance  *uint64  `json:"importance,omitempty" yaml:"importance,omitempty"`
 	UpdatedMs   uint64   `json:"updated_ms" yaml:"updated_ms"`
 }
 
@@ -108,6 +116,12 @@ type ScoreRequest struct {
 	Name        string             `json:"name" yaml:"name"`
 	Scores      map[string]float64 `json:"scores,omitempty" yaml:",inline"`
 	Calibration map[string]float64 `json:"calibration,omitempty" yaml:",inline"`
+}
+
+// MeasureRequest represents a structured data type
+type MeasureRequest struct {
+	Name string `json:"name" yaml:"name"`
+	Mib  uint64 `json:"mib" yaml:"mib"`
 }
 
 // PutTaskRequest represents a structured data type

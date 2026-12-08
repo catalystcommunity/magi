@@ -45,6 +45,8 @@ def inference(d):
     if d.get("file") is not None:
         f = d["file"]
         d["file"] = T.FileRef(artifact=f["artifact"], sha_256=f["sha256"], size=f["size"])
+    if d.get("need_measured") is not None:
+        d["need_measured"] = T.NeedMeasure(**d["need_measured"])
     return T.Inference(**d)
 
 
@@ -84,7 +86,8 @@ def apply(c, cat, out=print):
         out("model", m["name"])
     for t in cat.get("tasks", []):
         c.put_task(T.PutTaskRequest(task=T.TaskDefault(task=t["task"], selector=selector(t["selector"]),
-                                                        description=t.get("description"), updated_ms=0)))
+                                                        description=t.get("description"), importance=t.get("importance"),
+                                                        updated_ms=0)))
         out("task", t["task"])
     for name in cat.get("remove", []):
         deleted = c.delete_model(T.DeleteModelRequest(name=name)).deleted

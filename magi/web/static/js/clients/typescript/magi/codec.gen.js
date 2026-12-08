@@ -3733,6 +3733,8 @@ export function toAdminPlacedModelCborValue(v) {
     csilMap.set("enabled", v.enabled);
     if (v.needMib !== undefined)
         csilMap.set("need_mib", v.needMib);
+    if (v.needMeasured !== undefined)
+        csilMap.set("need_measured", v.needMeasured);
     return csilMap;
 }
 export function fromAdminPlacedModelCborValue(value) {
@@ -3742,6 +3744,7 @@ export function fromAdminPlacedModelCborValue(value) {
         enabled: asBool(requireKey(value, "enabled")),
         pin: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pin")),
         needMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
+        needMeasured: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "need_measured")),
         hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminModelHostCborValue(csilE)),
     };
 }
@@ -3751,12 +3754,117 @@ export function toAdminPlacedModelCbor(v) {
 export function fromAdminPlacedModelCbor(bytes) {
     return fromAdminPlacedModelCborValue(decode(bytes));
 }
+export function toAdminRolePlacementCborValue(v) {
+    const csilMap = new Map();
+    if (v.host !== undefined)
+        csilMap.set("host", v.host);
+    csilMap.set("role", v.role);
+    if (v.model !== undefined)
+        csilMap.set("model", v.model);
+    csilMap.set("state", v.state);
+    if (v.reason !== undefined)
+        csilMap.set("reason", v.reason);
+    csilMap.set("importance", v.importance);
+    return csilMap;
+}
+export function fromAdminRolePlacementCborValue(value) {
+    return {
+        role: asString(requireKey(value, "role")),
+        importance: asNumber(requireKey(value, "importance")),
+        state: asString(requireKey(value, "state")),
+        model: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "model")),
+        host: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "host")),
+        reason: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+    };
+}
+export function toAdminRolePlacementCbor(v) {
+    return encodeValue(toAdminRolePlacementCborValue(v));
+}
+export function fromAdminRolePlacementCbor(bytes) {
+    return fromAdminRolePlacementCborValue(decode(bytes));
+}
+export function toAdminPlacementMoveCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("host", v.host);
+    csilMap.set("role", v.role);
+    csilMap.set("at_ms", v.atMs);
+    if (v.error !== undefined)
+        csilMap.set("error", v.error);
+    csilMap.set("model", v.model);
+    csilMap.set("reason", v.reason);
+    return csilMap;
+}
+export function fromAdminPlacementMoveCborValue(value) {
+    return {
+        atMs: asNumber(requireKey(value, "at_ms")),
+        role: asString(requireKey(value, "role")),
+        model: asString(requireKey(value, "model")),
+        host: asString(requireKey(value, "host")),
+        reason: asString(requireKey(value, "reason")),
+        error: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+    };
+}
+export function toAdminPlacementMoveCbor(v) {
+    return encodeValue(toAdminPlacementMoveCborValue(v));
+}
+export function fromAdminPlacementMoveCbor(bytes) {
+    return fromAdminPlacementMoveCborValue(decode(bytes));
+}
+export function toAdminPlacementIncidentCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("repair", v.repair);
+    csilMap.set("message", v.message);
+    csilMap.set("subject", v.subject);
+    if (v.endedMs !== undefined)
+        csilMap.set("ended_ms", v.endedMs);
+    csilMap.set("since_ms", v.sinceMs);
+    return csilMap;
+}
+export function fromAdminPlacementIncidentCborValue(value) {
+    return {
+        subject: asString(requireKey(value, "subject")),
+        message: asString(requireKey(value, "message")),
+        sinceMs: asNumber(requireKey(value, "since_ms")),
+        repair: asArray(requireKey(value, "repair")).map((csilE) => asString(csilE)),
+        endedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
+    };
+}
+export function toAdminPlacementIncidentCbor(v) {
+    return encodeValue(toAdminPlacementIncidentCborValue(v));
+}
+export function fromAdminPlacementIncidentCbor(bytes) {
+    return fromAdminPlacementIncidentCborValue(decode(bytes));
+}
+export function toAdminPlacementCborValue(v) {
+    const csilMap = new Map();
+    if (v.atMs !== undefined)
+        csilMap.set("at_ms", v.atMs);
+    csilMap.set("moves", v.moves.map((csilE) => toAdminPlacementMoveCborValue(csilE)));
+    csilMap.set("roles", v.roles.map((csilE) => toAdminRolePlacementCborValue(csilE)));
+    csilMap.set("incidents", v.incidents.map((csilE) => toAdminPlacementIncidentCborValue(csilE)));
+    return csilMap;
+}
+export function fromAdminPlacementCborValue(value) {
+    return {
+        atMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "at_ms")),
+        roles: asArray(requireKey(value, "roles")).map((csilE) => fromAdminRolePlacementCborValue(csilE)),
+        moves: asArray(requireKey(value, "moves")).map((csilE) => fromAdminPlacementMoveCborValue(csilE)),
+        incidents: asArray(requireKey(value, "incidents")).map((csilE) => fromAdminPlacementIncidentCborValue(csilE)),
+    };
+}
+export function toAdminPlacementCbor(v) {
+    return encodeValue(toAdminPlacementCborValue(v));
+}
+export function fromAdminPlacementCbor(bytes) {
+    return fromAdminPlacementCborValue(decode(bytes));
+}
 export function toAdminInferenceHostsResponseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("hosts", v.hosts.map((csilE) => toAdminInferenceHostCborValue(csilE)));
     csilMap.set("models", v.models.map((csilE) => toAdminPlacedModelCborValue(csilE)));
     if (v.release !== undefined)
         csilMap.set("release", v.release);
+    csilMap.set("placement", toAdminPlacementCborValue(v.placement));
     return csilMap;
 }
 export function fromAdminInferenceHostsResponseCborValue(value) {
@@ -3764,6 +3872,7 @@ export function fromAdminInferenceHostsResponseCborValue(value) {
         hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminInferenceHostCborValue(csilE)),
         release: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "release")),
         models: asArray(requireKey(value, "models")).map((csilE) => fromAdminPlacedModelCborValue(csilE)),
+        placement: fromAdminPlacementCborValue(requireKey(value, "placement")),
     };
 }
 export function toAdminInferenceHostsResponseCbor(v) {

@@ -1353,14 +1353,58 @@ data class AdminPlacedModel(
     val pin: String? = null,
     // wire key: need_mib
     val needMib: ULong? = null,
+    // wire key: need_measured
+    val needMeasured: Boolean? = null,
     val hosts: List<AdminModelHost>
+)
+
+/** AdminRolePlacement record. */
+data class AdminRolePlacement(
+    val role: String,
+    val importance: ULong,
+    val state: String,
+    val model: String? = null,
+    val host: String? = null,
+    val reason: String? = null
+)
+
+/** AdminPlacementMove record. */
+data class AdminPlacementMove(
+    // wire key: at_ms
+    val atMs: ULong,
+    val role: String,
+    val model: String,
+    val host: String,
+    val reason: String,
+    val error: String? = null
+)
+
+/** AdminPlacementIncident record. */
+data class AdminPlacementIncident(
+    val subject: String,
+    val message: String,
+    // wire key: since_ms
+    val sinceMs: ULong,
+    val repair: List<String>,
+    // wire key: ended_ms
+    val endedMs: ULong? = null
+)
+
+/** AdminPlacement record. */
+data class AdminPlacement(
+    // wire key: at_ms
+    val atMs: ULong? = null,
+    val roles: List<AdminRolePlacement>,
+    val moves: List<AdminPlacementMove>,
+    val incidents: List<AdminPlacementIncident>
 )
 
 /** AdminInferenceHostsResponse record. */
 data class AdminInferenceHostsResponse(
     val hosts: List<AdminInferenceHost>,
     val release: String? = null,
-    val models: List<AdminPlacedModel>
+    val models: List<AdminPlacedModel>,
+    val placement: AdminPlacement
 )
 
 /** PutRunnerPackageRequest record. */

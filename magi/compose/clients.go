@@ -295,6 +295,8 @@ type System struct {
 	// calls keeps the failures of Magi's own calls to its services
 	// (depwatch.go).
 	calls callWatch
+	// placing is the state of the placement controller (placectl.go).
+	placing placeState
 	// Popularity replaces the list of the most visited domains of the
 	// binary (popularity.go) in a test.
 	Popularity *Popularity
