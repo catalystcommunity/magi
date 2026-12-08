@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -28,13 +30,25 @@ import (
 // the real HTTP transport. client gives a client with a token of subject.
 func releaseEnv(t *testing.T) (*System, *fakeArtifacts, func(subject string, scopes ...string) *inferenceapi.InferenceReleaseClient) {
 	t.Helper()
+	sys, fa, conn := releaseServer(t)
+	return sys, fa, func(subject string, scopes ...string) *inferenceapi.InferenceReleaseClient {
+		return inferenceapi.NewInferenceReleaseClient(conn(subject, scopes...))
+	}
+}
+
+// releaseServer is releaseEnv with MagiService on the same server. conn
+// gives a connection with a token of subject. The artifacts refuse a body
+// of more than 64 MiB, as primitives/artifacts does.
+func releaseServer(t *testing.T) (*System, *fakeArtifacts, func(subject string, scopes ...string) *rpc.Client) {
+	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
 	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	fa := &fakeArtifacts{body: map[string][]byte{}}
-	as := &rpc.Server{Verifier: ver, Log: log}
-	as.Register("ArtifactService", artifactsapi.ArtifactServiceOps(mergingArtifacts{fa}))
+	// A request larger than the body limit of limitedArtifacts reaches it.
+	as := &rpc.Server{Verifier: ver, Log: log, MaxBody: 80 << 20}
+	as.Register("ArtifactService", artifactsapi.ArtifactServiceOps(limitedArtifacts{mergingArtifacts{fa}}))
 	ah := httptest.NewServer(rpc.Mux(as, nil))
 	t.Cleanup(ah.Close)
 	tok := func(sub string, scopes ...string) string {
@@ -47,11 +61,23 @@ func releaseEnv(t *testing.T) (*System, *fakeArtifacts, func(subject string, sco
 	sys := New(Config{Artifacts: ah.URL, ServiceToken: tok("service:magi", "artifacts:act-as")}, nil, log)
 	ms := &rpc.Server{Verifier: ver, Log: log}
 	ms.Register("InferenceReleaseService", inferenceapi.InferenceReleaseServiceOps(&InferenceReleases{S: sys}))
+	ms.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
 	mh := httptest.NewServer(rpc.Mux(ms, nil))
 	t.Cleanup(mh.Close)
-	return sys, fa, func(subject string, scopes ...string) *inferenceapi.InferenceReleaseClient {
-		return inferenceapi.NewInferenceReleaseClient(rpc.NewClient(mh.URL, rpc.StaticToken(tok(subject, scopes...))))
+	return sys, fa, func(subject string, scopes ...string) *rpc.Client {
+		return rpc.NewClient(mh.URL, rpc.StaticToken(tok(subject, scopes...)))
 	}
+}
+
+// limitedArtifacts refuses a body of more than 64 MiB, as
+// primitives/artifacts does (server.MaxBody).
+type limitedArtifacts struct{ mergingArtifacts }
+
+func (f limitedArtifacts) Put(ctx context.Context, r artifactsapi.PutRequest) (artifactsapi.Artifact, error) {
+	if len(r.Body) > 64<<20 {
+		return artifactsapi.Artifact{}, rpc.Invalid("body is larger than %d bytes", 64<<20)
+	}
+	return f.mergingArtifacts.Put(ctx, r)
 }
 
 // inferenceBuild stores packages as the merge step does, and gives the
@@ -199,6 +225,165 @@ func TestInferenceModelFile(t *testing.T) {
 		if _, err := c.GetModelFile(bg, inferenceapi.HostModelFileRequest{Artifact: file}); rpc.CodeOf(err) != 403 {
 			t.Fatalf("get-model-file of a different caller: %v", err)
 		}
+	}
+}
+
+// readModelFile reads a whole model file as a host does: in parts of 8
+// MiB from offset 0, each one after the end of the one before.
+func readModelFile(t *testing.T, host *inferenceapi.InferenceReleaseClient, ref magiapi.ModelFileRef) []byte {
+	t.Helper()
+	var out []byte
+	for uint64(len(out)) < ref.Size {
+		r, err := host.GetModelFile(context.Background(), inferenceapi.HostModelFileRequest{Artifact: ref.Artifact, Offset: uint64(len(out)), Length: ptr(uint64(8 << 20))})
+		if err != nil {
+			t.Fatalf("the part at byte %d: %v", len(out), err)
+		}
+		if r.Size != ref.Size || len(r.Body) == 0 {
+			t.Fatalf("the part at byte %d: %d bytes of a file of %d", len(out), len(r.Body), r.Size)
+		}
+		out = append(out, r.Body...)
+	}
+	return out
+}
+
+// A model file is larger than one artifact (64 MiB). An operator puts it
+// in parts, and a host reads it with get-model-file as one file.
+func TestModelFileLargerThanAnArtifact(t *testing.T) {
+	sys, _, conn := releaseServer(t)
+	body := make([]byte, 72<<20+5)
+	rand.Read(body)
+	sum := sha256.Sum256(body)
+	// One artifact cannot keep the file.
+	_, err := sys.Artifacts.Put(sys.AsService(context.Background()), artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body,
+		Labels: map[string]string{"kind": "model-file"}})
+	if rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "body is larger than") {
+		t.Fatalf("a put of the whole file: %v", err)
+	}
+	op := magiapi.NewMagiClient(conn("user:op", ScopeOperate))
+	bg := context.Background()
+	var parts []string
+	for off := 0; off < len(body); off += 8 << 20 {
+		p, err := op.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: body[off:min(off+8<<20, len(body))]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, p.Digest)
+	}
+	if len(parts) != 10 {
+		t.Fatalf("%d parts", len(parts))
+	}
+	ref, err := op.PutModelFile(bg, magiapi.PutModelFileRequest{Name: "big.gguf", Sha256: hex.EncodeToString(sum[:]), Parts: parts})
+	if err != nil || ref.Size != uint64(len(body)) || ref.Sha256 != hex.EncodeToString(sum[:]) || ref.Artifact == "" {
+		t.Fatalf("put-model-file = %+v, %v", ref, err)
+	}
+	host := inferenceapi.NewInferenceReleaseClient(conn("inference:box", ScopeInferenceHost))
+	got := readModelFile(t, host, ref)
+	if sha256.Sum256(got) != sum {
+		t.Fatalf("the host read %d bytes with a different sha256", len(got))
+	}
+}
+
+// The answers of a model file in parts end at the end of a part, and an
+// offset after the end of the file is an error.
+func TestModelFileParts(t *testing.T) {
+	_, _, conn := releaseServer(t)
+	op := magiapi.NewMagiClient(conn("user:op", ScopeOperate))
+	host := inferenceapi.NewInferenceReleaseClient(conn("inference:box", ScopeInferenceHost))
+	bg := context.Background()
+	var parts []string
+	for _, b := range []string{"0123", "4567", "89", "0123"} {
+		p, err := op.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: []byte(b)})
+		if err != nil || p.Size != uint64(len(b)) {
+			t.Fatalf("put-model-file-part %q = %+v, %v", b, p, err)
+		}
+		parts = append(parts, p.Digest)
+	}
+	// The same body twice is one artifact, and the list names it twice.
+	if parts[0] != parts[3] {
+		t.Fatalf("parts of the same body: %v", parts)
+	}
+	sum := sha256.Sum256([]byte("01234567890123"))
+	ref, err := op.PutModelFile(bg, magiapi.PutModelFileRequest{Name: "small.gguf", Sha256: hex.EncodeToString(sum[:]), Parts: parts})
+	if err != nil || ref.Size != 14 {
+		t.Fatalf("put-model-file = %+v, %v", ref, err)
+	}
+	part := func(off uint64, n *uint64) (inferenceapi.HostModelFileResponse, error) {
+		return host.GetModelFile(bg, inferenceapi.HostModelFileRequest{Artifact: ref.Artifact, Offset: off, Length: n})
+	}
+	for _, c := range []struct {
+		off  uint64
+		n    *uint64
+		want string
+	}{{0, nil, "0123"}, {0, ptr(uint64(2)), "01"}, {5, ptr(uint64(8)), "567"}, {8, nil, "89"}, {11, nil, "123"}} {
+		if r, err := part(c.off, c.n); err != nil || r.Size != 14 || string(r.Body) != c.want {
+			t.Fatalf("the part at %d = %+v, %v; want %q", c.off, r, err, c.want)
+		}
+	}
+	if _, err := part(14, nil); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "offset 14 is not in the 14 bytes of "+ref.Artifact) {
+		t.Fatalf("a part after the end: %v", err)
+	}
+	if got := string(readModelFile(t, host, ref)); got != "01234567890123" {
+		t.Fatalf("the whole file = %q", got)
+	}
+	// A host reads a part only through its model file.
+	if _, err := part(0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.GetModelFile(bg, inferenceapi.HostModelFileRequest{Artifact: parts[1]}); rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "no model file "+parts[1]) {
+		t.Fatalf("a part as a model file: %v", err)
+	}
+}
+
+// put-model-file takes only parts from put-model-file-part, and a part
+// with the body of a different artifact does not change the kind of that
+// artifact. Only an operator puts model files.
+func TestPutModelFileRefuses(t *testing.T) {
+	sys, _, conn := releaseServer(t)
+	ctx := sys.AsService(context.Background())
+	op := magiapi.NewMagiClient(conn("user:op", ScopeOperate))
+	bg := context.Background()
+	pkg, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/gzip", Body: []byte("inference package"),
+		Labels: map[string]string{"kind": "inference-package"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := op.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: []byte("weights")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("ab", 32)
+	missing := "sha256:" + strings.Repeat("cd", 32)
+	for _, c := range []struct {
+		req  magiapi.PutModelFileRequest
+		want string
+	}{
+		{magiapi.PutModelFileRequest{Name: "m.gguf", Sha256: sha, Parts: []string{good.Digest, pkg.Digest}}, "part 1 (" + pkg.Digest + ") is not a part from put-model-file-part"},
+		{magiapi.PutModelFileRequest{Name: "m.gguf", Sha256: sha, Parts: []string{missing}}, "part 0 (" + missing + ") is not a part from put-model-file-part"},
+		{magiapi.PutModelFileRequest{Name: "m.gguf", Sha256: "ABC", Parts: []string{good.Digest}}, "sha256 must be 64 lowercase hex digits"},
+		{magiapi.PutModelFileRequest{Name: "m.gguf", Sha256: sha, Parts: []string{}}, "parts are required"},
+		{magiapi.PutModelFileRequest{Name: "", Sha256: sha, Parts: []string{good.Digest}}, "name must be 1-256 bytes"},
+	} {
+		if _, err := op.PutModelFile(bg, c.req); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("put-model-file %+v: %v; want %q", c.req, err, c.want)
+		}
+	}
+	if _, err := op.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: []byte{}}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "body is required") {
+		t.Fatalf("an empty part: %v", err)
+	}
+	// A part with the body of the package: the package stays a package.
+	if _, err := op.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: []byte("inference package")}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := sys.fleetArtifact(ctx, pkg.Digest, "inference-package"); err != nil || string(b) != "inference package" {
+		t.Fatalf("the package after a part with its body: %q, %v", b, err)
+	}
+	// Only an operator.
+	other := magiapi.NewMagiClient(conn("user:someone"))
+	if _, err := other.PutModelFilePart(bg, magiapi.PutModelFilePartRequest{Body: []byte("x")}); rpc.CodeOf(err) != 403 {
+		t.Fatalf("put-model-file-part of a person: %v", err)
+	}
+	if _, err := other.PutModelFile(bg, magiapi.PutModelFileRequest{Name: "m.gguf", Sha256: sha, Parts: []string{good.Digest}}); rpc.CodeOf(err) != 403 {
+		t.Fatalf("put-model-file of a person: %v", err)
 	}
 }
 

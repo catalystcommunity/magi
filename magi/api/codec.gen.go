@@ -11184,6 +11184,235 @@ func DecodeSetRunnerReleaseResponse(csilData []byte) (SetRunnerReleaseResponse, 
 	return csilDecSetRunnerReleaseResponse(csilRoot)
 }
 
+// csilEncPutModelFilePartRequest builds the canonical CBOR value tree for a PutModelFilePartRequest.
+func csilEncPutModelFilePartRequest(csilV PutModelFilePartRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("body"), cborBytes(csilV.Body)})
+	return csilEntries, nil
+}
+
+// csilDecPutModelFilePartRequest reconstructs a PutModelFilePartRequest from a decoded CBOR value tree.
+func csilDecPutModelFilePartRequest(csilRoot cborValue) (PutModelFilePartRequest, error) {
+	var csilOut PutModelFilePartRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "body")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsBytes)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Body = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePutModelFilePartRequest encodes a PutModelFilePartRequest to canonical CSIL CBOR bytes.
+func EncodePutModelFilePartRequest(csilV PutModelFilePartRequest) ([]byte, error) {
+	return cborEncodeE(csilEncPutModelFilePartRequest(csilV, 0))
+}
+
+// DecodePutModelFilePartRequest decodes canonical CSIL CBOR bytes into a PutModelFilePartRequest.
+func DecodePutModelFilePartRequest(csilData []byte) (PutModelFilePartRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PutModelFilePartRequest
+		return csilZero, csilErr
+	}
+	return csilDecPutModelFilePartRequest(csilRoot)
+}
+
+// csilEncPutModelFilePartResponse builds the canonical CBOR value tree for a PutModelFilePartResponse.
+func csilEncPutModelFilePartResponse(csilV PutModelFilePartResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("size"), cborUint(csilV.Size)})
+	csilEntries = append(csilEntries, cborEntry{cborText("digest"), cborText(csilV.Digest)})
+	return csilEntries, nil
+}
+
+// csilDecPutModelFilePartResponse reconstructs a PutModelFilePartResponse from a decoded CBOR value tree.
+func csilDecPutModelFilePartResponse(csilRoot cborValue) (PutModelFilePartResponse, error) {
+	var csilOut PutModelFilePartResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "digest")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Digest = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "size")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Size = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePutModelFilePartResponse encodes a PutModelFilePartResponse to canonical CSIL CBOR bytes.
+func EncodePutModelFilePartResponse(csilV PutModelFilePartResponse) ([]byte, error) {
+	return cborEncodeE(csilEncPutModelFilePartResponse(csilV, 0))
+}
+
+// DecodePutModelFilePartResponse decodes canonical CSIL CBOR bytes into a PutModelFilePartResponse.
+func DecodePutModelFilePartResponse(csilData []byte) (PutModelFilePartResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PutModelFilePartResponse
+		return csilZero, csilErr
+	}
+	return csilDecPutModelFilePartResponse(csilRoot)
+}
+
+// csilEncPutModelFileRequest builds the canonical CBOR value tree for a PutModelFileRequest.
+func csilEncPutModelFileRequest(csilV PutModelFileRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 3)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	csilEntries = append(csilEntries, cborEntry{cborText("parts"), csilE.val(cborEncArray(csilV.Parts, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("sha256"), cborText(csilV.Sha256)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecPutModelFileRequest reconstructs a PutModelFileRequest from a decoded CBOR value tree.
+func csilDecPutModelFileRequest(csilRoot cborValue) (PutModelFileRequest, error) {
+	var csilOut PutModelFileRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "sha256")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Sha256 = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "parts")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Parts = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePutModelFileRequest encodes a PutModelFileRequest to canonical CSIL CBOR bytes.
+func EncodePutModelFileRequest(csilV PutModelFileRequest) ([]byte, error) {
+	return cborEncodeE(csilEncPutModelFileRequest(csilV, 0))
+}
+
+// DecodePutModelFileRequest decodes canonical CSIL CBOR bytes into a PutModelFileRequest.
+func DecodePutModelFileRequest(csilData []byte) (PutModelFileRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PutModelFileRequest
+		return csilZero, csilErr
+	}
+	return csilDecPutModelFileRequest(csilRoot)
+}
+
+// csilEncModelFileRef builds the canonical CBOR value tree for a ModelFileRef.
+func csilEncModelFileRef(csilV ModelFileRef, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	csilEntries = append(csilEntries, cborEntry{cborText("size"), cborUint(csilV.Size)})
+	csilEntries = append(csilEntries, cborEntry{cborText("sha256"), cborText(csilV.Sha256)})
+	csilEntries = append(csilEntries, cborEntry{cborText("artifact"), cborText(csilV.Artifact)})
+	return csilEntries, nil
+}
+
+// csilDecModelFileRef reconstructs a ModelFileRef from a decoded CBOR value tree.
+func csilDecModelFileRef(csilRoot cborValue) (ModelFileRef, error) {
+	var csilOut ModelFileRef
+	{
+		csilField, csilErr := cborRequire(csilRoot, "artifact")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Artifact = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "sha256")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Sha256 = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "size")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Size = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeModelFileRef encodes a ModelFileRef to canonical CSIL CBOR bytes.
+func EncodeModelFileRef(csilV ModelFileRef) ([]byte, error) {
+	return cborEncodeE(csilEncModelFileRef(csilV, 0))
+}
+
+// DecodeModelFileRef decodes canonical CSIL CBOR bytes into a ModelFileRef.
+func DecodeModelFileRef(csilData []byte) (ModelFileRef, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ModelFileRef
+		return csilZero, csilErr
+	}
+	return csilDecModelFileRef(csilRoot)
+}
+
 // csilEncAppRelease builds the canonical CBOR value tree for a AppRelease.
 func csilEncAppRelease(csilV AppRelease, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

@@ -4964,6 +4964,108 @@ def _set_runner_release_response_from_cbor(data: bytes) -> "SetRunnerReleaseResp
 SetRunnerReleaseResponse.to_cbor = _set_runner_release_response_to_cbor
 SetRunnerReleaseResponse.from_cbor = staticmethod(_set_runner_release_response_from_cbor)
 
+def _encode_put_model_file_part_request_value(v: "PutModelFilePartRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["body"] = v.body
+    return csil_m
+
+def _decode_put_model_file_part_request_value(tree: Any) -> "PutModelFilePartRequest":
+    tree = _csil_expect_map(tree)
+    return PutModelFilePartRequest(
+        body=_csil_expect_bytes(tree["body"]),
+    )
+
+
+def _put_model_file_part_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_put_model_file_part_request_value(self))
+
+
+def _put_model_file_part_request_from_cbor(data: bytes) -> "PutModelFilePartRequest":
+    return _decode_put_model_file_part_request_value(cbor_decode(data))
+
+
+PutModelFilePartRequest.to_cbor = _put_model_file_part_request_to_cbor
+PutModelFilePartRequest.from_cbor = staticmethod(_put_model_file_part_request_from_cbor)
+
+def _encode_put_model_file_part_response_value(v: "PutModelFilePartResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["size"] = v.size
+    csil_m["digest"] = v.digest
+    return csil_m
+
+def _decode_put_model_file_part_response_value(tree: Any) -> "PutModelFilePartResponse":
+    tree = _csil_expect_map(tree)
+    return PutModelFilePartResponse(
+        digest=_csil_expect_text(tree["digest"]),
+        size=_csil_expect_uint(tree["size"]),
+    )
+
+
+def _put_model_file_part_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_put_model_file_part_response_value(self))
+
+
+def _put_model_file_part_response_from_cbor(data: bytes) -> "PutModelFilePartResponse":
+    return _decode_put_model_file_part_response_value(cbor_decode(data))
+
+
+PutModelFilePartResponse.to_cbor = _put_model_file_part_response_to_cbor
+PutModelFilePartResponse.from_cbor = staticmethod(_put_model_file_part_response_from_cbor)
+
+def _encode_put_model_file_request_value(v: "PutModelFileRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_m["parts"] = v.parts
+    csil_m["sha256"] = v.sha_256
+    return csil_m
+
+def _decode_put_model_file_request_value(tree: Any) -> "PutModelFileRequest":
+    tree = _csil_expect_map(tree)
+    return PutModelFileRequest(
+        name=_csil_expect_text(tree["name"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        parts=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["parts"])],
+    )
+
+
+def _put_model_file_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_put_model_file_request_value(self))
+
+
+def _put_model_file_request_from_cbor(data: bytes) -> "PutModelFileRequest":
+    return _decode_put_model_file_request_value(cbor_decode(data))
+
+
+PutModelFileRequest.to_cbor = _put_model_file_request_to_cbor
+PutModelFileRequest.from_cbor = staticmethod(_put_model_file_request_from_cbor)
+
+def _encode_model_file_ref_value(v: "ModelFileRef") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["size"] = v.size
+    csil_m["sha256"] = v.sha_256
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_model_file_ref_value(tree: Any) -> "ModelFileRef":
+    tree = _csil_expect_map(tree)
+    return ModelFileRef(
+        artifact=_csil_expect_text(tree["artifact"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        size=_csil_expect_uint(tree["size"]),
+    )
+
+
+def _model_file_ref_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_model_file_ref_value(self))
+
+
+def _model_file_ref_from_cbor(data: bytes) -> "ModelFileRef":
+    return _decode_model_file_ref_value(cbor_decode(data))
+
+
+ModelFileRef.to_cbor = _model_file_ref_to_cbor
+ModelFileRef.from_cbor = staticmethod(_model_file_ref_from_cbor)
+
 def _encode_app_release_value(v: "AppRelease") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["size"] = v.size

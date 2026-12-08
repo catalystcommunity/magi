@@ -66,7 +66,8 @@ person can make such a list with no Magi.
       (`primitives/inference/README.md`, "Updates").
 - [x] A host runs more than one engine at the same time when the memory
       permits. It gets a file that it does not have from the artifacts
-      (`load` with `file`, `get-model-file`;
+      (`load` with `file`, `get-model-file`; a file larger than one
+      artifact is in parts, `magi admin model-file`;
       `primitives/inference/README.md`, "More than one engine", "Model
       downloads").
 - [ ] The registry has models with no host in the name, and the routes of

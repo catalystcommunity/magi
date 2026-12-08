@@ -227,6 +227,12 @@ class MagiClient(private val transport: Transport) {
     fun setRunnerRelease(request: SetRunnerReleaseRequest): SetRunnerReleaseResponse {
         return decode<SetRunnerReleaseResponse>(transport.call("MagiService", "set-runner-release", encode(request)))
     }
+    fun putModelFilePart(request: PutModelFilePartRequest): PutModelFilePartResponse {
+        return decode<PutModelFilePartResponse>(transport.call("MagiService", "put-model-file-part", encode(request)))
+    }
+    fun putModelFile(request: PutModelFileRequest): ModelFileRef {
+        return decode<ModelFileRef>(transport.call("MagiService", "put-model-file", encode(request)))
+    }
     fun putAppRelease(request: PutAppReleaseRequest): AppRelease {
         return decode<AppRelease>(transport.call("MagiService", "put-app-release", encode(request)))
     }

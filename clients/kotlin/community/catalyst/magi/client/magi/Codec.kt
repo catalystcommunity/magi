@@ -4031,6 +4031,92 @@ fun setRunnerReleaseResponseFromCborValue(cbor: CborValue): SetRunnerReleaseResp
 /** Decode CSIL CBOR bytes into a SetRunnerReleaseResponse. */
 fun setRunnerReleaseResponseFromCbor(bytes: ByteArray): SetRunnerReleaseResponse = setRunnerReleaseResponseFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a PutModelFilePartRequest (deep, canonical key order). */
+fun PutModelFilePartRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("body") to CborValue.CBytes(this.body))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PutModelFilePartRequest to canonical CSIL CBOR bytes. */
+fun PutModelFilePartRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PutModelFilePartRequest from a decoded CBOR value tree. */
+fun putModelFilePartRequestFromCborValue(cbor: CborValue): PutModelFilePartRequest {
+    val body = CsilCbor.asBytes(CsilCbor.require(cbor, "body"))
+    return PutModelFilePartRequest(body = body)
+}
+
+/** Decode CSIL CBOR bytes into a PutModelFilePartRequest. */
+fun putModelFilePartRequestFromCbor(bytes: ByteArray): PutModelFilePartRequest = putModelFilePartRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a PutModelFilePartResponse (deep, canonical key order). */
+fun PutModelFilePartResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("size") to CborValue.CUint(this.size))
+    csilEntries.add(CborValue.CText("digest") to CborValue.CText(this.digest))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PutModelFilePartResponse to canonical CSIL CBOR bytes. */
+fun PutModelFilePartResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PutModelFilePartResponse from a decoded CBOR value tree. */
+fun putModelFilePartResponseFromCborValue(cbor: CborValue): PutModelFilePartResponse {
+    val digest = CsilCbor.asText(CsilCbor.require(cbor, "digest"))
+    val size = CsilCbor.asULong(CsilCbor.require(cbor, "size"))
+    return PutModelFilePartResponse(digest = digest, size = size)
+}
+
+/** Decode CSIL CBOR bytes into a PutModelFilePartResponse. */
+fun putModelFilePartResponseFromCbor(bytes: ByteArray): PutModelFilePartResponse = putModelFilePartResponseFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a PutModelFileRequest (deep, canonical key order). */
+fun PutModelFileRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    csilEntries.add(CborValue.CText("parts") to CborValue.CArray((this.parts).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("sha256") to CborValue.CText(this.sha256))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PutModelFileRequest to canonical CSIL CBOR bytes. */
+fun PutModelFileRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PutModelFileRequest from a decoded CBOR value tree. */
+fun putModelFileRequestFromCborValue(cbor: CborValue): PutModelFileRequest {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val sha256 = CsilCbor.asText(CsilCbor.require(cbor, "sha256"))
+    val parts = CsilCbor.asArray(CsilCbor.require(cbor, "parts")).map { csilE -> CsilCbor.asText(csilE) }
+    return PutModelFileRequest(name = name, sha256 = sha256, parts = parts)
+}
+
+/** Decode CSIL CBOR bytes into a PutModelFileRequest. */
+fun putModelFileRequestFromCbor(bytes: ByteArray): PutModelFileRequest = putModelFileRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ModelFileRef (deep, canonical key order). */
+fun ModelFileRef.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("size") to CborValue.CUint(this.size))
+    csilEntries.add(CborValue.CText("sha256") to CborValue.CText(this.sha256))
+    csilEntries.add(CborValue.CText("artifact") to CborValue.CText(this.artifact))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ModelFileRef to canonical CSIL CBOR bytes. */
+fun ModelFileRef.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ModelFileRef from a decoded CBOR value tree. */
+fun modelFileRefFromCborValue(cbor: CborValue): ModelFileRef {
+    val artifact = CsilCbor.asText(CsilCbor.require(cbor, "artifact"))
+    val sha256 = CsilCbor.asText(CsilCbor.require(cbor, "sha256"))
+    val size = CsilCbor.asULong(CsilCbor.require(cbor, "size"))
+    return ModelFileRef(artifact = artifact, sha256 = sha256, size = size)
+}
+
+/** Decode CSIL CBOR bytes into a ModelFileRef. */
+fun modelFileRefFromCbor(bytes: ByteArray): ModelFileRef = modelFileRefFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a AppRelease (deep, canonical key order). */
 fun AppRelease.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -5993,6 +6079,10 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is PutRunnerPackageResponse -> value.toCborValue()
     is SetRunnerReleaseRequest -> value.toCborValue()
     is SetRunnerReleaseResponse -> value.toCborValue()
+    is PutModelFilePartRequest -> value.toCborValue()
+    is PutModelFilePartResponse -> value.toCborValue()
+    is PutModelFileRequest -> value.toCborValue()
+    is ModelFileRef -> value.toCborValue()
     is AppRelease -> value.toCborValue()
     is PutAppReleaseRequest -> value.toCborValue()
     is GetAppReleaseRequest -> value.toCborValue()
@@ -6222,6 +6312,10 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     PutRunnerPackageResponse::class -> putRunnerPackageResponseFromCborValue(cbor)
     SetRunnerReleaseRequest::class -> setRunnerReleaseRequestFromCborValue(cbor)
     SetRunnerReleaseResponse::class -> setRunnerReleaseResponseFromCborValue(cbor)
+    PutModelFilePartRequest::class -> putModelFilePartRequestFromCborValue(cbor)
+    PutModelFilePartResponse::class -> putModelFilePartResponseFromCborValue(cbor)
+    PutModelFileRequest::class -> putModelFileRequestFromCborValue(cbor)
+    ModelFileRef::class -> modelFileRefFromCborValue(cbor)
     AppRelease::class -> appReleaseFromCborValue(cbor)
     PutAppReleaseRequest::class -> putAppReleaseRequestFromCborValue(cbor)
     GetAppReleaseRequest::class -> getAppReleaseRequestFromCborValue(cbor)

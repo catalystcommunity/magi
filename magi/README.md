@@ -1046,7 +1046,8 @@ answer".
 ## Authorization
 
 Operator calls (`put-runner-package`, `set-runner-release`,
-`put-app-release`, `put-persona`) need the scope `magi:operate`, or a user subject in
+`put-app-release`, `put-persona`, `put-model-file-part`,
+`put-model-file`) need the scope `magi:operate`, or a user subject in
 `ADMINS` (`MAGI_ADMINS`). Any signed-in person can read the app release
 and the list of runners. `get-access` tells a client if the caller is an
 operator. Clients use it to show the admin views.
@@ -1101,6 +1102,9 @@ all hosts at the same time and waits at most 3 s for each. A host that does
 not answer is in the list with its error. Magi sends the token of
 `MAGI_INFERENCE_KEY_FILE` to the hosts, never the token of the caller. The
 command line shows the same report: `magi admin hosts [-json]`.
+
+An operator puts a model file for the loads of the hosts with `magi admin
+model-file FILE` ("Model downloads" in `primitives/inference/README.md`).
 
 The chat views read the conversation service with the service token of Magi
 (`conversation:act-as`). `admin-list-chats` filters by `person` or `persona`.

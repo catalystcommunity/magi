@@ -4675,6 +4675,121 @@ class SetRunnerReleaseResponse:
 
 
 @dataclass
+class PutModelFilePartRequest:
+    body: bytes
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'body') and self.body is not None:
+            result['body'] = _csil_json_bytes_out(self.body)
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PutModelFilePartRequest':
+        """Create instance from dictionary."""
+        return cls(body=(None if data.get('body') is None else _csil_json_bytes_in(data['body'])))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PutModelFilePartRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class PutModelFilePartResponse:
+    digest: str
+    size: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'digest') and self.digest is not None:
+            result['digest'] = self.digest
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PutModelFilePartResponse':
+        """Create instance from dictionary."""
+        return cls(digest=data.get('digest'), size=data.get('size'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PutModelFilePartResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class PutModelFileRequest:
+    name: str
+    sha_256: str
+    parts: List[str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'parts') and self.parts is not None:
+            result['parts'] = self.parts
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PutModelFileRequest':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), sha_256=data.get('sha_256'), parts=data.get('parts'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PutModelFileRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ModelFileRef:
+    artifact: str
+    sha_256: str
+    size: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'artifact') and self.artifact is not None:
+            result['artifact'] = self.artifact
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ModelFileRef':
+        """Create instance from dictionary."""
+        return cls(artifact=data.get('artifact'), sha_256=data.get('sha_256'), size=data.get('size'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ModelFileRef':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class AppRelease:
     version_code: int
     version_name: str

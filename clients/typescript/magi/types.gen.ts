@@ -1413,6 +1413,39 @@ export interface SetRunnerReleaseResponse {
 }
 
 /**
+ * Model files for the inference hosts (InferenceService load with file
+ * in contracts/inference.csil). A model file is larger than one artifact
+ * (the artifacts primitive keeps bodies up to 64 MiB), so an operator
+ * puts it in parts. put-model-file-part puts one part and gives its
+ * digest. put-model-file puts the list of the parts in the order of the
+ * file, with the sha256 of the whole file. Each part must be from
+ * put-model-file-part. The answer is the file of a load: artifact, sha256,
+ * and size (the sum of the parts). Magi does not read the parts again
+ * for the sha256; the host checks it after the download. "magi admin
+ * model-file" uses parts of 8 MiB, the part of get-model-file.
+ */
+export interface PutModelFilePartRequest {
+  body: Uint8Array;
+}
+
+export interface PutModelFilePartResponse {
+  digest: string;
+  size: number;
+}
+
+export interface PutModelFileRequest {
+  name: string;
+  sha256: string;
+  parts: string[];
+}
+
+export interface ModelFileRef {
+  artifact: string;
+  sha256: string;
+  size: number;
+}
+
+/**
  * The newest Android app. version_code increases with each build.
  */
 export interface AppRelease {

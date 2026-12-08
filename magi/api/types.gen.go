@@ -1129,6 +1129,31 @@ type SetRunnerReleaseResponse struct {
 	Packages []string `json:"packages" yaml:"packages"`
 }
 
+// PutModelFilePartRequest represents a structured data type
+type PutModelFilePartRequest struct {
+	Body []byte `json:"body" yaml:"body"`
+}
+
+// PutModelFilePartResponse represents a structured data type
+type PutModelFilePartResponse struct {
+	Digest string `json:"digest" yaml:"digest"`
+	Size   uint64 `json:"size" yaml:"size"`
+}
+
+// PutModelFileRequest represents a structured data type
+type PutModelFileRequest struct {
+	Name   string   `json:"name" yaml:"name"`
+	Sha256 string   `json:"sha256" yaml:"sha256"`
+	Parts  []string `json:"parts" yaml:"parts"`
+}
+
+// ModelFileRef represents a structured data type
+type ModelFileRef struct {
+	Artifact string `json:"artifact" yaml:"artifact"`
+	Sha256   string `json:"sha256" yaml:"sha256"`
+	Size     uint64 `json:"size" yaml:"size"`
+}
+
 // AppRelease represents a structured data type
 type AppRelease struct {
 	VersionCode uint64 `json:"version_code" yaml:"version_code"`

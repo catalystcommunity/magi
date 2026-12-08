@@ -816,6 +816,28 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeSetRunnerReleaseResponse(resp)
 		},
+		"put-model-file-part": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodePutModelFilePartRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.PutModelFilePart(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodePutModelFilePartResponse(resp)
+		},
+		"put-model-file": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodePutModelFileRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.PutModelFile(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeModelFileRef(resp)
+		},
 		"put-app-release": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutAppReleaseRequest(b)
 			if err != nil {

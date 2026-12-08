@@ -26,6 +26,9 @@ type fakeFiles struct {
 	starts int
 	// gate, when not nil, holds each part after the first one.
 	gate chan struct{}
+	// partEnd, when not 0, ends each answer at the next multiple of
+	// partEnd, as Magi does at the end of an artifact part.
+	partEnd uint64
 }
 
 func (f *fakeFiles) GetModelFile(ctx context.Context, req api.HostModelFileRequest) (api.HostModelFileResponse, error) {
@@ -43,6 +46,9 @@ func (f *fakeFiles) GetModelFile(ctx context.Context, req api.HostModelFileReque
 		<-gate
 	}
 	end := min(req.Offset+*req.Length, uint64(len(body)))
+	if f.partEnd > 0 {
+		end = min(end, (req.Offset/f.partEnd+1)*f.partEnd)
+	}
 	return api.HostModelFileResponse{Size: uint64(len(body)), Body: body[req.Offset:end]}, nil
 }
 
@@ -106,6 +112,25 @@ func (e *env) downloads() []api.Download {
 	e.h.mu.Lock()
 	defer e.h.mu.Unlock()
 	return e.h.statusLocked().Downloads
+}
+
+// Magi ends an answer at the end of an artifact part of a model file, so
+// an answer can have fewer bytes than the host asked for. The host asks
+// again from the end of the answer.
+func TestDownloadWithShortAnswers(t *testing.T) {
+	smallParts(t)
+	e, c, f, path := downloadHost(t)
+	f.partEnd = 700
+	body, ref := modelFile(t, f, 4000)
+	if _, err := c.Load(context.Background(), api.LoadRequest{Model: "careful", File: &ref}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != string(body) {
+		t.Fatalf("the file on the disk: %d bytes, %v", len(got), err)
+	}
+	noPartFiles(t, path)
 }
 
 // A load that names a file that is not on the disk gets it, checks it,

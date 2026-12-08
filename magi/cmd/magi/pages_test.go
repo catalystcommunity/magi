@@ -35,6 +35,10 @@ type fakePages struct {
 	hosts   []magiapi.AdminInferenceHost
 	// hostRelease is the inference host release of admin-inference-hosts.
 	hostRelease *string
+	// parts are the bodies of put-model-file-part by digest, and
+	// modelFile is the last put-model-file.
+	parts     map[string][]byte
+	modelFile magiapi.PutModelFileRequest
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {

@@ -103,6 +103,9 @@ var usage = `usage: magi [--server URL] <command> [args]
                              of a decided review replaces its rule
   admin hosts [-json]        admin: the inference hosts with their GPUs,
                              engines, and model files
+  admin model-file FILE [-name NAME]
+                             operator: put a model file in the artifacts in
+                             parts; prints the file of an inference host load
   usage [-days N]            count Magi replies by model (default 7 days)
   runners                    list connected runners and the runner release
   lessons [-status S]        operator: list the review lessons (proposed, approved,
