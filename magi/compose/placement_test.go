@@ -608,6 +608,31 @@ func TestPlacementSkipsABusyHost(t *testing.T) {
 	}
 }
 
+// A busy host still serves its agents: a request for its agent goes to
+// it through the proxy. A request for a model of its engines goes to a
+// different host, also while the busy host has that model ready.
+func TestPlacementBusyHostServesItsAgent(t *testing.T) {
+	studio := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	studio.agents = []string{"claude-opus-5-5"}
+	studio.busy = "GPU use is 100%"
+	tower := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	tower.inFlight = 3
+	agent := modelsapi.Model{Name: "claude-opus-5-5-cli", Endpoint: modelsapi.Endpoint{Model: "claude-opus-5-5", KeyRef: ptr("inference")},
+		Inference: &modelsapi.Inference{Host: ptr("studio")}, Tags: []string{"agent"}, Enabled: true}
+	p := placeEnv(t, map[string]*engineHost{"studio": studio, "tower": tower}, "", agent, freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "claude-opus-5-5-cli"); code != 200 || !strings.Contains(body, `"model":"claude-opus-5-5"`) {
+		t.Fatalf("agent on a busy host: %d %s", code, body)
+	}
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 || !strings.Contains(body, `"model":"gemma-4-12b"`) {
+		t.Fatalf("GPU model: %d %s", code, body)
+	}
+	sLoads, _, sChats := studio.seen()
+	vLoads, _, vChats := tower.seen()
+	if sChats["claude-opus-5-5"] != 1 || sChats["gemma-4-12b"] != 0 || len(sLoads) != 0 || vChats["gemma-4-12b"] != 1 || len(vLoads) != 0 {
+		t.Fatalf("studio: chats %v loads %+v; tower: chats %v loads %+v", sChats, sLoads, vChats, vLoads)
+	}
+}
+
 // A pinned model goes only to its host: a command-line agent that the
 // other host also has, and an engine model that the other host has ready
 // (its host loads it). A pin to a host that is not connected gives no

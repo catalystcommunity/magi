@@ -32,8 +32,9 @@ import (
 //     engine that served a request in the hold of a request load.
 //   - It sends one load at a time to each host. The memory of a load that
 //     waits for a host is not free for a less important role.
-//   - A host that is busy with the work of its owner gets no load, and its
-//     models do not serve a role.
+//   - A host that is busy with the work of its owner gets no load, and the
+//     models of its engines do not serve a role. Its agents still serve:
+//     they use no GPU.
 //   - A model of a decision role runs on a GPU: no provider, no agent, no
 //     host without a GPU.
 //
@@ -288,17 +289,19 @@ func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map
 
 // loaded tells the state of pm on h: "ready", "loading", or "" when the
 // host does not serve it. A host of the earlier program (one engine at a
-// time) gets no placement. A busy host serves no role.
+// time) gets no placement. The engines of a busy host serve no role, but
+// its agents do: an agent uses no GPU, and the host answers it also while
+// the owner uses the machine.
 func (h *placeHost) loaded(pm placedModel) string {
-	if h.st.earlier || hostBusy(h.st.Status) || (pm.Pin != "" && pm.Pin != h.name) || (pm.GPU && !hasGPU(h.st.Status)) {
+	if h.st.earlier || (pm.Pin != "" && pm.Pin != h.name) || (pm.GPU && !hasGPU(h.st.Status)) {
 		return ""
 	}
 	e, ok := engineFor(h.st.Status, pm.Model)
-	if !ok {
+	switch {
+	case !ok && slices.Contains(h.st.Models, pm.Model):
 		// An agent: a model name of the host with no engine.
-		if slices.Contains(h.st.Models, pm.Model) {
-			return "ready"
-		}
+		return "ready"
+	case !ok || hostBusy(h.st.Status):
 		return ""
 	}
 	switch e.State {
