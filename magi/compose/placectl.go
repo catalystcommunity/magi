@@ -56,10 +56,13 @@ const (
 	// room for its file and fileMarginMib.
 	emptyGPUMib   = 1024
 	fileMarginMib = 2048
-	// measureAgain: Magi sends a measure that is not higher than the one of
-	// the catalog again after this time, so that the catalog keeps a
-	// recent one.
+	// measureAgain: Magi sends the measure of the catalog again after this
+	// time, so that the catalog keeps a recent one.
 	measureAgain = 24 * time.Hour
+	// measureWindow is the window of the catalog (the contract of measure):
+	// a lower measure replaces the measure of the catalog only when that
+	// one is this old. Before, the catalog changes nothing.
+	measureWindow = 7 * 24 * time.Hour
 	// placeKeep is the number of moves and incidents that the admin view
 	// shows.
 	placeKeep = 20
@@ -167,6 +170,15 @@ type placeState struct {
 	// measureDenied: the catalog refused a measure (the token of Magi has
 	// no models:measure); the log told it one time.
 	measureDenied bool
+	// sent is the last measure that Magi sent for each model.
+	sent map[string]sentMeasure
+}
+
+// sentMeasure is a measure that Magi sent: mib, when (at), and the time of
+// the measure of the catalog in its answer (storedMs).
+type sentMeasure struct {
+	mib, storedMs uint64
+	at            time.Time
 }
 
 // placeHost is a host in the plan of one round.
@@ -255,16 +267,12 @@ func (h *placeHost) loaded(pm placedModel) string {
 	return ""
 }
 
-// live tells if an engine of the host runs, starts, or stops.
-func (h *placeHost) live() bool {
-	return slices.ContainsFunc(h.st.Engines, func(e inferenceapi.EngineStatus) bool { return e.State != "off" })
-}
-
 // room tells if h can start the engine e of pm for a role of importance,
 // and if the host must stop idle engines for it; else why not.
 func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance uint64) (stops, ok bool, why string) {
 	if pm.NeedMib == 0 {
-		return false, h.empty(pm, e), "the need of the model is not known, and no GPU is empty with room for its file"
+		why := h.empty(pm, e)
+		return false, why == "", why
 	}
 	if !h.known {
 		return false, false, "the host reports no GPU memory"
@@ -294,13 +302,13 @@ func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance
 	return false, false, fmt.Sprintf("%d MiB free of %d MiB", h.free+spare, pm.NeedMib)
 }
 
-// empty tells if the host can start e of a model with no known need: the
-// host runs no engine (the host runs an engine of unknown need alone),
-// and one GPU is empty with room for the model file and a margin.
-func (h *placeHost) empty(pm placedModel, e inferenceapi.EngineStatus) bool {
-	if h.live() {
-		return false
-	}
+// empty tells why the host cannot start e of a model with no known need,
+// or "" when it can: one GPU is empty with room for the model file and a
+// margin. Engines on the other GPUs of the host do not matter. The free
+// memory of the host must also have that room after the engines that
+// start and the loads of this round: a GPU that such a load can take is
+// not empty.
+func (h *placeHost) empty(pm placedModel, e inferenceapi.EngineStatus) string {
 	var size uint64
 	if pm.File != nil {
 		size = pm.File.Size
@@ -311,12 +319,31 @@ func (h *placeHost) empty(pm placedModel, e inferenceapi.EngineStatus) bool {
 		}
 	}
 	if size == 0 {
-		return false
+		return "the need of the model is not known, and the host reports no size of its model file"
 	}
-	fileMib := (size + 1<<20 - 1) >> 20
-	return slices.ContainsFunc(h.st.Gpus, func(g inferenceapi.Gpu) bool {
-		return g.UsedMib != nil && *g.UsedMib <= emptyGPUMib && deref(g.TotalMib) >= fileMib+fileMarginMib
-	})
+	want := (size+1<<20-1)>>20 + fileMarginMib
+	var gpus []string
+	room := false
+	for i, g := range h.st.Gpus {
+		if g.UsedMib == nil || g.TotalMib == nil {
+			gpus = append(gpus, fmt.Sprintf("GPU %d reports no memory", i))
+			continue
+		}
+		if *g.UsedMib <= emptyGPUMib && *g.TotalMib >= want {
+			room = true
+			break
+		}
+		gpus = append(gpus, fmt.Sprintf("GPU %d uses %d of %d MiB", i, *g.UsedMib, *g.TotalMib))
+	}
+	switch {
+	case len(h.st.Gpus) == 0:
+		return "the need of the model is not known, and the host reports no GPU"
+	case !room:
+		return fmt.Sprintf("the need of the model is not known, and no GPU is empty with %d MiB for its file and a margin: %s", want, strings.Join(gpus, ", "))
+	case h.free < want:
+		return fmt.Sprintf("the need of the model is not known; its file and a margin need %d MiB, and %d MiB are free after the engines that start and the loads of this round", want, h.free)
+	}
+	return ""
 }
 
 // reason tells why role needs a load.
@@ -530,7 +557,8 @@ func (p *planner) place(r placeRole, pm placedModel) (host, state string, l *pla
 	})
 	c := cands[0]
 	// The memory of the load, or of the load that waits, is not free for
-	// a less important role. A model with no known need runs alone.
+	// a less important role. A model with no known need takes all free
+	// memory of the host in this round: the next rounds see what it uses.
 	if pm.NeedMib == 0 {
 		c.h.free = 0
 	} else {
@@ -716,9 +744,14 @@ func (s *System) placeRoles(ctx context.Context) ([]placeRole, error) {
 }
 
 // learnNeeds records the GPU memory of each ready engine for the models
-// of the catalog that the engine serves (measure). The catalog keeps the
-// highest recent measure, and it does not change a need that an operator
-// set by hand: Magi does not send a measure for such a model.
+// of the catalog that the engine serves (measure). Magi sends only a
+// measure that changes the catalog: a higher one, the same one when the
+// measure of the catalog is measureAgain old, and a lower one when it is
+// measureWindow old. The catalog does not change a need that an operator
+// set by hand: Magi does not send a measure for such a model. The clocks
+// of Magi and of the catalog can differ: Magi does not send a measure
+// that the catalog refused again before measureAgain, while the measure
+// of the catalog stays the same.
 func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, models []modelsapi.Model, now time.Time) {
 	high := map[string]uint64{}
 	for _, st := range reports {
@@ -731,21 +764,29 @@ func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, 
 			}
 		}
 	}
-	r := s.Router
+	r, pc := s.Router, &s.placing
 	for _, m := range models {
 		in, mib := m.Inference, high[m.Endpoint.Model]
 		if in == nil || mib == 0 || (in.NeedMib != nil && in.NeedMeasured == nil) {
 			continue
 		}
-		if mm := in.NeedMeasured; mm != nil && mib <= mm.Mib && now.Sub(time.UnixMilli(int64(mm.AtMs))) < measureAgain {
-			continue
+		if mm := in.NeedMeasured; mm != nil {
+			age := now.Sub(time.UnixMilli(int64(mm.AtMs)))
+			if mib < mm.Mib && age < measureWindow || mib == mm.Mib && age < measureAgain {
+				continue
+			}
+			pc.mu.Lock()
+			was, ok := pc.sent[m.Name]
+			pc.mu.Unlock()
+			if ok && mib == was.mib && mm.AtMs == was.storedMs && now.Sub(was.at) < measureAgain {
+				continue
+			}
 		}
 		cctx, cancel := r.ctx(ctx)
 		got, err := r.Catalog.Measure(cctx, modelsapi.MeasureRequest{Name: m.Name, Mib: mib})
 		cancel()
 		if rpc.CodeOf(err) == 403 {
 			// The same refusal for each model: one line in the log.
-			pc := &s.placing
 			pc.mu.Lock()
 			told := pc.measureDenied
 			pc.measureDenied = true
@@ -759,9 +800,19 @@ func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, 
 			s.Log.Warn("placement: measure", "model", m.Name, "err", err)
 			continue
 		}
+		var stored uint64
 		if got.Inference != nil {
+			if mm := got.Inference.NeedMeasured; mm != nil {
+				stored = mm.AtMs
+			}
 			s.Log.Info("placement: measure", "model", m.Name, "mib", mib, "need_mib", deref(got.Inference.NeedMib))
 		}
+		pc.mu.Lock()
+		if pc.sent == nil {
+			pc.sent = map[string]sentMeasure{}
+		}
+		pc.sent[m.Name] = sentMeasure{mib: mib, storedMs: stored, at: now}
+		pc.mu.Unlock()
 	}
 }
 
@@ -935,6 +986,43 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 		}
 		pc.mu.Unlock()
 	}
+}
+
+// describePlacement is the open incidents of the placement with their
+// repair, the oldest first, for the lookup of the system state, or ""
+// when no incident is open. A person who is no admin does not read the
+// error of a failed load. sensitive is true when the text has such an
+// error: a host wrote it.
+func (s *System) describePlacement(admin bool) (out string, sensitive bool) {
+	pc := &s.placing
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	var b strings.Builder
+	for _, inc := range slices.Backward(pc.incidents) {
+		if !inc.ended.IsZero() {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("The placement of the models has open incidents (the placement controller tries a repair each minute):")
+		}
+		var repair []string
+		for _, line := range inc.repair {
+			load, why, failed := strings.Cut(line, " failed: ")
+			if failed {
+				load += " failed"
+				if admin {
+					load += ": " + clip(neutralize(why), 300)
+					sensitive = true
+				}
+			}
+			repair = append(repair, load)
+		}
+		if len(repair) == 0 {
+			repair = []string{"none yet"}
+		}
+		fmt.Fprintf(&b, "\n- since %s: %s Repair: %s.", inc.since.In(s.zone()).Format("2 January, 15:04"), inc.message, strings.Join(repair, "; "))
+	}
+	return b.String(), sensitive
 }
 
 // view gives the placement for the admin view.

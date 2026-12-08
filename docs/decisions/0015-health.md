@@ -99,7 +99,9 @@ minutes), and a role then has no loaded model: that is an incident. A
 decision role with no GPU model is an incident too. Code repairs it: the
 placement controller loads the models on other hosts at once, and the
 incident records each load. Magi tells the admins at the start and at
-the end of the incident, as for its own calls.
+the end of the incident, as for its own calls. The lookup of the system
+state (`magi_system`, topic `health`) shows the open incidents of the
+placement with their repair.
 
 Level 3 is work of the Magi system. It is not a turn of a persona: a
 persona is for a person.
