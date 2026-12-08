@@ -473,6 +473,47 @@ def _gpu_from_cbor(data: bytes) -> "Gpu":
 Gpu.to_cbor = _gpu_to_cbor
 Gpu.from_cbor = staticmethod(_gpu_from_cbor)
 
+def _encode_model_file_value(v: "ModelFile") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["dir"] = v.dir
+    csil_m["path"] = v.path
+    csil_m["size"] = v.size
+    csil_x = v.error
+    if csil_x is not None:
+        csil_m["error"] = csil_x
+    csil_m["state"] = v.state
+    csil_m["format"] = v.format
+    csil_x = v.sha_256
+    if csil_x is not None:
+        csil_m["sha256"] = csil_x
+    csil_m["engines"] = v.engines
+    return csil_m
+
+def _decode_model_file_value(tree: Any) -> "ModelFile":
+    tree = _csil_expect_map(tree)
+    return ModelFile(
+        dir=_csil_expect_text(tree["dir"]),
+        path=_csil_expect_text(tree["path"]),
+        size=_csil_expect_uint(tree["size"]),
+        format=_csil_expect_text(tree["format"]),
+        state=_csil_expect_text(tree["state"]),
+        sha_256=(None if tree.get("sha256") is None else _csil_expect_text(tree["sha256"])),
+        error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+        engines=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
+    )
+
+
+def _model_file_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_model_file_value(self))
+
+
+def _model_file_from_cbor(data: bytes) -> "ModelFile":
+    return _decode_model_file_value(cbor_decode(data))
+
+
+ModelFile.to_cbor = _model_file_to_cbor
+ModelFile.from_cbor = staticmethod(_model_file_from_cbor)
+
 def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_x = v.gpus
@@ -496,6 +537,9 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.started_ms
     if csil_x is not None:
         csil_m["started_ms"] = csil_x
+    csil_x = v.model_files
+    if csil_x is not None:
+        csil_m["model_files"] = [_encode_model_file_value(csil_e) for csil_e in csil_x]
     csil_x = v.last_used_ms
     if csil_x is not None:
         csil_m["last_used_ms"] = csil_x
@@ -518,6 +562,7 @@ def _decode_status_value(tree: Any) -> "Status":
         models=(None if tree.get("models") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])]),
         loadable=(None if tree.get("loadable") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["loadable"])]),
         hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
+        model_files=(None if tree.get("model_files") is None else [_decode_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])]),
     )
 
 

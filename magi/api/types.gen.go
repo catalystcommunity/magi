@@ -1023,6 +1023,61 @@ type AdminKnowledgeEntityResponse struct {
 	Names     map[string]string `json:"names" yaml:",inline"`
 }
 
+// AdminInferenceGpu represents a structured data type
+type AdminInferenceGpu struct {
+	Name     string  `json:"name" yaml:"name"`
+	TotalMib *uint64 `json:"total_mib,omitempty" yaml:"total_mib,omitempty"`
+	UsedMib  *uint64 `json:"used_mib,omitempty" yaml:"used_mib,omitempty"`
+	Util     *uint64 `json:"util,omitempty" yaml:"util,omitempty"`
+}
+
+// AdminModelFile represents a structured data type
+type AdminModelFile struct {
+	Dir     string   `json:"dir" yaml:"dir"`
+	Path    string   `json:"path" yaml:"path"`
+	Size    uint64   `json:"size" yaml:"size"`
+	Format  string   `json:"format" yaml:"format"`
+	State   string   `json:"state" yaml:"state"`
+	Sha256  *string  `json:"sha256,omitempty" yaml:"sha256,omitempty"`
+	Error   *string  `json:"error,omitempty" yaml:"error,omitempty"`
+	Engines []string `json:"engines" yaml:"engines"`
+}
+
+// AdminInferenceStatus represents a structured data type
+type AdminInferenceStatus struct {
+	State       string              `json:"state" yaml:"state"`
+	Reason      *string             `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Model       string              `json:"model" yaml:"model"`
+	InFlight    uint64              `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64             `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	StartedMs   *uint64             `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
+	Gpus        []AdminInferenceGpu `json:"gpus" yaml:"gpus"`
+	EngineMib   *uint64             `json:"engine_mib,omitempty" yaml:"engine_mib,omitempty"`
+	Models      []string            `json:"models" yaml:"models"`
+	Engines     []string            `json:"engines" yaml:"engines"`
+	HoldUntilMs *uint64             `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
+	ModelFiles  []AdminModelFile    `json:"model_files" yaml:"model_files"`
+}
+
+// AdminInferenceHost represents a structured data type
+type AdminInferenceHost struct {
+	Name      string                `json:"name" yaml:"name"`
+	Connected bool                  `json:"connected" yaml:"connected"`
+	SeenMs    uint64                `json:"seen_ms" yaml:"seen_ms"`
+	Status    *AdminInferenceStatus `json:"status,omitempty" yaml:"status,omitempty"`
+	Error     *string               `json:"error,omitempty" yaml:"error,omitempty"`
+	AtMs      uint64                `json:"at_ms" yaml:"at_ms"`
+}
+
+// AdminInferenceHostsRequest represents a structured data type
+type AdminInferenceHostsRequest struct {
+}
+
+// AdminInferenceHostsResponse represents a structured data type
+type AdminInferenceHostsResponse struct {
+	Hosts []AdminInferenceHost `json:"hosts" yaml:"hosts"`
+}
+
 // PutRunnerPackageRequest represents a structured data type
 type PutRunnerPackageRequest struct {
 	Version string `json:"version" yaml:"version"`

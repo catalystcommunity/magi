@@ -314,8 +314,11 @@ type System struct {
 	// Models is the model catalog; nil when Cfg.Models is "".
 	Models *modelsapi.ModelClient
 	// Router selects models from the catalog (models.go); nil without it.
-	Router   *ModelRouter
-	Identity *identityapi.IdentityClient
+	Router *ModelRouter
+	// InferenceHosts are the inference hosts that connect out to Magi
+	// (inferencehosts.go); nil: the admin view has no hosts.
+	InferenceHosts *InferenceHosts
+	Identity       *identityapi.IdentityClient
 	// Calendar and Longhouse act for people in those applications
 	// (connect.go); nil turns their tools off.
 	Calendar  *Calendar

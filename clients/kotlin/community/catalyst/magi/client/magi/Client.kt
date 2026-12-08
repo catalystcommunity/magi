@@ -218,6 +218,9 @@ class MagiClient(private val transport: Transport) {
     fun adminKnowledgeEntity(request: AdminKnowledgeEntityRequest): AdminKnowledgeEntityResponse {
         return decode<AdminKnowledgeEntityResponse>(transport.call("MagiService", "admin-knowledge-entity", encode(request)))
     }
+    fun adminInferenceHosts(request: AdminInferenceHostsRequest): AdminInferenceHostsResponse {
+        return decode<AdminInferenceHostsResponse>(transport.call("MagiService", "admin-inference-hosts", encode(request)))
+    }
     fun putRunnerPackage(request: PutRunnerPackageRequest): PutRunnerPackageResponse {
         return decode<PutRunnerPackageResponse>(transport.call("MagiService", "put-runner-package", encode(request)))
     }

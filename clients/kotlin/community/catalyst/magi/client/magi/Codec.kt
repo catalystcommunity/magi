@@ -3711,6 +3711,170 @@ fun adminKnowledgeEntityResponseFromCborValue(cbor: CborValue): AdminKnowledgeEn
 /** Decode CSIL CBOR bytes into a AdminKnowledgeEntityResponse. */
 fun adminKnowledgeEntityResponseFromCbor(bytes: ByteArray): AdminKnowledgeEntityResponse = adminKnowledgeEntityResponseFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a AdminInferenceGpu (deep, canonical key order). */
+fun AdminInferenceGpu.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    this.util?.let { csilV -> csilEntries.add(CborValue.CText("util") to CborValue.CUint(csilV)) }
+    this.usedMib?.let { csilV -> csilEntries.add(CborValue.CText("used_mib") to CborValue.CUint(csilV)) }
+    this.totalMib?.let { csilV -> csilEntries.add(CborValue.CText("total_mib") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminInferenceGpu to canonical CSIL CBOR bytes. */
+fun AdminInferenceGpu.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminInferenceGpu from a decoded CBOR value tree. */
+fun adminInferenceGpuFromCborValue(cbor: CborValue): AdminInferenceGpu {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val totalMib = CsilCbor.mapGet(cbor, "total_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val usedMib = CsilCbor.mapGet(cbor, "used_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val util = CsilCbor.mapGet(cbor, "util")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminInferenceGpu(name = name, totalMib = totalMib, usedMib = usedMib, util = util)
+}
+
+/** Decode CSIL CBOR bytes into a AdminInferenceGpu. */
+fun adminInferenceGpuFromCbor(bytes: ByteArray): AdminInferenceGpu = adminInferenceGpuFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminModelFile (deep, canonical key order). */
+fun AdminModelFile.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("dir") to CborValue.CText(this.dir))
+    csilEntries.add(CborValue.CText("path") to CborValue.CText(this.path))
+    csilEntries.add(CborValue.CText("size") to CborValue.CUint(this.size))
+    this.error?.let { csilV -> csilEntries.add(CborValue.CText("error") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("state") to CborValue.CText(this.state))
+    csilEntries.add(CborValue.CText("format") to CborValue.CText(this.format))
+    this.sha256?.let { csilV -> csilEntries.add(CborValue.CText("sha256") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("engines") to CborValue.CArray((this.engines).map { csilE -> CborValue.CText(csilE) }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminModelFile to canonical CSIL CBOR bytes. */
+fun AdminModelFile.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminModelFile from a decoded CBOR value tree. */
+fun adminModelFileFromCborValue(cbor: CborValue): AdminModelFile {
+    val dir = CsilCbor.asText(CsilCbor.require(cbor, "dir"))
+    val path = CsilCbor.asText(CsilCbor.require(cbor, "path"))
+    val size = CsilCbor.asULong(CsilCbor.require(cbor, "size"))
+    val format = CsilCbor.asText(CsilCbor.require(cbor, "format"))
+    val state = CsilCbor.asText(CsilCbor.require(cbor, "state"))
+    val sha256 = CsilCbor.mapGet(cbor, "sha256")?.let { csilV -> CsilCbor.asText(csilV) }
+    val error = CsilCbor.mapGet(cbor, "error")?.let { csilV -> CsilCbor.asText(csilV) }
+    val engines = CsilCbor.asArray(CsilCbor.require(cbor, "engines")).map { csilE -> CsilCbor.asText(csilE) }
+    return AdminModelFile(dir = dir, path = path, size = size, format = format, state = state, sha256 = sha256, error = error, engines = engines)
+}
+
+/** Decode CSIL CBOR bytes into a AdminModelFile. */
+fun adminModelFileFromCbor(bytes: ByteArray): AdminModelFile = adminModelFileFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminInferenceStatus (deep, canonical key order). */
+fun AdminInferenceStatus.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("gpus") to CborValue.CArray((this.gpus).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
+    csilEntries.add(CborValue.CText("state") to CborValue.CText(this.state))
+    csilEntries.add(CborValue.CText("models") to CborValue.CArray((this.models).map { csilE -> CborValue.CText(csilE) }))
+    this.reason?.let { csilV -> csilEntries.add(CborValue.CText("reason") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("engines") to CborValue.CArray((this.engines).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("in_flight") to CborValue.CUint(this.inFlight))
+    this.engineMib?.let { csilV -> csilEntries.add(CborValue.CText("engine_mib") to CborValue.CUint(csilV)) }
+    this.startedMs?.let { csilV -> csilEntries.add(CborValue.CText("started_ms") to CborValue.CUint(csilV)) }
+    csilEntries.add(CborValue.CText("model_files") to CborValue.CArray((this.modelFiles).map { csilE -> csilE.toCborValue() }))
+    this.lastUsedMs?.let { csilV -> csilEntries.add(CborValue.CText("last_used_ms") to CborValue.CUint(csilV)) }
+    this.holdUntilMs?.let { csilV -> csilEntries.add(CborValue.CText("hold_until_ms") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminInferenceStatus to canonical CSIL CBOR bytes. */
+fun AdminInferenceStatus.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminInferenceStatus from a decoded CBOR value tree. */
+fun adminInferenceStatusFromCborValue(cbor: CborValue): AdminInferenceStatus {
+    val state = CsilCbor.asText(CsilCbor.require(cbor, "state"))
+    val reason = CsilCbor.mapGet(cbor, "reason")?.let { csilV -> CsilCbor.asText(csilV) }
+    val model = CsilCbor.asText(CsilCbor.require(cbor, "model"))
+    val inFlight = CsilCbor.asULong(CsilCbor.require(cbor, "in_flight"))
+    val lastUsedMs = CsilCbor.mapGet(cbor, "last_used_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val startedMs = CsilCbor.mapGet(cbor, "started_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val gpus = CsilCbor.asArray(CsilCbor.require(cbor, "gpus")).map { csilE -> adminInferenceGpuFromCborValue(csilE) }
+    val engineMib = CsilCbor.mapGet(cbor, "engine_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val models = CsilCbor.asArray(CsilCbor.require(cbor, "models")).map { csilE -> CsilCbor.asText(csilE) }
+    val engines = CsilCbor.asArray(CsilCbor.require(cbor, "engines")).map { csilE -> CsilCbor.asText(csilE) }
+    val holdUntilMs = CsilCbor.mapGet(cbor, "hold_until_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val modelFiles = CsilCbor.asArray(CsilCbor.require(cbor, "model_files")).map { csilE -> adminModelFileFromCborValue(csilE) }
+    return AdminInferenceStatus(state = state, reason = reason, model = model, inFlight = inFlight, lastUsedMs = lastUsedMs, startedMs = startedMs, gpus = gpus, engineMib = engineMib, models = models, engines = engines, holdUntilMs = holdUntilMs, modelFiles = modelFiles)
+}
+
+/** Decode CSIL CBOR bytes into a AdminInferenceStatus. */
+fun adminInferenceStatusFromCbor(bytes: ByteArray): AdminInferenceStatus = adminInferenceStatusFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminInferenceHost (deep, canonical key order). */
+fun AdminInferenceHost.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
+    this.error?.let { csilV -> csilEntries.add(CborValue.CText("error") to CborValue.CText(csilV)) }
+    this.status?.let { csilV -> csilEntries.add(CborValue.CText("status") to csilV.toCborValue()) }
+    csilEntries.add(CborValue.CText("seen_ms") to CborValue.CUint(this.seenMs))
+    csilEntries.add(CborValue.CText("connected") to CborValue.CBool(this.connected))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminInferenceHost to canonical CSIL CBOR bytes. */
+fun AdminInferenceHost.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminInferenceHost from a decoded CBOR value tree. */
+fun adminInferenceHostFromCborValue(cbor: CborValue): AdminInferenceHost {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val connected = CsilCbor.asBoolean(CsilCbor.require(cbor, "connected"))
+    val seenMs = CsilCbor.asULong(CsilCbor.require(cbor, "seen_ms"))
+    val status = CsilCbor.mapGet(cbor, "status")?.let { csilV -> adminInferenceStatusFromCborValue(csilV) }
+    val error = CsilCbor.mapGet(cbor, "error")?.let { csilV -> CsilCbor.asText(csilV) }
+    val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
+    return AdminInferenceHost(name = name, connected = connected, seenMs = seenMs, status = status, error = error, atMs = atMs)
+}
+
+/** Decode CSIL CBOR bytes into a AdminInferenceHost. */
+fun adminInferenceHostFromCbor(bytes: ByteArray): AdminInferenceHost = adminInferenceHostFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminInferenceHostsRequest (deep, canonical key order). */
+fun AdminInferenceHostsRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminInferenceHostsRequest to canonical CSIL CBOR bytes. */
+fun AdminInferenceHostsRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminInferenceHostsRequest from a decoded CBOR value tree. */
+fun adminInferenceHostsRequestFromCborValue(cbor: CborValue): AdminInferenceHostsRequest {
+    return AdminInferenceHostsRequest()
+}
+
+/** Decode CSIL CBOR bytes into a AdminInferenceHostsRequest. */
+fun adminInferenceHostsRequestFromCbor(bytes: ByteArray): AdminInferenceHostsRequest = adminInferenceHostsRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminInferenceHostsResponse (deep, canonical key order). */
+fun AdminInferenceHostsResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("hosts") to CborValue.CArray((this.hosts).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminInferenceHostsResponse to canonical CSIL CBOR bytes. */
+fun AdminInferenceHostsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminInferenceHostsResponse from a decoded CBOR value tree. */
+fun adminInferenceHostsResponseFromCborValue(cbor: CborValue): AdminInferenceHostsResponse {
+    val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminInferenceHostFromCborValue(csilE) }
+    return AdminInferenceHostsResponse(hosts = hosts)
+}
+
+/** Decode CSIL CBOR bytes into a AdminInferenceHostsResponse. */
+fun adminInferenceHostsResponseFromCbor(bytes: ByteArray): AdminInferenceHostsResponse = adminInferenceHostsResponseFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a PutRunnerPackageRequest (deep, canonical key order). */
 fun PutRunnerPackageRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -5745,6 +5909,12 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is AdminSearchKnowledgeResponse -> value.toCborValue()
     is AdminKnowledgeEntityRequest -> value.toCborValue()
     is AdminKnowledgeEntityResponse -> value.toCborValue()
+    is AdminInferenceGpu -> value.toCborValue()
+    is AdminModelFile -> value.toCborValue()
+    is AdminInferenceStatus -> value.toCborValue()
+    is AdminInferenceHost -> value.toCborValue()
+    is AdminInferenceHostsRequest -> value.toCborValue()
+    is AdminInferenceHostsResponse -> value.toCborValue()
     is PutRunnerPackageRequest -> value.toCborValue()
     is PutRunnerPackageResponse -> value.toCborValue()
     is SetRunnerReleaseRequest -> value.toCborValue()
@@ -5966,6 +6136,12 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     AdminSearchKnowledgeResponse::class -> adminSearchKnowledgeResponseFromCborValue(cbor)
     AdminKnowledgeEntityRequest::class -> adminKnowledgeEntityRequestFromCborValue(cbor)
     AdminKnowledgeEntityResponse::class -> adminKnowledgeEntityResponseFromCborValue(cbor)
+    AdminInferenceGpu::class -> adminInferenceGpuFromCborValue(cbor)
+    AdminModelFile::class -> adminModelFileFromCborValue(cbor)
+    AdminInferenceStatus::class -> adminInferenceStatusFromCborValue(cbor)
+    AdminInferenceHost::class -> adminInferenceHostFromCborValue(cbor)
+    AdminInferenceHostsRequest::class -> adminInferenceHostsRequestFromCborValue(cbor)
+    AdminInferenceHostsResponse::class -> adminInferenceHostsResponseFromCborValue(cbor)
     PutRunnerPackageRequest::class -> putRunnerPackageRequestFromCborValue(cbor)
     PutRunnerPackageResponse::class -> putRunnerPackageResponseFromCborValue(cbor)
     SetRunnerReleaseRequest::class -> setRunnerReleaseRequestFromCborValue(cbor)

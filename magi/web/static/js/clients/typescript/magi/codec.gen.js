@@ -3488,6 +3488,164 @@ export function toAdminKnowledgeEntityResponseCbor(v) {
 export function fromAdminKnowledgeEntityResponseCbor(bytes) {
     return fromAdminKnowledgeEntityResponseCborValue(decode(bytes));
 }
+export function toAdminInferenceGpuCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    if (v.util !== undefined)
+        csilMap.set("util", v.util);
+    if (v.usedMib !== undefined)
+        csilMap.set("used_mib", v.usedMib);
+    if (v.totalMib !== undefined)
+        csilMap.set("total_mib", v.totalMib);
+    return csilMap;
+}
+export function fromAdminInferenceGpuCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        totalMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "total_mib")),
+        usedMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "used_mib")),
+        util: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "util")),
+    };
+}
+export function toAdminInferenceGpuCbor(v) {
+    return encodeValue(toAdminInferenceGpuCborValue(v));
+}
+export function fromAdminInferenceGpuCbor(bytes) {
+    return fromAdminInferenceGpuCborValue(decode(bytes));
+}
+export function toAdminModelFileCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("dir", v.dir);
+    csilMap.set("path", v.path);
+    csilMap.set("size", v.size);
+    if (v.error !== undefined)
+        csilMap.set("error", v.error);
+    csilMap.set("state", v.state);
+    csilMap.set("format", v.format);
+    if (v.sha256 !== undefined)
+        csilMap.set("sha256", v.sha256);
+    csilMap.set("engines", v.engines);
+    return csilMap;
+}
+export function fromAdminModelFileCborValue(value) {
+    return {
+        dir: asString(requireKey(value, "dir")),
+        path: asString(requireKey(value, "path")),
+        size: asNumber(requireKey(value, "size")),
+        format: asString(requireKey(value, "format")),
+        state: asString(requireKey(value, "state")),
+        sha256: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "sha256")),
+        error: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+        engines: asArray(requireKey(value, "engines")).map((csilE) => asString(csilE)),
+    };
+}
+export function toAdminModelFileCbor(v) {
+    return encodeValue(toAdminModelFileCborValue(v));
+}
+export function fromAdminModelFileCbor(bytes) {
+    return fromAdminModelFileCborValue(decode(bytes));
+}
+export function toAdminInferenceStatusCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("gpus", v.gpus.map((csilE) => toAdminInferenceGpuCborValue(csilE)));
+    csilMap.set("model", v.model);
+    csilMap.set("state", v.state);
+    csilMap.set("models", v.models);
+    if (v.reason !== undefined)
+        csilMap.set("reason", v.reason);
+    csilMap.set("engines", v.engines);
+    csilMap.set("in_flight", v.inFlight);
+    if (v.engineMib !== undefined)
+        csilMap.set("engine_mib", v.engineMib);
+    if (v.startedMs !== undefined)
+        csilMap.set("started_ms", v.startedMs);
+    csilMap.set("model_files", v.modelFiles.map((csilE) => toAdminModelFileCborValue(csilE)));
+    if (v.lastUsedMs !== undefined)
+        csilMap.set("last_used_ms", v.lastUsedMs);
+    if (v.holdUntilMs !== undefined)
+        csilMap.set("hold_until_ms", v.holdUntilMs);
+    return csilMap;
+}
+export function fromAdminInferenceStatusCborValue(value) {
+    return {
+        state: asString(requireKey(value, "state")),
+        reason: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+        model: asString(requireKey(value, "model")),
+        inFlight: asNumber(requireKey(value, "in_flight")),
+        lastUsedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "last_used_ms")),
+        startedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
+        gpus: asArray(requireKey(value, "gpus")).map((csilE) => fromAdminInferenceGpuCborValue(csilE)),
+        engineMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "engine_mib")),
+        models: asArray(requireKey(value, "models")).map((csilE) => asString(csilE)),
+        engines: asArray(requireKey(value, "engines")).map((csilE) => asString(csilE)),
+        holdUntilMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
+        modelFiles: asArray(requireKey(value, "model_files")).map((csilE) => fromAdminModelFileCborValue(csilE)),
+    };
+}
+export function toAdminInferenceStatusCbor(v) {
+    return encodeValue(toAdminInferenceStatusCborValue(v));
+}
+export function fromAdminInferenceStatusCbor(bytes) {
+    return fromAdminInferenceStatusCborValue(decode(bytes));
+}
+export function toAdminInferenceHostCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    csilMap.set("at_ms", v.atMs);
+    if (v.error !== undefined)
+        csilMap.set("error", v.error);
+    if (v.status !== undefined)
+        csilMap.set("status", toAdminInferenceStatusCborValue(v.status));
+    csilMap.set("seen_ms", v.seenMs);
+    csilMap.set("connected", v.connected);
+    return csilMap;
+}
+export function fromAdminInferenceHostCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        connected: asBool(requireKey(value, "connected")),
+        seenMs: asNumber(requireKey(value, "seen_ms")),
+        status: ((csilV) => csilV === undefined ? undefined : fromAdminInferenceStatusCborValue(csilV))(mapGet(value, "status")),
+        error: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+        atMs: asNumber(requireKey(value, "at_ms")),
+    };
+}
+export function toAdminInferenceHostCbor(v) {
+    return encodeValue(toAdminInferenceHostCborValue(v));
+}
+export function fromAdminInferenceHostCbor(bytes) {
+    return fromAdminInferenceHostCborValue(decode(bytes));
+}
+export function toAdminInferenceHostsRequestCborValue(v) {
+    const csilMap = new Map();
+    return csilMap;
+}
+export function fromAdminInferenceHostsRequestCborValue(value) {
+    void value;
+    return {};
+}
+export function toAdminInferenceHostsRequestCbor(v) {
+    return encodeValue(toAdminInferenceHostsRequestCborValue(v));
+}
+export function fromAdminInferenceHostsRequestCbor(bytes) {
+    return fromAdminInferenceHostsRequestCborValue(decode(bytes));
+}
+export function toAdminInferenceHostsResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("hosts", v.hosts.map((csilE) => toAdminInferenceHostCborValue(csilE)));
+    return csilMap;
+}
+export function fromAdminInferenceHostsResponseCborValue(value) {
+    return {
+        hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminInferenceHostCborValue(csilE)),
+    };
+}
+export function toAdminInferenceHostsResponseCbor(v) {
+    return encodeValue(toAdminInferenceHostsResponseCborValue(v));
+}
+export function fromAdminInferenceHostsResponseCbor(bytes) {
+    return fromAdminInferenceHostsResponseCborValue(decode(bytes));
+}
 export function toPutRunnerPackageRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("os", v.os);

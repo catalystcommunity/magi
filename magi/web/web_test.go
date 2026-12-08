@@ -119,3 +119,35 @@ func TestInjectionPage(t *testing.T) {
 		t.Fatalf("api.js missing injections")
 	}
 }
+
+// The built client has the page of the inference hosts: the route, the
+// call, and the facts of each host.
+func TestInferenceHostsPage(t *testing.T) {
+	h := Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	m := regexp.MustCompile(`src="(/s/[0-9a-f]{16}/js/magi/web/src/)app\.js"`).FindStringSubmatch(rec.Body.String())
+	if m == nil {
+		t.Fatal("no versioned app.js in the index")
+	}
+	get := func(name string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", m[1]+name, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", name, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	admin, app, api := get("admin.js"), get("app.js"), get("api.js")
+	for _, want := range []string{"Inference hosts", "adminInferenceHosts", "#/admin-hosts", "gpu-bar", "modelFiles", "Not loaded", "Hashing"} {
+		if !strings.Contains(admin, want) {
+			t.Errorf("admin.js has no %q", want)
+		}
+	}
+	if !strings.Contains(app, `"admin-hosts"`) || !strings.Contains(app, "AdminHosts") {
+		t.Error("app.js has no route to the inference hosts")
+	}
+	if !strings.Contains(api, `"admin-hosts"`) {
+		t.Error("api.js does not know the view admin-hosts")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,6 +44,13 @@ type config struct {
 	KeepWarm  bool          `json:"keep_warm"`
 	StartWait host.Duration `json:"start_wait"`
 	LogFile   string        `json:"engine_log"`
+	// ModelDirs are more directories with model files (README, "Model
+	// files").
+	ModelDirs []string `json:"model_dirs"`
+	// StateDir is a directory that the host can write: the cache of the
+	// model file hashes is there. Default: the directory of
+	// connect.token_file.
+	StateDir string `json:"state_dir"`
 }
 
 // connect: the host connects out to Magi and serves the same API on those
@@ -122,7 +130,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	defer stop()
 	h := host.New(host.Config{
 		Engine: cfg.Engine, Engines: cfg.Engines, Agents: cfg.Agents, Rules: rules, IdleStop: time.Duration(cfg.IdleStop), KeepWarm: cfg.KeepWarm,
-		StartWait: time.Duration(cfg.StartWait), LogFile: cfg.LogFile,
+		StartWait: time.Duration(cfg.StartWait), LogFile: cfg.LogFile, ModelDirs: cfg.ModelDirs, HashCache: cfg.hashCache(),
 	}, host.System{}, ver, log)
 	done := make(chan struct{})
 	go func() { h.Run(ctx); close(done) }()
@@ -163,6 +171,20 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		return nil
 	}
 	return err
+}
+
+// hashCache is the cache file of the model file hashes, in the state
+// directory, or "" when the host has no state directory.
+func (c config) hashCache() string {
+	dir := c.StateDir
+	if dir == "" && c.Connect != nil {
+		// The host writes the renewed token there, so it can write there.
+		dir = filepath.Dir(c.Connect.TokenFile)
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "model-files.json")
 }
 
 // refreshAt returns the refresh call of the Magi at origin for the token

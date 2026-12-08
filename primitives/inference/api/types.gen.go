@@ -11,19 +11,32 @@ type Gpu struct {
 	Util     *uint64 `json:"util,omitempty" yaml:"util,omitempty"`
 }
 
+// ModelFile represents a structured data type
+type ModelFile struct {
+	Dir     string   `json:"dir" yaml:"dir"`
+	Path    string   `json:"path" yaml:"path"`
+	Size    uint64   `json:"size" yaml:"size"`
+	Format  string   `json:"format" yaml:"format"`
+	State   string   `json:"state" yaml:"state"`
+	Sha256  *string  `json:"sha256,omitempty" yaml:"sha256,omitempty"`
+	Error   *string  `json:"error,omitempty" yaml:"error,omitempty"`
+	Engines []string `json:"engines" yaml:"engines"`
+}
+
 // Status represents a structured data type
 type Status struct {
-	State       string   `json:"state" yaml:"state"`
-	Reason      *string  `json:"reason,omitempty" yaml:"reason,omitempty"`
-	Model       string   `json:"model" yaml:"model"`
-	InFlight    uint64   `json:"in_flight" yaml:"in_flight"`
-	LastUsedMs  *uint64  `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
-	StartedMs   *uint64  `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
-	Gpus        []Gpu    `json:"gpus,omitempty" yaml:"gpus,omitempty"`
-	EngineMib   *uint64  `json:"engine_mib,omitempty" yaml:"engine_mib,omitempty"`
-	Models      []string `json:"models,omitempty" yaml:"models,omitempty"`
-	Loadable    []string `json:"loadable,omitempty" yaml:"loadable,omitempty"`
-	HoldUntilMs *uint64  `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
+	State       string      `json:"state" yaml:"state"`
+	Reason      *string     `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Model       string      `json:"model" yaml:"model"`
+	InFlight    uint64      `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64     `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	StartedMs   *uint64     `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
+	Gpus        []Gpu       `json:"gpus,omitempty" yaml:"gpus,omitempty"`
+	EngineMib   *uint64     `json:"engine_mib,omitempty" yaml:"engine_mib,omitempty"`
+	Models      []string    `json:"models,omitempty" yaml:"models,omitempty"`
+	Loadable    []string    `json:"loadable,omitempty" yaml:"loadable,omitempty"`
+	HoldUntilMs *uint64     `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
+	ModelFiles  []ModelFile `json:"model_files,omitempty" yaml:"model_files,omitempty"`
 }
 
 // StatusRequest represents a structured data type

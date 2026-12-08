@@ -82,6 +82,14 @@ type Config struct {
 	StartLimit time.Duration // the engine must be ready in this time
 	MaxBody    int64
 	LogFile    string // engine output; empty discards it
+	// ModelDirs are more model directories. The host reports the model
+	// files in these directories and in the directories of the files that
+	// the engines name (status with detail).
+	ModelDirs []string
+	// HashCache is the file that keeps the sha256 of the model files; with
+	// "", the host keeps them in memory only and hashes again after a
+	// start.
+	HashCache string
 }
 
 type Host struct {
@@ -99,6 +107,8 @@ type Host struct {
 	proxies []*httputil.ReverseProxy
 	// agents are the agents by model name.
 	agents map[string]*agentRunner
+	// files are the model files on the disk of the host (files.go).
+	files *modelFiles
 
 	// checkMu protects the entire check operation so only one check runs at
 	// a time. This ensures the sample that the host read last is stored last.
@@ -153,6 +163,7 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	for _, a := range cfg.Agents {
 		h.agents[a.Model] = newAgentRunner(a)
 	}
+	h.files = newModelFiles(h.engines, cfg.ModelDirs, cfg.HashCache, log)
 	for _, e := range h.engines {
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", e.Port))
 		proxy := httputil.NewSingleHostReverseProxy(target)
@@ -285,8 +296,12 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 	return st, nil
 }
 
-// Run samples the machine until ctx ends, then stops the engine.
+// Run samples the machine until ctx ends, then stops the engine. It also
+// hashes the model files in the background.
 func (h *Host) Run(ctx context.Context) {
+	files := make(chan struct{})
+	go func() { h.files.run(ctx); close(files) }()
+	defer func() { <-files }()
 	h.check(ctx)
 	t := time.NewTicker(h.cfg.Interval)
 	defer t.Stop()
@@ -529,7 +544,7 @@ func (h *Host) Status(ctx context.Context, req api.StatusRequest) (api.Status, e
 }
 
 // detailLocked adds the facts for a placement: the GPUs, the GPU memory of
-// the engine, and the model names that the engine serves.
+// the engine, the model names that the engine serves, and the model files.
 func (h *Host) detailLocked(st *api.Status) {
 	known := func(v int) *uint64 {
 		if v < 0 {
@@ -557,6 +572,8 @@ func (h *Host) detailLocked(st *api.Status) {
 	if h.active != 0 {
 		st.HoldUntilMs = ptr(uint64(h.holdUntil.UnixMilli()))
 	}
+	// The last report: a hash runs in the background, never here.
+	st.ModelFiles = h.files.Report()
 }
 
 // names gives the model names of the engine: the base model, then the

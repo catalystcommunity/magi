@@ -4255,6 +4255,213 @@ class AdminKnowledgeEntityResponse:
 
 
 @dataclass
+class AdminInferenceGpu:
+    name: str
+    total_mib: Optional[int] = None
+    used_mib: Optional[int] = None
+    util: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'total_mib') and self.total_mib is not None:
+            result['total_mib'] = self.total_mib
+        if hasattr(self, 'used_mib') and self.used_mib is not None:
+            result['used_mib'] = self.used_mib
+        if hasattr(self, 'util') and self.util is not None:
+            result['util'] = self.util
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceGpu':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), total_mib=data.get('total_mib'), used_mib=data.get('used_mib'), util=data.get('util'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminInferenceGpu':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminModelFile:
+    dir: str
+    path: str
+    size: int
+    format: str
+    state: str
+    engines: List[str]
+    sha_256: Optional[str] = None
+    error: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'dir') and self.dir is not None:
+            result['dir'] = self.dir
+        if hasattr(self, 'path') and self.path is not None:
+            result['path'] = self.path
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        if hasattr(self, 'format') and self.format is not None:
+            result['format'] = self.format
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'error') and self.error is not None:
+            result['error'] = self.error
+        if hasattr(self, 'engines') and self.engines is not None:
+            result['engines'] = self.engines
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminModelFile':
+        """Create instance from dictionary."""
+        return cls(dir=data.get('dir'), path=data.get('path'), size=data.get('size'), format=data.get('format'), state=data.get('state'), sha_256=data.get('sha_256'), error=data.get('error'), engines=data.get('engines'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminModelFile':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminInferenceStatus:
+    state: str
+    model: str
+    in_flight: int
+    gpus: List[AdminInferenceGpu]
+    models: List[str]
+    engines: List[str]
+    model_files: List[AdminModelFile]
+    reason: Optional[str] = None
+    last_used_ms: Optional[int] = None
+    started_ms: Optional[int] = None
+    engine_mib: Optional[int] = None
+    hold_until_ms: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'in_flight') and self.in_flight is not None:
+            result['in_flight'] = self.in_flight
+        if hasattr(self, 'last_used_ms') and self.last_used_ms is not None:
+            result['last_used_ms'] = self.last_used_ms
+        if hasattr(self, 'started_ms') and self.started_ms is not None:
+            result['started_ms'] = self.started_ms
+        if hasattr(self, 'gpus') and self.gpus is not None:
+            result['gpus'] = [item0.to_dict() for item0 in self.gpus]
+        if hasattr(self, 'engine_mib') and self.engine_mib is not None:
+            result['engine_mib'] = self.engine_mib
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = self.models
+        if hasattr(self, 'engines') and self.engines is not None:
+            result['engines'] = self.engines
+        if hasattr(self, 'hold_until_ms') and self.hold_until_ms is not None:
+            result['hold_until_ms'] = self.hold_until_ms
+        if hasattr(self, 'model_files') and self.model_files is not None:
+            result['model_files'] = [item0.to_dict() for item0 in self.model_files]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceStatus':
+        """Create instance from dictionary."""
+        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [AdminInferenceGpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), engines=data.get('engines'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [AdminModelFile.from_dict(item0) for item0 in data['model_files']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminInferenceStatus':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminInferenceHost:
+    name: str
+    connected: bool
+    seen_ms: int
+    at_ms: int
+    status: Optional[AdminInferenceStatus] = None
+    error: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'connected') and self.connected is not None:
+            result['connected'] = self.connected
+        if hasattr(self, 'seen_ms') and self.seen_ms is not None:
+            result['seen_ms'] = self.seen_ms
+        if hasattr(self, 'status') and self.status is not None:
+            result['status'] = self.status.to_dict()
+        if hasattr(self, 'error') and self.error is not None:
+            result['error'] = self.error
+        if hasattr(self, 'at_ms') and self.at_ms is not None:
+            result['at_ms'] = self.at_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceHost':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), connected=data.get('connected'), seen_ms=data.get('seen_ms'), status=(None if data.get('status') is None else AdminInferenceStatus.from_dict(data['status'])), error=data.get('error'), at_ms=data.get('at_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminInferenceHost':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminInferenceHostsRequest:
+    pass
+
+@dataclass
+class AdminInferenceHostsResponse:
+    hosts: List[AdminInferenceHost]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'hosts') and self.hosts is not None:
+            result['hosts'] = [item0.to_dict() for item0 in self.hosts]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceHostsResponse':
+        """Create instance from dictionary."""
+        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminInferenceHostsResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class PutRunnerPackageRequest:
     version: str
     os: str

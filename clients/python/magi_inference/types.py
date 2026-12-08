@@ -41,6 +41,52 @@ class Gpu:
 
 
 @dataclass
+class ModelFile:
+    dir: str
+    path: str
+    size: int
+    format: str
+    state: str
+    engines: List[str]
+    sha_256: Optional[str] = None
+    error: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'dir') and self.dir is not None:
+            result['dir'] = self.dir
+        if hasattr(self, 'path') and self.path is not None:
+            result['path'] = self.path
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        if hasattr(self, 'format') and self.format is not None:
+            result['format'] = self.format
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'error') and self.error is not None:
+            result['error'] = self.error
+        if hasattr(self, 'engines') and self.engines is not None:
+            result['engines'] = self.engines
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ModelFile':
+        """Create instance from dictionary."""
+        return cls(dir=data.get('dir'), path=data.get('path'), size=data.get('size'), format=data.get('format'), state=data.get('state'), sha_256=data.get('sha_256'), error=data.get('error'), engines=data.get('engines'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ModelFile':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class Status:
     state: str
     model: str
@@ -53,6 +99,7 @@ class Status:
     models: Optional[List[str]] = None
     loadable: Optional[List[str]] = None
     hold_until_ms: Optional[int] = None
+    model_files: Optional[List[ModelFile]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -78,12 +125,14 @@ class Status:
             result['loadable'] = self.loadable
         if hasattr(self, 'hold_until_ms') and self.hold_until_ms is not None:
             result['hold_until_ms'] = self.hold_until_ms
+        if hasattr(self, 'model_files') and self.model_files is not None:
+            result['model_files'] = [item0.to_dict() for item0 in self.model_files]
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Status':
         """Create instance from dictionary."""
-        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), loadable=data.get('loadable'), hold_until_ms=data.get('hold_until_ms'))
+        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), loadable=data.get('loadable'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [ModelFile.from_dict(item0) for item0 in data['model_files']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

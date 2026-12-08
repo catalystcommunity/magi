@@ -4559,6 +4559,217 @@ def _admin_knowledge_entity_response_from_cbor(data: bytes) -> "AdminKnowledgeEn
 AdminKnowledgeEntityResponse.to_cbor = _admin_knowledge_entity_response_to_cbor
 AdminKnowledgeEntityResponse.from_cbor = staticmethod(_admin_knowledge_entity_response_from_cbor)
 
+def _encode_admin_inference_gpu_value(v: "AdminInferenceGpu") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_x = v.util
+    if csil_x is not None:
+        csil_m["util"] = csil_x
+    csil_x = v.used_mib
+    if csil_x is not None:
+        csil_m["used_mib"] = csil_x
+    csil_x = v.total_mib
+    if csil_x is not None:
+        csil_m["total_mib"] = csil_x
+    return csil_m
+
+def _decode_admin_inference_gpu_value(tree: Any) -> "AdminInferenceGpu":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceGpu(
+        name=_csil_expect_text(tree["name"]),
+        total_mib=(None if tree.get("total_mib") is None else _csil_expect_uint(tree["total_mib"])),
+        used_mib=(None if tree.get("used_mib") is None else _csil_expect_uint(tree["used_mib"])),
+        util=(None if tree.get("util") is None else _csil_expect_uint(tree["util"])),
+    )
+
+
+def _admin_inference_gpu_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_gpu_value(self))
+
+
+def _admin_inference_gpu_from_cbor(data: bytes) -> "AdminInferenceGpu":
+    return _decode_admin_inference_gpu_value(cbor_decode(data))
+
+
+AdminInferenceGpu.to_cbor = _admin_inference_gpu_to_cbor
+AdminInferenceGpu.from_cbor = staticmethod(_admin_inference_gpu_from_cbor)
+
+def _encode_admin_model_file_value(v: "AdminModelFile") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["dir"] = v.dir
+    csil_m["path"] = v.path
+    csil_m["size"] = v.size
+    csil_x = v.error
+    if csil_x is not None:
+        csil_m["error"] = csil_x
+    csil_m["state"] = v.state
+    csil_m["format"] = v.format
+    csil_x = v.sha_256
+    if csil_x is not None:
+        csil_m["sha256"] = csil_x
+    csil_m["engines"] = v.engines
+    return csil_m
+
+def _decode_admin_model_file_value(tree: Any) -> "AdminModelFile":
+    tree = _csil_expect_map(tree)
+    return AdminModelFile(
+        dir=_csil_expect_text(tree["dir"]),
+        path=_csil_expect_text(tree["path"]),
+        size=_csil_expect_uint(tree["size"]),
+        format=_csil_expect_text(tree["format"]),
+        state=_csil_expect_text(tree["state"]),
+        sha_256=(None if tree.get("sha256") is None else _csil_expect_text(tree["sha256"])),
+        error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+        engines=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
+    )
+
+
+def _admin_model_file_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_model_file_value(self))
+
+
+def _admin_model_file_from_cbor(data: bytes) -> "AdminModelFile":
+    return _decode_admin_model_file_value(cbor_decode(data))
+
+
+AdminModelFile.to_cbor = _admin_model_file_to_cbor
+AdminModelFile.from_cbor = staticmethod(_admin_model_file_from_cbor)
+
+def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["gpus"] = [_encode_admin_inference_gpu_value(csil_e) for csil_e in v.gpus]
+    csil_m["model"] = v.model
+    csil_m["state"] = v.state
+    csil_m["models"] = v.models
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_m["engines"] = v.engines
+    csil_m["in_flight"] = v.in_flight
+    csil_x = v.engine_mib
+    if csil_x is not None:
+        csil_m["engine_mib"] = csil_x
+    csil_x = v.started_ms
+    if csil_x is not None:
+        csil_m["started_ms"] = csil_x
+    csil_m["model_files"] = [_encode_admin_model_file_value(csil_e) for csil_e in v.model_files]
+    csil_x = v.last_used_ms
+    if csil_x is not None:
+        csil_m["last_used_ms"] = csil_x
+    csil_x = v.hold_until_ms
+    if csil_x is not None:
+        csil_m["hold_until_ms"] = csil_x
+    return csil_m
+
+def _decode_admin_inference_status_value(tree: Any) -> "AdminInferenceStatus":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceStatus(
+        state=_csil_expect_text(tree["state"]),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+        model=_csil_expect_text(tree["model"]),
+        in_flight=_csil_expect_uint(tree["in_flight"]),
+        last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
+        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
+        gpus=[_decode_admin_inference_gpu_value(csil_e) for csil_e in _csil_expect_array(tree["gpus"])],
+        engine_mib=(None if tree.get("engine_mib") is None else _csil_expect_uint(tree["engine_mib"])),
+        models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+        engines=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
+        hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
+        model_files=[_decode_admin_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])],
+    )
+
+
+def _admin_inference_status_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_status_value(self))
+
+
+def _admin_inference_status_from_cbor(data: bytes) -> "AdminInferenceStatus":
+    return _decode_admin_inference_status_value(cbor_decode(data))
+
+
+AdminInferenceStatus.to_cbor = _admin_inference_status_to_cbor
+AdminInferenceStatus.from_cbor = staticmethod(_admin_inference_status_from_cbor)
+
+def _encode_admin_inference_host_value(v: "AdminInferenceHost") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_m["at_ms"] = v.at_ms
+    csil_x = v.error
+    if csil_x is not None:
+        csil_m["error"] = csil_x
+    csil_x = v.status
+    if csil_x is not None:
+        csil_m["status"] = _encode_admin_inference_status_value(csil_x)
+    csil_m["seen_ms"] = v.seen_ms
+    csil_m["connected"] = v.connected
+    return csil_m
+
+def _decode_admin_inference_host_value(tree: Any) -> "AdminInferenceHost":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceHost(
+        name=_csil_expect_text(tree["name"]),
+        connected=_csil_expect_bool(tree["connected"]),
+        seen_ms=_csil_expect_uint(tree["seen_ms"]),
+        status=(None if tree.get("status") is None else _decode_admin_inference_status_value(tree["status"])),
+        error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+        at_ms=_csil_expect_uint(tree["at_ms"]),
+    )
+
+
+def _admin_inference_host_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_host_value(self))
+
+
+def _admin_inference_host_from_cbor(data: bytes) -> "AdminInferenceHost":
+    return _decode_admin_inference_host_value(cbor_decode(data))
+
+
+AdminInferenceHost.to_cbor = _admin_inference_host_to_cbor
+AdminInferenceHost.from_cbor = staticmethod(_admin_inference_host_from_cbor)
+
+def _encode_admin_inference_hosts_request_value(v: "AdminInferenceHostsRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    return csil_m
+
+def _decode_admin_inference_hosts_request_value(tree: Any) -> "AdminInferenceHostsRequest":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceHostsRequest()
+
+
+def _admin_inference_hosts_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_hosts_request_value(self))
+
+
+def _admin_inference_hosts_request_from_cbor(data: bytes) -> "AdminInferenceHostsRequest":
+    return _decode_admin_inference_hosts_request_value(cbor_decode(data))
+
+
+AdminInferenceHostsRequest.to_cbor = _admin_inference_hosts_request_to_cbor
+AdminInferenceHostsRequest.from_cbor = staticmethod(_admin_inference_hosts_request_from_cbor)
+
+def _encode_admin_inference_hosts_response_value(v: "AdminInferenceHostsResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["hosts"] = [_encode_admin_inference_host_value(csil_e) for csil_e in v.hosts]
+    return csil_m
+
+def _decode_admin_inference_hosts_response_value(tree: Any) -> "AdminInferenceHostsResponse":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceHostsResponse(
+        hosts=[_decode_admin_inference_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
+    )
+
+
+def _admin_inference_hosts_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_hosts_response_value(self))
+
+
+def _admin_inference_hosts_response_from_cbor(data: bytes) -> "AdminInferenceHostsResponse":
+    return _decode_admin_inference_hosts_response_value(cbor_decode(data))
+
+
+AdminInferenceHostsResponse.to_cbor = _admin_inference_hosts_response_to_cbor
+AdminInferenceHostsResponse.from_cbor = staticmethod(_admin_inference_hosts_response_from_cbor)
+
 def _encode_put_runner_package_request_value(v: "PutRunnerPackageRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["os"] = v.os

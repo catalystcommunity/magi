@@ -52,8 +52,9 @@ person can make such a list with no Magi.
 - [x] A host reports its GPUs with the total and the used memory, the
       memory of its engine, and the model names that it serves (`status`
       with `detail`).
-- [ ] A host reports the model files on its disk. An admin can read the
-      reports of all hosts.
+- [x] A host reports the model files on its disk. An admin can read the
+      reports of all hosts (`status` with `detail`, `model_files`;
+      `admin-inference-hosts`, `magi admin hosts`).
 - [x] A host with more than one engine loads a model when Magi tells it
       to, and goes back to its first engine after a hold (`load`). Magi
       loads the model that a code change names or prefers

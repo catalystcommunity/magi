@@ -875,6 +875,19 @@ func (c *MagiClient) AdminKnowledgeEntity(ctx context.Context, req AdminKnowledg
 	return DecodeAdminKnowledgeEntityResponse(csilResp)
 }
 
+func (c *MagiClient) AdminInferenceHosts(ctx context.Context, req AdminInferenceHostsRequest) (AdminInferenceHostsResponse, error) {
+	var csilZero AdminInferenceHostsResponse
+	csilReq, csilErr := EncodeAdminInferenceHostsRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "admin-inference-hosts", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAdminInferenceHostsResponse(csilResp)
+}
+
 func (c *MagiClient) PutRunnerPackage(ctx context.Context, req PutRunnerPackageRequest) (PutRunnerPackageResponse, error) {
 	var csilZero PutRunnerPackageResponse
 	csilReq, csilErr := EncodePutRunnerPackageRequest(req)
