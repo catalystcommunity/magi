@@ -27,7 +27,7 @@ import (
 
 // engineHost is an inference host with the engines of its configuration
 // and one GPU. A load starts an engine when the GPU has room, after it
-// stops the idle engines that are not the first; the engine is ready
+// stops idle engines, also the first; the engine is ready
 // after polls status calls. A chat request for a model of an engine that
 // is not ready gets 503 with the error type "not_loaded".
 type engineHost struct {
@@ -187,7 +187,7 @@ func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (infere
 	e := &f.engines[i]
 	if e.State == "off" {
 		need := *e.NeedMib
-		for j := len(f.engines) - 1; j > 0 && f.used+need > f.total; j-- {
+		for j := len(f.engines) - 1; j >= 0 && f.used+need > f.total; j-- {
 			if o := &f.engines[j]; j != i && o.State == "ready" && o.InFlight == 0 {
 				o.State, o.Reason = "off", ptr("stopped to make room for "+e.Model)
 				f.used -= *o.NeedMib
@@ -357,6 +357,14 @@ func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...
 	return &placeTest{url: proxy.URL + "/runner/v1", runner: runner, ih: ih, router: router, cat: cat, key: key}
 }
 
+// round runs one round of the placement controller on the hosts and the
+// catalog of p, and gives the placement.
+func (p *placeTest) round() magiapi.AdminPlacement {
+	sys := &System{InferenceHosts: p.ih, Router: p.router, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	sys.placeRound(context.Background(), func(context.Context, string, callNotice) error { return nil })
+	return sys.placing.view()
+}
+
 // call sends one chat request of a runner for model.
 func (p *placeTest) call(t *testing.T, model string) (int, string) {
 	t.Helper()
@@ -458,11 +466,15 @@ func TestPlacementLoadsWhenNoHostHasIt(t *testing.T) {
 // No host can load the model: the route goes on to its next model, in a
 // persona turn (the chain of the router) and in a code change (the proxy).
 // The first model of a code change can make the host stop idle engines,
-// but not the first engine.
+// but not an engine of a role with the importance 60 or more: here the
+// first engine of the host, which serves the persona turn.
 func TestPlacementNextModelWhenNoneCanLoad(t *testing.T) {
 	a := newEngineHost(16000, eng("qwen3.6-35b-a3b", "ready", 14000), eng("gemma-4-12b", "off", 9000))
 	p := placeEnv(t, map[string]*engineHost{"a": a}, "gemma-4-12b", freeModel("gemma-4-12b", 9000), freeModel("qwen3.6-35b-a3b", 14000))
 	p.cat.tasks["persona-turn"] = modelsapi.Selector{Name: ptr("gemma-4-12b")}
+	if got := rolesText(p.round()); !strings.Contains(got, "persona-turn(80) ready qwen3.6-35b-a3b@a") {
+		t.Fatalf("roles %s", got)
+	}
 	static := model.Chain{{BaseURL: "http://static.invalid", Model: "static", HTTP: &http.Client{}}}
 	msg, err := p.router.For("persona-turn", static).Chat(context.Background(), []model.Message{{Role: "user", Content: "hello"}}, nil, 10)
 	if err != nil || msg.Served != "qwen3.6-35b-a3b" || len(msg.Skipped) != 1 ||
@@ -478,7 +490,7 @@ func TestPlacementNextModelWhenNoneCanLoad(t *testing.T) {
 }
 
 // A later model of a route loads only where the GPU memory is free; the
-// first model can make the host stop an idle engine that is not its first.
+// first model can make the host stop an idle engine.
 func TestPlacementEvictsOnlyForTheFirstModel(t *testing.T) {
 	a := newEngineHost(24000, eng("qwen3.6-35b-a3b", "ready", 10000), eng("embed", "ready", 8000), eng("qwen3.8-27b-gsq", "off", 8000))
 	p := placeEnv(t, map[string]*engineHost{"a": a}, "nowhere", freeModel("nowhere", 1000), freeModel("qwen3.8-27b-gsq", 8000))
@@ -490,6 +502,39 @@ func TestPlacementEvictsOnlyForTheFirstModel(t *testing.T) {
 	}
 	if loads, _, _ := a.seen(); len(loads) != 1 || a.engines[1].State != "off" {
 		t.Fatalf("loads %+v, engines %+v", loads, a.engines)
+	}
+}
+
+// The defect of 2026-12-08: the first engine of the host is idle and
+// serves the work of a code change (importance 20). A runner call names a
+// different engine of the host: the host stops the first engine and loads
+// it. In the next round, the controller does not stop the engine of the
+// request for the role: the engine served a request in the hold of a
+// request load.
+func TestPlacementRunnerLoadStopsAnIdleFirstEngine(t *testing.T) {
+	a := newEngineHost(24000, eng("qwen3.6-35b-a3b", "ready", 22000), eng("qwen4-35b-a3b", "off", 22000))
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "qwen3.6-35b-a3b", freeModel("qwen3.6-35b-a3b", 22000), freeModel("qwen4-35b-a3b", 22000))
+	work := "step." + CodeChange + ".work"
+	p.cat.byTask = map[string][]string{work: {"qwen3.6-35b-a3b"}}
+	if got := rolesText(p.round()); got != work+"(20) ready qwen3.6-35b-a3b@a" {
+		t.Fatalf("roles %s", got)
+	}
+	if code, body := p.call(t, "qwen4-35b-a3b"); code != 200 || !strings.Contains(body, `"model":"qwen4-35b-a3b"`) {
+		t.Fatalf("runner call: %d %s", code, body)
+	}
+	loads, _, _ := a.seen()
+	if len(loads) != 1 || loads[0].Model != "qwen4-35b-a3b" || a.engines[0].State != "off" || a.engines[1].State != "ready" {
+		t.Fatalf("loads %+v, engines %+v", loads, a.engines)
+	}
+	pl := p.round()
+	if got := rolesText(pl); got != work+"(20) none @" {
+		t.Fatalf("roles %s", got)
+	}
+	if why := deref(pl.Roles[0].Reason); !strings.Contains(why, "qwen4-35b-a3b served a request in the hold of a request load") {
+		t.Fatalf("reason %q", why)
+	}
+	if loads, _, _ := a.seen(); len(loads) != 1 || a.engines[1].State != "ready" {
+		t.Fatalf("the controller stopped the engine of the request: loads %+v, engines %+v", loads, a.engines)
 	}
 }
 
@@ -720,7 +765,9 @@ func TestPlacerReadsTheEarlierStatus(t *testing.T) {
 // that have it loaded or that can load it.
 func TestAdminInferenceHostsModels(t *testing.T) {
 	a := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000), eng("qwen3.6-35b-a3b", "off", 22000))
-	a.inFlight = 2
+	// The requests in flight are those of gemma: its engine is not idle,
+	// so qwen3.6 has no room.
+	a.inFlight, a.engines[0].InFlight = 2, 2
 	a.agents = []string{"claude-opus-5-5"}
 	b := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
 	c := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))

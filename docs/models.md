@@ -197,11 +197,17 @@ inference hosts, Magi selects the host of each request
 6. A model with `inference.host` goes only to that host.
 
 "Room" is free GPU memory for `need_mib`. Only the first model of a code
-change can make a host stop its idle engines that are not its first
-engine: the model that the run names, or the model that the task prefers.
-A later model of a route, a persona turn, and a decision load only where
-the memory is free: a fallback must not take the GPU from the models that
-the host runs. A host with no known memory for the engine loads it only
+change can make a host stop its idle engines: the model that the run
+names, or the model that the task prefers. An idle engine is ready and
+has no request in flight. The place of an engine in the configuration of
+the host gives it no protection. The host stops idle engines the least
+recently used first. Thus such a load can stop idle engines only when
+each role of each idle engine has an importance below 60. The decision,
+persona and note-taker roles keep their models. The work of a code change
+(importance 20) gives its model up. The placement controller then places
+that role again by its own rules. A later model of a route, a persona
+turn, and a decision load only where the memory is free: a fallback must
+not take the GPU from the models that the host runs. A host with no known memory for the engine loads it only
 when it runs no other engine.
 
 A host refuses a model that it stopped after the last report
@@ -247,7 +253,14 @@ These rules apply to each load:
 - "Room" is free GPU memory for `need_mib`. A host stops idle engines for
   a load, the least recently used first. Thus the controller makes a host
   stop engines only for a more important role: each idle engine of the
-  host must serve only less important roles, or no role.
+  host must serve only less important roles, or no role. The first engine
+  of a host gets no protection.
+- The controller does not stop an engine that served a request in the
+  last 20 minutes (the hold of a request load). Else, in the short gaps
+  between the model calls of a code change, the controller stops the
+  model of the code change for a role, and the two take the GPU from each
+  other. The role then waits, or it goes on to the next model of its
+  route, as when a host has no room.
 - A model with no `need_mib` yet gets its first placement only on an
   empty GPU (1 GiB used or less). The GPU must have room for the model
   file and 2 GiB. Engines on the other GPUs of the host do not stop it.

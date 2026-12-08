@@ -452,6 +452,30 @@ func TestPlacementControllerImportanceOfTheMemory(t *testing.T) {
 	}
 }
 
+// The controller does not stop an engine that served a request in the
+// hold of a request load (20 minutes) to make room for a role: else the
+// role and a code change that runs take the GPU from each other. After
+// the hold, the controller stops it. The engine of the request is the
+// first engine of the host.
+func TestPlacementControllerKeepsTheEngineOfARecentRequest(t *testing.T) {
+	a := newEngineHost(24000, eng("coder", "ready", 20000), eng("notes", "off", 12000))
+	cat := newRoleCatalog(ctlModel("coder", 20000), ctlModel("notes", 12000)).role("note-taker", "notes")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	_, done, err := c.ih.route(context.Background(), *placedOf(cat.models["coder"]), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done(200)
+	p := c.round(5 * time.Minute)
+	if c.loads() != "a: " || rolesText(p) != "note-taker(60) none @" ||
+		!strings.Contains(deref(p.Roles[0].Reason), "notes: a: 4000 MiB free of 12000 MiB, and coder served a request in the hold of a request load") {
+		t.Fatalf("5 minutes after the request: loads %s, roles %s, reason %q", c.loads(), rolesText(p), deref(p.Roles[0].Reason))
+	}
+	if p = c.round(15 * time.Minute); c.loads() != "a: notes" || rolesText(p) != "note-taker(60) loading notes@a" || a.engines[0].State != "off" {
+		t.Fatalf("20 minutes after the request: loads %s, roles %s, engines %+v", c.loads(), rolesText(p), a.engines)
+	}
+}
+
 // Magi learns the GPU memory need of a model from the measure of a ready
 // engine (measure), and it sends none for a need that an operator set by
 // hand. A model with no need yet gets its first placement only on an

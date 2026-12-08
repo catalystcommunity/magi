@@ -121,11 +121,20 @@ func engineMib(e inferenceapi.EngineStatus) uint64 {
 	return deref(e.NeedMib)
 }
 
+// evictBelow: a load of a request makes a host stop idle engines only when
+// each role of each such engine has a lower importance. The decision,
+// persona and note-taker roles keep their models; a background role, such
+// as the work of a code change, gives its model up. The placement
+// controller then places that role again by its own rules.
+const evictBelow = importanceNotes
+
 // fitOf tells the state of the host for pm. evict: the host can stop the
-// engines with no request in flight (not its first engine) to make room.
-// Only the first model of a route may do that: a later model must not
-// take the GPU from the models that the host runs.
-func fitOf(host string, st hostStatus, pm placedModel, evict bool) hostFit {
+// engines with no request in flight to make room. Only the first model of
+// a route may do that: a later model must not take the GPU from the models
+// that the host runs. uses is the importance of the most important role
+// of each engine of the host, by base model (the last round of the
+// placement controller).
+func fitOf(host string, st hostStatus, pm placedModel, evict bool, uses map[string]uint64) hostFit {
 	f := hostFit{host: host, inFlight: st.InFlight}
 	if free, ok := freeMib(st.Status); ok {
 		f.free = &free
@@ -150,7 +159,7 @@ func fitOf(host string, st hostStatus, pm placedModel, evict bool) hostFit {
 		f.state = fitReady
 	case e.State == "starting":
 		f.state = fitStarting
-	case hasRoom(st.Status, e, pm.NeedMib, evict):
+	case hasRoom(st.Status, e, pm.NeedMib, evict, uses):
 		f.state = fitRoom
 	default:
 		f.state = fitNoRoom
@@ -178,21 +187,28 @@ func (st hostStatus) fitEarlier(model string) string {
 
 // hasRoom tells if the host can start the engine e now. need is the
 // memory of the catalog; without it, the memory that the host counts for
-// e. With no known memory, the engine runs alone.
-func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, evict bool) bool {
+// e. With no known memory, the engine runs alone. The place of an engine
+// in the configuration of the host gives it no protection. The host stops
+// idle engines the least recently used first, so a load that needs a stop
+// must find no idle engine of a role with the importance evictBelow or
+// more.
+func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, evict bool, uses map[string]uint64) bool {
 	if need == 0 {
 		need = deref(e.NeedMib)
 	}
 	// spare is the memory of the engines that the host can stop for a load.
 	var spare uint64
-	alone := true
-	for i, o := range st.Engines {
+	alone, kept := true, false
+	for _, o := range st.Engines {
 		if o.Model == e.Model || (o.State != "ready" && o.State != "starting") {
 			continue
 		}
-		if evict && i > 0 && o.State == "ready" && o.InFlight == 0 {
-			spare += engineMib(o)
-			continue
+		if evict && o.State == "ready" && o.InFlight == 0 {
+			if uses[o.Model] < evictBelow {
+				spare += engineMib(o)
+				continue
+			}
+			kept = true
 		}
 		alone = false
 	}
@@ -200,7 +216,7 @@ func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, e
 	if need == 0 || !known {
 		return alone
 	}
-	return free >= need || (evict && free+spare >= need)
+	return free >= need || (evict && !kept && free+spare >= need)
 }
 
 // route gives the host of one request of pm: the root URL of the host
@@ -223,7 +239,7 @@ func (ih *InferenceHosts) route(ctx context.Context, pm placedModel, evict bool)
 	}
 	if len(ready) > 0 {
 		sort.SliceStable(ready, func(a, b int) bool { return ready[a].inFlight < ready[b].inFlight })
-		return ih.take(ready[0].host)
+		return ih.take(ready[0].host, pm.Model)
 	}
 	if len(load) == 0 {
 		return "", nil, fmt.Errorf("%s: no host has it loaded or room to load it (%s)", pm.Name, fitsText(fits))
@@ -242,7 +258,7 @@ func (ih *InferenceHosts) route(ctx context.Context, pm placedModel, evict bool)
 	for _, f := range load {
 		err := p.load(ctx, ih, f.host, pm, deadline)
 		if err == nil {
-			return ih.take(f.host)
+			return ih.take(f.host, pm.Model)
 		}
 		errs = append(errs, err.Error())
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
@@ -263,7 +279,7 @@ func (ih *InferenceHosts) fits(ctx context.Context, pm placedModel, evict bool) 
 		if (pm.Pin != "" && name != pm.Pin) || (pm.GPU && !hasGPU(reports[name].Status)) {
 			continue
 		}
-		f := fitOf(name, reports[name], pm, evict)
+		f := fitOf(name, reports[name], pm, evict, ih.uses[name])
 		// The report can be some seconds old: the requests that this Magi
 		// sent since then count too.
 		f.inFlight = max(f.inFlight, uint64(ih.inFlight[name]))
@@ -288,15 +304,16 @@ func fitsText(fits []hostFit) string {
 	return strings.Join(out, ", ")
 }
 
-// take counts a request on host until done. A refusal or a failed
-// connection drops the report of the host: the next route reads the host
-// again, and then loads the model or selects a different host.
-func (ih *InferenceHosts) take(host string) (string, func(int), error) {
+// take counts a request for model on host until done. A refusal or a
+// failed connection drops the report of the host: the next route reads the
+// host again, and then loads the model or selects a different host.
+func (ih *InferenceHosts) take(host, model string) (string, func(int), error) {
 	ih.mu.Lock()
 	if ih.inFlight == nil {
 		ih.inFlight = map[string]int{}
 	}
 	ih.inFlight[host]++
+	ih.servedLocked(host, model)
 	ih.mu.Unlock()
 	var once sync.Once
 	return hostRoot(host), func(status int) {
@@ -306,11 +323,24 @@ func (ih *InferenceHosts) take(host string) (string, func(int), error) {
 			if ih.inFlight[host]--; ih.inFlight[host] <= 0 {
 				delete(ih.inFlight, host)
 			}
+			ih.servedLocked(host, model)
 			if status == 0 || status == 503 {
 				delete(ih.reports, host)
 			}
 		})
 	}, nil
+}
+
+// servedLocked records a request for model on host now: at its start and
+// at its end. ih.mu is held.
+func (ih *InferenceHosts) servedLocked(host, model string) {
+	if ih.served == nil {
+		ih.served = map[string]map[string]time.Time{}
+	}
+	if ih.served[host] == nil {
+		ih.served[host] = map[string]time.Time{}
+	}
+	ih.served[host][model] = ih.clock()
 }
 
 // placer tells an inference host to load a model. A host with more than
