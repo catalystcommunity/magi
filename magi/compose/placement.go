@@ -3,29 +3,323 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
+	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
+	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
 )
 
-// placer tells an inference host to load a model (decision record 0016).
-// A host with more than one engine starts an engine for a load, next to
-// the engines that run when the GPU memory permits. It refuses a request
-// for a model of an engine that it did not load with the error type
-// "not_loaded".
+// Placement of the models of the inference hosts (decision record 0016).
+// A model of the catalog with inference has no host: Magi selects the
+// host of each request from the last status reports of the hosts
+// (InferenceHosts). A host that has the model loaded and ready takes the
+// request; of two such hosts, the one with fewer requests in flight. When
+// no host has it, Magi loads it on a host whose configuration has an
+// engine for it and that has room, and waits until it is ready. When that
+// is not possible, the request fails, and the route goes on to its next
+// model. A host that is busy with the work of its owner gets no request
+// and no load.
+
+// placedModel is a model of the inference hosts.
+type placedModel struct {
+	// Name is the name in the catalog; Model the model name of the engine.
+	Name, Model string
+	// Pin is the one host that can run the model, or "".
+	Pin string
+	// NeedMib is the GPU memory of the engine; 0 when the catalog does not
+	// tell it (then the report of the host can).
+	NeedMib uint64
+	// File is the model file of a load, or nil.
+	File *inferenceapi.LoadFile
+	// Wait is the timeout of the route: a load waits at most this long.
+	Wait time.Duration
+}
+
+// placedOf gives the placement facts of m, or nil for a model with a
+// base URL.
+func placedOf(m modelsapi.Model) *placedModel {
+	in := m.Inference
+	if in == nil {
+		return nil
+	}
+	pm := &placedModel{Name: m.Name, Model: m.Endpoint.Model, Pin: deref(in.Host), Wait: 10 * time.Minute}
+	if in.NeedMib != nil {
+		pm.NeedMib = *in.NeedMib
+	}
+	if f := in.File; f != nil {
+		pm.File = &inferenceapi.LoadFile{Artifact: f.Artifact, Sha256: f.Sha256, Size: f.Size}
+	}
+	if t := m.Endpoint.TimeoutS; t != nil && *t > 0 {
+		pm.Wait = time.Duration(*t) * time.Second
+	}
+	return pm
+}
+
+// The states of a host for one model (AdminModelHost of the admin view).
+const (
+	fitReady    = "ready"    // the engine is loaded and ready
+	fitStarting = "starting" // a load runs
+	fitRoom     = "room"     // the host has an engine for it, and room
+	fitNoRoom   = "no_room"  // the host has an engine for it, but no room now
+	fitBusy     = "busy"     // the host is busy with the work of its owner
+)
+
+// hostFit is what the report of one host tells about one model. state is
+// "" when the host has no engine for the model.
+type hostFit struct {
+	host     string
+	state    string
+	inFlight uint64
+	free     *uint64
+}
+
+// freeMib gives the free GPU memory of a host: the sum over the GPUs that
+// report both values.
+func freeMib(st inferenceapi.Status) (uint64, bool) {
+	var free uint64
+	known := false
+	for _, g := range st.Gpus {
+		if g.TotalMib != nil && g.UsedMib != nil {
+			free += *g.TotalMib - min(*g.TotalMib, *g.UsedMib)
+			known = true
+		}
+	}
+	return free, known
+}
+
+// hostBusy tells if the owner of the machine uses it: the host has no
+// engine that runs, or it stopped engines for that reason.
+func hostBusy(st inferenceapi.Status) bool {
+	if st.State == "busy" {
+		return true
+	}
+	for _, e := range st.Engines {
+		if strings.HasPrefix(deref(e.Reason), "machine busy") {
+			return true
+		}
+	}
+	return false
+}
+
+// engineMib is the GPU memory of an engine that the host reports.
+func engineMib(e inferenceapi.EngineStatus) uint64 {
+	if e.UsedMib != nil {
+		return *e.UsedMib
+	}
+	return deref(e.NeedMib)
+}
+
+// fitOf tells the state of the host for pm. evict: the host can stop the
+// engines with no request in flight (not its first engine) to make room.
+// Only the first model of a route may do that: a later model must not
+// take the GPU from the models that the host runs.
+func fitOf(host string, st hostStatus, pm placedModel, evict bool) hostFit {
+	f := hostFit{host: host, inFlight: st.InFlight}
+	if free, ok := freeMib(st.Status); ok {
+		f.free = &free
+	}
+	if st.earlier {
+		f.state = st.fitEarlier(pm.Model)
+		return f
+	}
+	e, ok := engineFor(st.Status, pm.Model)
+	if !ok {
+		// An agent: a model name of the host with no engine. It needs no
+		// GPU, and the host serves it also while the machine is busy.
+		if slices.Contains(st.Models, pm.Model) {
+			f.state = fitReady
+		}
+		return f
+	}
+	switch {
+	case hostBusy(st.Status):
+		f.state = fitBusy
+	case e.State == "ready":
+		f.state = fitReady
+	case e.State == "starting":
+		f.state = fitStarting
+	case hasRoom(st.Status, e, pm.NeedMib, evict):
+		f.state = fitRoom
+	default:
+		f.state = fitNoRoom
+	}
+	return f
+}
+
+// fitEarlier is fitOf for a host of the earlier program (one engine at a
+// time).
+func (st hostStatus) fitEarlier(model string) string {
+	serves := !st.hasLoad || st.Model == model || slices.Contains(st.Models, model)
+	switch {
+	case !serves && !slices.Contains(st.loadable, model):
+		return ""
+	case st.State == "busy":
+		return fitBusy
+	case !serves:
+		return fitRoom
+	case st.State == "starting":
+		return fitStarting
+	}
+	// "off": the host starts its engine with the next request.
+	return fitReady
+}
+
+// hasRoom tells if the host can start the engine e now. need is the
+// memory of the catalog; without it, the memory that the host counts for
+// e. With no known memory, the engine runs alone.
+func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, evict bool) bool {
+	if need == 0 {
+		need = deref(e.NeedMib)
+	}
+	// spare is the memory of the engines that the host can stop for a load.
+	var spare uint64
+	alone := true
+	for i, o := range st.Engines {
+		if o.Model == e.Model || (o.State != "ready" && o.State != "starting") {
+			continue
+		}
+		if evict && i > 0 && o.State == "ready" && o.InFlight == 0 {
+			spare += engineMib(o)
+			continue
+		}
+		alone = false
+	}
+	free, known := freeMib(st)
+	if need == 0 || !known {
+		return alone
+	}
+	return free >= need || (evict && free+spare >= need)
+}
+
+// route gives the host of one request of pm: the root URL of the host
+// (http://<host>.revconn), and done, which ends the request with its HTTP
+// status. evict: the first model of a route can make the host stop idle
+// engines for its load.
+func (ih *InferenceHosts) route(ctx context.Context, pm placedModel, evict bool) (string, func(int), error) {
+	if ih == nil || ih.Pool == nil {
+		return "", nil, fmt.Errorf("%s: this Magi has no inference hosts", pm.Name)
+	}
+	fits := ih.fits(ctx, pm, evict)
+	var ready, load []hostFit
+	for _, f := range fits {
+		switch f.state {
+		case fitReady:
+			ready = append(ready, f)
+		case fitStarting, fitRoom:
+			load = append(load, f)
+		}
+	}
+	if len(ready) > 0 {
+		sort.SliceStable(ready, func(a, b int) bool { return ready[a].inFlight < ready[b].inFlight })
+		return ih.take(ready[0].host)
+	}
+	if len(load) == 0 {
+		return "", nil, fmt.Errorf("%s: no host has it loaded or room to load it (%s)", pm.Name, fitsText(fits))
+	}
+	// A load that runs first, then the host with the most free memory.
+	sort.SliceStable(load, func(a, b int) bool {
+		if (load[a].state == fitStarting) != (load[b].state == fitStarting) {
+			return load[a].state == fitStarting
+		}
+		return deref(load[a].free) > deref(load[b].free)
+	})
+	p := ih.placer()
+	// One deadline for all loads of the request, from the monotonic clock.
+	deadline := time.Now().Add(min(pm.Wait, p.Wait))
+	var errs []string
+	for _, f := range load {
+		err := p.load(ctx, ih, f.host, pm, deadline)
+		if err == nil {
+			return ih.take(f.host)
+		}
+		errs = append(errs, err.Error())
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			break
+		}
+	}
+	return "", nil, fmt.Errorf("%s: %s", pm.Name, strings.Join(errs, "; "))
+}
+
+// fits gives the state of each connected host for pm, by host name. A
+// pinned model has only its host.
+func (ih *InferenceHosts) fits(ctx context.Context, pm placedModel, evict bool) []hostFit {
+	reports := ih.current(ctx)
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	var out []hostFit
+	for _, name := range slices.Sorted(maps.Keys(reports)) {
+		if pm.Pin != "" && name != pm.Pin {
+			continue
+		}
+		f := fitOf(name, reports[name], pm, evict)
+		// The report can be some seconds old: the requests that this Magi
+		// sent since then count too.
+		f.inFlight = max(f.inFlight, uint64(ih.inFlight[name]))
+		out = append(out, f)
+	}
+	return out
+}
+
+// fitsText tells why no host can take a model, for the log of the route.
+func fitsText(fits []hostFit) string {
+	if len(fits) == 0 {
+		return "no host is connected"
+	}
+	var out []string
+	for _, f := range fits {
+		s := f.state
+		if s == "" {
+			s = "no engine"
+		}
+		out = append(out, f.host+": "+s)
+	}
+	return strings.Join(out, ", ")
+}
+
+// take counts a request on host until done. A refusal or a failed
+// connection drops the report of the host: the next route reads the host
+// again, and then loads the model or selects a different host.
+func (ih *InferenceHosts) take(host string) (string, func(int), error) {
+	ih.mu.Lock()
+	if ih.inFlight == nil {
+		ih.inFlight = map[string]int{}
+	}
+	ih.inFlight[host]++
+	ih.mu.Unlock()
+	var once sync.Once
+	return hostRoot(host), func(status int) {
+		once.Do(func() {
+			ih.mu.Lock()
+			defer ih.mu.Unlock()
+			if ih.inFlight[host]--; ih.inFlight[host] <= 0 {
+				delete(ih.inFlight, host)
+			}
+			if status == 0 || status == 503 {
+				delete(ih.reports, host)
+			}
+		})
+	}, nil
+}
+
+// placer tells an inference host to load a model. A host with more than
+// one engine starts an engine for a load, next to the engines that run
+// when the GPU memory permits. It refuses a request for a model of an
+// engine that it did not load with the error type "not_loaded".
 type placer struct {
 	// Hold is how long the host keeps the model after its last request.
 	// A code change has no model call while its checks run, so the hold is
 	// longer than a check.
 	Hold time.Duration
-	// Wait is the limit of one load; Poll is the time between two looks at
-	// the host.
+	// Wait is the longest wait for a load, also for a route with a longer
+	// timeout; Poll is the time between two looks at the host.
 	Wait, Poll time.Duration
 
 	mu    sync.Mutex
@@ -57,63 +351,65 @@ func engineFor(st inferenceapi.Status, model string) (inferenceapi.EngineStatus,
 	return inferenceapi.EngineStatus{}, false
 }
 
-// load makes the host of m run the engine of m, and waits until the engine
-// is ready. One load runs at a time for each host: a second call for the
-// same model finds it ready.
-func (p *placer) load(ctx context.Context, m *runnerModel) error {
-	// The host root: the base URL without /v1.
-	root := strings.TrimSuffix(strings.TrimRight(m.BaseURL, "/"), "/v1")
+// load makes host run the engine of pm, and waits until the engine is
+// ready, at most until deadline. Each call to the host has only the time
+// that is left. One load runs at a time for each host: a second call for
+// the same model finds it ready. Each answer of the host is its report.
+func (p *placer) load(ctx context.Context, ih *InferenceHosts, host string, pm placedModel, deadline time.Time) error {
 	p.mu.Lock()
 	if p.hosts == nil {
 		p.hosts = map[string]*sync.Mutex{}
 	}
-	l, ok := p.hosts[root]
+	l, ok := p.hosts[host]
 	if !ok {
 		l = &sync.Mutex{}
-		p.hosts[root] = l
+		p.hosts[host] = l
 	}
 	p.mu.Unlock()
 	l.Lock()
 	defer l.Unlock()
 
-	c := rpc.NewClient(root, rpc.StaticToken(m.APIKey))
-	c.HTTP = &http.Client{Timeout: 30 * time.Second}
-	if m.HTTP != nil {
-		c.HTTP.Transport = m.HTTP.Transport
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	wrap := func(err error) error {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("load on %s: not ready in the time of the route", host)
+		}
+		return fmt.Errorf("load on %s: %w", host, err)
 	}
-	// The key of the model, never a token of the context.
-	ctx = rpc.WithToken(ctx, m.APIKey)
-	req, err := inferenceapi.EncodeLoadRequest(inferenceapi.LoadRequest{Model: m.Model, HoldSeconds: ptr(uint64(p.Hold.Seconds()))})
+	c := ih.client(host)
+	// The key of the hosts, never a token of the context.
+	ctx = rpc.WithToken(ctx, ih.Key)
+	req, err := inferenceapi.EncodeLoadRequest(inferenceapi.LoadRequest{Model: pm.Model, HoldSeconds: ptr(uint64(p.Hold.Seconds())), File: pm.File})
 	if err != nil {
-		return fmt.Errorf("load %s: %w", m.Model, err)
+		return wrap(err)
 	}
 	st, err := hostCall(ctx, c, "load", req)
 	if err != nil {
-		return fmt.Errorf("load %s: %w", m.Model, err)
+		return wrap(err)
 	}
+	ih.note(host, st)
 	poll, err := inferenceapi.EncodeStatusRequest(inferenceapi.StatusRequest{Detail: ptr(true)})
 	if err != nil {
-		return fmt.Errorf("load %s: %w", m.Model, err)
+		return wrap(err)
 	}
-	deadline := time.Now().Add(p.Wait)
 	for {
-		done, err := st.loaded(m.Model)
+		done, err := st.loaded(pm.Model)
 		switch {
 		case err != nil:
-			return fmt.Errorf("load %s: %w", m.Model, err)
+			return wrap(err)
 		case done:
 			return nil
-		case time.Now().After(deadline):
-			return fmt.Errorf("load %s: not ready after %s", m.Model, p.Wait)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return wrap(ctx.Err())
 		case <-time.After(p.Poll):
 		}
 		if st, err = hostCall(ctx, c, "status", poll); err != nil {
-			return fmt.Errorf("load %s: %w", m.Model, err)
+			return wrap(err)
 		}
+		ih.note(host, st)
 	}
 }
 

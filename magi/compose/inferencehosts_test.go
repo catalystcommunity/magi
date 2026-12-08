@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,27 +70,11 @@ func (f *reportHost) seen() (int, []string) {
 // out to Magi (lib/revconn), and gives the token of Magi for the hosts.
 func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "hosts", KeyID: "h1", Key: priv}
-	ver := &authn.Verifier{Issuer: "hosts", Keys: map[string]ed25519.PublicKey{"h1": pub}}
-	key, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"inference:use"}}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool := &revconn.Pool{}
-	srv := httptest.NewTLSServer(pool.Handler(func(r *http.Request) (string, error) {
-		name, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer host:")
-		if !ok {
-			return "", errors.New("a host token is required")
-		}
-		return name, nil
-	}))
-	t.Cleanup(srv.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for name, h := range hosts {
+	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+		h := hosts[name]
 		rs := &rpc.Server{Verifier: ver, Log: log}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(h))
-		a := &revconn.Agent{URL: srv.URL + "/connect", Token: func() string { return "host:" + name }, Idle: 2, HTTP: srv.Client()}
 		var serve http.Handler = rpc.Mux(rs, nil)
 		if h.raw != nil {
 			mux := serve
@@ -104,13 +91,52 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 				w.Write(h.raw)
 			})
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		go func() { a.Serve(ctx, serve); close(done) }()
-		t.Cleanup(func() {
+		return serve
+	})
+	// A cleanup runs before the cleanups of connectHosts: a silent host
+	// answers, so that its connection can end.
+	t.Cleanup(func() {
+		for _, h := range hosts {
 			if h.silent != nil {
 				close(h.silent)
 			}
+		}
+	})
+	return pool, key
+}
+
+// connectHosts connects a host with the handler of serve for each name to
+// a pool, as inference hosts connect out to Magi (lib/revconn). ver checks
+// the token of Magi, which connectHosts gives.
+func connectHosts(t *testing.T, names []string, serve func(name string, ver *authn.Verifier) http.Handler) (*revconn.Pool, string) {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "hosts", KeyID: "h1", Key: priv}
+	ver := &authn.Verifier{Issuer: "hosts", Keys: map[string]ed25519.PublicKey{"h1": pub}}
+	key, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"inference:use"}}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := &revconn.Pool{}
+	srv := httptest.NewUnstartedServer(pool.Handler(func(r *http.Request) (string, error) {
+		name, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer host:")
+		if !ok {
+			return "", errors.New("a host token is required")
+		}
+		return name, nil
+	}))
+	// An agent that dials again while the test ends fails its handshake:
+	// no error of the test.
+	srv.Config.ErrorLog = stdlog.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	for _, name := range names {
+		a := &revconn.Agent{URL: srv.URL + "/connect", Token: func() string { return "host:" + name }, Idle: 2, HTTP: srv.Client()}
+		h := serve(name, ver)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { a.Serve(ctx, h); close(done) }()
+		t.Cleanup(func() {
 			cancel()
 			<-done
 		})
@@ -122,7 +148,7 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 				n++
 			}
 		}
-		if n == len(hosts) {
+		if n == len(names) {
 			break
 		}
 		if i == 500 {

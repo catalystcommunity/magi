@@ -5,7 +5,7 @@ package modelsapi
 
 // Endpoint represents a structured data type
 type Endpoint struct {
-	BaseUrl  string  `json:"base_url" yaml:"base_url"`
+	BaseUrl  *string `json:"base_url,omitempty" yaml:"base_url,omitempty"`
 	Model    string  `json:"model" yaml:"model"`
 	KeyRef   *string `json:"key_ref,omitempty" yaml:"key_ref,omitempty"`
 	TimeoutS *uint64 `json:"timeout_s,omitempty" yaml:"timeout_s,omitempty"`
@@ -21,11 +21,27 @@ type Cost struct {
 	Source             *string `json:"source,omitempty" yaml:"source,omitempty"`
 }
 
+// FileRef represents a structured data type
+type FileRef struct {
+	Artifact string `json:"artifact" yaml:"artifact"`
+	Sha256   string `json:"sha256" yaml:"sha256"`
+	Size     uint64 `json:"size" yaml:"size"`
+}
+
+// Inference represents a structured data type
+type Inference struct {
+	Host     *string  `json:"host,omitempty" yaml:"host,omitempty"`
+	NeedMib  *uint64  `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	File     *FileRef `json:"file,omitempty" yaml:"file,omitempty"`
+	Adapters []string `json:"adapters,omitempty" yaml:"adapters,omitempty"`
+}
+
 // Model represents a structured data type
 type Model struct {
 	Name        string             `json:"name" yaml:"name"`
 	Description string             `json:"description" yaml:"description"`
 	Endpoint    Endpoint           `json:"endpoint" yaml:"endpoint"`
+	Inference   *Inference         `json:"inference,omitempty" yaml:"inference,omitempty"`
 	Tags        []string           `json:"tags" yaml:"tags"`
 	Attributes  map[string]string  `json:"attributes" yaml:",inline"`
 	Cost        Cost               `json:"cost" yaml:"cost"`

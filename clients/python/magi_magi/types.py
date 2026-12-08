@@ -4535,8 +4535,83 @@ class AdminInferenceHostsRequest:
     pass
 
 @dataclass
+class AdminModelHost:
+    name: str
+    state: str
+    in_flight: int
+    free_mib: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'in_flight') and self.in_flight is not None:
+            result['in_flight'] = self.in_flight
+        if hasattr(self, 'free_mib') and self.free_mib is not None:
+            result['free_mib'] = self.free_mib
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminModelHost':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), state=data.get('state'), in_flight=data.get('in_flight'), free_mib=data.get('free_mib'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminModelHost':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class AdminPlacedModel:
+    name: str
+    model: str
+    enabled: bool
+    hosts: List[AdminModelHost]
+    pin: Optional[str] = None
+    need_mib: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'enabled') and self.enabled is not None:
+            result['enabled'] = self.enabled
+        if hasattr(self, 'pin') and self.pin is not None:
+            result['pin'] = self.pin
+        if hasattr(self, 'need_mib') and self.need_mib is not None:
+            result['need_mib'] = self.need_mib
+        if hasattr(self, 'hosts') and self.hosts is not None:
+            result['hosts'] = [item0.to_dict() for item0 in self.hosts]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'AdminPlacedModel':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), model=data.get('model'), enabled=data.get('enabled'), pin=data.get('pin'), need_mib=data.get('need_mib'), hosts=(None if data.get('hosts') is None else [AdminModelHost.from_dict(item0) for item0 in data['hosts']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'AdminPlacedModel':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class AdminInferenceHostsResponse:
     hosts: List[AdminInferenceHost]
+    models: List[AdminPlacedModel]
     release: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -4545,12 +4620,14 @@ class AdminInferenceHostsResponse:
             result['hosts'] = [item0.to_dict() for item0 in self.hosts]
         if hasattr(self, 'release') and self.release is not None:
             result['release'] = self.release
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = [item0.to_dict() for item0 in self.models]
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceHostsResponse':
         """Create instance from dictionary."""
-        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]), release=data.get('release'))
+        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]), release=data.get('release'), models=(None if data.get('models') is None else [AdminPlacedModel.from_dict(item0) for item0 in data['models']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

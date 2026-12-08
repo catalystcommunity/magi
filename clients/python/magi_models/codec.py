@@ -447,7 +447,9 @@ def _encode_endpoint_value(v: "Endpoint") -> Dict[Any, Any]:
     csil_x = v.attempts
     if csil_x is not None:
         csil_m["attempts"] = csil_x
-    csil_m["base_url"] = v.base_url
+    csil_x = v.base_url
+    if csil_x is not None:
+        csil_m["base_url"] = csil_x
     csil_x = v.timeout_s
     if csil_x is not None:
         csil_m["timeout_s"] = csil_x
@@ -456,7 +458,7 @@ def _encode_endpoint_value(v: "Endpoint") -> Dict[Any, Any]:
 def _decode_endpoint_value(tree: Any) -> "Endpoint":
     tree = _csil_expect_map(tree)
     return Endpoint(
-        base_url=_csil_expect_text(tree["base_url"]),
+        base_url=(None if tree.get("base_url") is None else _csil_expect_text(tree["base_url"])),
         model=_csil_expect_text(tree["model"]),
         key_ref=(None if tree.get("key_ref") is None else _csil_expect_text(tree["key_ref"])),
         timeout_s=(None if tree.get("timeout_s") is None else _csil_expect_uint(tree["timeout_s"])),
@@ -512,6 +514,70 @@ def _cost_from_cbor(data: bytes) -> "Cost":
 Cost.to_cbor = _cost_to_cbor
 Cost.from_cbor = staticmethod(_cost_from_cbor)
 
+def _encode_file_ref_value(v: "FileRef") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["size"] = v.size
+    csil_m["sha256"] = v.sha_256
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_file_ref_value(tree: Any) -> "FileRef":
+    tree = _csil_expect_map(tree)
+    return FileRef(
+        artifact=_csil_expect_text(tree["artifact"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        size=_csil_expect_uint(tree["size"]),
+    )
+
+
+def _file_ref_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_file_ref_value(self))
+
+
+def _file_ref_from_cbor(data: bytes) -> "FileRef":
+    return _decode_file_ref_value(cbor_decode(data))
+
+
+FileRef.to_cbor = _file_ref_to_cbor
+FileRef.from_cbor = staticmethod(_file_ref_from_cbor)
+
+def _encode_inference_value(v: "Inference") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.file
+    if csil_x is not None:
+        csil_m["file"] = _encode_file_ref_value(csil_x)
+    csil_x = v.host
+    if csil_x is not None:
+        csil_m["host"] = csil_x
+    csil_x = v.adapters
+    if csil_x is not None:
+        csil_m["adapters"] = csil_x
+    csil_x = v.need_mib
+    if csil_x is not None:
+        csil_m["need_mib"] = csil_x
+    return csil_m
+
+def _decode_inference_value(tree: Any) -> "Inference":
+    tree = _csil_expect_map(tree)
+    return Inference(
+        host=(None if tree.get("host") is None else _csil_expect_text(tree["host"])),
+        need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        file=(None if tree.get("file") is None else _decode_file_ref_value(tree["file"])),
+        adapters=(None if tree.get("adapters") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["adapters"])]),
+    )
+
+
+def _inference_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_inference_value(self))
+
+
+def _inference_from_cbor(data: bytes) -> "Inference":
+    return _decode_inference_value(cbor_decode(data))
+
+
+Inference.to_cbor = _inference_to_cbor
+Inference.from_cbor = staticmethod(_inference_from_cbor)
+
 def _encode_model_value(v: "Model") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["cost"] = _encode_cost_value(v.cost)
@@ -520,6 +586,9 @@ def _encode_model_value(v: "Model") -> Dict[Any, Any]:
     csil_m["scores"] = v.scores
     csil_m["enabled"] = v.enabled
     csil_m["endpoint"] = _encode_endpoint_value(v.endpoint)
+    csil_x = v.inference
+    if csil_x is not None:
+        csil_m["inference"] = _encode_inference_value(csil_x)
     csil_m["attributes"] = v.attributes
     csil_m["updated_ms"] = v.updated_ms
     csil_m["calibration"] = v.calibration
@@ -532,6 +601,7 @@ def _decode_model_value(tree: Any) -> "Model":
         name=_csil_expect_text(tree["name"]),
         description=_csil_expect_text(tree["description"]),
         endpoint=_decode_endpoint_value(tree["endpoint"]),
+        inference=(None if tree.get("inference") is None else _decode_inference_value(tree["inference"])),
         tags=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["tags"])],
         attributes={_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["attributes"]).items()},
         cost=_decode_cost_value(tree["cost"]),

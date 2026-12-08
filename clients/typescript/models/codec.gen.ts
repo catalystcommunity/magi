@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Candidate, Cost, DeleteModelRequest, DeleteResponse, Endpoint, GetModelRequest, GetTaskRequest, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, Model, PutModelRequest, PutTaskRequest, ScoreRequest, SelectRequest, SelectResponse, Selector, TaskDefault } from "./types.gen.ts";
+import type { Candidate, Cost, DeleteModelRequest, DeleteResponse, Endpoint, FileRef, GetModelRequest, GetTaskRequest, Inference, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, Model, PutModelRequest, PutTaskRequest, ScoreRequest, SelectRequest, SelectResponse, Selector, TaskDefault } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -477,14 +477,14 @@ export function toEndpointCborValue(v: Endpoint): CborValue {
   csilMap.set("model", v.model);
   if (v.keyRef !== undefined) csilMap.set("key_ref", v.keyRef);
   if (v.attempts !== undefined) csilMap.set("attempts", v.attempts);
-  csilMap.set("base_url", v.baseUrl);
+  if (v.baseUrl !== undefined) csilMap.set("base_url", v.baseUrl);
   if (v.timeoutS !== undefined) csilMap.set("timeout_s", v.timeoutS);
   return csilMap;
 }
 
 export function fromEndpointCborValue(value: CborValue): Endpoint {
   return {
-    baseUrl: asString(requireKey(value, "base_url")),
+    baseUrl: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "base_url")),
     model: asString(requireKey(value, "model")),
     keyRef: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "key_ref")),
     timeoutS: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "timeout_s")),
@@ -528,6 +528,56 @@ export function fromCostCbor(bytes: Uint8Array): Cost {
   return fromCostCborValue(decode(bytes));
 }
 
+export function toFileRefCborValue(v: FileRef): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("size", v.size);
+  csilMap.set("sha256", v.sha256);
+  csilMap.set("artifact", v.artifact);
+  return csilMap;
+}
+
+export function fromFileRefCborValue(value: CborValue): FileRef {
+  return {
+    artifact: asString(requireKey(value, "artifact")),
+    sha256: asString(requireKey(value, "sha256")),
+    size: asNumber(requireKey(value, "size")),
+  };
+}
+
+export function toFileRefCbor(v: FileRef): Uint8Array {
+  return encodeValue(toFileRefCborValue(v));
+}
+
+export function fromFileRefCbor(bytes: Uint8Array): FileRef {
+  return fromFileRefCborValue(decode(bytes));
+}
+
+export function toInferenceCborValue(v: Inference): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.file !== undefined) csilMap.set("file", toFileRefCborValue(v.file));
+  if (v.host !== undefined) csilMap.set("host", v.host);
+  if (v.adapters !== undefined) csilMap.set("adapters", v.adapters);
+  if (v.needMib !== undefined) csilMap.set("need_mib", v.needMib);
+  return csilMap;
+}
+
+export function fromInferenceCborValue(value: CborValue): Inference {
+  return {
+    host: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "host")),
+    needMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
+    file: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromFileRefCborValue(csilV))(mapGet(value, "file")),
+    adapters: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "adapters")),
+  };
+}
+
+export function toInferenceCbor(v: Inference): Uint8Array {
+  return encodeValue(toInferenceCborValue(v));
+}
+
+export function fromInferenceCbor(bytes: Uint8Array): Inference {
+  return fromInferenceCborValue(decode(bytes));
+}
+
 export function toModelCborValue(v: Model): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("cost", toCostCborValue(v.cost));
@@ -536,6 +586,7 @@ export function toModelCborValue(v: Model): CborValue {
   csilMap.set("scores", new Map<CborValue, CborValue>(Object.entries(v.scores).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   csilMap.set("enabled", v.enabled);
   csilMap.set("endpoint", toEndpointCborValue(v.endpoint));
+  if (v.inference !== undefined) csilMap.set("inference", toInferenceCborValue(v.inference));
   csilMap.set("attributes", new Map<CborValue, CborValue>(Object.entries(v.attributes).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   csilMap.set("updated_ms", v.updatedMs);
   csilMap.set("calibration", new Map<CborValue, CborValue>(Object.entries(v.calibration).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
@@ -548,6 +599,7 @@ export function fromModelCborValue(value: CborValue): Model {
     name: asString(requireKey(value, "name")),
     description: asString(requireKey(value, "description")),
     endpoint: fromEndpointCborValue(requireKey(value, "endpoint")),
+    inference: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromInferenceCborValue(csilV))(mapGet(value, "inference")),
     tags: asArray(requireKey(value, "tags")).map((csilE) => asString(csilE)),
     attributes: Object.fromEntries(Array.from(asMap(requireKey(value, "attributes")), ([csilK, csilV]): [string, string] => [asString(csilK), asString(csilV)])),
     cost: fromCostCborValue(requireKey(value, "cost")),

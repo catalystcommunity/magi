@@ -1157,10 +1157,12 @@ three parts in it:
   to Magi.
 - **Inference hosts.** `GET /inference/connect` (subject
   `inference:<name>`, scope `inference:host`) is an HTTP upgrade. Magi
-  keeps the idle connection, and a model endpoint
-  `http://<name>.revconn/v1` sends each request on one of them
-  (`lib/revconn`, `primitives/inference`, "Connect out"). These requests
-  do not go through the egress proxy.
+  keeps the idle connection, and a request to the host
+  (`http://<name>.revconn`) goes on one of them (`lib/revconn`,
+  `primitives/inference`, "Connect out"). These requests do not go
+  through the egress proxy. A model of the catalog does not name the
+  host: Magi selects the host of each request (`docs/models.md`,
+  "Placement").
 
 A runner sandbox (bubblewrap) with the proxy has its own network
 namespace with no real interface. Its proxy variables point to

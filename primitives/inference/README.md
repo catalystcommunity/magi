@@ -450,9 +450,11 @@ the machine needs no open port.
 - With `connect` and no `listen`, the host does not listen.
 - Magi still sends its `inference:use` token with each request, and the
   host checks it as before.
-- In Magi, the endpoint of the host is `http://<name>.revconn/v1`
-  (`PERSONA_LOCAL_URL` in `deploy/render.py`). When the host has no
-  connection in the last minute, Magi uses the next endpoint at once.
+- In Magi, the root of the host is `http://<name>.revconn`. The static
+  chain of the environment names it (`PERSONA_LOCAL_URL` in
+  `deploy/render.py`); the models of the catalog do not, because Magi
+  selects the host of each request (`docs/models.md`, "Placement"). When
+  the host has no connection in the last minute, Magi does not use it.
 
 ## Windows
 
@@ -608,10 +610,13 @@ Windows, in PowerShell as Administrator:
 
 ## Use from Magi
 
-Put each model name of the host in the model catalog
-(`primitives/models`), with the endpoint `http://<name>.revconn/v1` for a
-host that connects out, and `key_ref` `inference`. Magi selects the models
-of each task from the catalog (`docs/models.md`).
+Put each model in the model catalog (`primitives/models`) one time, with
+no host: `inference`, the model name of the engine in `endpoint.model`,
+and `key_ref` `inference` (`docs/models.md`, "Models of the inference
+hosts"). Magi selects the models of each task from the catalog, and the
+host of each request from the status reports of the hosts. Give a model
+the host in `inference.host` only when it can run on that host only, for
+example an agent.
 
 Without a catalog default for a task, Magi uses `MAGI_PERSONA_MODELS` and
 `MAGI_LIBRARIAN_MODELS`: lists of endpoints in order of preference (see

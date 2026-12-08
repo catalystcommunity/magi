@@ -136,7 +136,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 		}
 	}
 	// Inference hosts connect out to Magi (/inference/connect) and keep
-	// idle connections; a model endpoint http://<host>.revconn/v1 uses
+	// idle connections; a request to a host (http://<host>.revconn) uses
 	// them. Other endpoints use modelTransport.
 	hosts := &revconn.Pool{Log: log}
 	for _, c := range []model.Chatter{model.Chain{m}, persona, sys.LibrarianModel} {
@@ -153,7 +153,9 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 		}
 		inferenceKey = strings.TrimSpace(string(b))
 	}
-	// The admin view asks the hosts for their reports (admin-inference-hosts).
+	// The reports of the hosts place the models of the catalog that have
+	// no host (Watch below), and the admin view shows them
+	// (admin-inference-hosts).
 	sys.InferenceHosts = &compose.InferenceHosts{Pool: hosts, Key: inferenceKey}
 	// The model catalog (MAGI_MODELS_URL) selects the model of each task;
 	// the chains above are the fallback (compose/models.go).
@@ -163,7 +165,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 			keys["inference"] = inferenceKey
 		}
 		router := &compose.ModelRouter{Catalog: sys.Models, Token: cfg.ServiceToken, Keys: keys,
-			Transport: hosts.Transport(modelTransport), Log: log}
+			Transport: hosts.Transport(modelTransport), Hosts: sys.InferenceHosts, Log: log}
 		sys.Model = router.For("persona-turn", sys.Model)
 		sys.LibrarianModel = router.For("librarian", sys.LibrarianModel)
 		sys.ReviewModel = router.For("egress-review", sys.ReviewModel)
@@ -172,6 +174,9 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if inferenceKey != "" {
+		go sys.InferenceHosts.Watch(ctx)
+	}
 	// The lessons of code reviews are base knowledge: the repository is the
 	// source of truth, and each installation gets a copy in its knowledge
 	// graph. The knowledge service can start later than magi, so this retries.

@@ -55,9 +55,10 @@ func (f *fakeCatalog) GetTask(_ context.Context, r modelsapi.GetTaskRequest) (mo
 
 func (f *fakeCatalog) ListModels(context.Context, modelsapi.ListModelsRequest) (modelsapi.ListModelsResponse, error) {
 	return modelsapi.ListModelsResponse{Models: []modelsapi.Model{
-		{Name: "coder-big", Enabled: true, Description: "A coding model.", Attributes: map[string]string{"host": "host-a", "gpu": "rtx3090"}},
+		{Name: "coder-big", Enabled: true, Description: "A coding model.", Inference: &modelsapi.Inference{}},
+		{Name: "agent-cli", Enabled: true, Description: "An agent.", Inference: &modelsapi.Inference{Host: ptr("host-a")}},
 		{Name: "hosted-1", Enabled: true, Description: "A hosted model."},
-		{Name: "old-1", Attributes: map[string]string{"host": "host-b"}},
+		{Name: "old-1", Inference: &modelsapi.Inference{Host: ptr("host-b")}},
 	}}, nil
 }
 
@@ -76,10 +77,10 @@ func (f *fakeCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (mode
 	if r.Selector != nil && r.Selector.Name != nil {
 		name = *r.Selector.Name
 	}
-	m := modelsapi.Model{Name: name, Endpoint: modelsapi.Endpoint{BaseUrl: f.base, Model: name, KeyRef: ptr("inference")}, Enabled: true, Calibration: f.cal, Attributes: f.attrs}
+	m := modelsapi.Model{Name: name, Endpoint: modelsapi.Endpoint{BaseUrl: ptr(f.base), Model: name, KeyRef: ptr("inference")}, Enabled: true, Calibration: f.cal, Attributes: f.attrs}
 	out := []modelsapi.Candidate{{Model: m, Reason: "test"}}
 	for i, b := range f.bases {
-		out = append(out, modelsapi.Candidate{Model: modelsapi.Model{Name: fmt.Sprintf("more-%d", i), Endpoint: modelsapi.Endpoint{BaseUrl: b, Model: "m", KeyRef: ptr("inference")}, Enabled: true, Calibration: f.cal}})
+		out = append(out, modelsapi.Candidate{Model: modelsapi.Model{Name: fmt.Sprintf("more-%d", i), Endpoint: modelsapi.Endpoint{BaseUrl: ptr(b), Model: "m", KeyRef: ptr("inference")}, Enabled: true, Calibration: f.cal}})
 	}
 	return modelsapi.SelectResponse{Candidates: out}, nil
 }
@@ -247,10 +248,11 @@ func TestDecision(t *testing.T) {
 		t.Fatalf("no model: %v", err)
 	}
 
-	// The tool list_models: the models in use with host and GPU, and the
+	// The tool list_models: the models in use with where they run, and the
 	// first model of each task. A model that is off is only counted.
 	text := sys.describeModels(context.Background())
-	for _, want := range []string{"- coder-big (host host-a, GPU rtx3090): A coding model.", "- hosted-1 (a hosted provider)", "1 more models are in the catalog and not in use.",
+	for _, want := range []string{"- coder-big (an inference host that Magi selects): A coding model.", "- agent-cli (inference host host-a): An agent.",
+		"- hosted-1 (a hosted provider)", "1 more models are in the catalog and not in use.",
 		"- step.code-change.work: coder-big. The apprentice.", "- note-taker: the best model by score."} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("list_models has no %q:\n%s", want, text)
@@ -319,7 +321,7 @@ func TestDecision(t *testing.T) {
 // sends it. A value that is not a number skips the model.
 func TestModelClientSampling(t *testing.T) {
 	r := &ModelRouter{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	m := modelsapi.Model{Name: "qwen4", Endpoint: modelsapi.Endpoint{BaseUrl: "http://m.example.local/v1/", Model: "qwen4"},
+	m := modelsapi.Model{Name: "qwen4", Endpoint: modelsapi.Endpoint{BaseUrl: ptr("http://m.example.local/v1/"), Model: "qwen4"},
 		Attributes: map[string]string{"sampling.temperature": "1.0", "sampling.top_k": "20", "reasoning.keep": "true"}}
 	c, ok := r.client(m)
 	if !ok || c.Sampling.Temperature == nil || *c.Sampling.Temperature != 1.0 || c.Sampling.TopK == nil || *c.Sampling.TopK != 20 || !c.KeepReasoning {

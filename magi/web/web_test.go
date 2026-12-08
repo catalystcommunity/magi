@@ -121,7 +121,7 @@ func TestInjectionPage(t *testing.T) {
 }
 
 // The built client has the page of the inference hosts: the route, the
-// call, and the facts of each host.
+// call, the facts of each host, and the hosts of each model.
 func TestInferenceHostsPage(t *testing.T) {
 	h := Handler()
 	rec := httptest.NewRecorder()
@@ -139,7 +139,8 @@ func TestInferenceHostsPage(t *testing.T) {
 		return rec.Body.String()
 	}
 	admin, app, api := get("admin.js"), get("app.js"), get("api.js")
-	for _, want := range []string{"Inference hosts", "adminInferenceHosts", "#/admin-hosts", "gpu-bar", "modelFiles", "Not loaded", "Hashing"} {
+	for _, want := range []string{"Inference hosts", "adminInferenceHosts", "#/admin-hosts", "gpu-bar", "modelFiles", "Not loaded", "Hashing",
+		"Models", "r.models", "Pinned to", "can load", "no room", "busy with the work of its owner"} {
 		if !strings.Contains(admin, want) {
 			t.Errorf("admin.js has no %q", want)
 		}

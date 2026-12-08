@@ -8,13 +8,15 @@ export interface ServiceError {
 }
 
 /**
- * base_url: an OpenAI-compatible base URL (…/v1). An inference host that
- * connects out to Magi is http://<host>.revconn/v1.
- * model: the model name to send to the endpoint. An inference host gives
- * each adapter its own model name (primitives/inference, "Models").
+ * base_url: an OpenAI-compatible base URL (…/v1) of a provider. A model
+ * of the inference hosts has no base_url: it has inference, and Magi
+ * selects the host of each request.
+ * model: the model name to send to the endpoint. For a model of the
+ * inference hosts, it is the model name of the engine. An inference host
+ * gives each adapter its own model name (primitives/inference, "Models").
  */
 export interface Endpoint {
-  baseUrl: string;
+  baseUrl?: string;
   model: string;
   keyRef?: string;
   timeoutS?: number;
@@ -38,10 +40,43 @@ export interface Cost {
 }
 
 /**
+ * A model file in the artifacts of the installation (MagiService
+ * put-model-file): the digest of the artifact, the sha256 of the file (64
+ * hex digits), and its size in bytes.
+ */
+export interface FileRef {
+  artifact: string;
+  sha256: string;
+  size: number;
+}
+
+/**
+ * A model of the inference hosts (docs/decisions/0016-placement.md). Its
+ * name has no host. Magi sends a request to a host that has the model
+ * loaded, or loads it on a host whose configuration has an engine for
+ * it and that has room.
+ * host: the one host that can run the model (a pin), for example a
+ * command-line agent that uses the sign-in of that machine. Without it,
+ * Magi selects the host.
+ * need_mib: the GPU memory that the engine needs.
+ * file: the model file of the engine. A host that does not have it gets
+ * it from the artifacts with the load.
+ * adapters: the model names of the adapters of the engine. Each adapter
+ * that a task can select is also a model of the catalog.
+ */
+export interface Inference {
+  host?: string;
+  needMib?: number;
+  file?: FileRef;
+  adapters?: string[];
+}
+
+/**
  * tags: classes and abilities, for example "local", "hosted", "small",
  * "chat", "tools", "schema", "vision", "decide", "notetaker".
  * attributes: facts with a value, for example "base": "gemma-4-12b",
- * "context": "32768", "gpu_mib": "8192".
+ * "context": "32768". The GPU memory of a model of the inference hosts is
+ * inference.need_mib.
  * scores: eval results, "<eval>/<split>" => 0..1.
  * calibration: the temperature of each decision question (decide).
  */
@@ -49,6 +84,7 @@ export interface Model {
   name: string;
   description: string;
   endpoint: Endpoint;
+  inference?: Inference;
   tags: string[];
   attributes: Record<string, string>;
   cost: Cost;

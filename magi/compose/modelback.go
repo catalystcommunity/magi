@@ -103,20 +103,37 @@ func (s *System) workModelAnswers(ctx context.Context) bool {
 	}
 	hc := &http.Client{Timeout: 60 * time.Second}
 	for _, m := range chain {
-		if m.BaseURL == "" {
+		if m.BaseURL == "" && m.Placed == nil {
 			continue
 		}
 		body := map[string]any{"model": m.Model, "max_tokens": 1, "messages": []map[string]string{{"role": "user", "content": "Say OK."}}}
-		cctx, done := context.WithTimeout(ctx, 60*time.Second)
-		resp, err := postModel(cctx, hc, m, body)
-		done()
-		if err != nil {
-			continue
-		}
-		resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
+		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		ok := modelAnswers(cctx, hc, s.Router, m, body)
+		cancel()
+		if ok {
 			return true
 		}
 	}
 	return false
+}
+
+// modelAnswers sends body to m, on the host that the placement selects
+// for a model of the inference hosts, and tells if the answer is 200.
+func modelAnswers(ctx context.Context, hc *http.Client, router *ModelRouter, m *runnerModel, body map[string]any) bool {
+	base, done := m.BaseURL, func(int) {}
+	if m.Placed != nil {
+		root, d, err := router.Hosts.route(ctx, *m.Placed, false)
+		if err != nil {
+			return false
+		}
+		base, done = root+"/v1", d
+	}
+	resp, err := postModel(ctx, hc, m, base, body)
+	if err != nil {
+		done(0)
+		return false
+	}
+	resp.Body.Close()
+	done(resp.StatusCode)
+	return resp.StatusCode == http.StatusOK
 }

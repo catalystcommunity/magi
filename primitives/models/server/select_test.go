@@ -33,7 +33,7 @@ func TestSelect(t *testing.T) {
 		{Name: "gemma-4-12b", Enabled: true, Tags: []string{"local", "chat", "tools", "schema"}, Scores: map[string]float64{"notetaker/data5-test": 0.90}},
 		{Name: "gemma-4-12b-notetaker", Enabled: true, Tags: []string{"local", "chat", "schema", "notetaker"}, Scores: map[string]float64{"notetaker/data5-test": 0.93}},
 		{Name: "glm-5.3", Enabled: true, Tags: []string{"hosted", "chat", "tools", "schema"}, Cost: api.Cost{InputPerMtok: 600_000, OutputPerMtok: 2_200_000}},
-		{Name: "qwen3.5-4b-nas", Enabled: true, Tags: []string{"local", "small", "decide"}, Attributes: map[string]string{"gpu": "rx7600"}},
+		{Name: "qwen3.5-4b", Enabled: true, Tags: []string{"local", "small", "decide"}, Attributes: map[string]string{"gpu": "rx7600"}},
 		{Name: "old", Enabled: false, Tags: []string{"local", "chat"}},
 	}
 	cases := []struct {
@@ -47,8 +47,8 @@ func TestSelect(t *testing.T) {
 		{"only name", api.Selector{Name: ptr("glm-5.3"), OnlyName: ptr(true)}, []string{"glm-5.3"}, false},
 		{"disabled name", api.Selector{Name: ptr("old"), OnlyName: ptr(true)}, nil, false},
 		{"none hosted", api.Selector{All: []string{"chat"}, None: []string{"hosted"}}, []string{"gemma-4-12b", "gemma-4-12b-notetaker"}, false},
-		{"any", api.Selector{Any: []string{"decide", "notetaker"}}, []string{"gemma-4-12b-notetaker", "qwen3.5-4b-nas"}, false},
-		{"attribute", api.Selector{Attributes: map[string]string{"gpu": "rx7600"}}, []string{"qwen3.5-4b-nas"}, false},
+		{"any", api.Selector{Any: []string{"decide", "notetaker"}}, []string{"gemma-4-12b-notetaker", "qwen3.5-4b"}, false},
+		{"attribute", api.Selector{Attributes: map[string]string{"gpu": "rx7600"}}, []string{"qwen3.5-4b"}, false},
 		{"cost limit", api.Selector{All: []string{"chat"}, MaxInputCost: ptr(uint64(100_000))}, []string{"gemma-4-12b", "gemma-4-12b-notetaker"}, false},
 		{"cheaper first without rank", api.Selector{All: []string{"tools"}}, []string{"gemma-4-12b", "glm-5.3"}, false},
 		{"strict name over the cost limit", api.Selector{Name: ptr("glm-5.3"), MaxInputCost: ptr(uint64(0)), OnlyName: ptr(true)}, nil, true},

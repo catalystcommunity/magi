@@ -2,7 +2,7 @@
 // caller on the server again; the Admin tab only shows the links.
 import { createSignal } from "solid-js";
 import { For, Show } from "./flow.ts";
-import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload } from "../../../clients/typescript/magi/types.gen.ts";
+import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload, AdminPlacedModel, AdminModelHost } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, fail, store, RpcError } from "./api.ts";
 import { Status, Steps } from "./tasks.tsx";
 
@@ -20,7 +20,7 @@ export function Admin() {
     <h2>Knowledge</h2>
     <p><a href="#/admin-knowledge">Knowledge graph</a>: what Magi knows for all people, with the facts and links of each thing.</p>
     <h2>Inference hosts</h2>
-    <p><a href="#/admin-hosts">Inference hosts</a>: the GPUs, the engines, and the model files of each host.</p>
+    <p><a href="#/admin-hosts">Inference hosts</a>: the GPUs, the engines, and the model files of each host, and the hosts of each model.</p>
     <h2>Runners</h2>
     <Show when={error}><p class="error">Could not read the runners: {error}</p></Show>
     <Show when={() => release()}><p class="quiet">Runner release {() => release()}.</p></Show>
@@ -139,15 +139,16 @@ export function AdminRunView(props: { id: string }) {
 // each host that connected to it since it started, and waits 3 s for each.
 export function AdminHosts() {
   const [hosts, setHosts] = createSignal<AdminInferenceHost[] | null>(null);
+  const [models, setModels] = createSignal<AdminPlacedModel[]>([]);
   const [release, setRelease] = createSignal("");
   const [error, setError] = createSignal("");
   const load = () => magi.adminInferenceHosts({}).then(
-    (r) => { setError(""); setHosts(r.hosts); setRelease(r.release ?? ""); }, (e) => setError(errText(e)));
+    (r) => { setError(""); setHosts(r.hosts); setModels(r.models); setRelease(r.release ?? ""); }, (e) => setError(errText(e)));
   load();
   return <section class="page">
     <a class="back" href="#/admin">Admin</a>
     <h1>Inference hosts</h1>
-    <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error.</p>
+    <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error. Under the hosts: the hosts of each model.</p>
     <div class="actions"><button onClick={load}>Refresh</button></div>
     <Show when={release}><p>The hosts must run release {release}. A host with a different version updates itself when no request is in flight.</p></Show>
     <Show when={error}><p class="error">Could not read the hosts: {error}</p></Show>
@@ -155,8 +156,44 @@ export function AdminHosts() {
       <Show when={() => hosts()!.length} fallback={<p class="empty">No inference host connected since Magi started.</p>}>
         <For each={() => hosts()!}>{(h: AdminInferenceHost) => <HostReport h={h} />}</For>
       </Show>
+      <Show when={() => models().length}>{placedModels(models)}</Show>
     </Show>
   </section>;
+}
+
+// placedModels shows each model of the inference hosts with the hosts
+// that have it loaded or that can load it. The models have no host in
+// their names: Magi selects the host of each request.
+function placedModels(models: () => AdminPlacedModel[]) {
+  return <section class="page-body">
+    <h2>Models</h2>
+    <p class="quiet">The models of the catalog with no host. Magi sends a request to a host that has the model loaded, or loads it on a host with room.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Model</th><th>Engine</th><th>Pinned to</th><th>GPU memory</th><th>Hosts</th></tr></thead>
+      <tbody><For each={models}>{(m: AdminPlacedModel) =>
+        <tr>
+          <td>{m.name + (m.enabled ? "" : " (off)")}</td>
+          <td>{m.model}</td>
+          <td>{m.pin ?? ""}</td>
+          <td>{m.needMib !== undefined ? `${m.needMib} MiB` : "?"}</td>
+          <td>{m.hosts.length ? m.hosts.map(modelHost).join("; ") : "No host has an engine for it."}</td>
+        </tr>}
+      </For></tbody>
+    </table></div>
+  </section>;
+}
+
+// modelHost tells the state of a host for a model.
+function modelHost(h: AdminModelHost): string {
+  const free = h.freeMib !== undefined ? `, ${h.freeMib} MiB free` : "";
+  switch (h.state) {
+    case "ready": return `${h.name}: loaded, ${h.inFlight} in flight`;
+    case "starting": return `${h.name}: loading`;
+    case "room": return `${h.name}: can load${free}`;
+    case "no_room": return `${h.name}: no room${free}`;
+    case "busy": return `${h.name}: busy with the work of its owner`;
+  }
+  return `${h.name}: ${h.state}`;
 }
 
 function HostReport(props: { h: AdminInferenceHost }) {

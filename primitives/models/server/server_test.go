@@ -3,6 +3,8 @@ package server_test
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
@@ -33,8 +35,8 @@ func TestCatalog(t *testing.T) {
 	user := client("user:alice@example.local")
 
 	m := api.Model{Name: "gemma-4-12b-notetaker", Description: "Tuned for the note taker.",
-		Endpoint: api.Endpoint{BaseUrl: "http://studio.revconn/v1", Model: "gemma-4-12b-notetaker"},
-		Tags:     []string{"local", "schema", "notetaker"}, Enabled: true}
+		Endpoint: api.Endpoint{Model: "gemma-4-12b-notetaker", KeyRef: ptr("inference")}, Inference: &api.Inference{},
+		Tags: []string{"local", "schema", "notetaker"}, Enabled: true}
 	if _, err := user.PutModel(ctx, api.PutModelRequest{Model: m}); rpc.CodeOf(err) != 403 {
 		t.Fatalf("put without admin: %v", err)
 	}
@@ -45,7 +47,7 @@ func TestCatalog(t *testing.T) {
 	if err != nil || got.UpdatedMs == 0 || got.Scores == nil {
 		t.Fatalf("put: %+v %v", got, err)
 	}
-	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: api.Model{Name: "glm-5.3", Endpoint: api.Endpoint{BaseUrl: "https://zen.example.local/v1", Model: "glm-5.3", KeyRef: ptr("zen")},
+	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: api.Model{Name: "glm-5.3", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3", KeyRef: ptr("zen")},
 		Tags: []string{"hosted", "schema", "tools"}, Cost: api.Cost{InputPerMtok: 600000, OutputPerMtok: 2200000}, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestCatalog(t *testing.T) {
 	if err != nil || sc.Scores["notetaker/data5-test"] != 0.93 || sc.Calibration["record"] != 1.57 {
 		t.Fatalf("score: %+v %v", sc, err)
 	}
-	if g, err := user.GetModel(ctx, api.GetModelRequest{Name: m.Name}); err != nil || g.Endpoint.Model != "gemma-4-12b-notetaker" {
+	if g, err := user.GetModel(ctx, api.GetModelRequest{Name: m.Name}); err != nil || g.Endpoint.Model != "gemma-4-12b-notetaker" || g.Inference == nil || g.Endpoint.BaseUrl != nil {
 		t.Fatalf("get: %+v %v", g, err)
 	}
 	if _, err := user.GetModel(ctx, api.GetModelRequest{Name: "nope"}); rpc.CodeOf(err) != 404 {
@@ -89,4 +91,89 @@ func TestCatalog(t *testing.T) {
 	if d, err := adm.DeleteModel(ctx, api.DeleteModelRequest{Name: "glm-5.3"}); err != nil || !d.Deleted {
 		t.Fatalf("delete: %+v %v", d, err)
 	}
+}
+
+// memCatalog keeps the models in memory: the checks of put_model need no
+// database.
+type memCatalog struct {
+	server.Catalog
+	mu     sync.Mutex
+	models map[string]api.Model
+}
+
+func (c *memCatalog) PutModel(_ context.Context, m api.Model) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.models[m.Name] = m
+	return nil
+}
+
+func (c *memCatalog) GetModel(_ context.Context, name string) (api.Model, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.models[name]
+	if !ok {
+		return api.Model{}, store.ErrNotFound
+	}
+	return m, nil
+}
+
+// A model of the inference hosts has no host in its endpoint: put_model
+// refuses a base_url of an inference host, and a model with both a
+// base_url and inference. A pinned model keeps its host in inference.
+func TestPutModelEndpoint(t *testing.T) {
+	ctx := context.Background()
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	server.Register(s, &server.Service{DB: &memCatalog{models: map[string]api.Model{}}})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	adm := api.NewModelClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:magi", server.ScopeAdmin))))
+	sha := strings.Repeat("ab", 32)
+	free := api.Model{Name: "gemma-4-12b", Endpoint: api.Endpoint{Model: "gemma-4-12b", KeyRef: ptr("inference")}, Enabled: true,
+		Inference: &api.Inference{NeedMib: ptr(uint64(9000)), File: &api.FileRef{Artifact: "sha256:" + sha, Sha256: sha, Size: 7 << 30},
+			Adapters: []string{"gemma-4-12b-notetaker"}}}
+	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: free}); err != nil {
+		t.Fatalf("a model with no host: %v", err)
+	}
+	pinned := api.Model{Name: "claude-opus-5-5-cli", Endpoint: api.Endpoint{Model: "claude-opus-5-5", KeyRef: ptr("inference")}, Enabled: true,
+		Inference: &api.Inference{Host: ptr("studio")}}
+	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: pinned}); err != nil {
+		t.Fatalf("a pinned model: %v", err)
+	}
+	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "gemma-4-12b"}); err != nil || g.Inference == nil || g.Inference.File == nil ||
+		g.Inference.File.Size != 7<<30 || len(g.Inference.Adapters) != 1 || g.Endpoint.BaseUrl != nil {
+		t.Fatalf("get: %+v %v", g, err)
+	}
+	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "claude-opus-5-5-cli"}); err != nil || g.Inference == nil || deref(g.Inference.Host) != "studio" {
+		t.Fatalf("get pinned: %+v %v", g, err)
+	}
+	bad := []struct {
+		name string
+		m    api.Model
+		want string
+	}{
+		{"host in the base_url", api.Model{Name: "gemma-4-12b-studio", Endpoint: api.Endpoint{BaseUrl: ptr("http://studio.revconn/v1"), Model: "gemma-4-12b"}},
+			"names an inference host"},
+		{"base_url and inference", api.Model{Name: "x", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "x"}, Inference: &api.Inference{}},
+			"has no endpoint base_url"},
+		{"neither", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}}, "base_url or inference is required"},
+		{"no engine model", api.Model{Name: "x", Inference: &api.Inference{}}, "endpoint model is required"},
+		{"bad file", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}, Inference: &api.Inference{File: &api.FileRef{Artifact: "a", Sha256: "AB", Size: 1}}},
+			"sha256 (64 lowercase hex digits)"},
+		{"bad pin", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}, Inference: &api.Inference{Host: ptr("a b")}}, "inference host"},
+	}
+	for _, c := range bad {
+		_, err := adm.PutModel(ctx, api.PutModelRequest{Model: c.m})
+		if rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want 400 with %q", c.name, err, c.want)
+		}
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

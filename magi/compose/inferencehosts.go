@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,7 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
+	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
 )
 
 // RoleAdminInference is the role that reads the reports of the inference
@@ -24,14 +27,152 @@ const RoleAdminInference = "admin.inference"
 // host. A host that does not answer must not hold the view.
 const inferenceHostWait = 3 * time.Second
 
+// inferenceReportEvery is the time between two status reports of each
+// host (Watch). The placement of a request uses the last report, so that
+// it needs no round trip to a host.
+const inferenceReportEvery = 15 * time.Second
+
 // InferenceHosts are the inference hosts that connect out to Magi
-// (/inference/connect, lib/revconn).
+// (/inference/connect, lib/revconn). It keeps the last status report of
+// each host for the placement of the models (placement.go).
 type InferenceHosts struct {
 	Pool *revconn.Pool
 	// Key is the token that Magi sends to a host (scope inference:use).
 	Key string
 	// Wait replaces inferenceHostWait in a test.
 	Wait time.Duration
+	// Every replaces inferenceReportEvery in a test.
+	Every time.Duration
+
+	mu sync.Mutex
+	// reports are the last status reports with detail, by host name.
+	reports map[string]hostReport
+	// inFlight are the requests that this Magi sent to each host and that
+	// did not end.
+	inFlight map[string]int
+	place    *placer
+}
+
+// hostReport is the last status report of a host, and when Magi got it.
+type hostReport struct {
+	at time.Time
+	st hostStatus
+}
+
+func (ih *InferenceHosts) wait() time.Duration {
+	if ih.Wait > 0 {
+		return ih.Wait
+	}
+	return inferenceHostWait
+}
+
+func (ih *InferenceHosts) every() time.Duration {
+	if ih.Every > 0 {
+		return ih.Every
+	}
+	return inferenceReportEvery
+}
+
+func (ih *InferenceHosts) placer() *placer {
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	if ih.place == nil {
+		ih.place = newPlacer()
+	}
+	return ih.place
+}
+
+// hostRoot is the root URL of a host that connects out: the base URL of
+// its models is the root with /v1.
+func hostRoot(host string) string { return "http://" + host + revconn.Suffix }
+
+// client gives an rpc client for host. The context of each call limits
+// its time.
+func (ih *InferenceHosts) client(host string) *rpc.Client {
+	c := rpc.NewClient(hostRoot(host), rpc.StaticToken(ih.Key))
+	c.HTTP = &http.Client{Transport: ih.Pool.Transport(nil)}
+	return c
+}
+
+// note keeps st as the report of host.
+func (ih *InferenceHosts) note(host string, st hostStatus) {
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	if ih.reports == nil {
+		ih.reports = map[string]hostReport{}
+	}
+	ih.reports[host] = hostReport{at: time.Now(), st: st}
+}
+
+// refresh asks host for its status with detail, and keeps it.
+func (ih *InferenceHosts) refresh(ctx context.Context, host string) (hostStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, ih.wait())
+	defer cancel()
+	req, err := inferenceapi.EncodeStatusRequest(inferenceapi.StatusRequest{Detail: ptr(true)})
+	if err != nil {
+		return hostStatus{}, err
+	}
+	// The key of the hosts, never a token of the context: a host must not
+	// get the token of the admin.
+	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(host), "status", req)
+	if err != nil {
+		return hostStatus{}, err
+	}
+	ih.note(host, st)
+	return st, nil
+}
+
+// current gives the reports of the connected hosts. Magi asks a host only
+// when it has no report of it, or an old one (Watch did not run, or a
+// request dropped it after a refusal); then all such hosts at the same
+// time. A host that does not answer is not in the answer.
+func (ih *InferenceHosts) current(ctx context.Context) map[string]hostStatus {
+	out := map[string]hostStatus{}
+	var ask []string
+	ih.mu.Lock()
+	for _, a := range ih.Pool.Agents() {
+		if !a.Connected {
+			continue
+		}
+		if r, ok := ih.reports[a.Name]; ok && time.Since(r.at) < 2*ih.every() {
+			out[a.Name] = r.st
+		} else {
+			ask = append(ask, a.Name)
+		}
+	}
+	ih.mu.Unlock()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, h := range ask {
+		wg.Go(func() {
+			if st, err := ih.refresh(ctx, h); err == nil {
+				mu.Lock()
+				out[h] = st
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// Watch asks each connected host for its report until ctx ends, so that
+// the placement of a request has a report of each host.
+func (ih *InferenceHosts) Watch(ctx context.Context) {
+	for {
+		var wg sync.WaitGroup
+		for _, a := range ih.Pool.Agents() {
+			if a.Connected {
+				wg.Go(func() { ih.refresh(ctx, a.Name) })
+			}
+		}
+		wg.Wait()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(ih.every()):
+		}
+	}
 }
 
 // AdminInferenceHosts gives the report of each inference host that
@@ -41,7 +182,7 @@ func (m *Service) AdminInferenceHosts(ctx context.Context, _ magiapi.AdminInfere
 	if err := m.S.adminCall(ctx, RoleAdminInference, "admin-inference-hosts", ""); err != nil {
 		return magiapi.AdminInferenceHostsResponse{}, err
 	}
-	out := magiapi.AdminInferenceHostsResponse{Hosts: []magiapi.AdminInferenceHost{}}
+	out := magiapi.AdminInferenceHostsResponse{Hosts: []magiapi.AdminInferenceHost{}, Models: []magiapi.AdminPlacedModel{}}
 	if m.S.Artifacts != nil {
 		if rel, ok, err := m.S.fleetRelease(ctx, inferenceProgram); err == nil && ok {
 			out.Release = ptr(rel.Version)
@@ -53,36 +194,88 @@ func (m *Service) AdminInferenceHosts(ctx context.Context, _ magiapi.AdminInfere
 	}
 	agents := ih.Pool.Agents()
 	out.Hosts = make([]magiapi.AdminInferenceHost, len(agents))
+	reports := map[string]hostStatus{}
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for i, a := range agents {
-		wg.Go(func() { out.Hosts[i] = ih.report(ctx, a) })
+		wg.Go(func() {
+			h, st := ih.report(ctx, a)
+			out.Hosts[i] = h
+			if st != nil && a.Connected {
+				mu.Lock()
+				reports[a.Name] = *st
+				mu.Unlock()
+			}
+		})
 	}
 	wg.Wait()
+	// The reports of the hosts are worth more than the catalog: a catalog
+	// that does not answer gives no models, not an error.
+	if models, err := m.S.placedModels(ctx, reports); err != nil {
+		m.S.Log.Warn("admin inference hosts: model catalog", "err", err)
+	} else {
+		out.Models = models
+	}
 	return out, nil
 }
 
-// report asks one host for its status with detail.
-func (ih *InferenceHosts) report(ctx context.Context, a revconn.AgentInfo) magiapi.AdminInferenceHost {
-	h := magiapi.AdminInferenceHost{Name: a.Name, Connected: a.Connected, SeenMs: uint64(a.Seen.UnixMilli())}
-	wait := ih.Wait
-	if wait <= 0 {
-		wait = inferenceHostWait
+// placedModels gives each model of the inference hosts in the catalog
+// with its hosts: the hosts that have it loaded or that can load it.
+func (s *System) placedModels(ctx context.Context, reports map[string]hostStatus) ([]magiapi.AdminPlacedModel, error) {
+	out := []magiapi.AdminPlacedModel{}
+	r := s.Router
+	if r == nil || r.Catalog == nil {
+		return out, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	cctx, cancel := r.ctx(ctx)
 	defer cancel()
-	c := rpc.NewClient("http://"+a.Name+revconn.Suffix, rpc.StaticToken(ih.Key))
+	ml, err := r.Catalog.ListModels(cctx, modelsapi.ListModelsRequest{IncludeDisabled: ptr(true)})
+	if err != nil {
+		return nil, err
+	}
+	hosts := slices.Sorted(maps.Keys(reports))
+	for _, m := range ml.Models {
+		pm := placedOf(m)
+		if pm == nil {
+			continue
+		}
+		pmv := magiapi.AdminPlacedModel{Name: m.Name, Model: pm.Model, Enabled: m.Enabled, Hosts: []magiapi.AdminModelHost{}}
+		if pm.Pin != "" {
+			pmv.Pin = ptr(pm.Pin)
+		}
+		if pm.NeedMib > 0 {
+			pmv.NeedMib = ptr(pm.NeedMib)
+		}
+		for _, h := range hosts {
+			if pm.Pin != "" && h != pm.Pin {
+				continue
+			}
+			// The view of the first model of a route: the host can stop
+			// idle engines for it.
+			f := fitOf(h, reports[h], *pm, true)
+			if f.state == "" {
+				continue
+			}
+			pmv.Hosts = append(pmv.Hosts, magiapi.AdminModelHost{Name: h, State: f.state, InFlight: f.inFlight, FreeMib: f.free})
+		}
+		out = append(out, pmv)
+	}
+	return out, nil
+}
+
+// report asks one host for its status with detail. It is also the report
+// of the host for the placement.
+func (ih *InferenceHosts) report(ctx context.Context, a revconn.AgentInfo) (magiapi.AdminInferenceHost, *hostStatus) {
+	h := magiapi.AdminInferenceHost{Name: a.Name, Connected: a.Connected, SeenMs: uint64(a.Seen.UnixMilli())}
 	// The context limits the call: then the error tells the wait.
-	c.HTTP = &http.Client{Transport: ih.Pool.Transport(nil)}
-	// The key of the hosts, never a token of the context: a host must not
-	// get the token of the admin.
-	st, err := inferenceapi.NewInferenceClient(c).Status(rpc.WithToken(ctx, ih.Key), inferenceapi.StatusRequest{Detail: ptr(true)})
+	st, err := ih.refresh(ctx, a.Name)
 	h.AtMs = uint64(time.Now().UnixMilli())
 	if err != nil {
 		h.Error = ptr(err.Error())
-		return h
+		return h, nil
 	}
-	h.Status = ptr(adminInferenceStatus(st))
-	return h
+	h.Status = ptr(adminInferenceStatus(st.Status))
+	return h, &st
 }
 
 // adminInferenceStatus copies the status of a host to the admin view. A

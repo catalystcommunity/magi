@@ -237,7 +237,7 @@ and the model of the candidate:
 
 ```sh
 python3 evals/coding/run.py --url URL --token-file F \
-  --model '{"name": "qwen3.6-35b-a3b-studiodt", "context_tokens": 60000}' \
+  --model '{"name": "qwen3.6-35b-a3b", "context_tokens": 60000}' \
   --label qwen3.6-35b-a3b
 ```
 
@@ -438,7 +438,7 @@ Run the set:
 
 ```sh
 python3 evals/coding/run.py --url URL --token-file F --set long --max-minutes 480 \
-  --model '{"name": "qwen3.6-35b-a3b-vr1", "context_tokens": 120000, "max_steps": 400, "max_seconds": 14400}' \
+  --model '{"name": "qwen3.6-35b-a3b", "context_tokens": 120000, "max_steps": 400, "max_seconds": 14400}' \
   --label qwen3.6-35b-a3b-long-120k
 ```
 

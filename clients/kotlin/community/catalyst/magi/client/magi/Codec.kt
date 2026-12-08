@@ -3926,10 +3926,65 @@ fun adminInferenceHostsRequestFromCborValue(cbor: CborValue): AdminInferenceHost
 /** Decode CSIL CBOR bytes into a AdminInferenceHostsRequest. */
 fun adminInferenceHostsRequestFromCbor(bytes: ByteArray): AdminInferenceHostsRequest = adminInferenceHostsRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a AdminModelHost (deep, canonical key order). */
+fun AdminModelHost.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    csilEntries.add(CborValue.CText("state") to CborValue.CText(this.state))
+    this.freeMib?.let { csilV -> csilEntries.add(CborValue.CText("free_mib") to CborValue.CUint(csilV)) }
+    csilEntries.add(CborValue.CText("in_flight") to CborValue.CUint(this.inFlight))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminModelHost to canonical CSIL CBOR bytes. */
+fun AdminModelHost.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminModelHost from a decoded CBOR value tree. */
+fun adminModelHostFromCborValue(cbor: CborValue): AdminModelHost {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val state = CsilCbor.asText(CsilCbor.require(cbor, "state"))
+    val inFlight = CsilCbor.asULong(CsilCbor.require(cbor, "in_flight"))
+    val freeMib = CsilCbor.mapGet(cbor, "free_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminModelHost(name = name, state = state, inFlight = inFlight, freeMib = freeMib)
+}
+
+/** Decode CSIL CBOR bytes into a AdminModelHost. */
+fun adminModelHostFromCbor(bytes: ByteArray): AdminModelHost = adminModelHostFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminPlacedModel (deep, canonical key order). */
+fun AdminPlacedModel.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.pin?.let { csilV -> csilEntries.add(CborValue.CText("pin") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    csilEntries.add(CborValue.CText("hosts") to CborValue.CArray((this.hosts).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
+    csilEntries.add(CborValue.CText("enabled") to CborValue.CBool(this.enabled))
+    this.needMib?.let { csilV -> csilEntries.add(CborValue.CText("need_mib") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminPlacedModel to canonical CSIL CBOR bytes. */
+fun AdminPlacedModel.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminPlacedModel from a decoded CBOR value tree. */
+fun adminPlacedModelFromCborValue(cbor: CborValue): AdminPlacedModel {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val model = CsilCbor.asText(CsilCbor.require(cbor, "model"))
+    val enabled = CsilCbor.asBoolean(CsilCbor.require(cbor, "enabled"))
+    val pin = CsilCbor.mapGet(cbor, "pin")?.let { csilV -> CsilCbor.asText(csilV) }
+    val needMib = CsilCbor.mapGet(cbor, "need_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminModelHostFromCborValue(csilE) }
+    return AdminPlacedModel(name = name, model = model, enabled = enabled, pin = pin, needMib = needMib, hosts = hosts)
+}
+
+/** Decode CSIL CBOR bytes into a AdminPlacedModel. */
+fun adminPlacedModelFromCbor(bytes: ByteArray): AdminPlacedModel = adminPlacedModelFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a AdminInferenceHostsResponse (deep, canonical key order). */
 fun AdminInferenceHostsResponse.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("hosts") to CborValue.CArray((this.hosts).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("models") to CborValue.CArray((this.models).map { csilE -> csilE.toCborValue() }))
     this.release?.let { csilV -> csilEntries.add(CborValue.CText("release") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -3941,7 +3996,8 @@ fun AdminInferenceHostsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCbo
 fun adminInferenceHostsResponseFromCborValue(cbor: CborValue): AdminInferenceHostsResponse {
     val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminInferenceHostFromCborValue(csilE) }
     val release = CsilCbor.mapGet(cbor, "release")?.let { csilV -> CsilCbor.asText(csilV) }
-    return AdminInferenceHostsResponse(hosts = hosts, release = release)
+    val models = CsilCbor.asArray(CsilCbor.require(cbor, "models")).map { csilE -> adminPlacedModelFromCborValue(csilE) }
+    return AdminInferenceHostsResponse(hosts = hosts, release = release, models = models)
 }
 
 /** Decode CSIL CBOR bytes into a AdminInferenceHostsResponse. */
@@ -6074,6 +6130,8 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is AdminInferenceStatus -> value.toCborValue()
     is AdminInferenceHost -> value.toCborValue()
     is AdminInferenceHostsRequest -> value.toCborValue()
+    is AdminModelHost -> value.toCborValue()
+    is AdminPlacedModel -> value.toCborValue()
     is AdminInferenceHostsResponse -> value.toCborValue()
     is PutRunnerPackageRequest -> value.toCborValue()
     is PutRunnerPackageResponse -> value.toCborValue()
@@ -6307,6 +6365,8 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     AdminInferenceStatus::class -> adminInferenceStatusFromCborValue(cbor)
     AdminInferenceHost::class -> adminInferenceHostFromCborValue(cbor)
     AdminInferenceHostsRequest::class -> adminInferenceHostsRequestFromCborValue(cbor)
+    AdminModelHost::class -> adminModelHostFromCborValue(cbor)
+    AdminPlacedModel::class -> adminPlacedModelFromCborValue(cbor)
     AdminInferenceHostsResponse::class -> adminInferenceHostsResponseFromCborValue(cbor)
     PutRunnerPackageRequest::class -> putRunnerPackageRequestFromCborValue(cbor)
     PutRunnerPackageResponse::class -> putRunnerPackageResponseFromCborValue(cbor)
