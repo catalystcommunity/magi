@@ -248,10 +248,12 @@ These rules apply to each load:
   a load, the least recently used first. Thus the controller makes a host
   stop engines only for a more important role: each idle engine of the
   host must serve only less important roles, or no role.
-- A model with no `need_mib` yet gets its first placement only on a host
-  that runs no engine and that has an empty GPU (1 GiB used or less). The
-  GPU must have room for the model file and 2 GiB. The file size comes
-  from `inference.file`, else from the model files of the host.
+- A model with no `need_mib` yet gets its first placement only on an
+  empty GPU (1 GiB used or less). The GPU must have room for the model
+  file and 2 GiB. Engines on the other GPUs of the host do not stop it.
+  The file size comes from `inference.file`, else from the model files of
+  the host. The model takes all free memory of the host in that round:
+  the next rounds see what it uses.
 - A host that is busy with the work of its owner gets no load, and its
   models serve no role.
 - A load of the controller has a hold of 1 hour. When less than 30
@@ -284,9 +286,12 @@ with a GPU.
 A host measures the GPU memory of each engine after the engine is ready.
 Magi sends the measure to the catalog (`measure`). The catalog keeps the
 highest measure of the last 7 days in `inference.need_measured`, and it
-sets `need_mib` to it plus 512 MiB. Magi sends a measure again when it is
-higher, or after one day. A model with a need that an operator set by
-hand keeps it. The service token of Magi needs the scope `models:measure`.
+sets `need_mib` to it plus 512 MiB. Magi sends only a measure that
+changes the catalog: a higher measure at once, the same measure after one
+day, and a lower measure after 7 days. When the catalog refuses a measure
+(its clock is behind), Magi sends it again after one day. A model with a
+need that an operator set by hand keeps it. The service token of Magi
+needs the scope `models:measure`.
 
 ### A host that leaves
 
@@ -306,6 +311,9 @@ for 2 minutes. A shorter break moves nothing.
   is not healthy", urgency high), with the repair. It sends one more
   notice when the incident ends ("A part of Magi is healthy again",
   urgency low).
+- The lookup of the system state (`magi_system`, topics `health` and
+  `overview`) shows each open incident with its repair. Only an admin
+  reads the error of a load that failed.
 - When the host comes back, the controller does not move the models back
   while they serve. The host stops its engines that serve no role when
   their hold ends.

@@ -442,7 +442,7 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	if s.Release == nil {
 		if topic != "overview" {
 			out := "This installation has no release controller: Magi does not know its health, its incidents, or its releases."
-			if c, sens := s.describeCalls(admin); topic == "health" && c != "" {
+			if c, sens := s.describeWatch(admin); topic == "health" && c != "" {
 				return out + "\n" + c, sens
 			}
 			return out, false
@@ -453,8 +453,9 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	switch topic {
 	case "health":
 		out := s.describeHealth(sctx, admin)
-		// A part can be ready and still fail each call of Magi.
-		if c, sens := s.describeCalls(admin); c != "" {
+		// A part can be ready and still fail each call of Magi, and a role
+		// can have no model on the inference hosts.
+		if c, sens := s.describeWatch(admin); c != "" {
 			return strings.TrimRight(out, "\n") + "\n" + c, sens
 		}
 		return out, false
@@ -501,7 +502,7 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	// overview
 	var b strings.Builder
 	b.WriteString("Health: " + s.describeHealth(sctx, false) + "\n")
-	if c, _ := s.describeCalls(false); c != "" {
+	if c, _ := s.describeWatch(false); c != "" {
 		b.WriteString(c + "\n")
 	}
 	b.WriteString("Incidents: " + s.describeIncidents(sctx, false, now) + "\n")
@@ -527,6 +528,20 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	}
 	b.WriteString("Ask for one topic for more: health, incidents, releases, runners, models, devices.")
 	return b.String(), false
+}
+
+// describeWatch is the state that Magi itself watches (decision record
+// 0015): its own calls to its services, and the placement of its models.
+func (s *System) describeWatch(admin bool) (out string, sensitive bool) {
+	calls, cs := s.describeCalls(admin)
+	place, ps := s.describePlacement(admin)
+	var parts []string
+	for _, p := range []string{calls, place} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, "\n"), cs || ps
 }
 
 func (s *System) describeHealth(ctx context.Context, admin bool) string {

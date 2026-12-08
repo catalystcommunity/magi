@@ -56,8 +56,12 @@ type engineHost struct {
 	earlier, single bool
 	active, later   string
 	// down: the host does not answer status and load. noGPU: the host
-	// reports no GPU (an engine on the CPU).
+	// reports no GPU (an engine on the CPU). gpus: the host reports these
+	// GPUs, not one GPU of total and used.
 	down, noGPU bool
+	gpus        []inferenceapi.Gpu
+	// fail: a load fails with this error.
+	fail string
 
 	loads    []inferenceapi.LoadRequest
 	statuses int
@@ -100,6 +104,9 @@ func (f *engineHost) statusLocked() inferenceapi.Status {
 		Gpus: []inferenceapi.Gpu{{Name: "GPU", TotalMib: ptr(f.total), UsedMib: ptr(f.used)}}}
 	if f.noGPU {
 		st.Gpus = nil
+	}
+	if f.gpus != nil {
+		st.Gpus = slices.Clone(f.gpus)
 	}
 	ready, starting := false, false
 	for _, e := range f.engines {
@@ -169,6 +176,9 @@ func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (infere
 	f.loaded = true
 	if f.busy != "" {
 		return inferenceapi.Status{}, rpc.Unavailable("host_busy: the host is busy: %s", f.busy)
+	}
+	if f.fail != "" {
+		return inferenceapi.Status{}, rpc.Unavailable("%s", f.fail)
 	}
 	i := f.engine(r.Model)
 	if i < 0 {

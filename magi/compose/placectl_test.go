@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,11 +22,13 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
+	modelsserver "github.com/catalystcommunity/magi/primitives/models/server"
+	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
 )
 
 // roleCatalog is a model catalog with tasks: a select for a task gives the
-// models of its route in order. measure keeps the measure as the catalog
-// does (primitives/models): not for a need that an operator set.
+// models of its route in order. Measure is the measure of the models
+// server (primitives/models) on the models of the fake.
 type roleCatalog struct {
 	modelsapi.ModelService
 	mu       sync.Mutex
@@ -33,9 +36,37 @@ type roleCatalog struct {
 	tasks    []modelsapi.TaskDefault
 	routes   map[string][]string
 	measures []modelsapi.MeasureRequest
-	// now is the clock of the measures. deny: measure refuses the token.
+	// puts counts the measures that changed a model.
+	puts int
+	// now is the clock of the measures; the clock of the catalog is skew
+	// behind it. deny: measure refuses the token.
 	now  func() time.Time
+	skew time.Duration
 	deny bool
+}
+
+// roleStore is the storage of the models server on the models of a
+// roleCatalog.
+type roleStore struct {
+	modelsserver.Catalog
+	c *roleCatalog
+}
+
+func (s roleStore) GetModel(_ context.Context, name string) (modelsapi.Model, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	// A copy, as from the database: the server changes its answer.
+	b, _ := json.Marshal(s.c.models[name])
+	var out modelsapi.Model
+	return out, json.Unmarshal(b, &out)
+}
+
+func (s roleStore) PutModel(_ context.Context, m modelsapi.Model) error {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.c.models[m.Name] = m
+	s.c.puts++
+	return nil
 }
 
 func newRoleCatalog(models ...modelsapi.Model) *roleCatalog {
@@ -79,21 +110,20 @@ func (c *roleCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (mode
 	return out, nil
 }
 
-func (c *roleCatalog) Measure(_ context.Context, r modelsapi.MeasureRequest) (modelsapi.Model, error) {
+func (c *roleCatalog) Measure(ctx context.Context, r modelsapi.MeasureRequest) (modelsapi.Model, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.measures = append(c.measures, r)
-	if c.deny {
+	deny := c.deny
+	c.mu.Unlock()
+	if deny {
 		return modelsapi.Model{}, rpc.Denied("measure needs models:measure")
 	}
-	m := c.models[r.Name]
-	in := *m.Inference
-	if in.NeedMib == nil || in.NeedMeasured != nil {
-		in.NeedMeasured, in.NeedMib = &modelsapi.NeedMeasure{Mib: r.Mib, AtMs: uint64(c.now().UnixMilli())}, ptr(r.Mib+512)
-	}
-	m.Inference = &in
-	c.models[r.Name] = m
-	return m, nil
+	svc := &modelsserver.Service{DB: roleStore{c: c}, Now: func() time.Time {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.now().Add(-c.skew)
+	}}
+	return svc.Measure(ctx, r)
 }
 
 func (c *roleCatalog) seen() []string {
@@ -142,7 +172,10 @@ func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTe
 	t.Cleanup(srv.Close)
 	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(tok))), Token: tok,
 		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: c.ih, Log: quiet}
-	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
+	// A release controller for the lookup of the health.
+	rel := &healthRelease{workloads: []releaseapi.Workload{{Name: "web", Kind: "service", Ready: true}}}
+	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ReleaseService": releaseapi.ReleaseServiceOps(rel)})
 	sys.InferenceHosts, sys.Router = c.ih, router
 	c.sys, c.mc, c.admin = sys, mc, as("user:admin@example.local")
 	return c
@@ -489,6 +522,160 @@ func TestPlacementControllerMeasureDenied(t *testing.T) {
 	defer mu.Unlock()
 	if n := strings.Count(log.String(), "the catalog refuses the measures"); n != 1 {
 		t.Fatalf("%d warnings about the scope in the log:\n%s", n, log.String())
+	}
+}
+
+// Magi sends a measure only when it changes the catalog (the models
+// server): a higher one at once, the same one after a day, a lower one
+// after the window of 7 days. A measure that the catalog refused (its
+// clock is behind) goes again after a day, not in each round.
+func TestPlacementControllerMeasureRounds(t *testing.T) {
+	a := newEngineHost(48000, eng("gemma", "ready", 9000))
+	cat := newRoleCatalog(ctlModel("gemma", 0)).role("persona-turn", "gemma")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	steps := []struct {
+		what           string
+		after          time.Duration
+		mib            uint64
+		skew           time.Duration
+		measures, puts int
+	}{
+		{"the first measure", 0, 8800, 0, 1, 1},
+		{"the same measure", time.Minute, 8800, 0, 1, 1},
+		{"a lower measure in the window", time.Minute, 8000, 0, 1, 1},
+		{"a lower measure after a day", 25 * time.Hour, 8000, 0, 1, 1},
+		{"a lower measure after 3 days", 48 * time.Hour, 8000, 0, 1, 1},
+		{"the same measure after 3 days", time.Minute, 8800, 0, 2, 2},
+		{"the same measure again", time.Minute, 8800, 0, 2, 2},
+		{"a lower measure a minute before the end of the window", 7*24*time.Hour - 2*time.Minute, 8000, 0, 2, 2},
+		{"a lower measure at the end of the window", time.Minute, 8000, 0, 3, 3},
+		{"the lower measure again", time.Minute, 8000, 0, 3, 3},
+		{"a higher measure", time.Minute, 9100, 0, 4, 4},
+		{"the clock of the catalog is behind: it refuses", 7 * 24 * time.Hour, 8000, time.Hour, 5, 4},
+		{"the refused measure in the next round", time.Minute, 8000, time.Hour, 5, 4},
+		{"the refused measure after 2 hours", 2 * time.Hour, 8000, time.Hour, 5, 4},
+		{"the refused measure after a day", 22 * time.Hour, 8000, time.Hour, 6, 5},
+		{"the same measure in the next round", time.Minute, 8000, time.Hour, 6, 5},
+	}
+	for _, st := range steps {
+		a.mu.Lock()
+		a.engines[0].UsedMib = ptr(st.mib)
+		a.mu.Unlock()
+		cat.mu.Lock()
+		cat.skew = st.skew
+		cat.mu.Unlock()
+		c.round(st.after)
+		cat.mu.Lock()
+		measures, puts := len(cat.measures), cat.puts
+		cat.mu.Unlock()
+		if measures != st.measures || puts != st.puts {
+			t.Fatalf("%s: %d measures, %d changed the catalog; want %d, %d", st.what, measures, puts, st.measures, st.puts)
+		}
+	}
+	if got := strings.Join(cat.seen(), "|"); got != "gemma 8800|gemma 8800|gemma 8000|gemma 9100|gemma 8000|gemma 8000" {
+		t.Fatalf("measures %q", got)
+	}
+	cat.mu.Lock()
+	defer cat.mu.Unlock()
+	if in := cat.models["gemma"].Inference; deref(in.NeedMib) != 8512 || in.NeedMeasured.Mib != 8000 {
+		t.Fatalf("need of the catalog %d, measure %+v", deref(in.NeedMib), in.NeedMeasured)
+	}
+}
+
+// A model with no need gets its first placement on one empty GPU with
+// room for its file and a margin, also when an engine runs on the other
+// GPU of the host. A GPU that a load of this round takes is not empty for
+// the next model. When no GPU qualifies, the reason tells why.
+func TestPlacementControllerEmptyGPU(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	fresh := func(name string, size uint64) modelsapi.Model {
+		m := ctlModel(name, 0)
+		m.Inference.File = &modelsapi.FileRef{Artifact: "sha256:" + sha, Sha256: sha, Size: size}
+		return m
+	}
+	gpus := func(used0, total0, used1, total1 uint64) []inferenceapi.Gpu {
+		return []inferenceapi.Gpu{{Name: "GPU", TotalMib: ptr(total0), UsedMib: ptr(used0)}, {Name: "GPU", TotalMib: ptr(total1), UsedMib: ptr(used1)}}
+	}
+	// gemma runs on GPU 0; GPU 1 is empty.
+	nas := newEngineHost(36000, eng("gemma", "ready", 9000), eng("fresh", "off", 0), eng("second", "off", 0))
+	nas.gpus = gpus(9300, 24000, 300, 12000)
+	cat := newRoleCatalog(ctlModel("gemma", 9000), fresh("fresh", 7<<30), fresh("second", 2<<30)).
+		role("persona-turn", "gemma").role("note-taker", "fresh").role("librarian", "second")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas}, cat)
+	p := c.round(0)
+	if c.loads() != "nas: fresh" || rolesText(p) != "persona-turn(80) ready gemma@nas; note-taker(60) loading fresh@nas; librarian(20) none @" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if r := deref(p.Roles[2].Reason); r != "second: nas: the need of the model is not known; its file and a margin need 4096 MiB, and 0 MiB are free after the engines that start and the loads of this round" {
+		t.Fatalf("reason of the librarian: %q", r)
+	}
+
+	small := newEngineHost(32000, eng("fresh", "off", 0), eng("bare", "off", 0))
+	small.gpus = gpus(5000, 24000, 200, 8000)
+	c = ctlEnv(t, map[string]*engineHost{"small": small}, newRoleCatalog(fresh("fresh", 7<<30), ctlModel("bare", 0)).role("note-taker", "fresh").role("librarian", "bare"))
+	p = c.round(0)
+	if c.loads() != "small: " || rolesText(p) != "note-taker(60) none @; librarian(20) none @" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if r := deref(p.Roles[0].Reason); r != "fresh: small: the need of the model is not known, and no GPU is empty with 9216 MiB for its file and a margin: GPU 0 uses 5000 of 24000 MiB, GPU 1 uses 200 of 8000 MiB" {
+		t.Fatalf("reason with no empty GPU: %q", r)
+	}
+	if r := deref(p.Roles[1].Reason); r != "bare: small: the need of the model is not known, and the host reports no size of its model file" {
+		t.Fatalf("reason with no file: %q", r)
+	}
+}
+
+// The lookup of the system state (magi_system, topic health and the
+// overview) shows the open placement incidents with their repair. An
+// admin reads the error of a failed load; a person does not. An incident
+// that ended is not in the health.
+func TestPlacementControllerIncidentInTheLookup(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "ready", 4000))
+	b := newEngineHost(24000, eng("dec", "off", 4000))
+	b.fail = "disk full on /models"
+	cat := newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	admin, person := "user:admin@example.local", "user:kim@example.local"
+	ctx := context.Background()
+	health := func(owner, topic string) (string, bool) {
+		return c.sys.describeSystem(ctx, owner, topic, "", c.clock())
+	}
+	c.round(0)
+	if out, _ := health(admin, "health"); !strings.Contains(out, "All 1 parts are ready.") || strings.Contains(out, "placement") {
+		t.Fatalf("health with no incident = %q", out)
+	}
+	a.mu.Lock()
+	a.down = true
+	a.mu.Unlock()
+	c.round(time.Minute)
+	if p := c.round(61 * time.Second); len(p.Incidents) != 1 || len(p.Moves) != 1 || p.Moves[0].Error == nil {
+		t.Fatalf("incidents %+v, moves %+v", p.Incidents, p.Moves)
+	}
+	open := "The placement of the models has open incidents (the placement controller tries a repair each minute):\n- since "
+	what := "Inference host a left (no report for 2 minutes). Roles with no loaded model: decide. Repair: load dec on b for decide failed"
+	out, sensitive := health(admin, "health")
+	if !sensitive || !strings.Contains(out, "All 1 parts are ready.\n") || !strings.Contains(out, open) || !strings.Contains(out, what+": ") ||
+		!strings.Contains(out, "disk full on /models") {
+		t.Fatalf("health for an admin = %q (sensitive %v)", out, sensitive)
+	}
+	out, sensitive = health(person, "health")
+	if sensitive || !strings.Contains(out, open) || !strings.Contains(out, what+".") || strings.Contains(out, "disk full") {
+		t.Fatalf("health for a person = %q (sensitive %v)", out, sensitive)
+	}
+	if out, _ = health(person, "overview"); !strings.Contains(out, what+".") || strings.Contains(out, "disk full") {
+		t.Fatalf("overview = %q", out)
+	}
+	// The next load succeeds: the incident ends.
+	b.mu.Lock()
+	b.fail = ""
+	b.mu.Unlock()
+	c.round(time.Minute)
+	p := c.round(time.Minute)
+	if p.Incidents[0].EndedMs == nil || !strings.Contains(strings.Join(p.Incidents[0].Repair, "|"), "|load dec on b for decide") {
+		t.Fatalf("incident %+v", p.Incidents[0])
+	}
+	if out, _ = health(admin, "health"); strings.Contains(out, "placement") {
+		t.Fatalf("health after the end of the incident = %q", out)
 	}
 }
 
