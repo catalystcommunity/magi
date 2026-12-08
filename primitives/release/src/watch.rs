@@ -1,7 +1,8 @@
 //! The watch. The controller looks at the workloads of the installation:
-//! the instances of the database and the pods of the services. It records a
-//! change of the primary of the database, and it restarts a workload that
-//! stays not ready (docs/decisions/0015-health.md).
+//! the instances of the database, and the pods and the Deployments and
+//! StatefulSets of the services. It records a change of the primary of the
+//! database, and it restarts a workload that stays not ready
+//! (docs/decisions/0015-health.md).
 //!
 //! The watch is in this controller because the controller has the access to
 //! the cluster, and because it keeps its records in a file. Thus the watch
@@ -15,12 +16,14 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use k8s_openapi::api::apps::v1::{Deployment, ReplicaSet, StatefulSet};
 use k8s_openapi::api::core::v1::{Event, Pod};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{Api, DeleteParams, ListParams, LogParams};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{Diagnosis, Incident, PodFacts, Workload};
-use crate::cluster::LABEL_PREFLIGHT;
+use crate::cluster::{LABEL_PREFLIGHT, REVISION, owned_by, selector};
 
 pub const DATABASE: &str = "database";
 pub const SERVICE: &str = "service";
@@ -30,6 +33,9 @@ const APP: &str = "app.kubernetes.io/name";
 /// database does not promote the standby before the old primary is gone.
 const GRACE_SECONDS: u32 = 30;
 const LOG_LINES: i64 = 40;
+/// The state of a service whose Deployment or StatefulSet wants no pod. A
+/// person or a later rule decides the replicas, not the watch.
+pub const SCALED_TO_0: &str = "scaled to 0";
 
 /// The subject of an incident: the kind and the name of the workload.
 pub fn subject(w: &Workload) -> String {
@@ -46,7 +52,9 @@ pub trait Workloads: Send + Sync + 'static {
 }
 
 /// The pods of one namespace: the instances of a CloudNativePG cluster and
-/// the pods of the Deployments with a label.
+/// the pods of the Deployments with a label. The Deployments and
+/// StatefulSets with the label tell the pods that are wanted: a pod that
+/// the platform cannot make is not in the list of pods.
 #[derive(Clone)]
 pub struct KubeWorkloads {
     pub client: kube::Client,
@@ -55,6 +63,48 @@ pub struct KubeWorkloads {
     pub database: Option<String>,
     /// The label (name, value) of the pods of the services.
     pub services: Option<(String, String)>,
+}
+
+/// A Deployment or a StatefulSet of the services.
+pub struct Set {
+    /// The kind of the object in the API: "Deployment" or "StatefulSet".
+    pub kind: &'static str,
+    pub name: String,
+    /// The subject of its pods.
+    pub subject: String,
+    /// spec.replicas: the number of pods that it wants.
+    pub replicas: u64,
+    ready_replicas: u64,
+    uid: String,
+    match_labels: Option<BTreeMap<String, String>>,
+    /// Its conditions, as facts for a diagnosis.
+    conditions: Vec<String>,
+}
+
+impl Set {
+    fn new(kind: &'static str, meta: ObjectMeta, template: Option<&ObjectMeta>, replicas: Option<i32>, ready_replicas: Option<i32>,
+        match_labels: Option<BTreeMap<String, String>>, conditions: Vec<String>) -> Self {
+        let name = meta.name.clone().unwrap_or_default();
+        // The pods get the labels of the template. Their subject is the name
+        // in these labels.
+        let app = [template, Some(&meta)].into_iter().flatten().find_map(|m| m.labels.as_ref()?.get(APP).cloned());
+        Set {
+            kind,
+            subject: format!("{SERVICE}/{}", app.unwrap_or_else(|| name.clone())),
+            name,
+            // The API default of spec.replicas is 1.
+            replicas: replicas.unwrap_or(1).max(0) as u64,
+            ready_replicas: ready_replicas.unwrap_or(0).max(0) as u64,
+            uid: meta.uid.unwrap_or_default(),
+            match_labels,
+            conditions,
+        }
+    }
+}
+
+/// One condition of an object of the API, as a fact.
+fn condition(of: &str, type_: &str, status: &str, reason: Option<&String>, message: Option<&String>) -> String {
+    format!("{of} condition {type_} {status} {}: {}", reason.map_or("", String::as_str), message.map_or("", String::as_str)).trim().to_string()
 }
 
 fn label<'a>(p: &'a Pod, key: &str) -> Option<&'a str> {
@@ -99,24 +149,107 @@ impl KubeWorkloads {
         label(p, APP).map(|n| format!("{SERVICE}/{n}"))
     }
 
-    /// The workloads of a list of pods, in the order of their subjects.
-    pub fn workloads(&self, pods: &[Pod]) -> Vec<Workload> {
+    /// The workloads of a list of pods and of the Deployments and
+    /// StatefulSets of the services, in the order of their subjects. A set
+    /// with no pod is a workload too.
+    pub fn workloads(&self, pods: &[Pod], sets: &[Set]) -> Vec<Workload> {
         let mut by: BTreeMap<String, Vec<&Pod>> = BTreeMap::new();
         for p in pods {
             if let Some(s) = self.subject_of(p) {
                 by.entry(s).or_default().push(p);
             }
         }
+        let mut wanted: HashMap<&str, u64> = HashMap::new();
+        for set in sets {
+            *wanted.entry(set.subject.as_str()).or_default() += set.replicas;
+            by.entry(set.subject.clone()).or_default();
+        }
         by.into_iter().map(|(s, ps)| {
+            let all_ready = ps.iter().all(|p| pod_ready(p));
+            let (ready, state) = match wanted.get(s.as_str()).copied() {
+                // The pods that stay are stopping: no pod is wanted.
+                Some(0) => (true, Some(SCALED_TO_0.to_string())),
+                // Each pod is ready, but a pod is missing. A restart has no
+                // pod to delete.
+                Some(want) if all_ready && (ps.len() as u64) < want => {
+                    let state = if ps.is_empty() { format!("no pod, {want} wanted") } else { format!("{} of {want} pods", ps.len()) };
+                    (false, Some(state))
+                }
+                _ => (all_ready, None),
+            };
             let (kind, name) = s.split_once('/').unwrap_or(("", &s));
             Workload {
                 name: name.to_string(),
                 kind: kind.to_string(),
                 role: ps.iter().find_map(|p| label(p, "cnpg.io/instanceRole")).map(str::to_string),
-                ready: ps.iter().all(|p| pod_ready(p)),
+                ready,
                 restarts: ps.iter().map(|p| pod_restarts(p)).sum(),
+                state,
             }
         }).collect()
+    }
+
+    /// The Deployments and StatefulSets with the label of the services.
+    pub async fn sets(&self) -> anyhow::Result<Vec<Set>> {
+        let Some((k, v)) = &self.services else { return Ok(vec![]) };
+        let lp = ListParams::default().labels(&format!("{k}={v}"));
+        let mut out = Vec::new();
+        for d in Api::<Deployment>::namespaced(self.client.clone(), &self.namespace).list(&lp).await?.items {
+            let name = format!("Deployment {}", d.metadata.name.as_deref().unwrap_or_default());
+            let st = d.status.unwrap_or_default();
+            let conditions = st.conditions.iter().flatten()
+                .map(|c| condition(&name, &c.type_, &c.status, c.reason.as_ref(), c.message.as_ref())).collect();
+            let spec = d.spec.unwrap_or_default();
+            out.push(Set::new("Deployment", d.metadata, spec.template.metadata.as_ref(), spec.replicas, st.ready_replicas,
+                spec.selector.match_labels, conditions));
+        }
+        for s in Api::<StatefulSet>::namespaced(self.client.clone(), &self.namespace).list(&lp).await?.items {
+            let name = format!("StatefulSet {}", s.metadata.name.as_deref().unwrap_or_default());
+            let st = s.status.unwrap_or_default();
+            let conditions = st.conditions.iter().flatten()
+                .map(|c| condition(&name, &c.type_, &c.status, c.reason.as_ref(), c.message.as_ref())).collect();
+            let spec = s.spec.unwrap_or_default();
+            out.push(Set::new("StatefulSet", s.metadata, spec.template.metadata.as_ref(), spec.replicas, st.ready_replicas,
+                spec.selector.match_labels, conditions));
+        }
+        Ok(out)
+    }
+
+    /// The facts of the Deployments and StatefulSets of a subject: their
+    /// replicas and conditions, the conditions of the newest ReplicaSet of
+    /// a Deployment (it has the error of a pod that it cannot make), and
+    /// the last events of all of them.
+    async fn set_facts(&self, subject: &str) -> anyhow::Result<Vec<String>> {
+        let mut facts = Vec::new();
+        let mut objects = Vec::new();
+        for set in self.sets().await?.into_iter().filter(|s| s.subject == subject) {
+            facts.push(format!("{} {}: {} replicas wanted, {} ready", set.kind, set.name, set.replicas, set.ready_replicas));
+            facts.extend(set.conditions.iter().cloned());
+            if set.kind == "Deployment" {
+                let lp = ListParams::default().labels(&selector(set.match_labels.as_ref()));
+                let rss: Api<ReplicaSet> = Api::namespaced(self.client.clone(), &self.namespace);
+                let revision = |rs: &ReplicaSet| rs.metadata.annotations.as_ref().and_then(|a| a.get(REVISION)).and_then(|r| r.parse::<u64>().ok());
+                let newest = rss.list(&lp).await?.items.into_iter().filter(|rs| owned_by(&rs.metadata, &set.uid)).max_by_key(revision);
+                if let Some(rs) = newest {
+                    let name = rs.metadata.name.clone().unwrap_or_default();
+                    let of = format!("ReplicaSet {name}");
+                    facts.extend(rs.status.iter().flat_map(|s| s.conditions.iter().flatten())
+                        .map(|c| condition(&of, &c.type_, &c.status, c.reason.as_ref(), c.message.as_ref())));
+                    objects.push(("ReplicaSet", name));
+                }
+            }
+            objects.push((set.kind, set.name));
+        }
+        let events: Api<Event> = Api::namespaced(self.client.clone(), &self.namespace);
+        let mut ev = Vec::new();
+        for (kind, name) in &objects {
+            let lp = ListParams::default().fields(&format!("involvedObject.kind={kind},involvedObject.name={name}"));
+            ev.extend(events.list(&lp).await.map(|l| l.items).unwrap_or_default().into_iter().map(|e| (kind, name, e)));
+        }
+        ev.sort_by_key(|(_, _, e)| e.last_timestamp.as_ref().map(|t| t.0));
+        facts.extend(ev.iter().rev().take(10).rev().map(|(kind, name, e)| format!("{kind} {name} event: {} {}: {}",
+            e.type_.clone().unwrap_or_default(), e.reason.clone().unwrap_or_default(), e.message.clone().unwrap_or_default())));
+        Ok(facts)
     }
 
     async fn pods_of(&self, subject: &str) -> anyhow::Result<Vec<Pod>> {
@@ -152,7 +285,14 @@ fn container_state(p: &Pod) -> (String, Option<String>) {
 
 impl Workloads for KubeWorkloads {
     async fn list(&self) -> anyhow::Result<Vec<Workload>> {
-        Ok(self.workloads(&self.pods().list(&ListParams::default()).await?.items))
+        let pods = self.pods().list(&ListParams::default()).await?.items;
+        // The watch of the pods works on without the sets, for example
+        // with a Role that does not permit to list them.
+        let sets = self.sets().await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "watch: read deployments and statefulsets");
+            vec![]
+        });
+        Ok(self.workloads(&pods, &sets))
     }
 
     async fn restart(&self, subject: &str) -> anyhow::Result<Vec<String>> {
@@ -214,8 +354,20 @@ impl Workloads for KubeWorkloads {
                 events: ev,
             });
         }
-        anyhow::ensure!(!pods.is_empty(), "no pod of {subject}");
-        Ok(Diagnosis { subject: subject.to_string(), pods })
+        let workload = if subject.starts_with(&format!("{SERVICE}/")) {
+            match self.set_facts(subject).await {
+                Ok(f) => f,
+                Err(e) if pods.is_empty() => return Err(e),
+                Err(e) => {
+                    tracing::warn!(subject, error = %e, "diagnose: read the facts of the deployment");
+                    vec![]
+                }
+            }
+        } else {
+            vec![]
+        };
+        anyhow::ensure!(!pods.is_empty() || !workload.is_empty(), "no pod of {subject}");
+        Ok(Diagnosis { subject: subject.to_string(), pods, workload: (!workload.is_empty()).then_some(workload) })
     }
 }
 
@@ -245,6 +397,9 @@ pub enum Finding {
     Incident { kind: &'static str, subject: String, message: String },
     /// A workload to restart. The caller records the result.
     Restart { subject: String, not_ready: Duration },
+    /// A workload that misses a pod: a restart deletes pods, so it can do
+    /// nothing. The caller records "unhealthy" with the facts.
+    NothingToRestart { subject: String, not_ready: Duration },
 }
 
 #[derive(Default)]
@@ -323,9 +478,17 @@ impl Watch {
             let after = if w.kind == DATABASE { self.database_after } else { self.service_after };
             let since = *s.not_ready_since.get_or_insert(now_ms);
             match s.restarted_at {
-                None if now_ms.saturating_sub(since) >= after.as_millis() as u64 => {
-                    s.restarted_at = Some(now_ms);
-                    out.push(Finding::Restart { subject: key, not_ready: Duration::from_millis(now_ms - since) });
+                None if !s.flagged && now_ms.saturating_sub(since) >= after.as_millis() as u64 => {
+                    let not_ready = Duration::from_millis(now_ms - since);
+                    // A not-ready workload has a state only when a pod is
+                    // missing.
+                    if w.state.is_some() {
+                        s.flagged = true;
+                        out.push(Finding::NothingToRestart { subject: key, not_ready });
+                    } else {
+                        s.restarted_at = Some(now_ms);
+                        out.push(Finding::Restart { subject: key, not_ready });
+                    }
                 }
                 Some(at) if !s.flagged && now_ms.saturating_sub(at) >= self.give_up_after.as_millis() as u64 => {
                     s.flagged = true;
@@ -452,6 +615,22 @@ pub async fn look_once<W: Workloads>(cluster: &W, watch: &mut Watch, incidents: 
                     }
                 }
             }
+            Finding::NothingToRestart { subject, not_ready } => {
+                let w = workloads.iter().find(|w| self::subject(w) == subject);
+                let what = w.map(words).unwrap_or_else(|| subject.clone());
+                let state = w.and_then(|w| w.state.clone()).unwrap_or_default();
+                let mins = not_ready.as_secs_f64() / 60.0;
+                let facts = match cluster.diagnose(&subject).await {
+                    Ok(d) => d.workload.unwrap_or_default().join("; "),
+                    Err(e) => format!("no facts: {e}"),
+                };
+                // The notice of the incident stays short. diagnose gives all
+                // facts.
+                let facts: String = facts.chars().take(2000).collect();
+                let m = format!("{what} was not ready for {mins:.1} minutes: {state}. The controller has no pod to restart. Facts: {facts}");
+                tracing::error!(subject, state, "watch: a workload misses a pod");
+                incidents.add("unhealthy", &subject, &m, now_ms);
+            }
         }
     }
     incidents.set_status(workloads);
@@ -470,11 +649,11 @@ mod tests {
     use super::*;
 
     fn db(name: &str, role: &str, ready: bool) -> Workload {
-        Workload { name: name.into(), kind: DATABASE.into(), role: Some(role.into()), ready, restarts: 0 }
+        Workload { name: name.into(), kind: DATABASE.into(), role: Some(role.into()), ready, restarts: 0, state: None }
     }
 
     fn svc(name: &str, ready: bool) -> Workload {
-        Workload { name: name.into(), kind: SERVICE.into(), role: None, ready, restarts: 0 }
+        Workload { name: name.into(), kind: SERVICE.into(), role: None, ready, restarts: 0, state: None }
     }
 
     fn watch() -> Watch {
@@ -546,6 +725,24 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_pod_is_unhealthy_at_once() {
+        let mut w = watch();
+        let none = [Workload { state: Some("no pod, 1 wanted".into()), ..svc("web", false) }];
+        assert!(w.look(0, &none, false).is_empty());
+        assert!(w.look(2 * MIN, &none, false).is_empty());
+        assert_eq!(w.look(3 * MIN, &none, false), vec![Finding::NothingToRestart { subject: "service/web".into(), not_ready: Duration::from_secs(180) }]);
+        // No restart, and no second incident.
+        assert!(w.look(13 * MIN, &none, false).is_empty());
+        assert!(w.look(30 * MIN, &none, false).is_empty());
+        assert!(matches!(&w.look(31 * MIN, &[svc("web", true)], false)[..], [Finding::Incident { kind: "recovered", .. }]));
+        // A release holds it like a service with pods.
+        assert!(w.look(32 * MIN, &none, true).is_empty());
+        assert!(w.look(40 * MIN, &none, true).is_empty());
+        assert!(w.look(41 * MIN, &none, false).is_empty());
+        assert_eq!(w.look(44 * MIN, &none, false), vec![Finding::NothingToRestart { subject: "service/web".into(), not_ready: Duration::from_secs(180) }]);
+    }
+
+    #[test]
     fn incidents_stay_in_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let a = Incidents::open(Some(dir.path())).unwrap();
@@ -587,7 +784,7 @@ mod tests {
             pod("web-b", part("web"), "False", "Running"),
             pod("api-a", part("api"), "True", "Running"),
         ];
-        let w = k.workloads(&pods);
+        let w = k.workloads(&pods, &[]);
         assert_eq!(w.iter().map(|w| (subject(w), w.ready, w.restarts)).collect::<Vec<_>>(),
             [("database/db-1".to_string(), false, 2), ("service/api".to_string(), true, 2), ("service/web".to_string(), false, 4)]);
         assert_eq!(w[0].role.as_deref(), Some("primary"));
@@ -695,5 +892,228 @@ mod tests {
         assert!(p.log.starts_with("--- container corndogs\n") && p.log.contains("corndogs.bolt: input/output error"), "{}", p.log);
         assert!(p.log.contains("--- container probe\n{\"msg\":\"queue write probe failed\""), "{}", p.log);
         assert_eq!(p.events, ["Warning Unhealthy: Readiness probe failed: HTTP probe failed with statuscode: 503"]);
+    }
+
+    /// A fake API server with the pods, the Deployments, the StatefulSets,
+    /// the ReplicaSets, and the events that a test puts in it.
+    #[derive(Default)]
+    struct FakeCluster {
+        pods: Mutex<Vec<serde_json::Value>>,
+        deployments: Mutex<Vec<serde_json::Value>>,
+        statefulsets: Mutex<Vec<serde_json::Value>>,
+        replicasets: Mutex<Vec<serde_json::Value>>,
+        events: Mutex<Vec<serde_json::Value>>,
+        /// The names of the deleted pods.
+        deleted: Mutex<Vec<String>>,
+    }
+
+    /// Starts the fake API server and returns the workloads of the services
+    /// in it.
+    async fn serve(api: Arc<FakeCluster>) -> KubeWorkloads {
+        use axum::extract::{Path, Query, State};
+        use axum::routing::get;
+        type S = State<Arc<FakeCluster>>;
+        type Q = Query<HashMap<String, String>>;
+        fn list(api_version: &str, kind: &str, items: Vec<serde_json::Value>) -> axum::Json<serde_json::Value> {
+            axum::Json(serde_json::json!({"apiVersion": api_version, "kind": kind, "metadata": {}, "items": items}))
+        }
+        // The watch must list the sets with the label of the services.
+        fn labelled(q: &HashMap<String, String>, items: &Mutex<Vec<serde_json::Value>>) -> Vec<serde_json::Value> {
+            if q.get("labelSelector").map(String::as_str) == Some("app.kubernetes.io/part-of=magi") { items.lock().unwrap().clone() } else { vec![] }
+        }
+        let app = axum::Router::new()
+            .route("/api/v1/namespaces/magi/pods", get(|State(a): S| async move { list("v1", "PodList", a.pods.lock().unwrap().clone()) }))
+            .route("/api/v1/namespaces/magi/pods/{name}", axum::routing::delete(|State(a): S, Path(name): Path<String>| async move {
+                a.deleted.lock().unwrap().push(name.clone());
+                axum::Json(serde_json::json!({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name}}))
+            }))
+            .route("/apis/apps/v1/namespaces/magi/deployments", get(|State(a): S, Query(q): Q| async move {
+                list("apps/v1", "DeploymentList", labelled(&q, &a.deployments))
+            }))
+            .route("/apis/apps/v1/namespaces/magi/statefulsets", get(|State(a): S, Query(q): Q| async move {
+                list("apps/v1", "StatefulSetList", labelled(&q, &a.statefulsets))
+            }))
+            .route("/apis/apps/v1/namespaces/magi/replicasets", get(|State(a): S| async move {
+                list("apps/v1", "ReplicaSetList", a.replicasets.lock().unwrap().clone())
+            }))
+            // As the real API: the field selector selects the object of
+            // the events.
+            .route("/api/v1/namespaces/magi/events", get(|State(a): S, Query(q): Q| async move {
+                let sel = q.get("fieldSelector").cloned().unwrap_or_default();
+                let items = a.events.lock().unwrap().iter().filter(|e| sel.split(',').filter(|p| !p.is_empty()).all(|p| {
+                    let (k, v) = p.split_once('=').unwrap_or((p, ""));
+                    e["involvedObject"][k.trim_start_matches("involvedObject.")] == v
+                })).cloned().collect();
+                list("v1", "EventList", items)
+            }))
+            .with_state(api);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let cfg = kube::Config::new(url.parse().unwrap());
+        KubeWorkloads { client: kube::Client::try_from(cfg).unwrap(), namespace: "magi".into(), database: None,
+            services: Some(("app.kubernetes.io/part-of".into(), "magi".into())) }
+    }
+
+    fn labels(app: &str) -> serde_json::Value {
+        serde_json::json!({"app.kubernetes.io/part-of": "magi", "app.kubernetes.io/name": app})
+    }
+
+    fn fake_pod(name: &str, app: &str, ready: &str) -> serde_json::Value {
+        serde_json::json!({"metadata": {"name": name, "labels": labels(app)},
+            "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": ready}]}})
+    }
+
+    fn fake_deployment(name: &str, replicas: i32, conditions: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"metadata": {"name": name, "uid": format!("uid-{name}"), "labels": labels(name)},
+            "spec": {"replicas": replicas, "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
+                "template": {"metadata": {"labels": labels(name)}}},
+            "status": {"conditions": conditions}})
+    }
+
+    fn fake_statefulset(name: &str, replicas: i32) -> serde_json::Value {
+        serde_json::json!({"metadata": {"name": name, "uid": format!("uid-{name}"), "labels": labels(name)},
+            "spec": {"replicas": replicas, "serviceName": name, "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
+                "template": {"metadata": {"labels": labels(name)}}},
+            "status": {"replicas": 0}})
+    }
+
+    fn status_of(incidents: &Incidents) -> Vec<(String, bool, Option<String>)> {
+        incidents.status().unwrap().iter().map(|w| (subject(w), w.ready, w.state.clone())).collect()
+    }
+
+    /// The ServiceAccount of the queue is missing, so its ReplicaSet cannot
+    /// make a pod, and the quota stops the pod of a StatefulSet. No pod is
+    /// there to restart: after 3 minutes the watch records "unhealthy" with
+    /// the facts of the Deployment and of its newest ReplicaSet.
+    #[tokio::test]
+    async fn a_deployment_with_no_pod_is_unhealthy_without_a_restart() {
+        let refused = "pods \"corndogs-7f9-\" is forbidden: error looking up service account magi/corndogs: serviceaccount \"corndogs\" not found";
+        let api = Arc::new(FakeCluster::default());
+        *api.deployments.lock().unwrap() = vec![fake_deployment("corndogs", 1, serde_json::json!([
+            {"type": "Available", "status": "False", "reason": "MinimumReplicasUnavailable", "message": "Deployment does not have minimum availability."},
+        ]))];
+        let rs = |name: &str, revision: &str, owner: &str, message: &str| serde_json::json!({
+            "metadata": {"name": name, "uid": format!("uid-{name}"), "annotations": {"deployment.kubernetes.io/revision": revision},
+                "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": owner, "uid": format!("uid-{owner}")}]},
+            "spec": {"selector": {"matchLabels": {"app.kubernetes.io/name": owner}}},
+            "status": {"replicas": 0, "conditions": [{"type": "ReplicaFailure", "status": "True", "reason": "FailedCreate", "message": message}]},
+        });
+        // The ReplicaSet of revision 10 is the newest, not the one of
+        // revision 9. The ReplicaSet of another Deployment is not a fact.
+        *api.replicasets.lock().unwrap() = vec![
+            rs("corndogs-6c5", "9", "corndogs", "the old revision"),
+            rs("corndogs-7f9", "10", "corndogs", refused),
+            rs("web-5d4", "11", "web", "another deployment"),
+        ];
+        *api.statefulsets.lock().unwrap() = vec![fake_statefulset("search", 1)];
+        let event = |kind: &str, name: &str, type_: &str, reason: &str, message: &str, at: &str| serde_json::json!({
+            "metadata": {"name": format!("{name}.{reason}")}, "involvedObject": {"kind": kind, "name": name},
+            "type": type_, "reason": reason, "message": message, "lastTimestamp": at,
+        });
+        *api.events.lock().unwrap() = vec![
+            event("ReplicaSet", "corndogs-7f9", "Warning", "FailedCreate", format!("Error creating: {refused}").as_str(), "2026-12-07T10:00:00Z"),
+            event("Deployment", "corndogs", "Normal", "ScalingReplicaSet", "Scaled up replica set corndogs-7f9 to 1", "2026-12-07T09:59:00Z"),
+            event("Pod", "web-a", "Warning", "Unhealthy", "Readiness probe failed", "2026-12-07T10:01:00Z"),
+            event("StatefulSet", "search", "Warning", "FailedCreate",
+                "create Pod search-0 in StatefulSet search failed error: pods \"search-0\" is forbidden: exceeded quota: magi", "2026-12-07T10:00:00Z"),
+        ];
+        let k = serve(api.clone()).await;
+        let mut w = watch();
+        let incidents = Incidents::open(None).unwrap();
+        let kinds = || incidents.after(0, 10).iter().map(|i| (i.kind.clone(), i.subject.clone())).collect::<Vec<_>>();
+
+        look_once(&k, &mut w, &incidents, 0, false).await;
+        look_once(&k, &mut w, &incidents, 2 * MIN, false).await;
+        let none = Some("no pod, 1 wanted".to_string());
+        assert_eq!(status_of(&incidents), [("service/corndogs".to_string(), false, none.clone()), ("service/search".to_string(), false, none)]);
+        assert!(kinds().is_empty());
+
+        look_once(&k, &mut w, &incidents, 3 * MIN, false).await;
+        assert!(api.deleted.lock().unwrap().is_empty());
+        assert_eq!(kinds(), [("unhealthy".to_string(), "service/corndogs".to_string()), ("unhealthy".to_string(), "service/search".to_string())]);
+        let all = incidents.after(0, 10);
+        let m = &all[0].message;
+        assert!(m.starts_with("Service corndogs was not ready for 3.0 minutes: no pod, 1 wanted. The controller has no pod to restart. Facts: "), "{m}");
+        assert!(m.contains(&format!("ReplicaSet corndogs-7f9 condition ReplicaFailure True FailedCreate: {refused}")), "{m}");
+        assert!(m.contains(&format!("ReplicaSet corndogs-7f9 event: Warning FailedCreate: Error creating: {refused}")), "{m}");
+        assert!(!m.contains("the old revision") && !m.contains("another deployment") && !m.contains("Readiness probe"), "{m}");
+        assert!(all[1].message.contains("StatefulSet search event: Warning FailedCreate: create Pod search-0 in StatefulSet search failed error: pods \"search-0\" is forbidden: exceeded quota: magi"), "{}", all[1].message);
+
+        // No restart and no second incident later.
+        look_once(&k, &mut w, &incidents, 13 * MIN, false).await;
+        look_once(&k, &mut w, &incidents, 20 * MIN, false).await;
+        assert!(api.deleted.lock().unwrap().is_empty());
+        assert_eq!(kinds().len(), 2);
+
+        let d = k.diagnose("service/corndogs").await.unwrap();
+        assert!(d.pods.is_empty());
+        assert_eq!(d.workload.unwrap(), [
+            "Deployment corndogs: 1 replicas wanted, 0 ready".to_string(),
+            "Deployment corndogs condition Available False MinimumReplicasUnavailable: Deployment does not have minimum availability.".to_string(),
+            format!("ReplicaSet corndogs-7f9 condition ReplicaFailure True FailedCreate: {refused}"),
+            "Deployment corndogs event: Normal ScalingReplicaSet: Scaled up replica set corndogs-7f9 to 1".to_string(),
+            format!("ReplicaSet corndogs-7f9 event: Warning FailedCreate: Error creating: {refused}"),
+        ]);
+
+        // The ServiceAccount is there again, and the pod is ready.
+        *api.pods.lock().unwrap() = vec![fake_pod("corndogs-7f9-a", "corndogs", "True")];
+        look_once(&k, &mut w, &incidents, 21 * MIN, false).await;
+        assert_eq!(kinds().last().unwrap(), &("recovered".to_string(), "service/corndogs".to_string()));
+        assert_eq!(status_of(&incidents)[0], ("service/corndogs".to_string(), true, None));
+    }
+
+    /// A Deployment or a StatefulSet with spec.replicas 0 is no incident.
+    /// The status shows it, and the watch does not change the replicas.
+    #[tokio::test]
+    async fn a_deployment_scaled_to_0_is_no_incident() {
+        let api = Arc::new(FakeCluster::default());
+        *api.deployments.lock().unwrap() = vec![fake_deployment("web", 0, serde_json::json!([]))];
+        *api.statefulsets.lock().unwrap() = vec![fake_statefulset("search", 0)];
+        let k = serve(api.clone()).await;
+        let mut w = watch();
+        let incidents = Incidents::open(None).unwrap();
+        for t in [0, 3 * MIN, 15 * MIN] {
+            look_once(&k, &mut w, &incidents, t, false).await;
+        }
+        let scaled = Some(SCALED_TO_0.to_string());
+        assert_eq!(status_of(&incidents), [("service/search".to_string(), true, scaled.clone()), ("service/web".to_string(), true, scaled)]);
+        assert!(incidents.after(0, 10).is_empty());
+        assert!(api.deleted.lock().unwrap().is_empty());
+    }
+
+    /// A Deployment with pods keeps the rules of the pods: the watch
+    /// deletes the pod that is not ready. A Deployment with all its pods
+    /// ready is ready. A Deployment with fewer ready pods than it wants has
+    /// no pod to restart.
+    #[tokio::test]
+    async fn a_deployment_with_pods_keeps_the_restart() {
+        let api = Arc::new(FakeCluster::default());
+        *api.deployments.lock().unwrap() = vec![
+            fake_deployment("web", 1, serde_json::json!([])),
+            fake_deployment("api", 2, serde_json::json!([])),
+            fake_deployment("search", 2, serde_json::json!([])),
+        ];
+        *api.pods.lock().unwrap() = vec![
+            fake_pod("web-a", "web", "False"),
+            fake_pod("api-a", "api", "True"),
+            fake_pod("api-b", "api", "True"),
+            fake_pod("search-a", "search", "True"),
+        ];
+        let k = serve(api.clone()).await;
+        let mut w = watch();
+        let incidents = Incidents::open(None).unwrap();
+        look_once(&k, &mut w, &incidents, 0, false).await;
+        assert_eq!(status_of(&incidents), [
+            ("service/api".to_string(), true, None),
+            ("service/search".to_string(), false, Some("1 of 2 pods".to_string())),
+            ("service/web".to_string(), false, None),
+        ]);
+        look_once(&k, &mut w, &incidents, 3 * MIN, false).await;
+        assert_eq!(*api.deleted.lock().unwrap(), ["web-a"]);
+        let all = incidents.after(0, 10);
+        assert_eq!(all.iter().map(|i| (i.kind.as_str(), i.subject.as_str())).collect::<Vec<_>>(),
+            [("unhealthy", "service/search"), ("restarted", "service/web")]);
+        assert_eq!(all[1].message, "Service web was not ready for 3.0 minutes. The controller restarted it.");
     }
 }

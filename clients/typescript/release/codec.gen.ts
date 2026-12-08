@@ -732,6 +732,7 @@ export function toWorkloadCborValue(v: Workload): CborValue {
   csilMap.set("name", v.name);
   if (v.role !== undefined) csilMap.set("role", v.role);
   csilMap.set("ready", v.ready);
+  if (v.state !== undefined) csilMap.set("state", v.state);
   csilMap.set("restarts", v.restarts);
   return csilMap;
 }
@@ -743,6 +744,7 @@ export function fromWorkloadCborValue(value: CborValue): Workload {
     role: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "role")),
     ready: asBool(requireKey(value, "ready")),
     restarts: asNumber(requireKey(value, "restarts")),
+    state: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "state")),
   };
 }
 
@@ -924,6 +926,7 @@ export function toDiagnosisCborValue(v: Diagnosis): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("pods", v.pods.map((csilE): CborValue => toPodFactsCborValue(csilE)));
   csilMap.set("subject", v.subject);
+  if (v.workload !== undefined) csilMap.set("workload", v.workload);
   return csilMap;
 }
 
@@ -931,6 +934,7 @@ export function fromDiagnosisCborValue(value: CborValue): Diagnosis {
   return {
     subject: asString(requireKey(value, "subject")),
     pods: asArray(requireKey(value, "pods")).map((csilE) => fromPodFactsCborValue(csilE)),
+    workload: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "workload")),
   };
 }
 

@@ -1244,13 +1244,16 @@ func csilEncWorkload(csilV Workload, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
 	if csilV.Role != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("role"), cborText((*csilV.Role))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("ready"), cborBool(csilV.Ready)})
+	if csilV.State != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText((*csilV.State))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("restarts"), cborUint(csilV.Restarts)})
 	return csilEntries, nil
 }
@@ -1308,6 +1311,13 @@ func csilDecWorkload(csilRoot cborValue) (Workload, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Restarts = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "state"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = &csilVal
 	}
 	return csilOut, nil
 }
@@ -1778,9 +1788,12 @@ func csilEncDiagnosis(csilV Diagnosis, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 2)
+	csilEntries := make(cborMap, 0, 3)
 	csilEntries = append(csilEntries, cborEntry{cborText("pods"), csilE.val(cborEncArray(csilV.Pods, func(csilElem PodFacts) (cborValue, error) { return csilEncPodFacts(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("subject"), cborText(csilV.Subject)})
+	if csilV.Workload != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("workload"), csilE.val(cborEncArray(csilV.Workload, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -1808,6 +1821,13 @@ func csilDecDiagnosis(csilRoot cborValue) (Diagnosis, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Pods = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "workload"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Workload = csilVal
 	}
 	return csilOut, nil
 }

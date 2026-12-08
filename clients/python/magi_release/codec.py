@@ -747,6 +747,9 @@ def _encode_workload_value(v: "Workload") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["role"] = csil_x
     csil_m["ready"] = v.ready
+    csil_x = v.state
+    if csil_x is not None:
+        csil_m["state"] = csil_x
     csil_m["restarts"] = v.restarts
     return csil_m
 
@@ -758,6 +761,7 @@ def _decode_workload_value(tree: Any) -> "Workload":
         role=(None if tree.get("role") is None else _csil_expect_text(tree["role"])),
         ready=_csil_expect_bool(tree["ready"]),
         restarts=_csil_expect_uint(tree["restarts"]),
+        state=(None if tree.get("state") is None else _csil_expect_text(tree["state"])),
     )
 
 
@@ -971,6 +975,9 @@ def _encode_diagnosis_value(v: "Diagnosis") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["pods"] = [_encode_pod_facts_value(csil_e) for csil_e in v.pods]
     csil_m["subject"] = v.subject
+    csil_x = v.workload
+    if csil_x is not None:
+        csil_m["workload"] = csil_x
     return csil_m
 
 def _decode_diagnosis_value(tree: Any) -> "Diagnosis":
@@ -978,6 +985,7 @@ def _decode_diagnosis_value(tree: Any) -> "Diagnosis":
     return Diagnosis(
         subject=_csil_expect_text(tree["subject"]),
         pods=[_decode_pod_facts_value(csil_e) for csil_e in _csil_expect_array(tree["pods"])],
+        workload=(None if tree.get("workload") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["workload"])]),
     )
 
 

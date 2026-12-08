@@ -546,6 +546,11 @@ func (s *System) describeHealth(ctx context.Context, admin bool) string {
 		if w.Role != nil {
 			role = ", " + *w.Role
 		}
+		// The state tells what the pods do not: "scaled to 0", or a pod
+		// that is missing.
+		if w.State != nil {
+			role += " (" + *w.State + ")"
+		}
 		fmt.Fprintf(&b, "- %s/%s: %s%s, %d restarts\n", w.Kind, w.Name, state, role, w.Restarts)
 	}
 	return b.String()

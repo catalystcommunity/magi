@@ -18,9 +18,9 @@ non-2xx status with a JSON body `{"code": <status>, "message": "..."}`.
 | `list` | `release:read` (all), else the caller's own releases | Newest first. Default limit 50, maximum 500. |
 | `rollback` | `release:operate` | Starts a new release that restores the previous images of a `succeeded` release. When it succeeds, the old release becomes `rolled-back`. |
 | `list-targets` | `release:read` | The configured targets. |
-| `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. |
+| `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. A service whose Deployment or StatefulSet has `spec.replicas` 0 is ready, with the state `scaled to 0`. A service with a missing pod is not ready, with a state such as `no pod, 1 wanted`. |
 | `list-incidents` | `release:read` | The incidents of the watch after a sequence number, the oldest first. |
-| `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log of each container, the last 10 events. |
+| `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log of each container, the last 10 events. For a service also the facts of its Deployment or StatefulSet (`workload`): the replicas, the conditions, the conditions of the newest ReplicaSet, and the last 10 events of these objects. A service with no pod has only these facts. |
 | `restart-workload` | `release:operate` | Deletes the pods of one workload that are not ready, and records the incident `restarted`. Only a workload that the watch saw. |
 
 `release:admin`, `release:*`, and `*` permit all operations. The owner of a
@@ -74,8 +74,10 @@ images of that release.
 With `MAGI_RELEASE_DATABASE` or `MAGI_RELEASE_SERVICES`, the controller
 looks at the workloads of one namespace each 15 seconds
 (`docs/decisions/0015-health.md`). A workload is one instance of a
-CloudNativePG cluster, or all pods of one Deployment (the pods with the
-same label `app.kubernetes.io/name`). The watch is in this controller for
+CloudNativePG cluster, or all pods of one Deployment or StatefulSet (the
+pods with the same label `app.kubernetes.io/name`). The watch also lists
+the Deployments and StatefulSets with the label of `MAGI_RELEASE_SERVICES`.
+Thus it sees a service that has no pod. The watch is in this controller for
 two reasons. The controller has the access to the cluster. The controller
 keeps its records in a file, thus the watch works while the database does
 not.
@@ -88,12 +90,24 @@ broken.
 | --- | --- |
 | `failover` | The ready primary is a different instance than before. |
 | `restarted` | A database instance was not ready for 90 seconds, or a service for 3 minutes. The controller deleted the pods that were not ready. The platform starts them again with the same data. Also: a caller asked for the restart (`restart-workload`). |
-| `unhealthy` | The workload is still not ready 10 minutes after the restart, or the restart failed. The rules have no more to do. Magi looks at it with a model. |
+| `unhealthy` | The workload is still not ready 10 minutes after the restart, or the restart failed. Also: a service misses a pod for 3 minutes. The rules have no more to do. Magi looks at it with a model. |
 | `recovered` | A workload of an earlier incident is ready again. |
 
 - The controller restarts a workload one time. It restarts the workload
   again only after the workload was ready.
 - The controller does not restart a pod that is ready.
+- A service has fewer ready pods than `spec.replicas` of its Deployment
+  or StatefulSet, and no pod that is not ready. Example: the ReplicaSet
+  cannot make a pod because of a quota or a missing ServiceAccount. A
+  restart deletes pods, so it can do nothing. After 3 minutes the
+  controller records `unhealthy` with the facts of `diagnose`: the
+  conditions of the Deployment and of its newest ReplicaSet (for example
+  `FailedCreate` and its message), and their last events.
+- A Deployment or StatefulSet with `spec.replicas` 0 is not an incident.
+  The controller never changes the replicas. A person decides them.
+- The controller lists the Deployments and StatefulSets with the label of
+  the services. When it cannot list them (for example, an old Role), it
+  logs a warning and watches the pods only.
 - The controller does not act on a service while the database has no
   ready primary, or while a release runs.
 - The controller deletes a pod with 30 seconds to stop. The default of a
@@ -203,7 +217,6 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 ## Limits
 
 - One replica only. The JSON-lines file is not shared.
-- The watch sees pods only. A Deployment with no pod is not an incident.
 - The watch does not see its own controller stop.
 - One release at a time. There is no cancel operation.
 - Only Deployments, and only one container of each Deployment.

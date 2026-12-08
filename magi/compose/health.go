@@ -199,9 +199,20 @@ func healthFacts(inc releaseapi.Incident, d releaseapi.Diagnosis, all []releasea
 		}
 		fmt.Fprintf(&b, "  Last lines of the log:\n%s\n", log)
 	}
+	// A service with no pod has only the facts of its Deployment.
+	if len(d.Workload) > 0 {
+		b.WriteString("\nDeployment or StatefulSet of the part:\n")
+		for _, f := range d.Workload {
+			fmt.Fprintf(&b, "- %s\n", clip(f, 500))
+		}
+	}
 	b.WriteString("\nAll parts of the installation:\n")
 	for _, w := range all {
-		fmt.Fprintf(&b, "- %s/%s: ready %v, restarts %d %s\n", w.Kind, w.Name, w.Ready, w.Restarts, deref(w.Role))
+		fmt.Fprintf(&b, "- %s/%s: ready %v, restarts %d %s", w.Kind, w.Name, w.Ready, w.Restarts, deref(w.Role))
+		if w.State != nil {
+			fmt.Fprintf(&b, "(%s)", *w.State)
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString("\nLast releases (the newest first):\n")
 	for _, r := range rels {

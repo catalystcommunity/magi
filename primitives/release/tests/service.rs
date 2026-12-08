@@ -244,7 +244,7 @@ impl FakeWorkloads {
     fn set(&self, v: &[(&str, &str, bool)]) {
         *self.workloads.lock().unwrap() = v.iter().map(|(s, r, ok)| {
             let (kind, name) = s.split_once('/').unwrap();
-            api::Workload { name: name.into(), kind: kind.into(), role: (!r.is_empty()).then(|| r.to_string()), ready: *ok, restarts: 0 }
+            api::Workload { name: name.into(), kind: kind.into(), role: (!r.is_empty()).then(|| r.to_string()), ready: *ok, restarts: 0, state: None }
         }).collect();
     }
     fn do_restart(&self, subject: &str) -> anyhow::Result<Vec<String>> {
@@ -258,7 +258,7 @@ impl FakeWorkloads {
         Ok(api::Diagnosis { subject: subject.into(), pods: vec![api::PodFacts {
             name: "web-a".into(), phase: "Running".into(), ready: false, restarts: 7, state: "waiting: CrashLoopBackOff".into(),
             last_exit: Some("Error exit code 1".into()), log: "panic: no config\n".into(), events: vec!["Warning BackOff: restarting".into()],
-        }] })
+        }], workload: None })
     }
 }
 

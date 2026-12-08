@@ -22,6 +22,8 @@ type healthRelease struct {
 	releases  []releaseapi.Release
 	log       string
 	did       []string
+	// workloads are the parts. Without them: web is not ready, db-1 is.
+	workloads []releaseapi.Workload
 }
 
 func (f *healthRelease) ListIncidents(_ context.Context, r releaseapi.ListIncidentsRequest) (releaseapi.ListIncidentsResponse, error) {
@@ -41,6 +43,9 @@ func (f *healthRelease) Diagnose(_ context.Context, r releaseapi.DiagnoseRequest
 }
 
 func (f *healthRelease) HealthStatus(context.Context, releaseapi.HealthStatusRequest) (releaseapi.HealthStatusResponse, error) {
+	if f.workloads != nil {
+		return releaseapi.HealthStatusResponse{Watched: true, Workloads: f.workloads}, nil
+	}
 	return releaseapi.HealthStatusResponse{Watched: true, Workloads: []releaseapi.Workload{{Name: "web", Kind: "service"}, {Name: "db-1", Kind: "database", Role: ptr("primary"), Ready: true}}}, nil
 }
 
@@ -222,4 +227,54 @@ func (m *schemaModel) ChatSchema(_ context.Context, msgs []model.Message, _ map[
 	m.calls++
 	m.seen = append(m.seen, msgs)
 	return model.Message{Role: "assistant", Content: m.reply(msgs)}, nil
+}
+
+// A service with no pod: the facts for the model have the facts of its
+// Deployment, and each part shows its state.
+func TestHealthFactsOfAServiceWithNoPod(t *testing.T) {
+	inc := releaseapi.Incident{Seq: 5, Kind: "unhealthy", Subject: "service/corndogs", Message: "Service corndogs was not ready for 3.0 minutes: no pod, 1 wanted.", AtMs: nowMs()}
+	d := releaseapi.Diagnosis{Subject: "service/corndogs", Pods: []releaseapi.PodFacts{}, Workload: []string{
+		"Deployment corndogs: 1 replicas wanted, 0 ready",
+		`ReplicaSet corndogs-7f9 condition ReplicaFailure True FailedCreate: serviceaccount "corndogs" not found`,
+	}}
+	all := []releaseapi.Workload{
+		{Name: "corndogs", Kind: "service", State: ptr("no pod, 1 wanted")},
+		{Name: "web", Kind: "service", Ready: true, State: ptr("scaled to 0")},
+		{Name: "db-1", Kind: "database", Role: ptr("primary"), Ready: true},
+	}
+	out := healthFacts(inc, d, all, nil)
+	for _, want := range []string{
+		"Deployment or StatefulSet of the part:\n- Deployment corndogs: 1 replicas wanted, 0 ready\n" +
+			"- ReplicaSet corndogs-7f9 condition ReplicaFailure True FailedCreate: serviceaccount \"corndogs\" not found\n",
+		"- service/corndogs: ready false, restarts 0 (no pod, 1 wanted)\n",
+		"- service/web: ready true, restarts 0 (scaled to 0)\n",
+		"- database/db-1: ready true, restarts 0 primary\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("facts have no %q:\n%s", want, out)
+		}
+	}
+}
+
+// An admin sees the state of each part through the transport: a service
+// that is scaled to 0 and a service with no pod.
+func TestHealthShowsTheStateOfAPart(t *testing.T) {
+	rel := &healthRelease{workloads: []releaseapi.Workload{
+		{Name: "corndogs", Kind: "service", State: ptr("no pod, 1 wanted")},
+		{Name: "web", Kind: "service", Ready: true, State: ptr("scaled to 0")},
+	}}
+	admin := "user:admin@example.local"
+	sys, _, _ := adminEnv(t, Config{Admins: []string{admin}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ReleaseService": releaseapi.ReleaseServiceOps(rel),
+	})
+	out, _ := sys.describeSystem(context.Background(), admin, "health", "", time.Now())
+	for _, want := range []string{
+		"1 of 2 parts are not ready: service/corndogs.\n",
+		"- service/corndogs: NOT ready (no pod, 1 wanted), 0 restarts\n",
+		"- service/web: ready (scaled to 0), 0 restarts\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("health has no %q:\n%s", want, out)
+		}
+	}
 }

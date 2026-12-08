@@ -82,6 +82,7 @@ type Workload struct {
 	Role     *string `json:"role,omitempty" yaml:"role,omitempty"`
 	Ready    bool    `json:"ready" yaml:"ready"`
 	Restarts uint64  `json:"restarts" yaml:"restarts"`
+	State    *string `json:"state,omitempty" yaml:"state,omitempty"`
 }
 
 // Incident represents a structured data type
@@ -134,8 +135,9 @@ type DiagnoseRequest struct {
 
 // Diagnosis represents a structured data type
 type Diagnosis struct {
-	Subject string     `json:"subject" yaml:"subject"`
-	Pods    []PodFacts `json:"pods" yaml:"pods"`
+	Subject  string     `json:"subject" yaml:"subject"`
+	Pods     []PodFacts `json:"pods" yaml:"pods"`
+	Workload []string   `json:"workload,omitempty" yaml:"workload,omitempty"`
 }
 
 // RestartWorkloadRequest represents a structured data type
