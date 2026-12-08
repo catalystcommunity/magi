@@ -422,7 +422,7 @@ func TestStaticBinary(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module tiny\n\ngo 1.21\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)
-	gobuild := exec.Command("go", "build", "-o", "static", ".")
+	gobuild := exec.Command("go", "build", "-buildvcs=false", "-o", "static", ".")
 	gobuild.Dir = dir
 	gobuild.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
 	if b, err := gobuild.CombinedOutput(); err != nil {
