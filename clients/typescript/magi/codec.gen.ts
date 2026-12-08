@@ -3880,11 +3880,13 @@ export function toAdminInferenceStatusCborValue(v: AdminInferenceStatus): CborVa
   csilMap.set("models", v.models);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   csilMap.set("engines", v.engines);
+  if (v.version !== undefined) csilMap.set("version", v.version);
   csilMap.set("in_flight", v.inFlight);
   if (v.engineMib !== undefined) csilMap.set("engine_mib", v.engineMib);
   if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
   csilMap.set("model_files", v.modelFiles.map((csilE): CborValue => toAdminModelFileCborValue(csilE)));
   if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
+  if (v.updateError !== undefined) csilMap.set("update_error", v.updateError);
   if (v.holdUntilMs !== undefined) csilMap.set("hold_until_ms", v.holdUntilMs);
   return csilMap;
 }
@@ -3903,6 +3905,8 @@ export function fromAdminInferenceStatusCborValue(value: CborValue): AdminInfere
     engines: asArray(requireKey(value, "engines")).map((csilE) => asString(csilE)),
     holdUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
     modelFiles: asArray(requireKey(value, "model_files")).map((csilE) => fromAdminModelFileCborValue(csilE)),
+    version: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "version")),
+    updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
   };
 }
 
@@ -3965,12 +3969,14 @@ export function fromAdminInferenceHostsRequestCbor(bytes: Uint8Array): AdminInfe
 export function toAdminInferenceHostsResponseCborValue(v: AdminInferenceHostsResponse): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("hosts", v.hosts.map((csilE): CborValue => toAdminInferenceHostCborValue(csilE)));
+  if (v.release !== undefined) csilMap.set("release", v.release);
   return csilMap;
 }
 
 export function fromAdminInferenceHostsResponseCborValue(value: CborValue): AdminInferenceHostsResponse {
   return {
     hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminInferenceHostCborValue(csilE)),
+    release: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "release")),
   };
 }
 

@@ -31,6 +31,9 @@ func (c *cli) admin(args []string) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(res.Hosts)
 	}
+	if res.Release != nil {
+		fmt.Printf("Inference host release: %s\n", *res.Release)
+	}
 	if len(res.Hosts) == 0 {
 		fmt.Println("No inference host connected to this Magi since it started.")
 		return nil
@@ -59,6 +62,15 @@ func printHosts(out io.Writer, hosts []magiapi.AdminInferenceHost) error {
 				state += " (" + *st.Reason + ")"
 			}
 			facts = append(facts, state, fmt.Sprintf("%d in flight", st.InFlight))
+			// A host program from before the updates reports no version.
+			if st.Version != nil {
+				facts = append(facts, "version "+*st.Version)
+			} else {
+				facts = append(facts, "version unknown")
+			}
+			if st.UpdateError != nil {
+				facts = append(facts, "update error: "+*st.UpdateError)
+			}
 		}
 		fmt.Fprintf(w, "%s\thost\t%s\t%s\n", h.Name, h.Name, strings.Join(facts, ", "))
 		if st == nil {

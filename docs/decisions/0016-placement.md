@@ -59,6 +59,11 @@ person can make such a list with no Magi.
       to, and goes back to its first engine after a hold (`load`). Magi
       loads the model that a code change names or prefers
       (`magi/compose/placement.go`).
+- [x] Each host runs the current version of the host program: a host
+      updates itself to the inference host release of Magi, and goes back
+      to its old version when the new one does not start. The admin
+      report shows the version and the update error of each host
+      (`primitives/inference/README.md`, "Updates").
 - [ ] A host runs more than one engine at the same time when the memory
       permits. It gets a file that it does not have from the artifacts.
 - [ ] The registry has models with no host in the name, and the routes of

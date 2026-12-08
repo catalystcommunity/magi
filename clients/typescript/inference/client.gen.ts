@@ -2,11 +2,37 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { DecideRequest, DecideResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
-import { fromDecideResponseCbor, fromStatusCbor, toDecideRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
+import type { DecideRequest, DecideResponse, HostHelloRequest, HostHelloResponse, HostPackageRequest, HostPackageResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import { fromDecideResponseCbor, fromHostHelloResponseCbor, fromHostPackageResponseCbor, fromStatusCbor, toDecideRequestCbor, toHostHelloRequestCbor, toHostPackageRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
+}
+
+export class InferenceReleaseClient {
+  private readonly t: ServiceTransport;
+
+  constructor(t: ServiceTransport) {
+    this.t = t;
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  hello(req: HostHelloRequest): HostHelloResponse {
+    const csilResp = this.t.call("InferenceReleaseService", "hello", toHostHelloRequestCbor(req));
+    return fromHostHelloResponseCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  getPackage(req: HostPackageRequest): HostPackageResponse {
+    const csilResp = this.t.call("InferenceReleaseService", "get-package", toHostPackageRequestCbor(req));
+    return fromHostPackageResponseCbor(csilResp);
+  }
 }
 
 export class InferenceClient {
@@ -54,8 +80,10 @@ export class InferenceClient {
 }
 
 export class ApiClient {
+  readonly inferenceRelease: InferenceReleaseClient;
   readonly inference: InferenceClient;
   constructor(t: ServiceTransport) {
+    this.inferenceRelease = new InferenceReleaseClient(t);
     this.inference = new InferenceClient(t);
   }
 }

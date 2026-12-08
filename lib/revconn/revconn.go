@@ -313,6 +313,11 @@ type Agent struct {
 	Log   *slog.Logger
 	// HTTP opens the connections. It must use HTTP/1.1. The default does.
 	HTTP *http.Client
+	// OnConnect, if set, runs in its own goroutine each time the agent
+	// connects: at the first connection, and after a time with no
+	// connection (the server was away). An inference host asks Magi for
+	// its release then.
+	OnConnect func()
 }
 
 // Serve keeps Idle connections open and serves h on them until ctx ends.
@@ -363,6 +368,9 @@ func (a *Agent) Serve(ctx context.Context, h http.Handler) error {
 		if !connected {
 			log.Info("revconn connected", "url", a.URL)
 			connected = true
+			if a.OnConnect != nil {
+				go a.OnConnect()
+			}
 		}
 		backoff = time.Second
 		// The slot is free again at the first byte of a request, or when

@@ -6,6 +6,20 @@ from typing import Optional, List, Dict, Any, Union
 import json
 
 
+def _csil_json_bytes_out(value: Any) -> str:
+    import base64
+
+    return base64.b64encode(bytes(value)).decode("ascii")
+
+
+def _csil_json_bytes_in(value: Any) -> bytes:
+    import base64
+
+    if not isinstance(value, str):
+        raise ValueError(f"expected base64 text, got {type(value).__name__}")
+    return base64.b64decode(value, validate=True)
+
+
 @dataclass
 class Gpu:
     name: str
@@ -100,6 +114,8 @@ class Status:
     loadable: Optional[List[str]] = None
     hold_until_ms: Optional[int] = None
     model_files: Optional[List[ModelFile]] = None
+    version: Optional[str] = None
+    update_error: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -127,12 +143,16 @@ class Status:
             result['hold_until_ms'] = self.hold_until_ms
         if hasattr(self, 'model_files') and self.model_files is not None:
             result['model_files'] = [item0.to_dict() for item0 in self.model_files]
+        if hasattr(self, 'version') and self.version is not None:
+            result['version'] = self.version
+        if hasattr(self, 'update_error') and self.update_error is not None:
+            result['update_error'] = self.update_error
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Status':
         """Create instance from dictionary."""
-        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), loadable=data.get('loadable'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [ModelFile.from_dict(item0) for item0 in data['model_files']]))
+        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), loadable=data.get('loadable'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [ModelFile.from_dict(item0) for item0 in data['model_files']]), version=data.get('version'), update_error=data.get('update_error'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -363,6 +383,155 @@ class DecideResponse:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'DecideResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostHelloRequest:
+    version: str
+    os: str
+    arch: str
+    update_error: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'version') and self.version is not None:
+            result['version'] = self.version
+        if hasattr(self, 'os') and self.os is not None:
+            result['os'] = self.os
+        if hasattr(self, 'arch') and self.arch is not None:
+            result['arch'] = self.arch
+        if hasattr(self, 'update_error') and self.update_error is not None:
+            result['update_error'] = self.update_error
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostHelloRequest':
+        """Create instance from dictionary."""
+        return cls(version=data.get('version'), os=data.get('os'), arch=data.get('arch'), update_error=data.get('update_error'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostHelloRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostUpdate:
+    version: str
+    digest: str
+    size: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'version') and self.version is not None:
+            result['version'] = self.version
+        if hasattr(self, 'digest') and self.digest is not None:
+            result['digest'] = self.digest
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostUpdate':
+        """Create instance from dictionary."""
+        return cls(version=data.get('version'), digest=data.get('digest'), size=data.get('size'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostUpdate':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostHelloResponse:
+    update: Optional[HostUpdate] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'update') and self.update is not None:
+            result['update'] = self.update.to_dict()
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostHelloResponse':
+        """Create instance from dictionary."""
+        return cls(update=(None if data.get('update') is None else HostUpdate.from_dict(data['update'])))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostHelloResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostPackageRequest:
+    version: str
+    os: str
+    arch: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'version') and self.version is not None:
+            result['version'] = self.version
+        if hasattr(self, 'os') and self.os is not None:
+            result['os'] = self.os
+        if hasattr(self, 'arch') and self.arch is not None:
+            result['arch'] = self.arch
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostPackageRequest':
+        """Create instance from dictionary."""
+        return cls(version=data.get('version'), os=data.get('os'), arch=data.get('arch'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostPackageRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostPackageResponse:
+    digest: str
+    body: bytes
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'digest') and self.digest is not None:
+            result['digest'] = self.digest
+        if hasattr(self, 'body') and self.body is not None:
+            result['body'] = _csil_json_bytes_out(self.body)
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostPackageResponse':
+        """Create instance from dictionary."""
+        return cls(digest=data.get('digest'), body=(None if data.get('body') is None else _csil_json_bytes_in(data['body'])))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostPackageResponse':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

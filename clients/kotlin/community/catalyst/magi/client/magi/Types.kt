@@ -1287,7 +1287,10 @@ data class AdminInferenceStatus(
     // wire key: hold_until_ms
     val holdUntilMs: ULong? = null,
     // wire key: model_files
-    val modelFiles: List<AdminModelFile>
+    val modelFiles: List<AdminModelFile>,
+    val version: String? = null,
+    // wire key: update_error
+    val updateError: String? = null
 )
 
 /** AdminInferenceHost record. */
@@ -1307,7 +1310,8 @@ class AdminInferenceHostsRequest
 
 /** AdminInferenceHostsResponse record. */
 data class AdminInferenceHostsResponse(
-    val hosts: List<AdminInferenceHost>
+    val hosts: List<AdminInferenceHost>,
+    val release: String? = null
 )
 
 /** PutRunnerPackageRequest record. */

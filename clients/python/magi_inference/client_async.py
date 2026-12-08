@@ -47,3 +47,16 @@ class InferenceAsyncClient:
         """decide"""
         return DecideResponse.from_cbor(await self._transport.call("InferenceService", "decide", req.to_cbor()))
 
+class InferenceReleaseAsyncClient:
+    """Typed client for the InferenceReleaseService service."""
+    def __init__(self, transport: AsyncTransport):
+        self._transport = transport
+
+    async def hello(self, req: HostHelloRequest) -> HostHelloResponse:
+        """hello"""
+        return HostHelloResponse.from_cbor(await self._transport.call("InferenceReleaseService", "hello", req.to_cbor()))
+
+    async def get_package(self, req: HostPackageRequest) -> HostPackageResponse:
+        """get-package"""
+        return HostPackageResponse.from_cbor(await self._transport.call("InferenceReleaseService", "get-package", req.to_cbor()))
+

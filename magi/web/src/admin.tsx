@@ -139,15 +139,17 @@ export function AdminRunView(props: { id: string }) {
 // each host that connected to it since it started, and waits 3 s for each.
 export function AdminHosts() {
   const [hosts, setHosts] = createSignal<AdminInferenceHost[] | null>(null);
+  const [release, setRelease] = createSignal("");
   const [error, setError] = createSignal("");
   const load = () => magi.adminInferenceHosts({}).then(
-    (r) => { setError(""); setHosts(r.hosts); }, (e) => setError(errText(e)));
+    (r) => { setError(""); setHosts(r.hosts); setRelease(r.release ?? ""); }, (e) => setError(errText(e)));
   load();
   return <section class="page">
     <a class="back" href="#/admin">Admin</a>
     <h1>Inference hosts</h1>
     <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error.</p>
     <div class="actions"><button onClick={load}>Refresh</button></div>
+    <Show when={release}><p>The hosts must run release {release}. A host with a different version updates itself when no request is in flight.</p></Show>
     <Show when={error}><p class="error">Could not read the hosts: {error}</p></Show>
     <Show when={hosts} fallback={<Show when={() => !error()}><p class="quiet">Loading.</p></Show>}>
       <Show when={() => hosts()!.length} fallback={<p class="empty">No inference host connected since Magi started.</p>}>
@@ -170,7 +172,9 @@ function HostReport(props: { h: AdminInferenceHost }) {
 function HostStatus(props: { st: AdminInferenceStatus }) {
   const st = props.st;
   return <>
-    <p>{`State ${st.state}` + (st.reason ? ` (${st.reason})` : "") + `. ${st.inFlight} requests in flight.`}</p>
+    <p>{`State ${st.state}` + (st.reason ? ` (${st.reason})` : "") + `. ${st.inFlight} requests in flight. ` +
+      (st.version ? `Version ${st.version}.` : "Version unknown: the host program is from before the updates.")}</p>
+    {st.updateError ? <p class="error">The last update failed: {st.updateError}</p> : ""}
     <h3>GPUs</h3>
     {st.gpus.length ? <ul class="gpus">
       <For each={st.gpus}>{(g: AdminInferenceGpu) =>

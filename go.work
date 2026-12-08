@@ -4,6 +4,7 @@ use (
 	./lib/authn
 	./lib/revconn
 	./lib/rpc
+	./lib/selfupdate
 	./magi
 	./primitives/artifacts
 	./primitives/conversation

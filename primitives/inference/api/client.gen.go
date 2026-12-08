@@ -94,3 +94,39 @@ func (c *InferenceClient) Decide(ctx context.Context, req DecideRequest) (Decide
 	}
 	return DecodeDecideResponse(csilResp)
 }
+
+// InferenceReleaseClient is a typed client for the InferenceReleaseService service. The client owns
+// (de)serialization via the generated codec; the transport only moves bytes.
+type InferenceReleaseClient struct {
+	transport Transport
+}
+
+func NewInferenceReleaseClient(transport Transport) *InferenceReleaseClient {
+	return &InferenceReleaseClient{transport: transport}
+}
+
+func (c *InferenceReleaseClient) Hello(ctx context.Context, req HostHelloRequest) (HostHelloResponse, error) {
+	var csilZero HostHelloResponse
+	csilReq, csilErr := EncodeHostHelloRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "InferenceReleaseService", "hello", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeHostHelloResponse(csilResp)
+}
+
+func (c *InferenceReleaseClient) GetPackage(ctx context.Context, req HostPackageRequest) (HostPackageResponse, error) {
+	var csilZero HostPackageResponse
+	csilReq, csilErr := EncodeHostPackageRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "InferenceReleaseService", "get-package", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeHostPackageResponse(csilResp)
+}

@@ -764,6 +764,8 @@ AdminInferenceStatus = {
   engines: [* text],
   ? hold_until_ms: uint,
   model_files: [* AdminModelFile],
+  ? version: text,
+  ? update_error: text,
 }
 ;;; A host that connected to this Magi process since it started.
 ;;; connected: the host has a connection now, or it opened one in the last
@@ -780,8 +782,12 @@ AdminInferenceHost = {
   at_ms: uint,
 }
 AdminInferenceHostsRequest = { }
-;;; hosts: by name.
-AdminInferenceHostsResponse = { hosts: [* AdminInferenceHost] }
+;;; hosts: by name. release: the inference host release that the hosts
+;;; must run (InferenceReleaseService of contracts/inference.csil). A host
+;;; with a different version updates itself when no request is in flight.
+;;; A host whose update failed tells why in update_error, and runs its old
+;;; version.
+AdminInferenceHostsResponse = { hosts: [* AdminInferenceHost], ? release: text }
 
 ;;; Operator calls (scope "magi:operate", or a subject in MAGI_ADMINS).
 ;;; A runner package is a gzip tar file with magi-runner and apprentice/.

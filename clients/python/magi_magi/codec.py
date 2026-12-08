@@ -4645,6 +4645,9 @@ def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any,
     if csil_x is not None:
         csil_m["reason"] = csil_x
     csil_m["engines"] = v.engines
+    csil_x = v.version
+    if csil_x is not None:
+        csil_m["version"] = csil_x
     csil_m["in_flight"] = v.in_flight
     csil_x = v.engine_mib
     if csil_x is not None:
@@ -4656,6 +4659,9 @@ def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any,
     csil_x = v.last_used_ms
     if csil_x is not None:
         csil_m["last_used_ms"] = csil_x
+    csil_x = v.update_error
+    if csil_x is not None:
+        csil_m["update_error"] = csil_x
     csil_x = v.hold_until_ms
     if csil_x is not None:
         csil_m["hold_until_ms"] = csil_x
@@ -4676,6 +4682,8 @@ def _decode_admin_inference_status_value(tree: Any) -> "AdminInferenceStatus":
         engines=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
         hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
         model_files=[_decode_admin_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])],
+        version=(None if tree.get("version") is None else _csil_expect_text(tree["version"])),
+        update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
     )
 
 
@@ -4750,12 +4758,16 @@ AdminInferenceHostsRequest.from_cbor = staticmethod(_admin_inference_hosts_reque
 def _encode_admin_inference_hosts_response_value(v: "AdminInferenceHostsResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["hosts"] = [_encode_admin_inference_host_value(csil_e) for csil_e in v.hosts]
+    csil_x = v.release
+    if csil_x is not None:
+        csil_m["release"] = csil_x
     return csil_m
 
 def _decode_admin_inference_hosts_response_value(tree: Any) -> "AdminInferenceHostsResponse":
     tree = _csil_expect_map(tree)
     return AdminInferenceHostsResponse(
         hosts=[_decode_admin_inference_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
+        release=(None if tree.get("release") is None else _csil_expect_text(tree["release"])),
     )
 
 

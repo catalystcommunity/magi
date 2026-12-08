@@ -33,6 +33,8 @@ type fakePages struct {
 	tasks   []magiapi.Task
 	know    magiapi.QueryKnowledgeResponse
 	hosts   []magiapi.AdminInferenceHost
+	// hostRelease is the inference host release of admin-inference-hosts.
+	hostRelease *string
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {

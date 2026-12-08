@@ -2,11 +2,37 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { DecideRequest, DecideResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
-import { fromDecideResponseCbor, fromStatusCbor, toDecideRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
+import type { DecideRequest, DecideResponse, HostHelloRequest, HostHelloResponse, HostPackageRequest, HostPackageResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import { fromDecideResponseCbor, fromHostHelloResponseCbor, fromHostPackageResponseCbor, fromStatusCbor, toDecideRequestCbor, toHostHelloRequestCbor, toHostPackageRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
 
 export interface AsyncServiceTransport {
   call(service: string, op: string, req: Uint8Array): Promise<Uint8Array>;
+}
+
+export class InferenceReleaseAsyncClient {
+  private readonly t: AsyncServiceTransport;
+
+  constructor(t: AsyncServiceTransport) {
+    this.t = t;
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async hello(req: HostHelloRequest): Promise<HostHelloResponse> {
+    const csilResp = await this.t.call("InferenceReleaseService", "hello", toHostHelloRequestCbor(req));
+    return fromHostHelloResponseCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async getPackage(req: HostPackageRequest): Promise<HostPackageResponse> {
+    const csilResp = await this.t.call("InferenceReleaseService", "get-package", toHostPackageRequestCbor(req));
+    return fromHostPackageResponseCbor(csilResp);
+  }
 }
 
 export class InferenceAsyncClient {
@@ -54,8 +80,10 @@ export class InferenceAsyncClient {
 }
 
 export class AsyncApiClient {
+  readonly inferenceRelease: InferenceReleaseAsyncClient;
   readonly inference: InferenceAsyncClient;
   constructor(t: AsyncServiceTransport) {
+    this.inferenceRelease = new InferenceReleaseAsyncClient(t);
     this.inference = new InferenceAsyncClient(t);
   }
 }

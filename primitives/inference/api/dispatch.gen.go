@@ -4,6 +4,34 @@ package inferenceapi
 
 import "context"
 
+// InferenceReleaseServiceOps returns the server dispatch table for InferenceReleaseService.
+func InferenceReleaseServiceOps(impl InferenceReleaseService) map[string]func(context.Context, []byte) ([]byte, error) {
+	return map[string]func(context.Context, []byte) ([]byte, error){
+		"hello": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeHostHelloRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.Hello(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeHostHelloResponse(resp)
+		},
+		"get-package": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeHostPackageRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.GetPackage(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeHostPackageResponse(resp)
+		},
+	}
+}
+
 // InferenceServiceOps returns the server dispatch table for InferenceService.
 func InferenceServiceOps(impl InferenceService) map[string]func(context.Context, []byte) ([]byte, error) {
 	return map[string]func(context.Context, []byte) ([]byte, error){

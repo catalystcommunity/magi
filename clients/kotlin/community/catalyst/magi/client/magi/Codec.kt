@@ -3778,11 +3778,13 @@ fun AdminInferenceStatus.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("models") to CborValue.CArray((this.models).map { csilE -> CborValue.CText(csilE) }))
     this.reason?.let { csilV -> csilEntries.add(CborValue.CText("reason") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("engines") to CborValue.CArray((this.engines).map { csilE -> CborValue.CText(csilE) }))
+    this.version?.let { csilV -> csilEntries.add(CborValue.CText("version") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("in_flight") to CborValue.CUint(this.inFlight))
     this.engineMib?.let { csilV -> csilEntries.add(CborValue.CText("engine_mib") to CborValue.CUint(csilV)) }
     this.startedMs?.let { csilV -> csilEntries.add(CborValue.CText("started_ms") to CborValue.CUint(csilV)) }
     csilEntries.add(CborValue.CText("model_files") to CborValue.CArray((this.modelFiles).map { csilE -> csilE.toCborValue() }))
     this.lastUsedMs?.let { csilV -> csilEntries.add(CborValue.CText("last_used_ms") to CborValue.CUint(csilV)) }
+    this.updateError?.let { csilV -> csilEntries.add(CborValue.CText("update_error") to CborValue.CText(csilV)) }
     this.holdUntilMs?.let { csilV -> csilEntries.add(CborValue.CText("hold_until_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -3804,7 +3806,9 @@ fun adminInferenceStatusFromCborValue(cbor: CborValue): AdminInferenceStatus {
     val engines = CsilCbor.asArray(CsilCbor.require(cbor, "engines")).map { csilE -> CsilCbor.asText(csilE) }
     val holdUntilMs = CsilCbor.mapGet(cbor, "hold_until_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val modelFiles = CsilCbor.asArray(CsilCbor.require(cbor, "model_files")).map { csilE -> adminModelFileFromCborValue(csilE) }
-    return AdminInferenceStatus(state = state, reason = reason, model = model, inFlight = inFlight, lastUsedMs = lastUsedMs, startedMs = startedMs, gpus = gpus, engineMib = engineMib, models = models, engines = engines, holdUntilMs = holdUntilMs, modelFiles = modelFiles)
+    val version = CsilCbor.mapGet(cbor, "version")?.let { csilV -> CsilCbor.asText(csilV) }
+    val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
+    return AdminInferenceStatus(state = state, reason = reason, model = model, inFlight = inFlight, lastUsedMs = lastUsedMs, startedMs = startedMs, gpus = gpus, engineMib = engineMib, models = models, engines = engines, holdUntilMs = holdUntilMs, modelFiles = modelFiles, version = version, updateError = updateError)
 }
 
 /** Decode CSIL CBOR bytes into a AdminInferenceStatus. */
@@ -3860,6 +3864,7 @@ fun adminInferenceHostsRequestFromCbor(bytes: ByteArray): AdminInferenceHostsReq
 fun AdminInferenceHostsResponse.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("hosts") to CborValue.CArray((this.hosts).map { csilE -> csilE.toCborValue() }))
+    this.release?.let { csilV -> csilEntries.add(CborValue.CText("release") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -3869,7 +3874,8 @@ fun AdminInferenceHostsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCbo
 /** Reconstruct a AdminInferenceHostsResponse from a decoded CBOR value tree. */
 fun adminInferenceHostsResponseFromCborValue(cbor: CborValue): AdminInferenceHostsResponse {
     val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminInferenceHostFromCborValue(csilE) }
-    return AdminInferenceHostsResponse(hosts = hosts)
+    val release = CsilCbor.mapGet(cbor, "release")?.let { csilV -> CsilCbor.asText(csilV) }
+    return AdminInferenceHostsResponse(hosts = hosts, release = release)
 }
 
 /** Decode CSIL CBOR bytes into a AdminInferenceHostsResponse. */

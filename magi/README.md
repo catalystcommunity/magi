@@ -831,6 +831,12 @@ links to one release in `releases/`.
 
 The launcher itself changes only with `tools/install-runner.sh`.
 
+The code of the releases, the trial, and the launcher is in
+`lib/selfupdate`. Inference hosts update in the same way, with their own
+release (`primitives/inference/README.md`, "Updates"). The merge step
+builds the inference host packages only when the change touches the
+inference host program (`compose.InferenceChanged`).
+
 ## Dispatch and event turns
 
 Work that continues after the turn or the request that started it (a

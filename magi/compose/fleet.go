@@ -375,9 +375,34 @@ func (s *System) isOperator(ctx context.Context) error {
 	return rpc.Denied("an operator call needs scope %s", ScopeOperate)
 }
 
-// runnerRelease is the manifest of a runner release. Packages maps
-// "<os>/<arch>" to the package digest.
-type runnerRelease struct {
+// fleetProgram is a program that Magi releases to the machines of its
+// fleet (lib/selfupdate): the runners and the inference hosts. Each one
+// has its own packages and releases.
+type fleetProgram struct {
+	name                     string // in messages
+	packageKind, releaseKind string // artifact labels
+	// vars is the prefix of the task variables of the packages that the
+	// merge step built (runner.Program.Name).
+	vars string
+	// versionOut and keptOut are the outputs of the rollout step: the new
+	// release, or the newer release that stays.
+	versionOut, keptOut string
+	// rolledOut tells the person about the new release (%s: the version).
+	rolledOut string
+}
+
+var (
+	runnerProgram = fleetProgram{name: "runner", packageKind: kindRunnerPackage, releaseKind: kindRunnerRelease,
+		vars: "runner", versionOut: "rollout.version", keptOut: "rollout.kept",
+		rolledOut: "The runner code changed, so runners update to %s when they are idle. A runner that fails its test goes back to its old release."}
+	inferenceProgram = fleetProgram{name: "inference host", packageKind: kindInferencePackage, releaseKind: kindInferenceRelease,
+		vars: "inference", versionOut: "rollout.inference", keptOut: "rollout.inference.kept",
+		rolledOut: "The inference host code changed, so the inference hosts update to %s when no request is in flight. A host that fails to start the new version goes back to its old one."}
+)
+
+// fleetRelease is the manifest of a release of a fleet program. Packages
+// maps "<os>/<arch>" to the package digest.
+type fleetRelease struct {
 	Version  string            `json:"version"`
 	Packages map[string]string `json:"packages"`
 	// setMs is when the release was set. It is not in the stored record.
@@ -386,32 +411,34 @@ type runnerRelease struct {
 
 // Artifact labels of fleet records. Magi owns these artifacts.
 const (
-	kindRunnerPackage = "runner-package"
-	kindRunnerRelease = "runner-release"
-	kindAppRelease    = "app-release"
+	kindRunnerPackage    = "runner-package"
+	kindRunnerRelease    = "runner-release"
+	kindInferencePackage = "inference-package"
+	kindInferenceRelease = "inference-release"
+	kindAppRelease       = "app-release"
 )
 
-func (s *System) putRunnerPackage(ctx context.Context, version, goos, arch string, body []byte) (string, error) {
+func (s *System) putFleetPackage(ctx context.Context, p fleetProgram, version, goos, arch string, body []byte) (string, error) {
 	if version == "" || goos == "" || arch == "" || len(body) == 0 {
 		return "", rpc.Invalid("version, os, arch, and body are required")
 	}
 	a, err := s.Artifacts.Put(s.AsService(ctx), artifactsapi.PutRequest{MediaType: "application/gzip", Body: body,
-		Labels: map[string]string{"kind": kindRunnerPackage, "version": version, "os": goos, "arch": arch}})
+		Labels: map[string]string{"kind": p.packageKind, "version": version, "os": goos, "arch": arch}})
 	if err != nil {
 		return "", err
 	}
 	return a.Digest, nil
 }
 
-// runnerPackages returns the package digests of version by "<os>/<arch>".
-func (s *System) runnerPackages(ctx context.Context, version string) (map[string]string, error) {
+// fleetPackages returns the package digests of version of p by "<os>/<arch>".
+func (s *System) fleetPackages(ctx context.Context, p fleetProgram, version string) (map[string]string, error) {
 	res, err := s.Artifacts.List(s.AsService(ctx), artifactsapi.ListRequest{LabelKey: ptr("version"), LabelValue: ptr(version), Limit: ptr(uint64(100))})
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
 	for _, a := range res.Artifacts {
-		if a.Labels["kind"] == kindRunnerPackage {
+		if a.Labels["kind"] == p.packageKind {
 			key := a.Labels["os"] + "/" + a.Labels["arch"]
 			if _, ok := out[key]; !ok { // newest first
 				out[key] = a.Digest
@@ -421,42 +448,81 @@ func (s *System) runnerPackages(ctx context.Context, version string) (map[string
 	return out, nil
 }
 
-// setRunnerRelease makes version the release that runners run.
-func (s *System) setRunnerRelease(ctx context.Context, version string) (runnerRelease, error) {
-	pk, err := s.runnerPackages(ctx, version)
+// setFleetRelease makes version the release of p that the machines run.
+func (s *System) setFleetRelease(ctx context.Context, p fleetProgram, version string) (fleetRelease, error) {
+	pk, err := s.fleetPackages(ctx, p, version)
 	if err != nil {
-		return runnerRelease{}, err
+		return fleetRelease{}, err
 	}
 	if len(pk) == 0 {
-		return runnerRelease{}, rpc.Invalid("runner release %s has no packages", version)
+		return fleetRelease{}, rpc.Invalid("%s release %s has no packages", p.name, version)
 	}
-	rel := runnerRelease{Version: version, Packages: pk}
+	rel := fleetRelease{Version: version, Packages: pk}
 	b, _ := json.Marshal(rel)
 	if _, err := s.Artifacts.Put(s.AsService(ctx), artifactsapi.PutRequest{MediaType: "application/json", Body: b,
-		Labels: map[string]string{"kind": kindRunnerRelease, "version": version}}); err != nil {
-		return runnerRelease{}, err
+		Labels: map[string]string{"kind": p.releaseKind, "version": version}}); err != nil {
+		return fleetRelease{}, err
 	}
-	s.Log.Info("runner release set", "version", version, "packages", len(pk))
+	s.Log.Info("fleet release set", "program", p.name, "version", version, "packages", len(pk))
 	return rel, nil
 }
 
-// runnerRelease returns the newest runner release, if one is set.
-func (s *System) runnerRelease(ctx context.Context) (runnerRelease, bool, error) {
+// fleetRelease returns the newest release of p, if one is set.
+func (s *System) fleetRelease(ctx context.Context, p fleetProgram) (fleetRelease, bool, error) {
 	sctx := s.AsService(ctx)
-	res, err := s.Artifacts.List(sctx, artifactsapi.ListRequest{LabelKey: ptr("kind"), LabelValue: ptr(kindRunnerRelease), Limit: ptr(uint64(1))})
+	res, err := s.Artifacts.List(sctx, artifactsapi.ListRequest{LabelKey: ptr("kind"), LabelValue: ptr(p.releaseKind), Limit: ptr(uint64(1))})
 	if err != nil || len(res.Artifacts) == 0 {
-		return runnerRelease{}, false, err
+		return fleetRelease{}, false, err
 	}
 	g, err := s.Artifacts.Get(sctx, artifactsapi.GetRequest{Digest: res.Artifacts[0].Digest})
 	if err != nil {
-		return runnerRelease{}, false, err
+		return fleetRelease{}, false, err
 	}
-	var rel runnerRelease
+	var rel fleetRelease
 	if err := json.Unmarshal(g.Body, &rel); err != nil {
-		return runnerRelease{}, false, fmt.Errorf("runner release manifest: %w", err)
+		return fleetRelease{}, false, fmt.Errorf("%s release manifest: %w", p.name, err)
 	}
 	rel.setMs = res.Artifacts[0].CreatedMs
 	return rel, true, nil
+}
+
+// fleetUpdate gives the update for a machine of p that runs version on
+// goos/arch and that reported updateError, or nil when it runs the
+// release, or when the release has no package for it. A machine that went
+// back from the release does not get it again.
+func (s *System) fleetUpdate(ctx context.Context, p fleetProgram, version, goos, arch, updateError string) (*fleetOffer, error) {
+	rel, ok, err := s.fleetRelease(ctx, p)
+	if err != nil || !ok || rel.Version == version || strings.Contains(updateError, rel.Version) {
+		return nil, err
+	}
+	d, ok := rel.Packages[goos+"/"+arch]
+	if !ok {
+		return nil, nil
+	}
+	a, err := s.Artifacts.Stat(s.AsService(ctx), artifactsapi.StatRequest{Digest: d})
+	if err != nil {
+		return nil, err
+	}
+	return &fleetOffer{version: rel.Version, digest: d, size: a.Size}, nil
+}
+
+type fleetOffer struct {
+	version, digest string
+	size            uint64
+}
+
+// fleetPackage gives the package of version of p for goos/arch.
+func (s *System) fleetPackage(ctx context.Context, p fleetProgram, version, goos, arch string) (string, []byte, error) {
+	pk, err := s.fleetPackages(ctx, p, version)
+	if err != nil {
+		return "", nil, err
+	}
+	d, ok := pk[goos+"/"+arch]
+	if !ok {
+		return "", nil, rpc.NotFound("%s release %s has no package for %s/%s", p.name, version, goos, arch)
+	}
+	b, err := s.fleetArtifact(ctx, d, p.packageKind)
+	return d, b, err
 }
 
 func (s *System) putAppRelease(ctx context.Context, req magiapi.PutAppReleaseRequest) (magiapi.AppRelease, error) {
@@ -607,7 +673,7 @@ func (m *Service) ListRunners(ctx context.Context, _ magiapi.ListRunnersRequest)
 	if out.Runners == nil {
 		out.Runners = []magiapi.RunnerInfo{}
 	}
-	if rel, ok, err := m.S.runnerRelease(ctx); err == nil && ok {
+	if rel, ok, err := m.S.fleetRelease(ctx, runnerProgram); err == nil && ok {
 		out.Release = ptr(rel.Version)
 	}
 	if !m.S.started.IsZero() {
@@ -620,7 +686,7 @@ func (m *Service) PutRunnerPackage(ctx context.Context, req magiapi.PutRunnerPac
 	if err := m.S.isOperator(ctx); err != nil {
 		return magiapi.PutRunnerPackageResponse{}, err
 	}
-	d, err := m.S.putRunnerPackage(ctx, req.Version, req.Os, req.Arch, req.Body)
+	d, err := m.S.putFleetPackage(ctx, runnerProgram, req.Version, req.Os, req.Arch, req.Body)
 	return magiapi.PutRunnerPackageResponse{Digest: d}, err
 }
 
@@ -628,7 +694,7 @@ func (m *Service) SetRunnerRelease(ctx context.Context, req magiapi.SetRunnerRel
 	if err := m.S.isOperator(ctx); err != nil {
 		return magiapi.SetRunnerReleaseResponse{}, err
 	}
-	rel, err := m.S.setRunnerRelease(ctx, req.Version)
+	rel, err := m.S.setFleetRelease(ctx, runnerProgram, req.Version)
 	if err != nil {
 		return magiapi.SetRunnerReleaseResponse{}, err
 	}

@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Answer, DecideRequest, DecideResponse, Gpu, LoadRequest, ModelFile, Question, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import type { Answer, DecideRequest, DecideResponse, Gpu, HostHelloRequest, HostHelloResponse, HostPackageRequest, HostPackageResponse, HostUpdate, LoadRequest, ModelFile, Question, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -539,12 +539,14 @@ export function toStatusCborValue(v: Status): CborValue {
   csilMap.set("state", v.state);
   if (v.models !== undefined) csilMap.set("models", v.models);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  if (v.version !== undefined) csilMap.set("version", v.version);
   if (v.loadable !== undefined) csilMap.set("loadable", v.loadable);
   csilMap.set("in_flight", v.inFlight);
   if (v.engineMib !== undefined) csilMap.set("engine_mib", v.engineMib);
   if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
   if (v.modelFiles !== undefined) csilMap.set("model_files", v.modelFiles.map((csilE): CborValue => toModelFileCborValue(csilE)));
   if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
+  if (v.updateError !== undefined) csilMap.set("update_error", v.updateError);
   if (v.holdUntilMs !== undefined) csilMap.set("hold_until_ms", v.holdUntilMs);
   return csilMap;
 }
@@ -563,6 +565,8 @@ export function fromStatusCborValue(value: CborValue): Status {
     loadable: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "loadable")),
     holdUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
     modelFiles: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromModelFileCborValue(csilE)))(mapGet(value, "model_files")),
+    version: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "version")),
+    updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
   };
 }
 
@@ -744,5 +748,121 @@ export function toDecideResponseCbor(v: DecideResponse): Uint8Array {
 
 export function fromDecideResponseCbor(bytes: Uint8Array): DecideResponse {
   return fromDecideResponseCborValue(decode(bytes));
+}
+
+export function toHostHelloRequestCborValue(v: HostHelloRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("os", v.os);
+  csilMap.set("arch", v.arch);
+  csilMap.set("version", v.version);
+  if (v.updateError !== undefined) csilMap.set("update_error", v.updateError);
+  return csilMap;
+}
+
+export function fromHostHelloRequestCborValue(value: CborValue): HostHelloRequest {
+  return {
+    version: asString(requireKey(value, "version")),
+    os: asString(requireKey(value, "os")),
+    arch: asString(requireKey(value, "arch")),
+    updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+  };
+}
+
+export function toHostHelloRequestCbor(v: HostHelloRequest): Uint8Array {
+  return encodeValue(toHostHelloRequestCborValue(v));
+}
+
+export function fromHostHelloRequestCbor(bytes: Uint8Array): HostHelloRequest {
+  return fromHostHelloRequestCborValue(decode(bytes));
+}
+
+export function toHostUpdateCborValue(v: HostUpdate): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("size", v.size);
+  csilMap.set("digest", v.digest);
+  csilMap.set("version", v.version);
+  return csilMap;
+}
+
+export function fromHostUpdateCborValue(value: CborValue): HostUpdate {
+  return {
+    version: asString(requireKey(value, "version")),
+    digest: asString(requireKey(value, "digest")),
+    size: asNumber(requireKey(value, "size")),
+  };
+}
+
+export function toHostUpdateCbor(v: HostUpdate): Uint8Array {
+  return encodeValue(toHostUpdateCborValue(v));
+}
+
+export function fromHostUpdateCbor(bytes: Uint8Array): HostUpdate {
+  return fromHostUpdateCborValue(decode(bytes));
+}
+
+export function toHostHelloResponseCborValue(v: HostHelloResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.update !== undefined) csilMap.set("update", toHostUpdateCborValue(v.update));
+  return csilMap;
+}
+
+export function fromHostHelloResponseCborValue(value: CborValue): HostHelloResponse {
+  return {
+    update: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromHostUpdateCborValue(csilV))(mapGet(value, "update")),
+  };
+}
+
+export function toHostHelloResponseCbor(v: HostHelloResponse): Uint8Array {
+  return encodeValue(toHostHelloResponseCborValue(v));
+}
+
+export function fromHostHelloResponseCbor(bytes: Uint8Array): HostHelloResponse {
+  return fromHostHelloResponseCborValue(decode(bytes));
+}
+
+export function toHostPackageRequestCborValue(v: HostPackageRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("os", v.os);
+  csilMap.set("arch", v.arch);
+  csilMap.set("version", v.version);
+  return csilMap;
+}
+
+export function fromHostPackageRequestCborValue(value: CborValue): HostPackageRequest {
+  return {
+    version: asString(requireKey(value, "version")),
+    os: asString(requireKey(value, "os")),
+    arch: asString(requireKey(value, "arch")),
+  };
+}
+
+export function toHostPackageRequestCbor(v: HostPackageRequest): Uint8Array {
+  return encodeValue(toHostPackageRequestCborValue(v));
+}
+
+export function fromHostPackageRequestCbor(bytes: Uint8Array): HostPackageRequest {
+  return fromHostPackageRequestCborValue(decode(bytes));
+}
+
+export function toHostPackageResponseCborValue(v: HostPackageResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("body", v.body);
+  csilMap.set("digest", v.digest);
+  return csilMap;
+}
+
+export function fromHostPackageResponseCborValue(value: CborValue): HostPackageResponse {
+  return {
+    digest: asString(requireKey(value, "digest")),
+    body: asBytes(requireKey(value, "body")),
+  };
+}
+
+export function toHostPackageResponseCbor(v: HostPackageResponse): Uint8Array {
+  return encodeValue(toHostPackageResponseCborValue(v));
+}
+
+export function fromHostPackageResponseCbor(bytes: Uint8Array): HostPackageResponse {
+  return fromHostPackageResponseCborValue(decode(bytes));
 }
 

@@ -14,3 +14,9 @@ type InferenceService interface {
 	Load(ctx context.Context, req LoadRequest) (Status, error)
 	Decide(ctx context.Context, req DecideRequest) (DecideResponse, error)
 }
+
+// InferenceReleaseService defines the service interface
+type InferenceReleaseService interface {
+	Hello(ctx context.Context, req HostHelloRequest) (HostHelloResponse, error)
+	GetPackage(ctx context.Context, req HostPackageRequest) (HostPackageResponse, error)
+}

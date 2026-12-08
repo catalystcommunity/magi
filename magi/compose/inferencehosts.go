@@ -38,6 +38,11 @@ func (m *Service) AdminInferenceHosts(ctx context.Context, _ magiapi.AdminInfere
 		return magiapi.AdminInferenceHostsResponse{}, err
 	}
 	out := magiapi.AdminInferenceHostsResponse{Hosts: []magiapi.AdminInferenceHost{}}
+	if m.S.Artifacts != nil {
+		if rel, ok, err := m.S.fleetRelease(ctx, inferenceProgram); err == nil && ok {
+			out.Release = ptr(rel.Version)
+		}
+	}
 	ih := m.S.InferenceHosts
 	if ih == nil || ih.Pool == nil {
 		return out, nil
@@ -81,7 +86,8 @@ func (ih *InferenceHosts) report(ctx context.Context, a revconn.AgentInfo) magia
 func adminInferenceStatus(st inferenceapi.Status) magiapi.AdminInferenceStatus {
 	out := magiapi.AdminInferenceStatus{State: st.State, Reason: st.Reason, Model: st.Model, InFlight: st.InFlight,
 		LastUsedMs: st.LastUsedMs, StartedMs: st.StartedMs, EngineMib: st.EngineMib, HoldUntilMs: st.HoldUntilMs,
-		Gpus: []magiapi.AdminInferenceGpu{}, Models: []string{}, Engines: st.Loadable, ModelFiles: []magiapi.AdminModelFile{}}
+		Gpus: []magiapi.AdminInferenceGpu{}, Models: []string{}, Engines: st.Loadable, ModelFiles: []magiapi.AdminModelFile{},
+		Version: st.Version, UpdateError: st.UpdateError}
 	if len(out.Engines) == 0 {
 		out.Engines = []string{st.Model}
 	}
@@ -95,4 +101,43 @@ func adminInferenceStatus(st inferenceapi.Status) magiapi.AdminInferenceStatus {
 			State: f.State, Sha256: f.Sha256, Error: f.Error, Engines: engines})
 	}
 	return out
+}
+
+// InferenceReleases serves InferenceReleaseService to the inference hosts
+// (contracts/inference.csil): a host learns the inference host release
+// and downloads its package, with its host token.
+type InferenceReleases struct{ S *System }
+
+// inferenceHostCaller gives the name of the inference host that calls.
+func inferenceHostCaller(ctx context.Context) (string, error) {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return "", err
+	}
+	name, err := inferenceHost(p)
+	if err != nil {
+		return "", rpc.Denied("%s", err.Error())
+	}
+	return name, nil
+}
+
+func (r *InferenceReleases) Hello(ctx context.Context, req inferenceapi.HostHelloRequest) (inferenceapi.HostHelloResponse, error) {
+	name, err := inferenceHostCaller(ctx)
+	if err != nil {
+		return inferenceapi.HostHelloResponse{}, err
+	}
+	u, err := r.S.fleetUpdate(ctx, inferenceProgram, req.Version, req.Os, req.Arch, deref(req.UpdateError))
+	if err != nil || u == nil {
+		return inferenceapi.HostHelloResponse{}, err
+	}
+	r.S.Log.Info("inference host update", "host", name, "from", req.Version, "to", u.version)
+	return inferenceapi.HostHelloResponse{Update: &inferenceapi.HostUpdate{Version: u.version, Digest: u.digest, Size: u.size}}, nil
+}
+
+func (r *InferenceReleases) GetPackage(ctx context.Context, req inferenceapi.HostPackageRequest) (inferenceapi.HostPackageResponse, error) {
+	if _, err := inferenceHostCaller(ctx); err != nil {
+		return inferenceapi.HostPackageResponse{}, err
+	}
+	d, b, err := r.S.fleetPackage(ctx, inferenceProgram, req.Version, req.Os, req.Arch)
+	return inferenceapi.HostPackageResponse{Digest: d, Body: b}, err
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/catalystcommunity/magi/magi/compose"
 	"github.com/catalystcommunity/magi/magi/model"
 	"github.com/catalystcommunity/magi/magi/web"
+	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
 )
 
 func main() {
@@ -194,6 +195,8 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	srv.Register("MagiService", magiapi.MagiServiceOps(&compose.Service{S: sys}))
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&compose.Runners{S: sys}))
 	srv.Register("EgressAskService", magiapi.EgressAskServiceOps(&compose.Egress{S: sys}))
+	// Inference hosts learn their release here, with their host token.
+	srv.Register("InferenceReleaseService", inferenceapi.InferenceReleaseServiceOps(&compose.InferenceReleases{S: sys}))
 	mux := rpc.Mux(srv, nil)
 	// The release controller checks the services that Magi needs here. The
 	// readiness probe stays /healthz.

@@ -63,6 +63,9 @@ export interface ModelFile {
  * engine, while a different engine is loaded. model_files: the model
  * files on the disk of the host. The host never waits for a hash before
  * it answers.
+ * version: the release of the host program ("dev" for a build that is
+ * not a release). update_error: why the last update of the host failed
+ * (InferenceReleaseService).
  */
 export interface Status {
   state: string;
@@ -77,6 +80,8 @@ export interface Status {
   loadable?: string[];
   holdUntilMs?: number;
   modelFiles?: ModelFile[];
+  version?: string;
+  updateError?: string;
 }
 
 export interface StatusRequest {
@@ -156,5 +161,45 @@ export interface DecideResponse {
   answers: Answer[];
   model: string;
   ms: number;
+}
+
+/**
+ * Magi serves InferenceReleaseService to its inference hosts, at the
+ * origin of connect.url. A host calls it with its host token (subject
+ * inference:<name>, scope inference:host). It updates itself so
+ * (README.md, "Updates"):
+ * hello: the host tells its release, its platform, and why its last
+ * update failed. Magi answers with the release that the host must run,
+ * when that is a different one. A host that went back from a release does
+ * not get that release again.
+ * get-package: the package of a release for the platform of the host. The
+ * host checks it against the digest of the hello ("sha256:<hex>").
+ */
+export interface HostHelloRequest {
+  version: string;
+  os: string;
+  arch: string;
+  updateError?: string;
+}
+
+export interface HostUpdate {
+  version: string;
+  digest: string;
+  size: number;
+}
+
+export interface HostHelloResponse {
+  update?: HostUpdate;
+}
+
+export interface HostPackageRequest {
+  version: string;
+  os: string;
+  arch: string;
+}
+
+export interface HostPackageResponse {
+  digest: string;
+  body: Uint8Array;
 }
 

@@ -1,10 +1,7 @@
 package runner
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,29 +9,85 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
+
+	"github.com/catalystcommunity/magi/lib/selfupdate"
 )
 
-// Platforms are the runner platforms that a release has packages for.
-var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64"}
+// Program is a program of the fleet that Magi updates on the machines
+// (lib/selfupdate). The merge step builds its packages, and the rollout
+// step of Magi makes them its release.
+type Program struct {
+	// Name is the value of -program of cmd/runner-package, and the prefix
+	// of the task variables of its packages ("<name>.version",
+	// "<name>.packages").
+	Name string
+	// Binary is the program file in a package (".exe" on Windows).
+	Binary string
+	// Platforms are the "<os>/<arch>" that a release has packages for.
+	Platforms []string
+	pack      func(src, goos, arch, tmp string) (map[string]string, error)
+}
 
-// Pack writes the runner package for goos/arch, built from the repository
-// at src, to w. A package is a gzip tar file with magi-runner and
-// apprentice/ (the harness and the Python clients). The same source and Go
-// toolchain give the same bytes, so equal digests mean equal releases.
-func Pack(src, goos, arch string, w io.Writer) error {
-	tmp, err := os.MkdirTemp("", "magi-runner-pack-")
+var (
+	// RunnerProgram: magi-runner, with the apprentice and the Python
+	// clients.
+	RunnerProgram = Program{Name: "runner", Binary: "magi-runner",
+		Platforms: []string{"linux/amd64", "linux/arm64", "darwin/arm64"}, pack: runnerFiles}
+	// InferenceProgram: magi-inference, the inference host
+	// (primitives/inference).
+	InferenceProgram = Program{Name: "inference", Binary: "magi-inference",
+		Platforms: []string{"linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"}, pack: inferenceFiles}
+	// Programs by name.
+	Programs = map[string]Program{RunnerProgram.Name: RunnerProgram, InferenceProgram.Name: InferenceProgram}
+)
+
+// File is the file name of the package of the program for goos/arch.
+func (p Program) File(goos, arch string) string {
+	return fmt.Sprintf("%s-%s-%s.tar.gz", p.Binary, goos, arch)
+}
+
+// Pack writes the package of the program for goos/arch, built from the
+// repository at src, to w. The same source and Go toolchain give the same
+// bytes, so equal digests mean equal releases.
+func (p Program) Pack(src, goos, arch string, w io.Writer) error {
+	tmp, err := os.MkdirTemp("", "magi-pack-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	bin := filepath.Join(tmp, "magi-runner")
-	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", bin, "./cmd/magi-runner")
-	cmd.Dir = filepath.Join(src, "magi")
+	files, err := p.pack(src, goos, arch, tmp)
+	if err != nil {
+		return err
+	}
+	return selfupdate.Pack(w, files, selfupdate.ProgramFile(p.Binary, goos))
+}
+
+// PackBytes is Pack into memory.
+func (p Program) PackBytes(src, goos, arch string) ([]byte, error) {
+	var b bytes.Buffer
+	err := p.Pack(src, goos, arch, &b)
+	return b.Bytes(), err
+}
+
+// goBuild builds the Go command pkg of the module in dir for goos/arch as
+// a static file out.
+func goBuild(dir, pkg, goos, arch, out string) error {
+	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out, pkg)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+arch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("build magi-runner %s/%s: %v\n%s", goos, arch, err, out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build %s %s/%s: %v\n%s", pkg, goos, arch, err, b)
+	}
+	return nil
+}
+
+// runnerFiles: magi-runner and apprentice/ (the harness and the Python
+// clients).
+func runnerFiles(src, goos, arch, tmp string) (map[string]string, error) {
+	bin := filepath.Join(tmp, "magi-runner")
+	if err := goBuild(filepath.Join(src, "magi"), "./cmd/magi-runner", goos, arch, bin); err != nil {
+		return nil, err
 	}
 	files := map[string]string{"magi-runner": bin} // name in the package -> host path
 	add := func(root, prefix string) error {
@@ -53,100 +106,27 @@ func Pack(src, goos, arch string, w io.Writer) error {
 		})
 	}
 	if err := add(filepath.Join(src, "primitives", "apprentice", "magi_apprentice"), "apprentice/magi_apprentice"); err != nil {
-		return err
+		return nil, err
 	}
 	clients, _ := filepath.Glob(filepath.Join(src, "clients", "python", "magi_*"))
 	for _, c := range clients {
 		if st, err := os.Stat(c); err == nil && st.IsDir() {
 			if err := add(c, "apprentice/"+filepath.Base(c)); err != nil {
-				return err
+				return nil, err
 			}
 		} else if strings.HasSuffix(c, ".py") {
 			files["apprentice/"+filepath.Base(c)] = c
 		}
 	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	zw, _ := gzip.NewWriterLevel(w, gzip.BestCompression) // no name, no time
-	tw := tar.NewWriter(zw)
-	for _, n := range names {
-		b, err := os.ReadFile(files[n])
-		if err != nil {
-			return err
-		}
-		mode := int64(0o644)
-		if n == "magi-runner" {
-			mode = 0o755
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: n, Mode: mode, Size: int64(len(b)), Typeflag: tar.TypeReg, Format: tar.FormatPAX}); err != nil {
-			return err
-		}
-		if _, err := tw.Write(b); err != nil {
-			return err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	return zw.Close()
+	return files, nil
 }
 
-// PackBytes is Pack into memory.
-func PackBytes(src, goos, arch string) ([]byte, error) {
-	var b bytes.Buffer
-	err := Pack(src, goos, arch, &b)
-	return b.Bytes(), err
-}
-
-// Unpack extracts a runner package into dir, which must not exist. It
-// accepts only regular files with relative paths in the package.
-func Unpack(body []byte, dir string) error {
-	if _, err := os.Stat(dir); err == nil {
-		return fmt.Errorf("%s exists", dir)
+// inferenceFiles: magi-inference only.
+func inferenceFiles(src, goos, arch, tmp string) (map[string]string, error) {
+	name := selfupdate.ProgramFile("magi-inference", goos)
+	bin := filepath.Join(tmp, name)
+	if err := goBuild(filepath.Join(src, "primitives", "inference"), "./cmd/magi-inference", goos, arch, bin); err != nil {
+		return nil, err
 	}
-	zr, err := gzip.NewReader(bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(zr)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	seen := false
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		name := path.Clean(h.Name)
-		if h.Typeflag != tar.TypeReg || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
-			return fmt.Errorf("bad package entry %q", h.Name)
-		}
-		p := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(h.Mode)&0o755)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(f, io.LimitReader(tr, 256<<20))
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return err
-		}
-		seen = seen || name == "magi-runner"
-	}
-	if !seen {
-		return errors.New("the package has no magi-runner")
-	}
-	return nil
+	return map[string]string{name: bin}, nil
 }
