@@ -4,7 +4,7 @@ import { createSignal, untrack } from "solid-js";
 import { For, Show } from "./flow.ts";
 import type { AdminEntity, AdminFact, AdminKnowledgeEntityResponse } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, store } from "./api.ts";
-import { loadMermaid } from "./page.tsx";
+import { drawGraph } from "./kggraph.ts";
 
 // The kinds of the knowledge service (contracts/knowledge.csil).
 const kinds = ["", "person", "place", "organization", "system", "calendar", "device", "account", "project", "thing"];
@@ -58,35 +58,13 @@ export function AdminKnowledge() {
   </section>;
 }
 
-// diagram is a mermaid graph of the links: one node for each entity, one
-// edge for each fact between two entities. The labels are text in quotes;
-// mermaid runs with securityLevel "strict".
-function diagram(r: AdminKnowledgeEntityResponse): string {
-  const q = (s: string) => '"' + s.replace(/["#<>]/g, (c) => "#" + c.charCodeAt(0) + ";").slice(0, 60) + '"';
-  const ids = new Map<string, string>();
-  const node = (id: string) => { if (!ids.has(id)) ids.set(id, "n" + ids.size); return ids.get(id)!; };
-  const lines = ["graph LR"];
-  const label = new Map<string, string>([[r.entity.id, r.entity.label], ...r.neighbors.map((e): [string, string] => [e.id, e.label])]);
-  lines.push(`  ${node(r.entity.id)}[${q(r.entity.label)}]`, `  style ${node(r.entity.id)} stroke-width:3px`);
-  for (const e of r.neighbors) lines.push(`  ${node(e.id)}[${q(e.label)}]`);
-  for (const f of r.links.slice(0, 80)) {
-    if (!f.object || !label.has(f.subject) || !label.has(f.object)) continue;
-    lines.push(`  ${node(f.subject)} -->|${q(f.relation)}| ${node(f.object)}`);
-  }
-  return lines.join("\n");
-}
-
-let seq = 0;
-async function draw(box: HTMLElement, code: string) {
-  box.textContent = "Drawing the graph.";
-  try {
-    const m = await loadMermaid();
-    const { svg } = await m.render("magi-kg-" + ++seq, code);
-    // securityLevel "strict" makes mermaid sanitize the SVG.
-    box.innerHTML = svg;
-  } catch (e) {
-    box.textContent = "Could not draw the graph: " + errText(e);
-  }
+// graph draws the links of the entity (src/kggraph.ts) in box, with the
+// entity in the middle of the view.
+function graph(box: HTMLElement, r: AdminKnowledgeEntityResponse) {
+  const links = r.links.flatMap((f) => (f.object ? [{ subject: f.subject, object: f.object, relation: f.relation }] : []));
+  box.replaceChildren(drawGraph(r.entity, r.neighbors, links));
+  box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
+  box.scrollTop = (box.scrollHeight - box.clientHeight) / 2;
 }
 
 export function AdminEntityView(props: { id: string }) {
@@ -98,7 +76,7 @@ export function AdminEntityView(props: { id: string }) {
   // body reads makes the view again, and each new view loads again. So the
   // body reads its signals untracked, and the graph is drawn after a load.
   const load = () => magi.adminKnowledgeEntity({ id: props.id, depth: untrack(depth) }).then(
-    (v) => { setError(""); setR(v); if (box) draw(box, diagram(v)); }, (e) => setError(errText(e)));
+    (v) => { setError(""); setR(v); if (box) graph(box, v); }, (e) => setError(errText(e)));
   load();
   const other = (f: AdminFact) => f.object
     ? <a href={"#/admin-entity/" + encodeURIComponent(f.object)}>{f.objectLabel ?? f.object}</a>

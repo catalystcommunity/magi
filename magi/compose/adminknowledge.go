@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -101,14 +102,32 @@ func (m *Service) AdminKnowledgeEntity(ctx context.Context, req magiapi.AdminKno
 	if d := deref(req.Depth); d > 0 {
 		depth = min(d, 3)
 	}
-	sctx := m.S.AsService(ctx)
-	about, err := m.S.Knowledge.About(sctx, knowledgeapi.AboutRequest{Id: req.Id, IncludeEnded: ptr(true), All: ptr(true)})
-	if err != nil {
-		return magiapi.AdminKnowledgeEntityResponse{}, err
+	// About and neighbors do not need each other: they run at the same
+	// time, and the view waits for the slower one only.
+	sctx, cancel := context.WithCancel(m.S.AsService(ctx))
+	defer cancel()
+	var about knowledgeapi.AboutResponse
+	var hood knowledgeapi.NeighborsResponse
+	var aboutErr, hoodErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if about, aboutErr = m.S.Knowledge.About(sctx, knowledgeapi.AboutRequest{Id: req.Id, IncludeEnded: ptr(true), All: ptr(true)}); aboutErr != nil {
+			cancel()
+		}
+	})
+	wg.Go(func() {
+		if hood, hoodErr = m.S.Knowledge.Neighbors(sctx, knowledgeapi.NeighborsRequest{Id: req.Id, Depth: ptr(depth), Limit: ptr(uint64(100)), All: ptr(true)}); hoodErr != nil {
+			cancel()
+		}
+	})
+	wg.Wait()
+	// The error of about first: neighbors fails only after a cancel when
+	// about failed.
+	if aboutErr != nil {
+		return magiapi.AdminKnowledgeEntityResponse{}, aboutErr
 	}
-	hood, err := m.S.Knowledge.Neighbors(sctx, knowledgeapi.NeighborsRequest{Id: req.Id, Depth: ptr(depth), Limit: ptr(uint64(100)), All: ptr(true)})
-	if err != nil {
-		return magiapi.AdminKnowledgeEntityResponse{}, err
+	if hoodErr != nil {
+		return magiapi.AdminKnowledgeEntityResponse{}, hoodErr
 	}
 	label := map[string]string{about.Entity.Id: about.Entity.Label}
 	for _, e := range about.Related {

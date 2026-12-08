@@ -156,3 +156,67 @@ CREATE TABLE IF NOT EXISTS groups (
   updated_ms bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS groups_members ON groups USING gin (members);
+
+-- The search keeps two columns of each entity, so that it does not compute
+-- them for each row that matches (see entityScore in query.go):
+--   describe: the tsvector of the summary and of the values of the current
+--     is-a claims, with the parts of the words with a slash.
+--   links: the count of the current claims that link the entity to a
+--     different entity, of all owners.
+-- The triggers keep them in the transaction of each change, also for a
+-- merge, an unmerge, and an erase. A row of the schema before these
+-- columns has NULL in them, and migrate (store.go) computes them one time.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS links integer;
+ALTER TABLE entities ALTER COLUMN links SET DEFAULT 0;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS describe tsvector;
+-- The label as words (nameLabel in query.go): the search finds the
+-- entities whose label is whole words of the text.
+CREATE INDEX IF NOT EXISTS entities_name ON entities ((trim(regexp_replace(lower(label), '[^[:alnum:]]+', ' ', 'g'))));
+-- The current is-a claims: the search finds an entity by them.
+CREATE INDEX IF NOT EXISTS claims_isa_search ON claims USING gin (search) WHERE relation = 'is-a' AND status = 'current';
+CREATE INDEX IF NOT EXISTS claims_isa ON claims (subject) WHERE relation = 'is-a' AND status = 'current';
+
+-- knowledge_slash_parts is t, followed by each word of t that has a slash,
+-- with spaces for the slashes (withSlashParts in records.go).
+CREATE OR REPLACE FUNCTION knowledge_slash_parts(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT concat_ws(' ', t, (SELECT string_agg(replace(m[1], '/', ' '), ' ') FROM regexp_matches(t, '\S*/\S*', 'g') m))
+$$;
+
+-- knowledge_describe is the describe column of entity $1 with summary $2.
+CREATE OR REPLACE FUNCTION knowledge_describe(text, text) RETURNS tsvector LANGUAGE sql STABLE AS $$
+  SELECT to_tsvector('english', knowledge_slash_parts(concat_ws(' ', $2,
+    (SELECT string_agg(c.value, ' ' ORDER BY c.created_ms, c.id) FROM claims c WHERE c.subject = $1 AND c.relation = 'is-a' AND c.status = 'current'))))
+$$;
+
+CREATE OR REPLACE FUNCTION knowledge_entity_describe() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.describe := knowledge_describe(NEW.id, NEW.summary);
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER entities_describe BEFORE INSERT OR UPDATE OF summary ON entities
+  FOR EACH ROW EXECUTE FUNCTION knowledge_entity_describe();
+
+-- knowledge_claim_search changes links and describe of the entities of a
+-- claim that is made, changed, or deleted.
+CREATE OR REPLACE FUNCTION knowledge_claim_search() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  was boolean := TG_OP <> 'INSERT' AND OLD.status = 'current' AND OLD.object IS NOT NULL AND OLD.object <> OLD.subject;
+  now_link boolean := TG_OP <> 'DELETE' AND NEW.status = 'current' AND NEW.object IS NOT NULL AND NEW.object <> NEW.subject;
+  same boolean := TG_OP = 'UPDATE' AND NEW.subject = OLD.subject AND NEW.object IS NOT DISTINCT FROM OLD.object;
+BEGIN
+  IF was AND NOT (now_link AND same) THEN
+    UPDATE entities SET links = links - 1 WHERE id IN (OLD.subject, OLD.object);
+  END IF;
+  IF now_link AND NOT (was AND same) THEN
+    UPDATE entities SET links = links + 1 WHERE id IN (NEW.subject, NEW.object);
+  END IF;
+  IF TG_OP <> 'INSERT' AND OLD.relation = 'is-a' THEN
+    UPDATE entities SET describe = knowledge_describe(id, summary) WHERE id = OLD.subject;
+  END IF;
+  IF TG_OP <> 'DELETE' AND NEW.relation = 'is-a' AND (TG_OP = 'INSERT' OR OLD.relation <> 'is-a' OR NEW.subject <> OLD.subject) THEN
+    UPDATE entities SET describe = knowledge_describe(id, summary) WHERE id = NEW.subject;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER claims_search AFTER INSERT OR DELETE OR UPDATE OF subject, object, relation, value, status ON claims
+  FOR EACH ROW EXECUTE FUNCTION knowledge_claim_search();

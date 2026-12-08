@@ -234,9 +234,22 @@ button.about:hover { color: var(--harbor); }
 /* The page is a flex column that scrolls: the graph keeps its height. */
 /* After a new build: the page offers a reload. */
 .update-bar { position: fixed; left: 50%; top: 4.5rem; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--harbor); color: var(--sky); border: 1px solid var(--apricot); box-shadow: 0 4px 16px rgba(0,0,0,.15); max-width: calc(100vw - 2rem); }
-.kg-graph { overflow-x: auto; margin: 0.5rem 0 1rem; min-height: 3rem; flex-shrink: 0; }
+.kg-graph { overflow: auto; max-height: 80vh; margin: 0.5rem 0 1rem; min-height: 3rem; flex-shrink: 0; }
 .kg-facts td:nth-child(4), .kg-facts td:nth-child(6) { white-space: nowrap; }
-.kg-graph svg { max-width: none; height: auto; }
+.kg-graph svg { max-width: none; height: auto; display: block; margin: 0 auto; }
+/* The graph of an entity (src/kggraph.ts): the colors are the tokens, so it
+   follows the light and the dark theme. The halo keeps a label readable
+   over a line. */
+.kg-svg text { font: 11px var(--text); fill: var(--harbor); paint-order: stroke; stroke: var(--cloud); stroke-width: 3px; stroke-linejoin: round; }
+.kg-svg .kg-relations text { font-size: 9px; fill: var(--slate); }
+.kg-svg .kg-edges line { stroke: var(--line); stroke-width: 1.2; }
+.kg-svg .kg-arrow { fill: var(--slate); }
+.kg-svg .kg-node circle { fill: var(--cloud); stroke: var(--blue); stroke-width: 1.5; }
+.kg-svg .kg-center circle { fill: var(--apricot); stroke: var(--harbor); stroke-width: 2; }
+.kg-svg .kg-center text { font-size: 13px; font-weight: 700; }
+.kg-svg .kg-node:hover text, .kg-svg .kg-node:focus-visible text { text-decoration: underline; }
+.kg-svg .kg-node:focus-visible { outline: none; }
+.kg-svg .kg-node:focus-visible circle { stroke: var(--focus); stroke-width: 4; }
 
 /* Prompt injection review items: the text is plain, with a max height. */
 .injection-item pre { max-height: 20em; overflow-y: auto; }

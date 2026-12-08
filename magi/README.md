@@ -944,7 +944,10 @@ value of the run data at 4096 bytes and adds a mark that says that it is cut.
 The knowledge views read the knowledge service with `all` and the scope
 `knowledge:read-all` of the service token of Magi: the records of all
 owners, with no write (decision record 0022). The web client draws the
-linked entities of an entity as a mermaid graph.
+linked entities of an entity as an SVG graph (`web/src/kggraph.ts`): the
+entity is in the middle, and each depth of links is a ring around it. Each
+node is a link to its entity. The graph does not load mermaid. The entity
+view calls `about` and `neighbors` at the same time.
 
 The chat views read the conversation service with the service token of Magi
 (`conversation:act-as`). `admin-list-chats` filters by `person` or `persona`.
