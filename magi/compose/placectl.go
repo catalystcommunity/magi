@@ -27,7 +27,8 @@ import (
 //   - It keeps each engine that serves a role. It makes a host stop an
 //     engine only for a more important role (the host stops idle engines,
 //     the least recently used first, so a load that needs a stop must
-//     find only engines of less important roles).
+//     find only engines of less important roles). It does not stop an
+//     engine that served a request in the hold of a request load.
 //   - It sends one load at a time to each host. The memory of a load that
 //     waits for a host is not free for a less important role.
 //   - A host that is busy with the work of its owner gets no load, and its
@@ -218,6 +219,9 @@ type placeHost struct {
 	// of the loads that wait for the host ("waiting"), by base model. A
 	// second role of the same engine needs no more memory.
 	planned map[string]string
+	// recent are the model names that served a request of Magi in the
+	// hold of a request load.
+	recent []string
 }
 
 // placeLoad is a load that the round sends.
@@ -245,10 +249,10 @@ type planner struct {
 	now  time.Time
 }
 
-func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map[string]string, loadRuns func(string) bool, now time.Time) *planner {
+func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map[string]string, recent map[string][]string, loadRuns func(string) bool, now time.Time) *planner {
 	p := &planner{hosts: map[string]*placeHost{}, last: last, left: left, now: now}
 	for name, st := range reports {
-		h := &placeHost{name: name, st: st, uses: map[string]uint64{}, planned: map[string]string{}}
+		h := &placeHost{name: name, st: st, uses: map[string]uint64{}, planned: map[string]string{}, recent: recent[name]}
 		h.free, h.known = freeMib(st.Status)
 		for _, e := range st.Engines {
 			if e.State == "starting" {
@@ -302,19 +306,22 @@ func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance
 	}
 	// The host stops idle engines, the least recently used first, and
 	// never one with a request in flight. Each engine that it can stop
-	// must serve only less important roles. The first engine can be held
-	// by the host (keep_warm): its memory does not count.
+	// must serve only less important roles. It must also have served no
+	// request in the hold of a request load: else, in the gaps between
+	// the model calls of a code change, the role and the code change take
+	// the GPU from each other.
 	var spare uint64
-	for i, o := range h.st.Engines {
+	for _, o := range h.st.Engines {
 		if o.Model == e.Model || o.State != "ready" || o.InFlight > 0 {
 			continue
 		}
 		if h.uses[o.Model] >= importance {
 			return false, false, fmt.Sprintf("%d MiB free of %d MiB, and %s serves a role of the same or more importance", h.free, pm.NeedMib, o.Model)
 		}
-		if i > 0 {
-			spare += engineMib(o)
+		if slices.ContainsFunc(o.Models, func(m string) bool { return slices.Contains(h.recent, m) }) {
+			return false, false, fmt.Sprintf("%d MiB free of %d MiB, and %s served a request in the hold of a request load", h.free, pm.NeedMib, o.Model)
 		}
+		spare += engineMib(o)
 	}
 	if h.free+spare >= pm.NeedMib {
 		return true, true, ""
@@ -674,14 +681,24 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	last := maps.Clone(pc.served)
 	pc.mu.Unlock()
 	p := ih.placer()
-	plan := newPlanner(reports, last, left, func(host string) bool {
+	pl := newPlanner(reports, last, left, ih.servedSince(now.Add(-p.Hold)), func(host string) bool {
 		l := p.hostLock(host)
 		if !l.TryLock() {
 			return true
 		}
 		l.Unlock()
 		return false
-	}, now).plan(roles)
+	}, now)
+	plan := pl.plan(roles)
+	// A load of a request reads the roles of the engines (hasRoom). The
+	// round makes a new map: a reader can keep the one that it has.
+	uses := map[string]map[string]uint64{}
+	for name, h := range pl.hosts {
+		uses[name] = h.uses
+	}
+	ih.mu.Lock()
+	ih.uses = uses
+	ih.mu.Unlock()
 	var moves []magiapi.AdminPlacementMove
 	for _, l := range plan.loads {
 		err := ih.placeLoad(ctx, l)
@@ -702,6 +719,22 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	}
 	s.notePlacement(now, reports, left, plan.roles, moves)
 	s.placeNotices(ctx, tell)
+}
+
+// servedSince gives the model names of each host that served a request of
+// Magi after t.
+func (ih *InferenceHosts) servedSince(t time.Time) map[string][]string {
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	out := map[string][]string{}
+	for host, models := range ih.served {
+		for m, at := range models {
+			if at.After(t) {
+				out[host] = append(out[host], m)
+			}
+		}
+	}
+	return out
 }
 
 // placeLoad sends one load of the controller. It does not wait for the

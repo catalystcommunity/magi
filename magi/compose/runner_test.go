@@ -156,6 +156,17 @@ func (f *proxyCatalog) ListModels(context.Context, modelsapi.ListModelsRequest) 
 	return out, nil
 }
 
+// ListTasks gives the tasks with a default, for the placement controller.
+func (f *proxyCatalog) ListTasks(context.Context, modelsapi.ListTasksRequest) (modelsapi.ListTasksResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := modelsapi.ListTasksResponse{Tasks: []modelsapi.TaskDefault{}}
+	for _, n := range slices.Sorted(maps.Keys(f.tasks)) {
+		out.Tasks = append(out.Tasks, modelsapi.TaskDefault{Task: n, Selector: f.tasks[n]})
+	}
+	return out, nil
+}
+
 func (f *proxyCatalog) GetTask(_ context.Context, r modelsapi.GetTaskRequest) (modelsapi.TaskDefault, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

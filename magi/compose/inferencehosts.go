@@ -59,7 +59,13 @@ type InferenceHosts struct {
 	// inFlight are the requests that this Magi sent to each host and that
 	// did not end.
 	inFlight map[string]int
-	place    *placer
+	// uses is the importance of the most important role of each engine, by
+	// host and base model, from the last round of the placement
+	// controller. served is the time of the last request of Magi for each
+	// model name, by host.
+	uses   map[string]map[string]uint64
+	served map[string]map[string]time.Time
+	place  *placer
 }
 
 // hostReport is the last status report of a host, and when Magi got it.
@@ -299,6 +305,10 @@ func (s *System) placedModels(ctx context.Context, reports map[string]hostStatus
 		return nil, err
 	}
 	hosts := slices.Sorted(maps.Keys(reports))
+	ih := s.InferenceHosts
+	ih.mu.Lock()
+	uses := ih.uses
+	ih.mu.Unlock()
 	for _, m := range ml.Models {
 		pm := placedOf(m)
 		if pm == nil {
@@ -317,7 +327,7 @@ func (s *System) placedModels(ctx context.Context, reports map[string]hostStatus
 			}
 			// The view of the first model of a route: the host can stop
 			// idle engines for it.
-			f := fitOf(h, reports[h], *pm, true)
+			f := fitOf(h, reports[h], *pm, true, uses[h])
 			if f.state == "" {
 				continue
 			}
