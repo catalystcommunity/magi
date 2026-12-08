@@ -234,8 +234,9 @@ Its route is the models that `select` gives for the task, in order. The
 controller does these steps for each role, the most important role first:
 
 1. When a model of the route is loaded on a host, the role keeps it: the
-   first such model in the route. A role does not move to a better model
-   or to a different host while its model serves.
+   first such model in the route. A role does not move to a different
+   host while its model serves. A model that starts does not serve: the
+   role keeps its ready model until the earlier model is ready.
 2. Else the controller loads the first model of the route that a host can
    load. A host can load a model when its configuration has an engine for
    it and it has room. Of two hosts, the host that loads nothing now comes
@@ -244,6 +245,26 @@ controller does these steps for each role, the most important role first:
 3. A model with a base URL (a provider) needs no host. A role whose route
    gets to a provider before a model that a host can load uses the
    provider.
+4. When a later model of the route serves the role, the controller loads
+   an earlier model of the route on a host that can load it with no stop
+   of an engine. The host must have free GPU memory for `need_mib`, or an
+   empty GPU for a model with no `need_mib` yet, as for a first
+   placement. The controller loads only the earliest such model. It does
+   this step after the loads of the roles with no model.
+
+A role goes back to an earlier model by these rules (decision record
+0016):
+
+- The role stays on its current model until the earlier model is ready.
+  Then the placement moves to the earlier model.
+- The controller does not stop the later model. The controller does not
+  renew the hold of the later model. The host stops it when its hold
+  ends.
+- When the load of the earlier model fails, the controller does not load
+  that model on that host for this step for 15 minutes. The same applies
+  when the engine does not start, and when the host leaves or becomes
+  busy during the load. Magi logs the reason. Thus a role does not go
+  back and forth.
 
 These rules apply to each load:
 
@@ -367,9 +388,9 @@ for 2 minutes. A shorter break moves nothing.
 - The lookup of the system state (`magi_system`, topics `health` and
   `overview`) shows each open incident with its repair. Only an admin
   reads the error of a load that failed.
-- When the host comes back, the controller does not move the models back
-  while they serve. The host stops its engines that serve no role when
-  their hold ends.
+- When the host comes back, a role goes back to an earlier model of its
+  route only by step 4 of the controller: a load with no stop. The host
+  stops its engines that serve no role when their hold ends.
 
 ### Admin view
 

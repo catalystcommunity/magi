@@ -112,6 +112,29 @@ the task `decide` come after it: the adapter `gemma-4-e4b-decide`.
    `ht0-gamelt1` again.
    The controller stopped no engine and moved no engine for it.
 
+Correction: the role did not go back because of the controller. The host
+program started the first engine of `ht0-gamelt1` when the service
+started (`keep_warm`). The engine of the scoring head was ready, and the
+role took the first loaded model of its route. The controller of that
+time did not load an earlier model of a route for a role that had a
+loaded model.
+
+PR 111 removed `keep_warm`. On 2026-12-08, after that change, `decide.host`
+stayed on the adapter `gemma-4-e4b-decide` on `lab-nas`. `ht0-gamelt1`
+was connected and ready to load. Its RTX 4060 was empty (0 of 8188 MiB
+used), and the scoring head was not loaded. A fallback that never ends
+does not meet this record.
+
+The new rule: in each round, when a later model of the route serves a
+role, the controller loads the earliest model before it that a host can
+load with no stop of an engine. The host must have free memory for
+`need_mib`, or an empty GPU for a model with no need yet. The role stays
+on its current model until the earlier model is ready. The controller does
+not stop the later model: its hold ends. When the load fails, or the host
+leaves or becomes busy during the load, the controller does not try that
+model on that host for 15 minutes (`docs/models.md`, "Placement
+controller").
+
 The hosts measured these GPU memory needs, and Magi learned them (PR 107,
 PR 108):
 
