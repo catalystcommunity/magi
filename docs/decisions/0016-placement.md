@@ -1,6 +1,6 @@
 # 0016 Magi places the models on the hosts
 
-Status: accepted
+Status: done
 
 ## Decision
 
@@ -83,5 +83,40 @@ person can make such a list with no Magi.
       (`measure`), and repairs a host that leaves; the admin view shows
       the placement (`magi/compose/placectl.go`; `docs/models.md`,
       "Placement controller").
-- [ ] The scoring head for the host question runs on a GPU that Magi
-      selected, with the adapter as the fallback.
+- [x] The scoring head for the host question runs on a GPU that Magi
+      selected, with the adapter as the fallback ("Live test").
+
+Not tested live: a host leaves, and a role then has no loaded model. This
+is the incident path, and Magi sends a notice with the urgency high to the
+admins. The tests in `magi/compose/placectl_test.go` cover it.
+
+## Live test
+
+The dev installation ran this test on 2026-12-08.
+
+The placement controller (PR 106) placed the role `decide.host` on the
+first model of its route. That model is the scoring head
+`qwen3.5-4b-host-head`, on `ht0-gamelt1` (an RTX 4060 laptop GPU). The
+route of `decide.host` has the scoring head first. The decision models of
+the task `decide` come after it: the adapter `gemma-4-e4b-decide`.
+
+1. At 11:19 local time, a person stopped the inference host service on
+   `ht0-gamelt1`.
+2. Approximately 70 seconds later, Magi logged "inference host left; each
+   of its roles has a loaded model". The placement showed `decide.host` on
+   `gemma-4-e4b-decide` (`lab-nas`), with the state `ready`. The role
+   always had a loaded model. Thus Magi opened no incident and sent no
+   notice.
+3. At 11:22, the person started the service again. In less than 60
+   seconds, `decide.host` was on the scoring head on `ht0-gamelt1` again.
+   The controller stopped no engine and moved no engine for it.
+
+The hosts measured these GPU memory needs, and Magi learned them (PR 107,
+PR 108):
+
+| Model | Need | Measure |
+| --- | --- | --- |
+| `qwen3.5-4b-host-head` | 5045 MiB | used GPU memory, on Windows |
+| `gemma-4-e4b-decide` | 4049 MiB | AMD GPU |
+| `gemma-4-12b` | 10908 MiB | memory of the engine process |
+| `qwen3.6-35b-a3b` | 24031 MiB | not recorded |

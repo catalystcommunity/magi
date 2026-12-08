@@ -491,6 +491,13 @@ models. Give such a model the tags `decide` and `small`, and give the task
 `decide` a default that prefers them. A decision role gets its model
 first in the placement, and only on a GPU ("Placement controller").
 
+The question about a new host uses the task `decide.host`
+(`docs/egress-proxy.md`). Give it a default with the scoring head first
+and the decision models of the task `decide` after it. Magi uses the task
+`decide` only when `decide.host` has no model. Thus the adapter serves the
+role when the host of the scoring head leaves (decision record 0016, "Live
+test").
+
 The note gate (`docs/knowledge.md`, "Note gate") uses the task `decide`
 to stop the note taker for messages with no fact.
 
