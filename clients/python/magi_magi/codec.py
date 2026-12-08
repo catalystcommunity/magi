@@ -4639,6 +4639,94 @@ def _admin_model_file_from_cbor(data: bytes) -> "AdminModelFile":
 AdminModelFile.to_cbor = _admin_model_file_to_cbor
 AdminModelFile.from_cbor = staticmethod(_admin_model_file_from_cbor)
 
+def _encode_admin_inference_engine_value(v: "AdminInferenceEngine") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["port"] = v.port
+    csil_m["model"] = v.model
+    csil_m["state"] = v.state
+    csil_m["models"] = v.models
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_x = v.need_mib
+    if csil_x is not None:
+        csil_m["need_mib"] = csil_x
+    csil_x = v.used_mib
+    if csil_x is not None:
+        csil_m["used_mib"] = csil_x
+    csil_m["in_flight"] = v.in_flight
+    csil_x = v.started_ms
+    if csil_x is not None:
+        csil_m["started_ms"] = csil_x
+    csil_x = v.last_used_ms
+    if csil_x is not None:
+        csil_m["last_used_ms"] = csil_x
+    csil_x = v.hold_until_ms
+    if csil_x is not None:
+        csil_m["hold_until_ms"] = csil_x
+    return csil_m
+
+def _decode_admin_inference_engine_value(tree: Any) -> "AdminInferenceEngine":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceEngine(
+        model=_csil_expect_text(tree["model"]),
+        models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+        state=_csil_expect_text(tree["state"]),
+        port=_csil_expect_uint(tree["port"]),
+        in_flight=_csil_expect_uint(tree["in_flight"]),
+        last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
+        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
+        used_mib=(None if tree.get("used_mib") is None else _csil_expect_uint(tree["used_mib"])),
+        need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+    )
+
+
+def _admin_inference_engine_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_engine_value(self))
+
+
+def _admin_inference_engine_from_cbor(data: bytes) -> "AdminInferenceEngine":
+    return _decode_admin_inference_engine_value(cbor_decode(data))
+
+
+AdminInferenceEngine.to_cbor = _admin_inference_engine_to_cbor
+AdminInferenceEngine.from_cbor = staticmethod(_admin_inference_engine_from_cbor)
+
+def _encode_admin_inference_download_value(v: "AdminInferenceDownload") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["done"] = v.done
+    csil_m["path"] = v.path
+    csil_m["total"] = v.total
+    csil_m["models"] = v.models
+    csil_m["sha256"] = v.sha_256
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_admin_inference_download_value(tree: Any) -> "AdminInferenceDownload":
+    tree = _csil_expect_map(tree)
+    return AdminInferenceDownload(
+        artifact=_csil_expect_text(tree["artifact"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        path=_csil_expect_text(tree["path"]),
+        done=_csil_expect_uint(tree["done"]),
+        total=_csil_expect_uint(tree["total"]),
+        models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+    )
+
+
+def _admin_inference_download_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_inference_download_value(self))
+
+
+def _admin_inference_download_from_cbor(data: bytes) -> "AdminInferenceDownload":
+    return _decode_admin_inference_download_value(cbor_decode(data))
+
+
+AdminInferenceDownload.to_cbor = _admin_inference_download_to_cbor
+AdminInferenceDownload.from_cbor = staticmethod(_admin_inference_download_from_cbor)
+
 def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["gpus"] = [_encode_admin_inference_gpu_value(csil_e) for csil_e in v.gpus]
@@ -4648,17 +4736,12 @@ def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any,
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
-    csil_m["engines"] = v.engines
+    csil_m["engines"] = [_encode_admin_inference_engine_value(csil_e) for csil_e in v.engines]
     csil_x = v.version
     if csil_x is not None:
         csil_m["version"] = csil_x
+    csil_m["downloads"] = [_encode_admin_inference_download_value(csil_e) for csil_e in v.downloads]
     csil_m["in_flight"] = v.in_flight
-    csil_x = v.engine_mib
-    if csil_x is not None:
-        csil_m["engine_mib"] = csil_x
-    csil_x = v.started_ms
-    if csil_x is not None:
-        csil_m["started_ms"] = csil_x
     csil_m["model_files"] = [_encode_admin_model_file_value(csil_e) for csil_e in v.model_files]
     csil_x = v.last_used_ms
     if csil_x is not None:
@@ -4666,9 +4749,6 @@ def _encode_admin_inference_status_value(v: "AdminInferenceStatus") -> Dict[Any,
     csil_x = v.update_error
     if csil_x is not None:
         csil_m["update_error"] = csil_x
-    csil_x = v.hold_until_ms
-    if csil_x is not None:
-        csil_m["hold_until_ms"] = csil_x
     return csil_m
 
 def _decode_admin_inference_status_value(tree: Any) -> "AdminInferenceStatus":
@@ -4679,12 +4759,10 @@ def _decode_admin_inference_status_value(tree: Any) -> "AdminInferenceStatus":
         model=_csil_expect_text(tree["model"]),
         in_flight=_csil_expect_uint(tree["in_flight"]),
         last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
-        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
         gpus=[_decode_admin_inference_gpu_value(csil_e) for csil_e in _csil_expect_array(tree["gpus"])],
-        engine_mib=(None if tree.get("engine_mib") is None else _csil_expect_uint(tree["engine_mib"])),
         models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
-        engines=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
-        hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
+        engines=[_decode_admin_inference_engine_value(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
+        downloads=[_decode_admin_inference_download_value(csil_e) for csil_e in _csil_expect_array(tree["downloads"])],
         model_files=[_decode_admin_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])],
         version=(None if tree.get("version") is None else _csil_expect_text(tree["version"])),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),

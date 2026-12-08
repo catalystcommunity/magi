@@ -34,7 +34,27 @@ func stopGroup(pid int, _ bool) {
 	c.Run()
 }
 
-var getSystemTimes = syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemTimes")
+var (
+	kernel32           = syscall.NewLazyDLL("kernel32.dll")
+	getSystemTimes     = kernel32.NewProc("GetSystemTimes")
+	getDiskFreeSpaceEx = kernel32.NewProc("GetDiskFreeSpaceExW")
+)
+
+// freeDisk gives the bytes that the account of the host can write on the
+// volume of dir (GetDiskFreeSpaceExW: the free bytes for the caller, with
+// its quota).
+func freeDisk(dir string) (uint64, error) {
+	p, err := syscall.UTF16PtrFromString(dir)
+	if err != nil {
+		return 0, err
+	}
+	var avail, total, free uint64
+	r, _, err := getDiskFreeSpaceEx.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&avail)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&free)))
+	if r == 0 {
+		return 0, err
+	}
+	return avail, nil
+}
 
 var cpuMu sync.Mutex
 var cpuIdle, cpuTotal uint64

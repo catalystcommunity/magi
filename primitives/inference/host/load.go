@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +17,9 @@ type Sample struct {
 	GPUUtil     int     // percent
 	GPUUsedMiB  int     // all processes, also the engine
 	GPUTotalMiB int
-	EngineMiB   int      // GPU memory that the engine process uses
-	Processes   []string // command names (/proc/<pid>/comm; on Windows the image name without ".exe")
+	// EngineMiB is the GPU memory of each engine process, by its pid.
+	EngineMiB map[int]int
+	Processes []string // command names (/proc/<pid>/comm; on Windows the image name without ".exe")
 	// GPUs has all GPUs of the machine, for the report of the host. The
 	// busy rules use the values above, which are of the first NVIDIA GPU.
 	GPUs []GPU
@@ -31,9 +33,10 @@ type GPU struct {
 	Util     int // percent
 }
 
-// Sampler takes samples. enginePID is 0 when the engine does not run.
+// Sampler takes samples. enginePIDs are the engine processes; it is empty
+// when no engine runs.
 type Sampler interface {
-	Sample(ctx context.Context, enginePID int) Sample
+	Sample(ctx context.Context, enginePIDs []int) Sample
 }
 
 // Busy rules. A zero value disables a rule.
@@ -83,7 +86,7 @@ func (r Rules) busyReason(s Sample, engineRunning, engineActive bool) string {
 // unknown.
 type System struct{ NvidiaSMI string }
 
-func (sys System) Sample(ctx context.Context, enginePID int) Sample {
+func (sys System) Sample(ctx context.Context, enginePIDs []int) Sample {
 	s := Sample{GPUUtil: -1, GPUUsedMiB: -1, GPUTotalMiB: -1}
 	s.CPULoad = cpuLoad()
 	s.Processes = processes(ctx)
@@ -103,10 +106,12 @@ func (sys System) Sample(ctx context.Context, enginePID int) Sample {
 	}
 	// A GPU of another maker has no nvidia-smi. Linux tells its memory.
 	s.GPUs = append(s.GPUs, sysGPUs(sysDRM)...)
-	if enginePID > 0 {
+	if len(enginePIDs) > 0 {
+		s.EngineMiB = map[int]int{}
 		for _, r := range csvCmd(ctx, smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits") {
-			if len(r) == 2 && atoi(r[0]) == enginePID {
-				s.EngineMiB = atoi(r[1])
+			if len(r) == 2 && slices.Contains(enginePIDs, atoi(r[0])) {
+				// A process can use more than one GPU: one line for each.
+				s.EngineMiB[atoi(r[0])] += max(atoi(r[1]), 0)
 			}
 		}
 	}

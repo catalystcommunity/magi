@@ -2,7 +2,7 @@
 // caller on the server again; the Admin tab only shows the links.
 import { createSignal } from "solid-js";
 import { For, Show } from "./flow.ts";
-import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile } from "../../../clients/typescript/magi/types.gen.ts";
+import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, fail, store, RpcError } from "./api.ts";
 import { Status, Steps } from "./tasks.tsx";
 
@@ -173,6 +173,7 @@ function HostStatus(props: { st: AdminInferenceStatus }) {
   const st = props.st;
   return <>
     <p>{`State ${st.state}` + (st.reason ? ` (${st.reason})` : "") + `. ${st.inFlight} requests in flight. ` +
+      `Loaded: ${loadedModels(st.engines)}. ` +
       (st.version ? `Version ${st.version}.` : "Version unknown: the host program is from before the updates.")}</p>
     {st.updateError ? <p class="error">The last update failed: {st.updateError}</p> : ""}
     <h3>GPUs</h3>
@@ -187,11 +188,29 @@ function HostStatus(props: { st: AdminInferenceStatus }) {
     </ul> : <p class="empty">The host reports no GPU.</p>}
     <h3>Engines</h3>
     <div class="table-wrap"><table>
-      <thead><tr><th>Engine</th><th>State</th></tr></thead>
-      <tbody><For each={st.engines}>{(e: string) =>
-        <tr><td>{e}</td><td>{e === st.model ? `Loaded, ${st.state}` + (st.engineMib ? `, ${st.engineMib} MiB` : "") : "Not loaded"}</td></tr>}
+      <thead><tr><th>Engine</th><th>State</th><th>GPU memory</th><th>In flight</th><th>Last use</th></tr></thead>
+      <tbody><For each={st.engines}>{(e: AdminInferenceEngine) =>
+        <tr>
+          <td title={e.models.join(", ") + (e.port ? `, port ${e.port}` : "")}>{e.model}</td>
+          <td>{engineState(e)}</td>
+          <td>{e.usedMib !== undefined ? `${e.usedMib} MiB` : e.needMib !== undefined ? `needs ${e.needMib} MiB` : "?"}</td>
+          <td>{String(e.inFlight)}</td>
+          <td>{e.lastUsedMs ? time(e.lastUsedMs) : ""}</td>
+        </tr>}
       </For></tbody>
     </table></div>
+    {st.downloads.length ? <>
+      <h3>Downloads</h3>
+      <ul>
+        <For each={st.downloads}>{(d: AdminInferenceDownload) =>
+          <li>
+            <span title={d.artifact}>{d.path}</span>
+            <meter class="gpu-bar" min="0" max={d.total} value={d.done} />
+            <span class="quiet">{`${size(d.done)} of ${size(d.total)}, for ${d.models.join(", ")}`}</span>
+          </li>}
+        </For>
+      </ul>
+    </> : ""}
     <h3>Model files</h3>
     {st.modelFiles.length ? <div class="table-wrap"><table>
       <thead><tr><th>File</th><th>Format</th><th>Size</th><th>SHA-256</th><th>Engines</th></tr></thead>
@@ -206,6 +225,26 @@ function HostStatus(props: { st: AdminInferenceStatus }) {
       </For></tbody>
     </table></div> : <p class="empty">The host reports no model file.</p>}
   </>;
+}
+
+// loaded tells if an engine is loaded: it runs or it starts.
+function loaded(e: AdminInferenceEngine): boolean {
+  return e.state === "ready" || e.state === "starting";
+}
+
+// loadedModels gives the base models of the loaded engines, or "none".
+function loadedModels(engines: AdminInferenceEngine[]): string {
+  const out = engines.filter(loaded).map((e) => e.model);
+  return out.length ? out.join(", ") : "none";
+}
+
+// engineState tells the state of an engine: a loaded engine with the end
+// of its hold, an other engine with why it stopped.
+function engineState(e: AdminInferenceEngine): string {
+  if (!loaded(e)) {
+    return "Not loaded" + (e.state === "stopping" ? ", stopping" : "") + (e.reason ? `: ${e.reason}` : "");
+  }
+  return `Loaded, ${e.state}` + (e.holdUntilMs ? `, hold until ${time(e.holdUntilMs)}` : "");
 }
 
 // gpuMemory tells the used and the total memory of a GPU, and its use. A

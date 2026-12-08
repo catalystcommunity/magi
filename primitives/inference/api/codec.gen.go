@@ -778,13 +778,267 @@ func DecodeModelFile(csilData []byte) (ModelFile, error) {
 	return csilDecModelFile(csilRoot)
 }
 
+// csilEncEngineStatus builds the canonical CBOR value tree for a EngineStatus.
+func csilEncEngineStatus(csilV EngineStatus, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 11)
+	csilEntries = append(csilEntries, cborEntry{cborText("port"), cborUint(csilV.Port)})
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
+	csilEntries = append(csilEntries, cborEntry{cborText("models"), csilE.val(cborEncArray(csilV.Models, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	if csilV.NeedMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("need_mib"), cborUint((*csilV.NeedMib))})
+	}
+	if csilV.UsedMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("used_mib"), cborUint((*csilV.UsedMib))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
+	if csilV.StartedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("started_ms"), cborUint((*csilV.StartedMs))})
+	}
+	if csilV.LastUsedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("last_used_ms"), cborUint((*csilV.LastUsedMs))})
+	}
+	if csilV.HoldUntilMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("hold_until_ms"), cborUint((*csilV.HoldUntilMs))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecEngineStatus reconstructs a EngineStatus from a decoded CBOR value tree.
+func csilDecEngineStatus(csilRoot cborValue) (EngineStatus, error) {
+	var csilOut EngineStatus
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "models")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Models = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "state")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "port")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Port = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "in_flight")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.InFlight = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "last_used_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.LastUsedMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "started_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.StartedMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "used_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UsedMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "need_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.NeedMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "hold_until_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.HoldUntilMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeEngineStatus encodes a EngineStatus to canonical CSIL CBOR bytes.
+func EncodeEngineStatus(csilV EngineStatus) ([]byte, error) {
+	return cborEncodeE(csilEncEngineStatus(csilV, 0))
+}
+
+// DecodeEngineStatus decodes canonical CSIL CBOR bytes into a EngineStatus.
+func DecodeEngineStatus(csilData []byte) (EngineStatus, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero EngineStatus
+		return csilZero, csilErr
+	}
+	return csilDecEngineStatus(csilRoot)
+}
+
+// csilEncDownload builds the canonical CBOR value tree for a Download.
+func csilEncDownload(csilV Download, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 6)
+	csilEntries = append(csilEntries, cborEntry{cborText("done"), cborUint(csilV.Done)})
+	csilEntries = append(csilEntries, cborEntry{cborText("path"), cborText(csilV.Path)})
+	csilEntries = append(csilEntries, cborEntry{cborText("total"), cborUint(csilV.Total)})
+	csilEntries = append(csilEntries, cborEntry{cborText("models"), csilE.val(cborEncArray(csilV.Models, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("sha256"), cborText(csilV.Sha256)})
+	csilEntries = append(csilEntries, cborEntry{cborText("artifact"), cborText(csilV.Artifact)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecDownload reconstructs a Download from a decoded CBOR value tree.
+func csilDecDownload(csilRoot cborValue) (Download, error) {
+	var csilOut Download
+	{
+		csilField, csilErr := cborRequire(csilRoot, "artifact")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Artifact = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "sha256")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Sha256 = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "path")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Path = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "done")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Done = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "total")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Total = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "models")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Models = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeDownload encodes a Download to canonical CSIL CBOR bytes.
+func EncodeDownload(csilV Download) ([]byte, error) {
+	return cborEncodeE(csilEncDownload(csilV, 0))
+}
+
+// DecodeDownload decodes canonical CSIL CBOR bytes into a Download.
+func DecodeDownload(csilData []byte) (Download, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero Download
+		return csilZero, csilErr
+	}
+	return csilDecDownload(csilRoot)
+}
+
 // csilEncStatus builds the canonical CBOR value tree for a Status.
 func csilEncStatus(csilV Status, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 14)
+	csilEntries := make(cborMap, 0, 12)
 	if csilV.Gpus != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("gpus"), csilE.val(cborEncArray(csilV.Gpus, func(csilElem Gpu) (cborValue, error) { return csilEncGpu(csilElem, csilDepth+1) }))})
 	}
@@ -796,19 +1050,12 @@ func csilEncStatus(csilV Status, csilDepth int) (cborValue, error) {
 	if csilV.Reason != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
 	}
+	csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem EngineStatus) (cborValue, error) { return csilEncEngineStatus(csilElem, csilDepth+1) }))})
 	if csilV.Version != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("version"), cborText((*csilV.Version))})
 	}
-	if csilV.Loadable != nil {
-		csilEntries = append(csilEntries, cborEntry{cborText("loadable"), csilE.val(cborEncArray(csilV.Loadable, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
-	}
+	csilEntries = append(csilEntries, cborEntry{cborText("downloads"), csilE.val(cborEncArray(csilV.Downloads, func(csilElem Download) (cborValue, error) { return csilEncDownload(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
-	if csilV.EngineMib != nil {
-		csilEntries = append(csilEntries, cborEntry{cborText("engine_mib"), cborUint((*csilV.EngineMib))})
-	}
-	if csilV.StartedMs != nil {
-		csilEntries = append(csilEntries, cborEntry{cborText("started_ms"), cborUint((*csilV.StartedMs))})
-	}
 	if csilV.ModelFiles != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("model_files"), csilE.val(cborEncArray(csilV.ModelFiles, func(csilElem ModelFile) (cborValue, error) { return csilEncModelFile(csilElem, csilDepth+1) }))})
 	}
@@ -817,9 +1064,6 @@ func csilEncStatus(csilV Status, csilDepth int) (cborValue, error) {
 	}
 	if csilV.UpdateError != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("update_error"), cborText((*csilV.UpdateError))})
-	}
-	if csilV.HoldUntilMs != nil {
-		csilEntries = append(csilEntries, cborEntry{cborText("hold_until_ms"), cborUint((*csilV.HoldUntilMs))})
 	}
 	return csilE.result(csilEntries)
 }
@@ -874,12 +1118,27 @@ func csilDecStatus(csilRoot cborValue) (Status, error) {
 		}
 		csilOut.LastUsedMs = &csilVal
 	}
-	if csilField, csilOk := cborMapGet(csilRoot, "started_ms"); csilOk {
-		csilVal, csilErr := (cborAsU64)(csilField)
+	{
+		csilField, csilErr := cborRequire(csilRoot, "engines")
 		if csilErr != nil {
 			return csilOut, csilErr
 		}
-		csilOut.StartedMs = &csilVal
+		csilVal, csilErr := (func(csilV cborValue) ([]EngineStatus, error) { return cborDecArray(csilV, csilDecEngineStatus) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Engines = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "downloads")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]Download, error) { return cborDecArray(csilV, csilDecDownload) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Downloads = csilVal
 	}
 	if csilField, csilOk := cborMapGet(csilRoot, "gpus"); csilOk {
 		csilVal, csilErr := (func(csilV cborValue) ([]Gpu, error) { return cborDecArray(csilV, csilDecGpu) })(csilField)
@@ -888,33 +1147,12 @@ func csilDecStatus(csilRoot cborValue) (Status, error) {
 		}
 		csilOut.Gpus = csilVal
 	}
-	if csilField, csilOk := cborMapGet(csilRoot, "engine_mib"); csilOk {
-		csilVal, csilErr := (cborAsU64)(csilField)
-		if csilErr != nil {
-			return csilOut, csilErr
-		}
-		csilOut.EngineMib = &csilVal
-	}
 	if csilField, csilOk := cborMapGet(csilRoot, "models"); csilOk {
 		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
 		if csilErr != nil {
 			return csilOut, csilErr
 		}
 		csilOut.Models = csilVal
-	}
-	if csilField, csilOk := cborMapGet(csilRoot, "loadable"); csilOk {
-		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
-		if csilErr != nil {
-			return csilOut, csilErr
-		}
-		csilOut.Loadable = csilVal
-	}
-	if csilField, csilOk := cborMapGet(csilRoot, "hold_until_ms"); csilOk {
-		csilVal, csilErr := (cborAsU64)(csilField)
-		if csilErr != nil {
-			return csilOut, csilErr
-		}
-		csilOut.HoldUntilMs = &csilVal
 	}
 	if csilField, csilOk := cborMapGet(csilRoot, "model_files"); csilOk {
 		csilVal, csilErr := (func(csilV cborValue) ([]ModelFile, error) { return cborDecArray(csilV, csilDecModelFile) })(csilField)
@@ -1035,17 +1273,87 @@ func DecodeWarmRequest(csilData []byte) (WarmRequest, error) {
 	return csilDecWarmRequest(csilRoot)
 }
 
+// csilEncLoadFile builds the canonical CBOR value tree for a LoadFile.
+func csilEncLoadFile(csilV LoadFile, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	csilEntries = append(csilEntries, cborEntry{cborText("size"), cborUint(csilV.Size)})
+	csilEntries = append(csilEntries, cborEntry{cborText("sha256"), cborText(csilV.Sha256)})
+	csilEntries = append(csilEntries, cborEntry{cborText("artifact"), cborText(csilV.Artifact)})
+	return csilEntries, nil
+}
+
+// csilDecLoadFile reconstructs a LoadFile from a decoded CBOR value tree.
+func csilDecLoadFile(csilRoot cborValue) (LoadFile, error) {
+	var csilOut LoadFile
+	{
+		csilField, csilErr := cborRequire(csilRoot, "artifact")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Artifact = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "sha256")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Sha256 = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "size")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Size = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeLoadFile encodes a LoadFile to canonical CSIL CBOR bytes.
+func EncodeLoadFile(csilV LoadFile) ([]byte, error) {
+	return cborEncodeE(csilEncLoadFile(csilV, 0))
+}
+
+// DecodeLoadFile decodes canonical CSIL CBOR bytes into a LoadFile.
+func DecodeLoadFile(csilData []byte) (LoadFile, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero LoadFile
+		return csilZero, csilErr
+	}
+	return csilDecLoadFile(csilRoot)
+}
+
 // csilEncLoadRequest builds the canonical CBOR value tree for a LoadRequest.
 func csilEncLoadRequest(csilV LoadRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 2)
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 3)
+	if csilV.File != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("file"), csilE.val(csilEncLoadFile((*csilV.File), csilDepth+1))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
 	if csilV.HoldSeconds != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("hold_seconds"), cborUint((*csilV.HoldSeconds))})
 	}
-	return csilEntries, nil
+	return csilE.result(csilEntries)
 }
 
 // csilDecLoadRequest reconstructs a LoadRequest from a decoded CBOR value tree.
@@ -1068,6 +1376,13 @@ func csilDecLoadRequest(csilRoot cborValue) (LoadRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.HoldSeconds = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "file"); csilOk {
+		csilVal, csilErr := (csilDecLoadFile)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.File = &csilVal
 	}
 	return csilOut, nil
 }
@@ -1728,4 +2043,122 @@ func DecodeHostPackageResponse(csilData []byte) (HostPackageResponse, error) {
 		return csilZero, csilErr
 	}
 	return csilDecHostPackageResponse(csilRoot)
+}
+
+// csilEncHostModelFileRequest builds the canonical CBOR value tree for a HostModelFileRequest.
+func csilEncHostModelFileRequest(csilV HostModelFileRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	if csilV.Length != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("length"), cborUint((*csilV.Length))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("offset"), cborUint(csilV.Offset)})
+	csilEntries = append(csilEntries, cborEntry{cborText("artifact"), cborText(csilV.Artifact)})
+	return csilEntries, nil
+}
+
+// csilDecHostModelFileRequest reconstructs a HostModelFileRequest from a decoded CBOR value tree.
+func csilDecHostModelFileRequest(csilRoot cborValue) (HostModelFileRequest, error) {
+	var csilOut HostModelFileRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "artifact")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Artifact = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "offset")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Offset = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "length"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Length = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeHostModelFileRequest encodes a HostModelFileRequest to canonical CSIL CBOR bytes.
+func EncodeHostModelFileRequest(csilV HostModelFileRequest) ([]byte, error) {
+	return cborEncodeE(csilEncHostModelFileRequest(csilV, 0))
+}
+
+// DecodeHostModelFileRequest decodes canonical CSIL CBOR bytes into a HostModelFileRequest.
+func DecodeHostModelFileRequest(csilData []byte) (HostModelFileRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero HostModelFileRequest
+		return csilZero, csilErr
+	}
+	return csilDecHostModelFileRequest(csilRoot)
+}
+
+// csilEncHostModelFileResponse builds the canonical CBOR value tree for a HostModelFileResponse.
+func csilEncHostModelFileResponse(csilV HostModelFileResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("body"), cborBytes(csilV.Body)})
+	csilEntries = append(csilEntries, cborEntry{cborText("size"), cborUint(csilV.Size)})
+	return csilEntries, nil
+}
+
+// csilDecHostModelFileResponse reconstructs a HostModelFileResponse from a decoded CBOR value tree.
+func csilDecHostModelFileResponse(csilRoot cborValue) (HostModelFileResponse, error) {
+	var csilOut HostModelFileResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "size")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Size = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "body")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsBytes)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Body = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeHostModelFileResponse encodes a HostModelFileResponse to canonical CSIL CBOR bytes.
+func EncodeHostModelFileResponse(csilV HostModelFileResponse) ([]byte, error) {
+	return cborEncodeE(csilEncHostModelFileResponse(csilV, 0))
+}
+
+// DecodeHostModelFileResponse decodes canonical CSIL CBOR bytes into a HostModelFileResponse.
+func DecodeHostModelFileResponse(csilData []byte) (HostModelFileResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero HostModelFileResponse
+		return csilZero, csilErr
+	}
+	return csilDecHostModelFileResponse(csilRoot)
 }

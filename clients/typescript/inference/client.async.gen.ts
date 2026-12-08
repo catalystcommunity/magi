@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { DecideRequest, DecideResponse, HostHelloRequest, HostHelloResponse, HostPackageRequest, HostPackageResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
-import { fromDecideResponseCbor, fromHostHelloResponseCbor, fromHostPackageResponseCbor, fromStatusCbor, toDecideRequestCbor, toHostHelloRequestCbor, toHostPackageRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
+import type { DecideRequest, DecideResponse, HostHelloRequest, HostHelloResponse, HostModelFileRequest, HostModelFileResponse, HostPackageRequest, HostPackageResponse, LoadRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import { fromDecideResponseCbor, fromHostHelloResponseCbor, fromHostModelFileResponseCbor, fromHostPackageResponseCbor, fromStatusCbor, toDecideRequestCbor, toHostHelloRequestCbor, toHostModelFileRequestCbor, toHostPackageRequestCbor, toLoadRequestCbor, toStatusRequestCbor, toWarmRequestCbor } from "./codec.gen.ts";
 
 export interface AsyncServiceTransport {
   call(service: string, op: string, req: Uint8Array): Promise<Uint8Array>;
@@ -32,6 +32,15 @@ export class InferenceReleaseAsyncClient {
   async getPackage(req: HostPackageRequest): Promise<HostPackageResponse> {
     const csilResp = await this.t.call("InferenceReleaseService", "get-package", toHostPackageRequestCbor(req));
     return fromHostPackageResponseCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async getModelFile(req: HostModelFileRequest): Promise<HostModelFileResponse> {
+    const csilResp = await this.t.call("InferenceReleaseService", "get-model-file", toHostModelFileRequestCbor(req));
+    return fromHostModelFileResponseCbor(csilResp);
   }
 }
 

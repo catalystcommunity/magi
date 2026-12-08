@@ -95,6 +95,33 @@ func (m *modelFiles) Report() []api.ModelFile {
 	return out
 }
 
+// hashOf gives the known sha256 of a file that did not change since the
+// hash.
+func (m *modelFiles) hashOf(path string) (string, bool) {
+	f, err := statFile(path)
+	if err != nil {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.known[path]; ok && f.matches(e) {
+		return e.Sha256, true
+	}
+	return "", false
+}
+
+// remember keeps the sha256 of a file that the host just checked (a
+// download), so that the background does not hash it again.
+func (m *modelFiles) remember(path, sum string) {
+	f, err := statFile(path)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.known[path] = hashEntry{Size: f.size, MtimeNs: f.mtimeNs, Sha256: sum}
+}
+
 // run scans and hashes until ctx ends.
 func (m *modelFiles) run(ctx context.Context) {
 	t := time.NewTicker(rescanEvery)

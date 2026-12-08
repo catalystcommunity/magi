@@ -514,6 +514,94 @@ def _model_file_from_cbor(data: bytes) -> "ModelFile":
 ModelFile.to_cbor = _model_file_to_cbor
 ModelFile.from_cbor = staticmethod(_model_file_from_cbor)
 
+def _encode_engine_status_value(v: "EngineStatus") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["port"] = v.port
+    csil_m["model"] = v.model
+    csil_m["state"] = v.state
+    csil_m["models"] = v.models
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_x = v.need_mib
+    if csil_x is not None:
+        csil_m["need_mib"] = csil_x
+    csil_x = v.used_mib
+    if csil_x is not None:
+        csil_m["used_mib"] = csil_x
+    csil_m["in_flight"] = v.in_flight
+    csil_x = v.started_ms
+    if csil_x is not None:
+        csil_m["started_ms"] = csil_x
+    csil_x = v.last_used_ms
+    if csil_x is not None:
+        csil_m["last_used_ms"] = csil_x
+    csil_x = v.hold_until_ms
+    if csil_x is not None:
+        csil_m["hold_until_ms"] = csil_x
+    return csil_m
+
+def _decode_engine_status_value(tree: Any) -> "EngineStatus":
+    tree = _csil_expect_map(tree)
+    return EngineStatus(
+        model=_csil_expect_text(tree["model"]),
+        models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+        state=_csil_expect_text(tree["state"]),
+        port=_csil_expect_uint(tree["port"]),
+        in_flight=_csil_expect_uint(tree["in_flight"]),
+        last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
+        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
+        used_mib=(None if tree.get("used_mib") is None else _csil_expect_uint(tree["used_mib"])),
+        need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+    )
+
+
+def _engine_status_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_engine_status_value(self))
+
+
+def _engine_status_from_cbor(data: bytes) -> "EngineStatus":
+    return _decode_engine_status_value(cbor_decode(data))
+
+
+EngineStatus.to_cbor = _engine_status_to_cbor
+EngineStatus.from_cbor = staticmethod(_engine_status_from_cbor)
+
+def _encode_download_value(v: "Download") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["done"] = v.done
+    csil_m["path"] = v.path
+    csil_m["total"] = v.total
+    csil_m["models"] = v.models
+    csil_m["sha256"] = v.sha_256
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_download_value(tree: Any) -> "Download":
+    tree = _csil_expect_map(tree)
+    return Download(
+        artifact=_csil_expect_text(tree["artifact"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        path=_csil_expect_text(tree["path"]),
+        done=_csil_expect_uint(tree["done"]),
+        total=_csil_expect_uint(tree["total"]),
+        models=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+    )
+
+
+def _download_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_download_value(self))
+
+
+def _download_from_cbor(data: bytes) -> "Download":
+    return _decode_download_value(cbor_decode(data))
+
+
+Download.to_cbor = _download_to_cbor
+Download.from_cbor = staticmethod(_download_from_cbor)
+
 def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_x = v.gpus
@@ -527,19 +615,12 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
+    csil_m["engines"] = [_encode_engine_status_value(csil_e) for csil_e in v.engines]
     csil_x = v.version
     if csil_x is not None:
         csil_m["version"] = csil_x
-    csil_x = v.loadable
-    if csil_x is not None:
-        csil_m["loadable"] = csil_x
+    csil_m["downloads"] = [_encode_download_value(csil_e) for csil_e in v.downloads]
     csil_m["in_flight"] = v.in_flight
-    csil_x = v.engine_mib
-    if csil_x is not None:
-        csil_m["engine_mib"] = csil_x
-    csil_x = v.started_ms
-    if csil_x is not None:
-        csil_m["started_ms"] = csil_x
     csil_x = v.model_files
     if csil_x is not None:
         csil_m["model_files"] = [_encode_model_file_value(csil_e) for csil_e in csil_x]
@@ -549,9 +630,6 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.update_error
     if csil_x is not None:
         csil_m["update_error"] = csil_x
-    csil_x = v.hold_until_ms
-    if csil_x is not None:
-        csil_m["hold_until_ms"] = csil_x
     return csil_m
 
 def _decode_status_value(tree: Any) -> "Status":
@@ -562,12 +640,10 @@ def _decode_status_value(tree: Any) -> "Status":
         model=_csil_expect_text(tree["model"]),
         in_flight=_csil_expect_uint(tree["in_flight"]),
         last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
-        started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
+        engines=[_decode_engine_status_value(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
+        downloads=[_decode_download_value(csil_e) for csil_e in _csil_expect_array(tree["downloads"])],
         gpus=(None if tree.get("gpus") is None else [_decode_gpu_value(csil_e) for csil_e in _csil_expect_array(tree["gpus"])]),
-        engine_mib=(None if tree.get("engine_mib") is None else _csil_expect_uint(tree["engine_mib"])),
         models=(None if tree.get("models") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])]),
-        loadable=(None if tree.get("loadable") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["loadable"])]),
-        hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
         model_files=(None if tree.get("model_files") is None else [_decode_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])]),
         version=(None if tree.get("version") is None else _csil_expect_text(tree["version"])),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
@@ -635,8 +711,38 @@ def _warm_request_from_cbor(data: bytes) -> "WarmRequest":
 WarmRequest.to_cbor = _warm_request_to_cbor
 WarmRequest.from_cbor = staticmethod(_warm_request_from_cbor)
 
+def _encode_load_file_value(v: "LoadFile") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["size"] = v.size
+    csil_m["sha256"] = v.sha_256
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_load_file_value(tree: Any) -> "LoadFile":
+    tree = _csil_expect_map(tree)
+    return LoadFile(
+        artifact=_csil_expect_text(tree["artifact"]),
+        sha_256=_csil_expect_text(tree["sha256"]),
+        size=_csil_expect_uint(tree["size"]),
+    )
+
+
+def _load_file_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_load_file_value(self))
+
+
+def _load_file_from_cbor(data: bytes) -> "LoadFile":
+    return _decode_load_file_value(cbor_decode(data))
+
+
+LoadFile.to_cbor = _load_file_to_cbor
+LoadFile.from_cbor = staticmethod(_load_file_from_cbor)
+
 def _encode_load_request_value(v: "LoadRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.file
+    if csil_x is not None:
+        csil_m["file"] = _encode_load_file_value(csil_x)
     csil_m["model"] = v.model
     csil_x = v.hold_seconds
     if csil_x is not None:
@@ -648,6 +754,7 @@ def _decode_load_request_value(tree: Any) -> "LoadRequest":
     return LoadRequest(
         model=_csil_expect_text(tree["model"]),
         hold_seconds=(None if tree.get("hold_seconds") is None else _csil_expect_uint(tree["hold_seconds"])),
+        file=(None if tree.get("file") is None else _decode_load_file_value(tree["file"])),
     )
 
 
@@ -930,3 +1037,57 @@ def _host_package_response_from_cbor(data: bytes) -> "HostPackageResponse":
 
 HostPackageResponse.to_cbor = _host_package_response_to_cbor
 HostPackageResponse.from_cbor = staticmethod(_host_package_response_from_cbor)
+
+def _encode_host_model_file_request_value(v: "HostModelFileRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.length
+    if csil_x is not None:
+        csil_m["length"] = csil_x
+    csil_m["offset"] = v.offset
+    csil_m["artifact"] = v.artifact
+    return csil_m
+
+def _decode_host_model_file_request_value(tree: Any) -> "HostModelFileRequest":
+    tree = _csil_expect_map(tree)
+    return HostModelFileRequest(
+        artifact=_csil_expect_text(tree["artifact"]),
+        offset=_csil_expect_uint(tree["offset"]),
+        length=(None if tree.get("length") is None else _csil_expect_uint(tree["length"])),
+    )
+
+
+def _host_model_file_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_model_file_request_value(self))
+
+
+def _host_model_file_request_from_cbor(data: bytes) -> "HostModelFileRequest":
+    return _decode_host_model_file_request_value(cbor_decode(data))
+
+
+HostModelFileRequest.to_cbor = _host_model_file_request_to_cbor
+HostModelFileRequest.from_cbor = staticmethod(_host_model_file_request_from_cbor)
+
+def _encode_host_model_file_response_value(v: "HostModelFileResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["body"] = v.body
+    csil_m["size"] = v.size
+    return csil_m
+
+def _decode_host_model_file_response_value(tree: Any) -> "HostModelFileResponse":
+    tree = _csil_expect_map(tree)
+    return HostModelFileResponse(
+        size=_csil_expect_uint(tree["size"]),
+        body=_csil_expect_bytes(tree["body"]),
+    )
+
+
+def _host_model_file_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_model_file_response_value(self))
+
+
+def _host_model_file_response_from_cbor(data: bytes) -> "HostModelFileResponse":
+    return _decode_host_model_file_response_value(cbor_decode(data))
+
+
+HostModelFileResponse.to_cbor = _host_model_file_response_to_cbor
+HostModelFileResponse.from_cbor = staticmethod(_host_model_file_response_from_cbor)

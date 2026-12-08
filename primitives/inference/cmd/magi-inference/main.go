@@ -42,9 +42,14 @@ type config struct {
 	Connect  *connect    `json:"connect"`
 	AuthKeys []string    `json:"auth_keys"`
 	Engine   host.Engine `json:"engine"`
-	// Engines are more engines; the host runs one engine at a time (README,
-	// "More than one engine").
+	// Engines are more engines; a load starts one next to the engines that
+	// run (README, "More than one engine").
 	Engines []host.Engine `json:"engines"`
+	// GPUMarginMiB is the GPU memory that stays free when the host starts
+	// an engine; MinFreeDiskMiB is the free disk that a download of a model
+	// file must leave (README, "More than one engine", "Model downloads").
+	GPUMarginMiB   *int `json:"gpu_margin_mib"`
+	MinFreeDiskMiB *int `json:"min_free_disk_mib"`
 	// Agents are model names that a command-line coding agent answers
 	// (README, "Agents").
 	Agents    []host.Agent  `json:"agents"`
@@ -183,9 +188,31 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	hcfg := host.Config{
 		Engine: cfg.Engine, Engines: cfg.Engines, Agents: cfg.Agents, Rules: rules, IdleStop: time.Duration(cfg.IdleStop), KeepWarm: cfg.KeepWarm,
 		StartWait: time.Duration(cfg.StartWait), LogFile: cfg.LogFile, ModelDirs: cfg.ModelDirs, HashCache: cfg.hashCache(), Version: version,
+		GPUMarginMiB: cfg.gpuMargin(), MinFreeDiskMiB: cfg.minFreeDisk(),
 	}
 	if releases.State != "" {
 		hcfg.UpdateError = releases.UpdateError
+	}
+	// Magi gives the releases of the host and the model files of its loads,
+	// at the origin of connect.url, for the host token.
+	var magi *api.InferenceReleaseClient
+	var token func() string
+	var origin string
+	if cfg.Connect != nil {
+		token = func() string {
+			b, err := os.ReadFile(cfg.Connect.TokenFile)
+			if err != nil {
+				log.Warn("inference host token", "err", err)
+			}
+			return strings.TrimSpace(string(b))
+		}
+		u, err := url.Parse(cfg.Connect.URL)
+		if err != nil {
+			return err
+		}
+		origin = u.Scheme + "://" + u.Host
+		magi = api.NewInferenceReleaseClient(rpc.NewClient(origin, token))
+		hcfg.Artifacts = magi
 	}
 	h := host.New(hcfg, host.System{}, ver, log)
 	done := make(chan struct{})
@@ -197,20 +224,8 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	mux.Handle("/v1/", h.OpenAI())
 	var restart atomic.Bool
 	if cfg.Connect != nil {
-		token := func() string {
-			b, err := os.ReadFile(cfg.Connect.TokenFile)
-			if err != nil {
-				log.Warn("inference host token", "err", err)
-			}
-			return strings.TrimSpace(string(b))
-		}
-		u, err := url.Parse(cfg.Connect.URL)
-		if err != nil {
-			return err
-		}
-		origin := u.Scheme + "://" + u.Host
 		up := &update.Updater{Dir: releases, Version: version, Supervised: supervised && releases.State != "", Log: log,
-			Magi:     api.NewInferenceReleaseClient(rpc.NewClient(origin, token)),
+			Magi:     magi,
 			SelfTest: func(ctx context.Context, exe string) error { return selfTest(ctx, exe, path) },
 			Drain:    h.Drain, Reopen: h.Reopen,
 			Restart: func() { restart.Store(true); stop() }}
@@ -340,6 +355,26 @@ func (c config) releases() selfupdate.Dir {
 		dir = filepath.Join(dir, "host")
 	}
 	return selfupdate.Dir{State: dir, Program: update.Program}
+}
+
+// Defaults of the configuration.
+const (
+	defaultGPUMarginMiB   = 1024
+	defaultMinFreeDiskMiB = 10240
+)
+
+func (c config) gpuMargin() int {
+	if c.GPUMarginMiB != nil {
+		return *c.GPUMarginMiB
+	}
+	return defaultGPUMarginMiB
+}
+
+func (c config) minFreeDisk() int {
+	if c.MinFreeDiskMiB != nil {
+		return *c.MinFreeDiskMiB
+	}
+	return defaultMinFreeDiskMiB
 }
 
 // hashCache is the cache file of the model file hashes, in the state

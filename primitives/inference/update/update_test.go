@@ -64,6 +64,11 @@ func (f *fakeMagi) GetPackage(ctx context.Context, req api.HostPackageRequest) (
 	return api.HostPackageResponse{Digest: selfupdate.Digest(f.pkg), Body: f.pkg}, nil
 }
 
+// GetModelFile is not part of an update (host/download_test.go tests it).
+func (f *fakeMagi) GetModelFile(context.Context, api.HostModelFileRequest) (api.HostModelFileResponse, error) {
+	return api.HostModelFileResponse{}, rpc.NotFound("no model files")
+}
+
 func (f *fakeMagi) lastHello() api.HostHelloRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()

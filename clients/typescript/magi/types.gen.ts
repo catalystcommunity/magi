@@ -1293,8 +1293,10 @@ export interface AdminKnowledgeEntityResponse {
 /**
  * The inference hosts and their reports (decision record 0016). The
  * fields are those of the status with detail of an inference host
- * (contracts/inference.csil). engines: the base model of each engine of
- * the host; model is the engine that runs or starts next.
+ * (contracts/inference.csil). engines: each engine of the host with its
+ * state; the engines in the state "ready" or "starting" are the loaded
+ * models. model is the first engine. downloads: the model files that the
+ * host gets now.
  */
 export interface AdminInferenceGpu {
   name: string;
@@ -1314,18 +1316,39 @@ export interface AdminModelFile {
   engines: string[];
 }
 
+export interface AdminInferenceEngine {
+  model: string;
+  models: string[];
+  state: string;
+  port: number;
+  inFlight: number;
+  lastUsedMs?: number;
+  startedMs?: number;
+  usedMib?: number;
+  needMib?: number;
+  holdUntilMs?: number;
+  reason?: string;
+}
+
+export interface AdminInferenceDownload {
+  artifact: string;
+  sha256: string;
+  path: string;
+  done: number;
+  total: number;
+  models: string[];
+}
+
 export interface AdminInferenceStatus {
   state: string;
   reason?: string;
   model: string;
   inFlight: number;
   lastUsedMs?: number;
-  startedMs?: number;
   gpus: AdminInferenceGpu[];
-  engineMib?: number;
   models: string[];
-  engines: string[];
-  holdUntilMs?: number;
+  engines: AdminInferenceEngine[];
+  downloads: AdminInferenceDownload[];
   modelFiles: AdminModelFile[];
   version?: string;
   updateError?: string;

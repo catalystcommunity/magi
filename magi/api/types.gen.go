@@ -1044,22 +1044,45 @@ type AdminModelFile struct {
 	Engines []string `json:"engines" yaml:"engines"`
 }
 
+// AdminInferenceEngine represents a structured data type
+type AdminInferenceEngine struct {
+	Model       string   `json:"model" yaml:"model"`
+	Models      []string `json:"models" yaml:"models"`
+	State       string   `json:"state" yaml:"state"`
+	Port        uint64   `json:"port" yaml:"port"`
+	InFlight    uint64   `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64  `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	StartedMs   *uint64  `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
+	UsedMib     *uint64  `json:"used_mib,omitempty" yaml:"used_mib,omitempty"`
+	NeedMib     *uint64  `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	HoldUntilMs *uint64  `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
+	Reason      *string  `json:"reason,omitempty" yaml:"reason,omitempty"`
+}
+
+// AdminInferenceDownload represents a structured data type
+type AdminInferenceDownload struct {
+	Artifact string   `json:"artifact" yaml:"artifact"`
+	Sha256   string   `json:"sha256" yaml:"sha256"`
+	Path     string   `json:"path" yaml:"path"`
+	Done     uint64   `json:"done" yaml:"done"`
+	Total    uint64   `json:"total" yaml:"total"`
+	Models   []string `json:"models" yaml:"models"`
+}
+
 // AdminInferenceStatus represents a structured data type
 type AdminInferenceStatus struct {
-	State       string              `json:"state" yaml:"state"`
-	Reason      *string             `json:"reason,omitempty" yaml:"reason,omitempty"`
-	Model       string              `json:"model" yaml:"model"`
-	InFlight    uint64              `json:"in_flight" yaml:"in_flight"`
-	LastUsedMs  *uint64             `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
-	StartedMs   *uint64             `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
-	Gpus        []AdminInferenceGpu `json:"gpus" yaml:"gpus"`
-	EngineMib   *uint64             `json:"engine_mib,omitempty" yaml:"engine_mib,omitempty"`
-	Models      []string            `json:"models" yaml:"models"`
-	Engines     []string            `json:"engines" yaml:"engines"`
-	HoldUntilMs *uint64             `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
-	ModelFiles  []AdminModelFile    `json:"model_files" yaml:"model_files"`
-	Version     *string             `json:"version,omitempty" yaml:"version,omitempty"`
-	UpdateError *string             `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	State       string                   `json:"state" yaml:"state"`
+	Reason      *string                  `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Model       string                   `json:"model" yaml:"model"`
+	InFlight    uint64                   `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64                  `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	Gpus        []AdminInferenceGpu      `json:"gpus" yaml:"gpus"`
+	Models      []string                 `json:"models" yaml:"models"`
+	Engines     []AdminInferenceEngine   `json:"engines" yaml:"engines"`
+	Downloads   []AdminInferenceDownload `json:"downloads" yaml:"downloads"`
+	ModelFiles  []AdminModelFile         `json:"model_files" yaml:"model_files"`
+	Version     *string                  `json:"version,omitempty" yaml:"version,omitempty"`
+	UpdateError *string                  `json:"update_error,omitempty" yaml:"update_error,omitempty"`
 }
 
 // AdminInferenceHost represents a structured data type

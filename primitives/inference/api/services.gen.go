@@ -19,4 +19,5 @@ type InferenceService interface {
 type InferenceReleaseService interface {
 	Hello(ctx context.Context, req HostHelloRequest) (HostHelloResponse, error)
 	GetPackage(ctx context.Context, req HostPackageRequest) (HostPackageResponse, error)
+	GetModelFile(ctx context.Context, req HostModelFileRequest) (HostModelFileResponse, error)
 }

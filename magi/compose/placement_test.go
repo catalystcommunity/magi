@@ -23,8 +23,8 @@ import (
 )
 
 // fakeHost is an inference host with the engines "usual" and "careful".
-// It runs "usual" until a load. A chat request for the other engine gets
-// 503 with the error type "not_loaded".
+// One engine fits on its GPU: it runs "usual" until a load. A chat request
+// for the other engine gets 503 with the error type "not_loaded".
 type fakeHost struct {
 	inferenceapi.InferenceService
 	mu     sync.Mutex
@@ -32,19 +32,31 @@ type fakeHost struct {
 	loads  []inferenceapi.LoadRequest
 	// polls is how many status calls answer "starting" after a load.
 	polls int
-	// busy: the machine is busy, so a load starts no engine.
+	// busy: the machine is busy, so the host refuses a load.
 	busy bool
 	// chats counts the chat requests that the host answered with 200.
 	chats int
+	// gone: after a load, the engine stops with this reason (for example
+	// a later load stopped it to make room).
+	gone string
 }
 
 func (f *fakeHost) status() inferenceapi.Status {
-	st := inferenceapi.Status{State: "ready", Model: f.active, Models: []string{f.active}, Loadable: []string{"usual", "careful"}}
-	if f.busy {
-		st.State, st.Reason = "busy", ptr("process vrserver")
-	} else if f.polls > 0 {
+	st := inferenceapi.Status{State: "ready", Model: "usual", Models: []string{f.active}}
+	state := "ready"
+	if f.polls > 0 {
 		f.polls--
-		st.State = "starting"
+		st.State, state = "starting", "starting"
+	}
+	for _, m := range []string{"usual", "careful"} {
+		e := inferenceapi.EngineStatus{Model: m, Models: []string{m}, State: "off", Reason: ptr("stopped to make room for " + f.active)}
+		if m == f.active {
+			e.State, e.Reason = state, nil
+			if f.gone != "" && f.polls == 0 {
+				e.State, e.Reason = "off", ptr(f.gone)
+			}
+		}
+		st.Engines = append(st.Engines, e)
 	}
 	return st
 }
@@ -56,6 +68,9 @@ func (f *fakeHost) Load(_ context.Context, r inferenceapi.LoadRequest) (inferenc
 		return inferenceapi.Status{}, rpc.NotFound("no model %q on this host", r.Model)
 	}
 	f.loads = append(f.loads, r)
+	if f.busy {
+		return inferenceapi.Status{}, rpc.Unavailable("host_busy: the host is busy: process vrserver")
+	}
 	f.active = r.Model
 	return f.status(), nil
 }
@@ -182,8 +197,8 @@ func TestModelProxyNoLoadForALoadedModel(t *testing.T) {
 	}
 }
 
-// The host is busy with the work of its owner: the load starts no engine,
-// and the runner gets the refusal of the host with its Retry-After.
+// The host is busy with the work of its owner: it refuses the load, and
+// the runner gets the refusal of the host with its Retry-After.
 func TestModelProxyLoadOnABusyHost(t *testing.T) {
 	url, runner, f, _ := placementTest(t, "usual", "usual")
 	f.busy = true
@@ -197,6 +212,20 @@ func TestModelProxyLoadOnABusyHost(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 503 || !strings.Contains(string(b), "not_loaded") || resp.Header.Get("Retry-After") != "30" {
 		t.Fatalf("busy host: %d %q Retry-After %q", resp.StatusCode, b, resp.Header.Get("Retry-After"))
+	}
+	if len(f.loads) != 1 || f.chats != 0 {
+		t.Fatalf("loads = %+v, chats = %d", f.loads, f.chats)
+	}
+}
+
+// The engine of the load stops before it is ready: the proxy stops to
+// wait, and the runner gets the refusal of the host.
+func TestModelProxyLoadOfAnEngineThatStops(t *testing.T) {
+	url, runner, f, _ := placementTest(t, "usual", "usual")
+	f.polls, f.gone = 2, "download of /models/careful.gguf: the file has sha256 00, and the load names 11; the host deleted it"
+	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"careful","messages":[]}`)
+	if code != 503 || !strings.Contains(body, "not_loaded") {
+		t.Fatalf("an engine that stopped: %d %s", code, body)
 	}
 	if len(f.loads) != 1 || f.chats != 0 {
 		t.Fatalf("loads = %+v, chats = %d", f.loads, f.chats)

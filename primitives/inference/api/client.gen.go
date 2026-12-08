@@ -130,3 +130,16 @@ func (c *InferenceReleaseClient) GetPackage(ctx context.Context, req HostPackage
 	}
 	return DecodeHostPackageResponse(csilResp)
 }
+
+func (c *InferenceReleaseClient) GetModelFile(ctx context.Context, req HostModelFileRequest) (HostModelFileResponse, error) {
+	var csilZero HostModelFileResponse
+	csilReq, csilErr := EncodeHostModelFileRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "InferenceReleaseService", "get-model-file", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeHostModelFileResponse(csilResp)
+}
