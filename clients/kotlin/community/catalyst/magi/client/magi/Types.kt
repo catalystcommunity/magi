@@ -1246,6 +1246,70 @@ data class AdminKnowledgeEntityResponse(
     val names: Map<String, String>
 )
 
+/** AdminInferenceGpu record. */
+data class AdminInferenceGpu(
+    val name: String,
+    // wire key: total_mib
+    val totalMib: ULong? = null,
+    // wire key: used_mib
+    val usedMib: ULong? = null,
+    val util: ULong? = null
+)
+
+/** AdminModelFile record. */
+data class AdminModelFile(
+    val dir: String,
+    val path: String,
+    val size: ULong,
+    val format: String,
+    val state: String,
+    val sha256: String? = null,
+    val error: String? = null,
+    val engines: List<String>
+)
+
+/** AdminInferenceStatus record. */
+data class AdminInferenceStatus(
+    val state: String,
+    val reason: String? = null,
+    val model: String,
+    // wire key: in_flight
+    val inFlight: ULong,
+    // wire key: last_used_ms
+    val lastUsedMs: ULong? = null,
+    // wire key: started_ms
+    val startedMs: ULong? = null,
+    val gpus: List<AdminInferenceGpu>,
+    // wire key: engine_mib
+    val engineMib: ULong? = null,
+    val models: List<String>,
+    val engines: List<String>,
+    // wire key: hold_until_ms
+    val holdUntilMs: ULong? = null,
+    // wire key: model_files
+    val modelFiles: List<AdminModelFile>
+)
+
+/** AdminInferenceHost record. */
+data class AdminInferenceHost(
+    val name: String,
+    val connected: Boolean,
+    // wire key: seen_ms
+    val seenMs: ULong,
+    val status: AdminInferenceStatus? = null,
+    val error: String? = null,
+    // wire key: at_ms
+    val atMs: ULong
+)
+
+/** AdminInferenceHostsRequest record. */
+class AdminInferenceHostsRequest
+
+/** AdminInferenceHostsResponse record. */
+data class AdminInferenceHostsResponse(
+    val hosts: List<AdminInferenceHost>
+)
+
 /** PutRunnerPackageRequest record. */
 data class PutRunnerPackageRequest(
     val version: String,

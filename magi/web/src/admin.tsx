@@ -2,7 +2,7 @@
 // caller on the server again; the Admin tab only shows the links.
 import { createSignal } from "solid-js";
 import { For, Show } from "./flow.ts";
-import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff } from "../../../clients/typescript/magi/types.gen.ts";
+import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, fail, store, RpcError } from "./api.ts";
 import { Status, Steps } from "./tasks.tsx";
 
@@ -19,6 +19,8 @@ export function Admin() {
     <p><a href="#/admin-runs">Runs</a>: the runs of all people, with their steps and outputs.</p>
     <h2>Knowledge</h2>
     <p><a href="#/admin-knowledge">Knowledge graph</a>: what Magi knows for all people, with the facts and links of each thing.</p>
+    <h2>Inference hosts</h2>
+    <p><a href="#/admin-hosts">Inference hosts</a>: the GPUs, the engines, and the model files of each host.</p>
     <h2>Runners</h2>
     <Show when={error}><p class="error">Could not read the runners: {error}</p></Show>
     <Show when={() => release()}><p class="quiet">Runner release {() => release()}.</p></Show>
@@ -131,4 +133,85 @@ export function AdminRunView(props: { id: string }) {
       <Show when={() => text() !== null}><pre class="output">{() => text()}</pre></Show>
     </>}</Show>
   </section>;
+}
+
+// The inference hosts and their reports (decision record 0016). Magi asks
+// each host that connected to it since it started, and waits 3 s for each.
+export function AdminHosts() {
+  const [hosts, setHosts] = createSignal<AdminInferenceHost[] | null>(null);
+  const [error, setError] = createSignal("");
+  const load = () => magi.adminInferenceHosts({}).then(
+    (r) => { setError(""); setHosts(r.hosts); }, (e) => setError(errText(e)));
+  load();
+  return <section class="page">
+    <a class="back" href="#/admin">Admin</a>
+    <h1>Inference hosts</h1>
+    <p class="lede">The hosts that connected to this Magi since it started: their GPUs, their engines, and the model files on their disks. A host that does not answer in 3 seconds shows its error.</p>
+    <div class="actions"><button onClick={load}>Refresh</button></div>
+    <Show when={error}><p class="error">Could not read the hosts: {error}</p></Show>
+    <Show when={hosts} fallback={<Show when={() => !error()}><p class="quiet">Loading.</p></Show>}>
+      <Show when={() => hosts()!.length} fallback={<p class="empty">No inference host connected since Magi started.</p>}>
+        <For each={() => hosts()!}>{(h: AdminInferenceHost) => <HostReport h={h} />}</For>
+      </Show>
+    </Show>
+  </section>;
+}
+
+function HostReport(props: { h: AdminInferenceHost }) {
+  const h = props.h;
+  return <section class="host page-body">
+    <h2>{h.name}</h2>
+    <p class="quiet">{(h.connected ? "Connected" : "Not connected") + `. Report at ${time(h.atMs)} on ${shortDay(h.atMs)}.`}</p>
+    {h.error ? <p class="error">The host did not answer: {h.error}</p> : ""}
+    {h.status ? <HostStatus st={h.status} /> : ""}
+  </section>;
+}
+
+function HostStatus(props: { st: AdminInferenceStatus }) {
+  const st = props.st;
+  return <>
+    <p>{`State ${st.state}` + (st.reason ? ` (${st.reason})` : "") + `. ${st.inFlight} requests in flight.`}</p>
+    <h3>GPUs</h3>
+    {st.gpus.length ? <ul class="gpus">
+      <For each={st.gpus}>{(g: AdminInferenceGpu) =>
+        <li>
+          <span class="gpu-name">{g.name}</span>
+          {g.totalMib ? <meter class="gpu-bar" min="0" max={g.totalMib} high={g.totalMib * 0.9} value={g.usedMib ?? 0} /> : ""}
+          <span class="quiet">{gpuMemory(g)}</span>
+        </li>}
+      </For>
+    </ul> : <p class="empty">The host reports no GPU.</p>}
+    <h3>Engines</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Engine</th><th>State</th></tr></thead>
+      <tbody><For each={st.engines}>{(e: string) =>
+        <tr><td>{e}</td><td>{e === st.model ? `Loaded, ${st.state}` + (st.engineMib ? `, ${st.engineMib} MiB` : "") : "Not loaded"}</td></tr>}
+      </For></tbody>
+    </table></div>
+    <h3>Model files</h3>
+    {st.modelFiles.length ? <div class="table-wrap"><table>
+      <thead><tr><th>File</th><th>Format</th><th>Size</th><th>SHA-256</th><th>Engines</th></tr></thead>
+      <tbody><For each={st.modelFiles}>{(f: AdminModelFile) =>
+        <tr>
+          <td title={f.dir}>{f.path}</td>
+          <td>{f.format}</td>
+          <td>{size(f.size)}</td>
+          <td title={f.sha256 ?? f.error ?? ""}>{f.sha256 ? f.sha256.slice(0, 12) : f.state === "error" ? "Error: " + (f.error ?? "") : "Hashing"}</td>
+          <td>{f.engines.join(", ")}</td>
+        </tr>}
+      </For></tbody>
+    </table></div> : <p class="empty">The host reports no model file.</p>}
+  </>;
+}
+
+// gpuMemory tells the used and the total memory of a GPU, and its use. A
+// value that the host cannot read is a question mark.
+function gpuMemory(g: AdminInferenceGpu): string {
+  const mib = (v?: number) => (v === undefined ? "?" : String(v));
+  return `${mib(g.usedMib)} of ${mib(g.totalMib)} MiB used` + (g.util !== undefined ? `, ${g.util}% busy` : "");
+}
+
+// size gives a size in GiB, or in MiB below 1 GiB.
+function size(n: number): string {
+  return n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + " GiB" : (n / 2 ** 20).toFixed(1) + " MiB";
 }

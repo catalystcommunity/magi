@@ -783,6 +783,17 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeAdminKnowledgeEntityResponse(resp)
 		},
+		"admin-inference-hosts": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeAdminInferenceHostsRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.AdminInferenceHosts(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAdminInferenceHostsResponse(resp)
+		},
 		"put-runner-package": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutRunnerPackageRequest(b)
 			if err != nil {

@@ -287,6 +287,10 @@ class MagiAsyncClient:
         """admin-knowledge-entity"""
         return AdminKnowledgeEntityResponse.from_cbor(await self._transport.call("MagiService", "admin-knowledge-entity", req.to_cbor()))
 
+    async def admin_inference_hosts(self, req: AdminInferenceHostsRequest) -> AdminInferenceHostsResponse:
+        """admin-inference-hosts"""
+        return AdminInferenceHostsResponse.from_cbor(await self._transport.call("MagiService", "admin-inference-hosts", req.to_cbor()))
+
     async def put_runner_package(self, req: PutRunnerPackageRequest) -> PutRunnerPackageResponse:
         """put-runner-package"""
         return PutRunnerPackageResponse.from_cbor(await self._transport.call("MagiService", "put-runner-package", req.to_cbor()))

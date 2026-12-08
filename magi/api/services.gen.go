@@ -73,6 +73,7 @@ type MagiService interface {
 	AdminTurnLog(ctx context.Context, req AdminTurnLogRequest) (AdminTurnLogResponse, error)
 	AdminSearchKnowledge(ctx context.Context, req AdminSearchKnowledgeRequest) (AdminSearchKnowledgeResponse, error)
 	AdminKnowledgeEntity(ctx context.Context, req AdminKnowledgeEntityRequest) (AdminKnowledgeEntityResponse, error)
+	AdminInferenceHosts(ctx context.Context, req AdminInferenceHostsRequest) (AdminInferenceHostsResponse, error)
 	PutRunnerPackage(ctx context.Context, req PutRunnerPackageRequest) (PutRunnerPackageResponse, error)
 	SetRunnerRelease(ctx context.Context, req SetRunnerReleaseRequest) (SetRunnerReleaseResponse, error)
 	PutAppRelease(ctx context.Context, req PutAppReleaseRequest) (AppRelease, error)

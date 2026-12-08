@@ -101,6 +101,8 @@ var usage = `usage: magi [--server URL] <command> [args]
                              admin: decide a review; the decision is a rule for
                              the next requests (dismiss: no rule); a new decision
                              of a decided review replaces its rule
+  admin hosts [-json]        admin: the inference hosts with their GPUs,
+                             engines, and model files
   usage [-days N]            count Magi replies by model (default 7 days)
   runners                    list connected runners and the runner release
   lessons [-status S]        operator: list the review lessons (proposed, approved,
@@ -1006,6 +1008,8 @@ func (c *cli) run(cmd string, args []string) error {
 		} else {
 			fmt.Printf("%s: %s\n", res.Id, res.Decision)
 		}
+	case "admin":
+		return c.admin(args)
 	default:
 		if ok, err := c.attention(cmd, args); ok {
 			return err

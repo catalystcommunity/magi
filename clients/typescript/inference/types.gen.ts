@@ -32,6 +32,27 @@ export interface Gpu {
 }
 
 /**
+ * A model file on the disk of the host. Magi knows from it which host can
+ * load which model without a download (docs/decisions/0016-placement.md).
+ * dir: the model directory on the host. path: the file, relative to dir.
+ * format: "gguf", "adapter-gguf" (a LoRA adapter), or "safetensors" (a
+ * directory with safetensors files; size and sha256 are those of all the
+ * files of the directory). state: "hashed", "hashing" (the host computes
+ * the sha256 in the background), or "error" (see error).
+ * engines: the base model of each engine of the host that uses the file.
+ */
+export interface ModelFile {
+  dir: string;
+  path: string;
+  size: number;
+  format: string;
+  state: string;
+  sha256?: string;
+  error?: string;
+  engines: string[];
+}
+
+/**
  * With detail in the request, the status also has the GPUs of the
  * machine, the GPU memory of the engine, and the model names that the
  * engine serves. Magi places the models with these facts
@@ -39,7 +60,9 @@ export interface Gpu {
  * model: the base model of the engine that the host runs or starts next.
  * loadable: the base model of each engine of a host with more than one
  * engine (load). hold_until_ms: when the host goes back to its first
- * engine, while a different engine is loaded.
+ * engine, while a different engine is loaded. model_files: the model
+ * files on the disk of the host. The host never waits for a hash before
+ * it answers.
  */
 export interface Status {
   state: string;
@@ -53,6 +76,7 @@ export interface Status {
   models?: string[];
   loadable?: string[];
   holdUntilMs?: number;
+  modelFiles?: ModelFile[];
 }
 
 export interface StatusRequest {

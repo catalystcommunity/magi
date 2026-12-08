@@ -118,6 +118,32 @@ func TestClosedAgentLeavesThePool(t *testing.T) {
 	}
 }
 
+// Agents keeps an agent that stopped. It is connected until a minute after
+// its last connection, as Dial waits for it in that time.
+func TestAgents(t *testing.T) {
+	p := &Pool{}
+	_, agent := start(t, p)
+	cancel := agent(2, http.NotFoundHandler())
+	waitIdle(t, p, 2)
+	a := p.Agents()
+	if len(a) != 1 || a[0].Name != "box" || a[0].Idle != 2 || !a[0].Connected || time.Since(a[0].Seen) > time.Minute {
+		t.Fatalf("agents %+v", a)
+	}
+	cancel()
+	for i := 0; i < 200 && len(p.Connected()) > 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a = p.Agents(); len(a) != 1 || a[0].Idle != 0 || !a[0].Connected {
+		t.Fatalf("agents just after the stop %+v", a)
+	}
+	p.mu.Lock()
+	p.seen["box"] = time.Now().Add(-seenFor - time.Second)
+	p.mu.Unlock()
+	if a = p.Agents(); len(a) != 1 || a[0].Name != "box" || a[0].Connected {
+		t.Fatalf("agents a minute after the stop %+v", a)
+	}
+}
+
 func TestMaxAgeRenewsConnections(t *testing.T) {
 	p := &Pool{MaxAge: 100 * time.Millisecond}
 	_, agent := start(t, p)

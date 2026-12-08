@@ -10143,6 +10143,546 @@ func DecodeAdminKnowledgeEntityResponse(csilData []byte) (AdminKnowledgeEntityRe
 	return csilDecAdminKnowledgeEntityResponse(csilRoot)
 }
 
+// csilEncAdminInferenceGpu builds the canonical CBOR value tree for a AdminInferenceGpu.
+func csilEncAdminInferenceGpu(csilV AdminInferenceGpu, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	if csilV.Util != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("util"), cborUint((*csilV.Util))})
+	}
+	if csilV.UsedMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("used_mib"), cborUint((*csilV.UsedMib))})
+	}
+	if csilV.TotalMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("total_mib"), cborUint((*csilV.TotalMib))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecAdminInferenceGpu reconstructs a AdminInferenceGpu from a decoded CBOR value tree.
+func csilDecAdminInferenceGpu(csilRoot cborValue) (AdminInferenceGpu, error) {
+	var csilOut AdminInferenceGpu
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "total_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.TotalMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "used_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UsedMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "util"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Util = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminInferenceGpu encodes a AdminInferenceGpu to canonical CSIL CBOR bytes.
+func EncodeAdminInferenceGpu(csilV AdminInferenceGpu) ([]byte, error) {
+	return cborEncodeE(csilEncAdminInferenceGpu(csilV, 0))
+}
+
+// DecodeAdminInferenceGpu decodes canonical CSIL CBOR bytes into a AdminInferenceGpu.
+func DecodeAdminInferenceGpu(csilData []byte) (AdminInferenceGpu, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminInferenceGpu
+		return csilZero, csilErr
+	}
+	return csilDecAdminInferenceGpu(csilRoot)
+}
+
+// csilEncAdminModelFile builds the canonical CBOR value tree for a AdminModelFile.
+func csilEncAdminModelFile(csilV AdminModelFile, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 8)
+	csilEntries = append(csilEntries, cborEntry{cborText("dir"), cborText(csilV.Dir)})
+	csilEntries = append(csilEntries, cborEntry{cborText("path"), cborText(csilV.Path)})
+	csilEntries = append(csilEntries, cborEntry{cborText("size"), cborUint(csilV.Size)})
+	if csilV.Error != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("error"), cborText((*csilV.Error))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
+	csilEntries = append(csilEntries, cborEntry{cborText("format"), cborText(csilV.Format)})
+	if csilV.Sha256 != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("sha256"), cborText((*csilV.Sha256))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminModelFile reconstructs a AdminModelFile from a decoded CBOR value tree.
+func csilDecAdminModelFile(csilRoot cborValue) (AdminModelFile, error) {
+	var csilOut AdminModelFile
+	{
+		csilField, csilErr := cborRequire(csilRoot, "dir")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Dir = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "path")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Path = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "size")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Size = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "format")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Format = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "state")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "sha256"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Sha256 = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "error"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Error = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "engines")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Engines = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminModelFile encodes a AdminModelFile to canonical CSIL CBOR bytes.
+func EncodeAdminModelFile(csilV AdminModelFile) ([]byte, error) {
+	return cborEncodeE(csilEncAdminModelFile(csilV, 0))
+}
+
+// DecodeAdminModelFile decodes canonical CSIL CBOR bytes into a AdminModelFile.
+func DecodeAdminModelFile(csilData []byte) (AdminModelFile, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminModelFile
+		return csilZero, csilErr
+	}
+	return csilDecAdminModelFile(csilRoot)
+}
+
+// csilEncAdminInferenceStatus builds the canonical CBOR value tree for a AdminInferenceStatus.
+func csilEncAdminInferenceStatus(csilV AdminInferenceStatus, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 12)
+	csilEntries = append(csilEntries, cborEntry{cborText("gpus"), csilE.val(cborEncArray(csilV.Gpus, func(csilElem AdminInferenceGpu) (cborValue, error) {
+		return csilEncAdminInferenceGpu(csilElem, csilDepth+1)
+	}))})
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
+	csilEntries = append(csilEntries, cborEntry{cborText("models"), csilE.val(cborEncArray(csilV.Models, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
+	if csilV.EngineMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("engine_mib"), cborUint((*csilV.EngineMib))})
+	}
+	if csilV.StartedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("started_ms"), cborUint((*csilV.StartedMs))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("model_files"), csilE.val(cborEncArray(csilV.ModelFiles, func(csilElem AdminModelFile) (cborValue, error) { return csilEncAdminModelFile(csilElem, csilDepth+1) }))})
+	if csilV.LastUsedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("last_used_ms"), cborUint((*csilV.LastUsedMs))})
+	}
+	if csilV.HoldUntilMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("hold_until_ms"), cborUint((*csilV.HoldUntilMs))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminInferenceStatus reconstructs a AdminInferenceStatus from a decoded CBOR value tree.
+func csilDecAdminInferenceStatus(csilRoot cborValue) (AdminInferenceStatus, error) {
+	var csilOut AdminInferenceStatus
+	{
+		csilField, csilErr := cborRequire(csilRoot, "state")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "in_flight")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.InFlight = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "last_used_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.LastUsedMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "started_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.StartedMs = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "gpus")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminInferenceGpu, error) {
+			return cborDecArray(csilV, csilDecAdminInferenceGpu)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Gpus = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "engine_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.EngineMib = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "models")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Models = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "engines")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Engines = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "hold_until_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.HoldUntilMs = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model_files")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminModelFile, error) { return cborDecArray(csilV, csilDecAdminModelFile) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ModelFiles = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminInferenceStatus encodes a AdminInferenceStatus to canonical CSIL CBOR bytes.
+func EncodeAdminInferenceStatus(csilV AdminInferenceStatus) ([]byte, error) {
+	return cborEncodeE(csilEncAdminInferenceStatus(csilV, 0))
+}
+
+// DecodeAdminInferenceStatus decodes canonical CSIL CBOR bytes into a AdminInferenceStatus.
+func DecodeAdminInferenceStatus(csilData []byte) (AdminInferenceStatus, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminInferenceStatus
+		return csilZero, csilErr
+	}
+	return csilDecAdminInferenceStatus(csilRoot)
+}
+
+// csilEncAdminInferenceHost builds the canonical CBOR value tree for a AdminInferenceHost.
+func csilEncAdminInferenceHost(csilV AdminInferenceHost, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 6)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
+	if csilV.Error != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("error"), cborText((*csilV.Error))})
+	}
+	if csilV.Status != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("status"), csilE.val(csilEncAdminInferenceStatus((*csilV.Status), csilDepth+1))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("seen_ms"), cborUint(csilV.SeenMs)})
+	csilEntries = append(csilEntries, cborEntry{cborText("connected"), cborBool(csilV.Connected)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminInferenceHost reconstructs a AdminInferenceHost from a decoded CBOR value tree.
+func csilDecAdminInferenceHost(csilRoot cborValue) (AdminInferenceHost, error) {
+	var csilOut AdminInferenceHost
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "connected")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Connected = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "seen_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.SeenMs = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "status"); csilOk {
+		csilVal, csilErr := (csilDecAdminInferenceStatus)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Status = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "error"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Error = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "at_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AtMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminInferenceHost encodes a AdminInferenceHost to canonical CSIL CBOR bytes.
+func EncodeAdminInferenceHost(csilV AdminInferenceHost) ([]byte, error) {
+	return cborEncodeE(csilEncAdminInferenceHost(csilV, 0))
+}
+
+// DecodeAdminInferenceHost decodes canonical CSIL CBOR bytes into a AdminInferenceHost.
+func DecodeAdminInferenceHost(csilData []byte) (AdminInferenceHost, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminInferenceHost
+		return csilZero, csilErr
+	}
+	return csilDecAdminInferenceHost(csilRoot)
+}
+
+// csilEncAdminInferenceHostsRequest builds the canonical CBOR value tree for a AdminInferenceHostsRequest.
+func csilEncAdminInferenceHostsRequest(csilV AdminInferenceHostsRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 0)
+	return csilEntries, nil
+}
+
+// csilDecAdminInferenceHostsRequest reconstructs a AdminInferenceHostsRequest from a decoded CBOR value tree.
+func csilDecAdminInferenceHostsRequest(csilRoot cborValue) (AdminInferenceHostsRequest, error) {
+	var csilOut AdminInferenceHostsRequest
+	return csilOut, nil
+}
+
+// EncodeAdminInferenceHostsRequest encodes a AdminInferenceHostsRequest to canonical CSIL CBOR bytes.
+func EncodeAdminInferenceHostsRequest(csilV AdminInferenceHostsRequest) ([]byte, error) {
+	return cborEncodeE(csilEncAdminInferenceHostsRequest(csilV, 0))
+}
+
+// DecodeAdminInferenceHostsRequest decodes canonical CSIL CBOR bytes into a AdminInferenceHostsRequest.
+func DecodeAdminInferenceHostsRequest(csilData []byte) (AdminInferenceHostsRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminInferenceHostsRequest
+		return csilZero, csilErr
+	}
+	return csilDecAdminInferenceHostsRequest(csilRoot)
+}
+
+// csilEncAdminInferenceHostsResponse builds the canonical CBOR value tree for a AdminInferenceHostsResponse.
+func csilEncAdminInferenceHostsResponse(csilV AdminInferenceHostsResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("hosts"), csilE.val(cborEncArray(csilV.Hosts, func(csilElem AdminInferenceHost) (cborValue, error) {
+		return csilEncAdminInferenceHost(csilElem, csilDepth+1)
+	}))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminInferenceHostsResponse reconstructs a AdminInferenceHostsResponse from a decoded CBOR value tree.
+func csilDecAdminInferenceHostsResponse(csilRoot cborValue) (AdminInferenceHostsResponse, error) {
+	var csilOut AdminInferenceHostsResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "hosts")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminInferenceHost, error) {
+			return cborDecArray(csilV, csilDecAdminInferenceHost)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Hosts = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminInferenceHostsResponse encodes a AdminInferenceHostsResponse to canonical CSIL CBOR bytes.
+func EncodeAdminInferenceHostsResponse(csilV AdminInferenceHostsResponse) ([]byte, error) {
+	return cborEncodeE(csilEncAdminInferenceHostsResponse(csilV, 0))
+}
+
+// DecodeAdminInferenceHostsResponse decodes canonical CSIL CBOR bytes into a AdminInferenceHostsResponse.
+func DecodeAdminInferenceHostsResponse(csilData []byte) (AdminInferenceHostsResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminInferenceHostsResponse
+		return csilZero, csilErr
+	}
+	return csilDecAdminInferenceHostsResponse(csilRoot)
+}
+
 // csilEncPutRunnerPackageRequest builds the canonical CBOR value tree for a PutRunnerPackageRequest.
 func csilEncPutRunnerPackageRequest(csilV PutRunnerPackageRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

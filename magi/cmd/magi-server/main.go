@@ -143,16 +143,23 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 			ch.SetTransport(hosts.Transport(modelTransport))
 		}
 	}
+	// The token of Magi for the inference hosts (scope inference:use).
+	inferenceKey := ""
+	if f := os.Getenv("MAGI_INFERENCE_KEY_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("MAGI_INFERENCE_KEY_FILE: %w", err)
+		}
+		inferenceKey = strings.TrimSpace(string(b))
+	}
+	// The admin view asks the hosts for their reports (admin-inference-hosts).
+	sys.InferenceHosts = &compose.InferenceHosts{Pool: hosts, Key: inferenceKey}
 	// The model catalog (MAGI_MODELS_URL) selects the model of each task;
 	// the chains above are the fallback (compose/models.go).
 	if sys.Models != nil {
 		keys := map[string]string{"provider": m.APIKey}
-		if f := os.Getenv("MAGI_INFERENCE_KEY_FILE"); f != "" {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				return fmt.Errorf("MAGI_INFERENCE_KEY_FILE: %w", err)
-			}
-			keys["inference"] = strings.TrimSpace(string(b))
+		if inferenceKey != "" {
+			keys["inference"] = inferenceKey
 		}
 		router := &compose.ModelRouter{Catalog: sys.Models, Token: cfg.ServiceToken, Keys: keys,
 			Transport: hosts.Transport(modelTransport), Log: log}

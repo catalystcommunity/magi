@@ -1284,6 +1284,72 @@ export interface AdminKnowledgeEntityResponse {
 }
 
 /**
+ * The inference hosts and their reports (decision record 0016). The
+ * fields are those of the status with detail of an inference host
+ * (contracts/inference.csil). engines: the base model of each engine of
+ * the host; model is the engine that runs or starts next.
+ */
+export interface AdminInferenceGpu {
+  name: string;
+  totalMib?: number;
+  usedMib?: number;
+  util?: number;
+}
+
+export interface AdminModelFile {
+  dir: string;
+  path: string;
+  size: number;
+  format: string;
+  state: string;
+  sha256?: string;
+  error?: string;
+  engines: string[];
+}
+
+export interface AdminInferenceStatus {
+  state: string;
+  reason?: string;
+  model: string;
+  inFlight: number;
+  lastUsedMs?: number;
+  startedMs?: number;
+  gpus: AdminInferenceGpu[];
+  engineMib?: number;
+  models: string[];
+  engines: string[];
+  holdUntilMs?: number;
+  modelFiles: AdminModelFile[];
+}
+
+/**
+ * A host that connected to this Magi process since it started.
+ * connected: the host has a connection now, or it opened one in the last
+ * minute. seen_ms: when the host opened its last connection. Magi asks
+ * all hosts at the same time and waits at most 3 s for each. A host that
+ * does not answer has error and no status. at_ms: when Magi got the
+ * report or the error.
+ */
+export interface AdminInferenceHost {
+  name: string;
+  connected: boolean;
+  seenMs: number;
+  status?: AdminInferenceStatus;
+  error?: string;
+  atMs: number;
+}
+
+export interface AdminInferenceHostsRequest {
+}
+
+/**
+ * hosts: by name.
+ */
+export interface AdminInferenceHostsResponse {
+  hosts: AdminInferenceHost[];
+}
+
+/**
  * Operator calls (scope "magi:operate", or a subject in MAGI_ADMINS).
  * A runner package is a gzip tar file with magi-runner and apprentice/.
  * set-runner-release tells runners to update to version; each runner

@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -194,6 +195,32 @@ func (p *Pool) Connected() map[string]int {
 	return out
 }
 
+// AgentInfo is an agent that connected to the pool since it started.
+type AgentInfo struct {
+	Name string
+	Idle int       // idle connections now
+	Seen time.Time // the last new connection
+	// Connected: a request to the agent can get a connection (Dial).
+	Connected bool
+}
+
+// Agents gives each agent that connected to the pool, by name.
+func (p *Pool) Agents() []AgentInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]AgentInfo, 0, len(p.seen))
+	for a, at := range p.seen {
+		n := len(p.idle[a])
+		out = append(out, AgentInfo{Name: a, Idle: n, Seen: at, Connected: n > 0 || time.Since(at) <= seenFor})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// seenFor: an agent that opened a connection in this time opens the next
+// one soon, so Dial waits for it.
+const seenFor = time.Minute
+
 func (p *Pool) init() {
 	if p.idle == nil {
 		p.idle, p.notify, p.seen = map[string][]*idleConn{}, map[string]chan struct{}{}, map[string]time.Time{}
@@ -222,7 +249,7 @@ func (p *Pool) Dial(ctx context.Context, agent string) (net.Conn, error) {
 			<-c.done
 			return c.Conn, nil
 		}
-		if time.Since(p.seen[agent]) > time.Minute {
+		if time.Since(p.seen[agent]) > seenFor {
 			p.mu.Unlock()
 			return nil, fmt.Errorf("%w: %s", ErrNoAgent, agent)
 		}

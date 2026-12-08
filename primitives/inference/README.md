@@ -17,7 +17,7 @@ Contract: `contracts/inference.csil`, service `InferenceService`.
 | --- | --- |
 | `POST /v1/chat/completions` | OpenAI Chat Completions, forwarded to the engine |
 | `GET /v1/models` | The model names of the host, with their descriptions ("Models") |
-| `InferenceService/status` | State, reason, model, requests in flight |
+| `InferenceService/status` | State, reason, model, requests in flight; with `detail`, the report for a placement |
 | `InferenceService/decide` | Probabilities for typed questions about a state ("Decide") |
 | `InferenceService/warm` | Starts the engine if the machine is not busy. It does not wait. |
 | `InferenceService/load` | Makes the engine of a model the engine of the host ("More than one engine"). It does not wait. |
@@ -50,6 +50,45 @@ read is absent. The busy rules use the first NVIDIA GPU only.
 A host with more than one engine also reports `loadable`: the base model
 of each engine. While an engine that is not the first one is loaded,
 `hold_until_ms` tells when the host goes back to its first engine.
+
+The status with detail also has `model_files` ("Model files").
+
+An admin reads the reports of all hosts in Magi: `magi admin hosts`, or
+Admin, then Inference hosts, in the web app (`admin-inference-hosts`).
+
+## Model files
+
+The host reports the model files on its disk, so that Magi knows which
+host can load which model without a download.
+
+- The model directories are the directories of the files that the
+  engines name in `command`, and the directories in `model_dirs`.
+- A model file is a `.gguf` file in a model directory, or a directory in a
+  model directory with `.safetensors` files.
+- For each model file, the host reports the model directory (`dir`), the
+  path relative to it (`path`), the size in bytes, the format, the
+  sha256, and the base model of each engine that names the file
+  (`engines`).
+- The formats are `gguf`, `adapter-gguf`, and `safetensors`. A GGUF file
+  is an adapter when its header has `general.type` `adapter`, or when an
+  engine names it after `--lora` or `--lora-scaled`.
+- The size and the sha256 of a `safetensors` directory are those of all
+  the files in it. The sha256 is the sha256 of the lines
+  `<sha256>  <name>` of its files, sorted by name (the output of
+  `sha256sum *`).
+
+The host computes the sha256 in the background, one file at a time. A
+file of 20 GB takes minutes. Until its hash is there, the state of the
+file is `hashing`. A status never waits for a hash. A file that the host
+cannot read has the state `error` and the error.
+
+The host keeps each hash in `model-files.json` in `state_dir`, with the
+size and the modification time of the file. After a start, the host uses
+the hashes of the files that did not change. It hashes a changed file
+again, also a file that changes while the host hashes it. Without
+`state_dir`, the cache is in the directory of `connect.token_file`. With
+neither, the host keeps the hashes in memory only. The host looks at its
+model directories again each minute.
 
 ## More than one engine
 
@@ -247,6 +286,8 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   "keep_warm": true,
   "start_wait": "10s",
   "engine_log": "/path/to/engine.log",
+  "model_dirs": ["/path/to/models"],
+  "state_dir": "/path/to/state",
   "rules": {"cpu_load": 0.6, "gpu_util": 40, "need_mib": 7000, "quiet_for": "60s",
             "processes": ["cc1plus", "rustc", "gamescope"]}
 }
@@ -269,6 +310,9 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   the model to load. If the engine fails, the host waits 1 minute before
   it starts the engine again.
 - `rules` replaces all default rules when it is given.
+- `model_dirs` are more directories with model files ("Model files").
+- `state_dir` is a directory that the host can write. The cache of the
+  model file hashes is there ("Model files").
 
 ## Run as a user service
 

@@ -19,6 +19,25 @@ options {
 ;;; used_mib is the memory that all processes use, also the engine.
 Gpu = { name: text, ? total_mib: uint, ? used_mib: uint, ? util: uint }
 
+;;; A model file on the disk of the host. Magi knows from it which host can
+;;; load which model without a download (docs/decisions/0016-placement.md).
+;;; dir: the model directory on the host. path: the file, relative to dir.
+;;; format: "gguf", "adapter-gguf" (a LoRA adapter), or "safetensors" (a
+;;; directory with safetensors files; size and sha256 are those of all the
+;;; files of the directory). state: "hashed", "hashing" (the host computes
+;;; the sha256 in the background), or "error" (see error).
+;;; engines: the base model of each engine of the host that uses the file.
+ModelFile = {
+  dir: text,
+  path: text,
+  size: uint,
+  format: text,
+  state: text,
+  ? sha256: text,
+  ? error: text,
+  engines: [* text],
+}
+
 ;;; With detail in the request, the status also has the GPUs of the
 ;;; machine, the GPU memory of the engine, and the model names that the
 ;;; engine serves. Magi places the models with these facts
@@ -26,7 +45,9 @@ Gpu = { name: text, ? total_mib: uint, ? used_mib: uint, ? util: uint }
 ;;; model: the base model of the engine that the host runs or starts next.
 ;;; loadable: the base model of each engine of a host with more than one
 ;;; engine (load). hold_until_ms: when the host goes back to its first
-;;; engine, while a different engine is loaded.
+;;; engine, while a different engine is loaded. model_files: the model
+;;; files on the disk of the host. The host never waits for a hash before
+;;; it answers.
 Status = {
   state: text,
   ? reason: text,
@@ -39,6 +60,7 @@ Status = {
   ? models: [* text],
   ? loadable: [* text],
   ? hold_until_ms: uint,
+  ? model_files: [* ModelFile],
 }
 
 StatusRequest = { ? detail: bool }

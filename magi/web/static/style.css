@@ -231,6 +231,12 @@ button.about:hover { color: var(--harbor); }
 .run-data th { font-weight: 600; overflow-wrap: anywhere; }
 .run-data td { min-width: 0; }
 .run-data pre { margin: 0; max-height: 24rem; overflow-y: auto; }
+/* The inference hosts of the admin view: the GPU memory is a bar. */
+.host { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 0.5rem; }
+.host .gpus { list-style: none; margin: 0 0 0.8rem; padding: 0; display: grid; gap: 0.4rem; }
+.host .gpus li { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.gpu-name { font-weight: 600; min-width: 10rem; }
+.gpu-bar { width: min(14rem, 60vw); height: 0.9rem; }
 /* The page is a flex column that scrolls: the graph keeps its height. */
 /* After a new build: the page offers a reload. */
 .update-bar { position: fixed; left: 50%; top: 4.5rem; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--harbor); color: var(--sky); border: 1px solid var(--apricot); box-shadow: 0 4px 16px rgba(0,0,0,.15); max-width: calc(100vw - 2rem); }

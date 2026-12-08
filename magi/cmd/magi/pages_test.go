@@ -32,6 +32,7 @@ type fakePages struct {
 	msgs    []magiapi.Message // the stream that read gives
 	tasks   []magiapi.Task
 	know    magiapi.QueryKnowledgeResponse
+	hosts   []magiapi.AdminInferenceHost
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {

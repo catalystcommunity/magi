@@ -935,6 +935,7 @@ any signed-in person can read it.
 | `admin-turn-log` | The turn log (the model calls) of a persona reply | `admin.chats` |
 | `admin-search-knowledge` | The entities of all people that match words or a kind; the names of the owners | `admin.knowledge` |
 | `admin-knowledge-entity` | One entity: its facts (also ended ones), the linked entities to a depth of 1 to 3, the facts between them | `admin.knowledge` |
+| `admin-inference-hosts` | Each inference host that connected since Magi started: connected or not, its GPUs, engines, loaded model, and model files, or its error | `admin.inference` |
 
 Magi reads the records with its service token (`workflow:act-as`). The runs
 come newest first. The limit is 50 by default and 500 at most. There is no
@@ -948,6 +949,13 @@ linked entities of an entity as an SVG graph (`web/src/kggraph.ts`): the
 entity is in the middle, and each depth of links is a ring around it. Each
 node is a link to its entity. The graph does not load mermaid. The entity
 view calls `about` and `neighbors` at the same time.
+
+The view of the inference hosts (decision record 0016) asks each host for
+its status with detail through its connection (`lib/revconn`). Magi asks
+all hosts at the same time and waits at most 3 s for each. A host that does
+not answer is in the list with its error. Magi sends the token of
+`MAGI_INFERENCE_KEY_FILE` to the hosts, never the token of the caller. The
+command line shows the same report: `magi admin hosts [-json]`.
 
 The chat views read the conversation service with the service token of Magi
 (`conversation:act-as`). `admin-list-chats` filters by `person` or `persona`.
