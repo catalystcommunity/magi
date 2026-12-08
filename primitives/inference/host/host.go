@@ -864,19 +864,20 @@ func (h *Host) engineStatusLocked(i int) api.EngineStatus {
 func (h *Host) statusLocked() api.Status {
 	st := api.Status{Model: h.engines[0].Model, InFlight: uint64(h.inFlight), Engines: []api.EngineStatus{}, Downloads: []api.Download{}}
 	var last time.Time
-	ready, starting, runs := false, false, false
+	ready, starting := false, false
 	for i, sl := range h.slots {
 		es := h.engineStatusLocked(i)
 		st.Engines = append(st.Engines, es)
 		ready = ready || es.State == "ready"
 		starting = starting || es.State == "starting"
-		runs = runs || sl.cmd != nil
 		if sl.lastUsed.After(last) {
 			last = sl.lastUsed
 		}
 	}
 	switch {
-	case h.busy != "" && !runs:
+	case h.busy != "":
+		// Also while an engine finishes its requests in flight: the host
+		// takes no new request, and Magi must skip it at once.
 		st.State, st.Reason = "busy", ptr(h.busy)
 	case ready:
 		st.State = "ready"
@@ -1169,7 +1170,9 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 		i = 0
 	}
 	sl, name := h.slots[i], h.engines[i].Model
-	if h.busy != "" && sl.cmd == nil {
+	// Also a running engine gets no new request: under steady traffic its
+	// requests in flight never end, and it never gives the machine back.
+	if h.busy != "" {
 		why := h.busy
 		h.mu.Unlock()
 		return 0, &refusal{"host_busy", "the host is busy: " + why, 60}
@@ -1201,6 +1204,11 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 			// Drain closed the host while this request waited.
 			h.mu.Unlock()
 			return 0, &refusal{"warming", "the host updates itself", 30}
+		case h.busy != "":
+			// The machine became busy while this request waited.
+			why := h.busy
+			h.mu.Unlock()
+			return 0, &refusal{"host_busy", "the host is busy: " + why, 60}
 		case sl.cmd != nil && sl.ready:
 			sl.inFlight++
 			h.inFlight++

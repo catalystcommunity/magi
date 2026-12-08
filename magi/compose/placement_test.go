@@ -108,7 +108,8 @@ func (f *engineHost) statusLocked() inferenceapi.Status {
 	}
 	st.Models = append(st.Models, f.agents...)
 	switch {
-	case f.busy != "" && !ready && !starting:
+	case f.busy != "":
+		// As the host: also while an engine has requests in flight.
 		st.State, st.Reason = "busy", ptr(f.busy)
 	case ready:
 		st.State = "ready"
@@ -485,6 +486,25 @@ func TestPlacementSkipsABusyHost(t *testing.T) {
 	}
 	if _, _, chats := c.seen(); len(chats) != 0 {
 		t.Fatalf("the busy host got chats %v", chats)
+	}
+
+	// The busy rule started while the only engine of a host has a request
+	// in flight: no engine stopped yet, and the status says busy. Magi
+	// skips the host, although it has fewer requests in flight.
+	g := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	g.engines[0].InFlight, g.inFlight = 1, 1
+	g.busy = "process rustc is running"
+	h := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	h.inFlight = 3
+	p = placeEnv(t, map[string]*engineHost{"g": g, "h": h}, "", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("call: %d %s", code, body)
+	}
+	if loads, _, chats := g.seen(); len(loads) != 0 || len(chats) != 0 {
+		t.Fatalf("the busy host with a request in flight got loads %+v chats %v", loads, chats)
+	}
+	if _, _, chats := h.seen(); chats["gemma-4-12b"] != 1 {
+		t.Fatalf("the host that is not busy got chats %v", chats)
 	}
 
 	// The only host is busy: the route has no host, and the runner gets

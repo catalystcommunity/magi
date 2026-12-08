@@ -463,6 +463,53 @@ func TestBusyHostRefusesALoadAndStopsTheEngines(t *testing.T) {
 	}
 }
 
+// Under steady traffic an engine always has a request in flight. When the
+// busy rule starts, the host refuses new requests at once, also to the
+// running engine, and its status says busy, so that Magi skips it. The
+// request in flight finishes, and the engine then stops.
+func TestBusyRuleRefusesNewRequestsWhileAnEngineHasARequestInFlight(t *testing.T) {
+	e, c := twoEngines(t)
+	ctx := context.Background()
+	if code, _, _ := e.ask(t, "local", ""); code != 200 {
+		t.Fatal("first engine did not answer")
+	}
+	type answer struct {
+		code  int
+		model string
+	}
+	done := make(chan answer, 1)
+	go func() {
+		code, _, model := e.ask(t, "local", "slow")
+		done <- answer{code, model}
+	}()
+	for i := 0; e.inFlight() == 0; i++ {
+		if i == 200 {
+			t.Fatal("the slow request is not in flight")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 9000, GPUTotalMiB: 16000, Processes: []string{"rustc"}})
+	e.h.check(ctx)
+	st, err := c.Status(ctx, api.StatusRequest{})
+	if err != nil || st.State != "busy" || deref(st.Reason) != "process rustc is running" {
+		t.Fatalf("status while the busy rule holds: %+v, %v", st, err)
+	}
+	if len(st.Engines) == 0 || st.Engines[0].State != "ready" || st.Engines[0].InFlight != 1 {
+		t.Fatalf("the engine with a request in flight: %+v", st.Engines)
+	}
+	if code, kind, _ := e.ask(t, "local", ""); code != 503 || kind != "host_busy" {
+		t.Fatalf("a new request while the busy rule holds: %d %s, want 503 host_busy", code, kind)
+	}
+	if a := <-done; a.code != 200 || a.model != "local" {
+		t.Fatalf("the request in flight: %+v", a)
+	}
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State == "ready" || deref(es.Reason) != "machine busy: process rustc is running" {
+		t.Fatalf("engine after its last request on a busy machine: %+v", es)
+	}
+	waitEngine(t, e, "local", "off")
+}
+
 // Magi skips a host with an engine that stopped for the owner. When the
 // owner's work ends, that reason goes, and a load starts the engine again.
 func TestQuietHostClearsTheBusyReason(t *testing.T) {
