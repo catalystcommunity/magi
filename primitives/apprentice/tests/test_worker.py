@@ -114,6 +114,18 @@ class WorkerTest(unittest.TestCase):
                       "- rl-0001 Keep the state of one run: Set the flags at the start.", user)
         self.assertIn("Task instructions:", user)
 
+    def test_conflict_brief_reaches_the_task(self):
+        model = FakeModel([reply(call("finish", summary="s"))])
+        brief = "THE MERGE MET A CONFLICT (conflict round 1 of 3).\nFiles with a conflict:\n- a.go\n"
+        s = FakeServices([assignment(environment="e", instructions="Raise the limit.", **{"conflict.brief": brief})])
+        worker(s, model).serve(max_tasks=1)
+        user = model.requests[0][1]["content"]
+        self.assertIn("Task instructions:\nRaise the limit.\n\n" + brief.strip(), user)
+        # A round with no conflict gets only the instructions.
+        model = FakeModel([reply(call("finish", summary="s"))])
+        worker(FakeServices([assignment(environment="e", instructions="Raise the limit.")]), model).serve(max_tasks=1)
+        self.assertNotIn("MERGE MET A CONFLICT", model.requests[0][1]["content"])
+
 
 class HttpTransportTest(unittest.TestCase):
     """The worker through the real HTTP transport and bearer token."""

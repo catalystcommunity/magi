@@ -20,8 +20,9 @@ import (
 // it.
 //
 // A run holds the repository from its turn until its change is on the
-// default branch (rollout and pr-release clear the var turn.held) or
-// until the run ends. The workflow service gives the turn: it takes the
+// default branch (rollout and pr-release clear the var turn.held), until
+// its merge has a conflict (MergeConflict clears it), or until the run
+// ends. The workflow service gives the turn: it takes the
 // result "go" only when no other active run has turn.held for the
 // repository, and it checks one such result at a time (exclusive), also
 // when two processes of Magi run at once in a rollout. A run that waits
