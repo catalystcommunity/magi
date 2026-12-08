@@ -55,7 +55,6 @@ type config struct {
 	Agents    []host.Agent  `json:"agents"`
 	Rules     *host.Rules   `json:"rules"`
 	IdleStop  host.Duration `json:"idle_stop"`
-	KeepWarm  bool          `json:"keep_warm"`
 	StartWait host.Duration `json:"start_wait"`
 	LogFile   string        `json:"engine_log"`
 	// ModelDirs are more directories with model files (README, "Model
@@ -186,7 +185,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	version := selfupdate.Version()
 	releases := cfg.releases()
 	hcfg := host.Config{
-		Engine: cfg.Engine, Engines: cfg.Engines, Agents: cfg.Agents, Rules: rules, IdleStop: time.Duration(cfg.IdleStop), KeepWarm: cfg.KeepWarm,
+		Engine: cfg.Engine, Engines: cfg.Engines, Agents: cfg.Agents, Rules: rules, IdleStop: time.Duration(cfg.IdleStop),
 		StartWait: time.Duration(cfg.StartWait), LogFile: cfg.LogFile, ModelDirs: cfg.ModelDirs, HashCache: cfg.hashCache(), Version: version,
 		GPUMarginMiB: cfg.gpuMargin(), MinFreeDiskMiB: cfg.minFreeDisk(),
 	}

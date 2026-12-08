@@ -531,8 +531,7 @@ func (st hostStatus) loadedEarlier(model string) (bool, error) {
 	case st.State == "ready":
 		return true, nil
 	case st.State == "off":
-		// The earlier host starts its first engine with the next request
-		// when it has no keep_warm.
+		// The earlier host starts its first engine with the next request.
 		return true, nil
 	}
 	return false, nil

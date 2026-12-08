@@ -168,8 +168,8 @@ export interface LoadFile {
  * load starts the engine that serves model next to the engines that run,
  * when the free GPU memory (less a safety margin) is enough. Else the
  * host stops engines with no request in flight, the least recently used
- * first, until there is room. It never stops the first engine while
- * keep_warm holds it. With no room, load fails with status 503 and a
+ * first, until there is room. The first engine has no protection. With
+ * no room, load fails with status 503 and a
  * message that starts with "no_room:", and the engine has that reason in
  * the status. A host that is busy with the work of its owner refuses a
  * load ("host_busy:"). load does not wait: the engine has the state

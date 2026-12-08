@@ -78,14 +78,9 @@ type Config struct {
 	Engines []Engine
 	// Agents are model names that a command-line coding agent answers
 	// (agent.go). They run next to the engine, and use no GPU.
-	Agents   []Agent
-	Rules    Rules
-	IdleStop time.Duration // stop the first engine after this time without requests
-	// KeepWarm: start the first engine when the host starts and each time
-	// the machine becomes quiet, and do not stop it for idle time or to
-	// make room for a load. Then the first request does not wait for the
-	// model to load.
-	KeepWarm   bool
+	Agents     []Agent
+	Rules      Rules
+	IdleStop   time.Duration // stop the first engine after this time without requests
 	StartWait  time.Duration // a request waits this long for a cold engine; 0 refuses at once
 	Interval   time.Duration // how often to sample the machine
 	StartLimit time.Duration // the engine must be ready in this time
@@ -156,8 +151,7 @@ type slot struct {
 	// (the need of the next start): Magi tells a measure of an earlier
 	// start by its time.
 	usedAt time.Time
-	reason string    // the last reason the engine stopped or did not start
-	failed time.Time // when the engine last failed to start or exited
+	reason string // the last reason the engine stopped or did not start
 	ec     *engineClient
 
 	// usedMeasure tells how the host measured usedMiB: "process" (the GPU
@@ -248,10 +242,6 @@ type Host struct {
 // engineEndWait is how long Run waits for the engines to end when the host
 // stops.
 const engineEndWait = 20 * time.Second
-
-// retryFail is how long KeepWarm waits after the engine failed before it
-// starts the engine again.
-const retryFail = time.Minute
 
 func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	if cfg.Interval == 0 {
@@ -430,7 +420,7 @@ func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
 	var stops, kept []int
 	for _, j := range others {
 		sl := h.slots[j]
-		if sl.inFlight > 0 || (j == 0 && h.cfg.KeepWarm) {
+		if sl.inFlight > 0 {
 			kept = append(kept, j)
 		} else {
 			stops = append(stops, j)
@@ -454,11 +444,7 @@ func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
 	}
 	var why []string
 	for _, j := range kept {
-		if h.slots[j].inFlight > 0 {
-			why = append(why, fmt.Sprintf("%s has %d requests in flight", h.engines[j].Model, h.slots[j].inFlight))
-		} else {
-			why = append(why, h.engines[j].Model+" is the first engine and keep_warm holds it")
-		}
+		why = append(why, fmt.Sprintf("%s has %d requests in flight", h.engines[j].Model, h.slots[j].inFlight))
 	}
 	if !evict {
 		for _, j := range stops {
@@ -686,15 +672,8 @@ func (h *Host) check(ctx context.Context) {
 		}
 	}
 	first := h.slots[0]
-	if !h.cfg.KeepWarm && first.cmd != nil && first.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(first.lastUsed) >= h.cfg.IdleStop {
+	if first.cmd != nil && first.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(first.lastUsed) >= h.cfg.IdleStop {
 		h.stopLocked(0, "idle")
-	}
-	if h.cfg.KeepWarm && !first.live() && h.busy == "" && now.Sub(first.failed) >= retryFail {
-		// It starts when it fits; it does not stop the engines of loads.
-		if stops, err := h.roomLocked(0, false); err == nil && len(stops) == 0 {
-			h.log.Info("keep warm: starting the engine")
-			h.startLocked(0)
-		}
 	}
 }
 
@@ -747,7 +726,7 @@ func (h *Host) startLocked(i int) {
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		sl.reason, sl.failed = "engine did not start: "+err.Error(), h.now()
+		sl.reason = "engine did not start: " + err.Error()
 		h.log.Error("engine start", "model", e.Model, "err", err)
 		return
 	}
@@ -786,7 +765,7 @@ func (h *Host) startLocked(i int) {
 		// before as its base.
 		h.changedLocked(nil)
 		if sl.cmd == cmd {
-			sl.reason, sl.failed = fmt.Sprintf("engine exited: %v", err), h.now()
+			sl.reason = fmt.Sprintf("engine exited: %v", err)
 			h.log.Warn("engine exited", "model", e.Model, "err", err)
 			h.markStopLocked(i)
 			sl.cmd, sl.ready = nil, false
@@ -860,7 +839,6 @@ func (h *Host) waitReady(i int, cmd *exec.Cmd, port int, readyCh, exited chan st
 	}
 	h.mu.Lock()
 	if sl.cmd == cmd {
-		sl.failed = h.now()
 		h.stopLocked(i, "engine was not ready in time")
 	}
 	h.mu.Unlock()
