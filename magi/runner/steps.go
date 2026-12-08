@@ -1062,8 +1062,10 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)
 }
 
 // buildRelease builds magi-server, the services that the change touches,
-// and the runner packages from the checkout at commit, and uploads them
-// (build.binary, build.service.<name>, build.services, runner packages).
+// the runner packages, and the inference host packages when the change
+// touches the inference host (compose.InferenceChanged), from the
+// checkout at commit, and uploads them (build.binary, build.service.<name>,
+// build.services, the packages).
 // A failed build gives the result "build-failed"; nothing tells what was
 // not done.
 func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, commit, from, nothing string, st magiapi.RunnerStep, out map[string]string) (*Result, error) {
@@ -1095,8 +1097,13 @@ func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, e
 	if err := r.buildServices(ctx, a, env, workdir, commit, st, out); err != nil {
 		return failed("The build of a service that the change touches failed.", err.Error()), nil
 	}
-	if err := r.buildRunnerPackages(ctx, env, workdir, commit, st, out); err != nil {
+	if err := r.buildPackages(ctx, RunnerProgram, env, workdir, commit, st, out); err != nil {
 		return failed("The runner package build failed.", err.Error()), nil
+	}
+	if compose.InferenceChanged(a.Vars) {
+		if err := r.buildPackages(ctx, InferenceProgram, env, workdir, commit, st, out); err != nil {
+			return failed("The inference host package build failed.", err.Error()), nil
+		}
 	}
 	return nil, nil
 }
@@ -1251,13 +1258,16 @@ func (r *Runner) publish(ctx context.Context, a magiapi.RunnerAssignment, st mag
 	return Result{Outcome: "done", Outputs: map[string]string{"publish.commit": p.Commit, "task.result": "published"}}, nil
 }
 
-// buildRunnerPackages builds the runner packages of the merged change in
-// the sandbox and uploads them. The rollout step makes them the runner
-// release after the change is published.
-func (r *Runner) buildRunnerPackages(ctx context.Context, env, workdir, commit string, st magiapi.RunnerStep, out map[string]string) error {
+// buildPackages builds the packages of a program of the fleet (runner,
+// inference host) from the merged change in the sandbox and uploads them.
+// The rollout step makes them the release of the program after the change
+// is published. It sets <program>.version and <program>.packages (JSON,
+// "<os>/<arch>" -> artifact).
+func (r *Runner) buildPackages(ctx context.Context, p Program, env, workdir, commit string, st magiapi.RunnerStep, out map[string]string) error {
 	w := r.Boxes.Work(env)
-	r.note(ctx, st, "Building the runner packages.")
-	res, err := r.exec(ctx, env, workdir, fmt.Sprintf("set -e\ncd magi && GOWORK=off go run ./cmd/runner-package -src .. -out %s/out/runner", shellQuote(w)), 30*60000)
+	r.note(ctx, st, "Building the "+p.Name+" packages.")
+	res, err := r.exec(ctx, env, workdir, fmt.Sprintf("set -e\ncd magi && GOWORK=off go run ./cmd/runner-package -program %[1]s -src .. -out %[2]s/out/%[1]s",
+		shellQuote(p.Name), shellQuote(w)), 30*60000)
 	if err != nil {
 		return err
 	}
@@ -1269,21 +1279,21 @@ func (r *Runner) buildRunnerPackages(ctx context.Context, env, workdir, commit s
 		version = version[:12]
 	}
 	pk := map[string]string{}
-	for _, p := range Platforms {
-		goos, arch, _ := strings.Cut(p, "/")
-		b, err := r.readFile(ctx, env, fmt.Sprintf("%s/out/runner/magi-runner-%s-%s.tar.gz", w, goos, arch), 128<<20)
+	for _, pl := range p.Platforms {
+		goos, arch, _ := strings.Cut(pl, "/")
+		b, err := r.readFile(ctx, env, fmt.Sprintf("%s/out/%s/%s", w, p.Name, p.File(goos, arch)), 128<<20)
 		if err != nil {
 			return err
 		}
 		d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/gzip", Body: b,
-			Labels: map[string]string{"kind": "runner-package-build", "version": version, "os": goos, "arch": arch}})
+			Labels: map[string]string{"kind": p.Name + "-package-build", "version": version, "os": goos, "arch": arch}})
 		if err != nil {
-			return fmt.Errorf("upload runner package %s: %w", p, err)
+			return fmt.Errorf("upload %s package %s: %w", p.Name, pl, err)
 		}
-		pk[p] = d.Digest
+		pk[pl] = d.Digest
 	}
 	b, _ := json.Marshal(pk)
-	out["runner.version"], out["runner.packages"] = version, string(b)
+	out[p.Name+".version"], out[p.Name+".packages"] = version, string(b)
 	return nil
 }
 

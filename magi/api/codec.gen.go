@@ -10344,7 +10344,7 @@ func csilEncAdminInferenceStatus(csilV AdminInferenceStatus, csilDepth int) (cbo
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 12)
+	csilEntries := make(cborMap, 0, 14)
 	csilEntries = append(csilEntries, cborEntry{cborText("gpus"), csilE.val(cborEncArray(csilV.Gpus, func(csilElem AdminInferenceGpu) (cborValue, error) {
 		return csilEncAdminInferenceGpu(csilElem, csilDepth+1)
 	}))})
@@ -10355,6 +10355,9 @@ func csilEncAdminInferenceStatus(csilV AdminInferenceStatus, csilDepth int) (cbo
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Version != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("version"), cborText((*csilV.Version))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
 	if csilV.EngineMib != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("engine_mib"), cborUint((*csilV.EngineMib))})
@@ -10365,6 +10368,9 @@ func csilEncAdminInferenceStatus(csilV AdminInferenceStatus, csilDepth int) (cbo
 	csilEntries = append(csilEntries, cborEntry{cborText("model_files"), csilE.val(cborEncArray(csilV.ModelFiles, func(csilElem AdminModelFile) (cborValue, error) { return csilEncAdminModelFile(csilElem, csilDepth+1) }))})
 	if csilV.LastUsedMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("last_used_ms"), cborUint((*csilV.LastUsedMs))})
+	}
+	if csilV.UpdateError != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("update_error"), cborText((*csilV.UpdateError))})
 	}
 	if csilV.HoldUntilMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("hold_until_ms"), cborUint((*csilV.HoldUntilMs))})
@@ -10488,6 +10494,20 @@ func csilDecAdminInferenceStatus(csilRoot cborValue) (AdminInferenceStatus, erro
 			return csilOut, csilErr
 		}
 		csilOut.ModelFiles = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "version"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Version = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "update_error"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UpdateError = &csilVal
 	}
 	return csilOut, nil
 }
@@ -10642,10 +10662,13 @@ func csilEncAdminInferenceHostsResponse(csilV AdminInferenceHostsResponse, csilD
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 1)
+	csilEntries := make(cborMap, 0, 2)
 	csilEntries = append(csilEntries, cborEntry{cborText("hosts"), csilE.val(cborEncArray(csilV.Hosts, func(csilElem AdminInferenceHost) (cborValue, error) {
 		return csilEncAdminInferenceHost(csilElem, csilDepth+1)
 	}))})
+	if csilV.Release != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("release"), cborText((*csilV.Release))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -10664,6 +10687,13 @@ func csilDecAdminInferenceHostsResponse(csilRoot cborValue) (AdminInferenceHosts
 			return csilOut, csilErr
 		}
 		csilOut.Hosts = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "release"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Release = &csilVal
 	}
 	return csilOut, nil
 }

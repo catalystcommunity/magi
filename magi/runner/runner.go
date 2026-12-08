@@ -27,6 +27,7 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn/renew"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
@@ -367,7 +368,7 @@ type Runner struct {
 
 // New returns a runner for the configuration file at cfgPath.
 func New(cfgPath string, cfg Config, log *slog.Logger, m *magiapi.RunnerClient, boxes *sandbox.Sandboxes, src *sourceserver.Service) *Runner {
-	return &Runner{Cfg: cfg, Log: log, Magi: m, Boxes: boxes, Source: src, cfgPath: cfgPath, version: Version()}
+	return &Runner{Cfg: cfg, Log: log, Magi: m, Boxes: boxes, Source: src, cfgPath: cfgPath, version: selfupdate.Version()}
 }
 
 // AgentCommand is a command of the runner host that starts a coding agent
@@ -426,7 +427,7 @@ func stopAsked(ctx context.Context) <-chan string {
 // update is installed and the supervisor must start the new release.
 func (r *Runner) Run(ctx context.Context) error {
 	if r.version == "" {
-		r.version = Version()
+		r.version = selfupdate.Version()
 	}
 	// The forges of the runner give their tokens to Git through a helper.
 	if env, err := r.gitAskpass(); err != nil {

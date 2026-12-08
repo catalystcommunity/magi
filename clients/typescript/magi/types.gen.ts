@@ -1320,6 +1320,8 @@ export interface AdminInferenceStatus {
   engines: string[];
   holdUntilMs?: number;
   modelFiles: AdminModelFile[];
+  version?: string;
+  updateError?: string;
 }
 
 /**
@@ -1343,10 +1345,15 @@ export interface AdminInferenceHostsRequest {
 }
 
 /**
- * hosts: by name.
+ * hosts: by name. release: the inference host release that the hosts
+ * must run (InferenceReleaseService of contracts/inference.csil). A host
+ * with a different version updates itself when no request is in flight.
+ * A host whose update failed tells why in update_error, and runs its old
+ * version.
  */
 export interface AdminInferenceHostsResponse {
   hosts: AdminInferenceHost[];
+  release?: string;
 }
 
 /**

@@ -37,6 +37,8 @@ type Status struct {
 	Loadable    []string    `json:"loadable,omitempty" yaml:"loadable,omitempty"`
 	HoldUntilMs *uint64     `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
 	ModelFiles  []ModelFile `json:"model_files,omitempty" yaml:"model_files,omitempty"`
+	Version     *string     `json:"version,omitempty" yaml:"version,omitempty"`
+	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
 }
 
 // StatusRequest represents a structured data type
@@ -88,4 +90,37 @@ type DecideResponse struct {
 	Answers []Answer `json:"answers" yaml:"answers"`
 	Model   string   `json:"model" yaml:"model"`
 	Ms      uint64   `json:"ms" yaml:"ms"`
+}
+
+// HostHelloRequest represents a structured data type
+type HostHelloRequest struct {
+	Version     string  `json:"version" yaml:"version"`
+	Os          string  `json:"os" yaml:"os"`
+	Arch        string  `json:"arch" yaml:"arch"`
+	UpdateError *string `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+}
+
+// HostUpdate represents a structured data type
+type HostUpdate struct {
+	Version string `json:"version" yaml:"version"`
+	Digest  string `json:"digest" yaml:"digest"`
+	Size    uint64 `json:"size" yaml:"size"`
+}
+
+// HostHelloResponse represents a structured data type
+type HostHelloResponse struct {
+	Update *HostUpdate `json:"update,omitempty" yaml:"update,omitempty"`
+}
+
+// HostPackageRequest represents a structured data type
+type HostPackageRequest struct {
+	Version string `json:"version" yaml:"version"`
+	Os      string `json:"os" yaml:"os"`
+	Arch    string `json:"arch" yaml:"arch"`
+}
+
+// HostPackageResponse represents a structured data type
+type HostPackageResponse struct {
+	Digest string `json:"digest" yaml:"digest"`
+	Body   []byte `json:"body" yaml:"body"`
 }

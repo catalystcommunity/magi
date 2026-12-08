@@ -17,7 +17,7 @@ Contract: `contracts/inference.csil`, service `InferenceService`.
 | --- | --- |
 | `POST /v1/chat/completions` | OpenAI Chat Completions, forwarded to the engine |
 | `GET /v1/models` | The model names of the host, with their descriptions ("Models") |
-| `InferenceService/status` | State, reason, model, requests in flight; with `detail`, the report for a placement |
+| `InferenceService/status` | State, reason, model, requests in flight, version, update error; with `detail`, the report for a placement |
 | `InferenceService/decide` | Probabilities for typed questions about a state ("Decide") |
 | `InferenceService/warm` | Starts the engine if the machine is not busy. It does not wait. |
 | `InferenceService/load` | Makes the engine of a model the engine of the host ("More than one engine"). It does not wait. |
@@ -312,27 +312,20 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
 - `rules` replaces all default rules when it is given.
 - `model_dirs` are more directories with model files ("Model files").
 - `state_dir` is a directory that the host can write. The cache of the
-  model file hashes is there ("Model files").
+  model file hashes is there ("Model files"), and the releases of the
+  host are in `state_dir/host` ("Updates"). Without `state_dir`, the host
+  uses the directory of `connect.token_file`.
 
 ## Run as a user service
 
-```ini
-# ~/.config/systemd/user/magi-inference.service
-[Unit]
-Description=Magi inference host
-After=network-online.target
+Install the supervised form with `tools/install-inference.sh --service`
+("Updates"). The script installs `deploy/inference/magi-inference.service`
+as a systemd user service on Linux, and
+`deploy/inference/magi-inference.plist` as a launchd agent on macOS. The
+service runs `~/.local/bin/magi-inference supervise -config
+~/.config/magi-inference/config.json`.
 
-[Service]
-ExecStart=%h/.local/bin/magi-inference -config %h/.config/magi-inference/config.json
-Restart=on-failure
-Nice=5
-
-[Install]
-WantedBy=default.target
-```
-
-Then `systemctl --user enable --now magi-inference`. Open the listen port
-in the firewall only for the networks of the callers.
+Open the listen port in the firewall only for the networks of the callers.
 
 ## Connect out
 
@@ -371,35 +364,150 @@ the machine needs no open port.
 
 The host runs as a Windows service. Windows starts it when the machine
 starts, also when no person logs in, and starts it again after a failure.
+The service runs the supervisor ("Updates"):
+`C:\magi\bin\magi-inference.exe supervise`. The supervisor runs the
+current release from `C:\magi\state\host\releases\<version>\`. An
+update writes a new release directory. It never replaces a program file
+that runs. On Windows, `current` is a file with the version, because a
+link needs a privilege.
 
-- Build: `GOOS=windows GOARCH=amd64 go build -o magi-inference.exe ./cmd/magi-inference`.
+- Package: on a development machine, run
+  `cd magi && go run ./cmd/runner-package -program inference -platforms windows/amd64 -src .. -out DIR`.
+  The package `magi-inference-windows-amd64.tar.gz` has
+  `magi-inference.exe`. Windows 10 and later have `tar.exe`.
 - The engine: a llama.cpp release for Windows with CUDA
   (`llama-<build>-bin-win-cuda-<version>-x64.zip` and the `cudart-*` zip in
   one folder).
 - `nvidia-smi` comes with the NVIDIA driver.
-- The host stops the engine with `taskkill /T /F`.
+- The host stops the engine with `taskkill /T /F`. The supervisor stops
+  the host: it closes the standard input of the host, because Windows has
+  no stop signal for a program with no console. After 30 seconds it ends
+  the host and the engine with `taskkill /T /F`.
 - `-log <file>` writes the log to a file. A service has no standard output.
+  The supervisor and the host write to the same file.
 
-Install, in PowerShell as Administrator:
+First write the configuration in `C:\magi\config\config.json`. Set
+`"state_dir": "C:\\magi\\state"` and `"token_file":
+"C:\\magi\\state\\host-token"` in `connect`. Then install, in
+PowerShell as Administrator, with the package in `C:\magi\pkg.tar.gz` and
+its version in `$v` (the first 12 characters of the commit):
 
 ```powershell
-sc.exe create magi-inference binPath= "C:\magi\bin\magi-inference.exe -config C:\magi\config\config.json -log C:\magi\logs\host.log" start= auto obj= "NT SERVICE\magi-inference"
+New-Item -ItemType Directory C:\magi\bin, C:\magi\config, C:\magi\logs, C:\magi\state -Force
+tar.exe -xzf C:\magi\pkg.tar.gz -C C:\magi\bin magi-inference.exe
+sc.exe create magi-inference binPath= "C:\magi\bin\magi-inference.exe supervise -config C:\magi\config\config.json -log C:\magi\logs\host.log" start= auto obj= "NT SERVICE\magi-inference"
 sc.exe failure magi-inference reset= 86400 actions= restart/5000/restart/30000/restart/60000
 icacls C:\magi /grant "NT SERVICE\magi-inference:(OI)(CI)RX"
 icacls C:\magi\logs /grant "NT SERVICE\magi-inference:(OI)(CI)M"
-# The token: only the service and Administrators, and the service can replace it.
-New-Item -ItemType Directory C:\magi\state
+# The token and the releases: only the service and Administrators, and the
+# service can replace them.
 icacls C:\magi\state /inheritance:r /grant:r "NT SERVICE\magi-inference:(OI)(CI)M" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
+C:\magi\bin\magi-inference.exe install -config C:\magi\config\config.json -version $v C:\magi\pkg.tar.gz
+icacls C:\magi\state /grant "NT SERVICE\magi-inference:(OI)(CI)M" /T
 sc.exe start magi-inference
 ```
 
-Put the token in `C:\magi\state\host-token` (`connect.token_file`).
+Put the token in `C:\magi\state\host-token` before the start.
 
 `NT SERVICE\magi-inference` is a virtual account: it has no password and
-only the rights of the folders above. `start= auto` starts the service
-when Windows starts, before a person logs in. Until the network is up, the
-host tries again to connect (see "Connect out"). With `delayed-auto`, the
+only the rights of the folders above. It can change its releases in
+`C:\magi\state\host`. That is necessary for an update, but it also lets
+the host change its own program. `start= auto` starts the service when
+Windows starts, before a person logs in. Until the network is up, the host
+tries again to connect (see "Connect out"). With `delayed-auto`, the
 service started 2 minutes and 17 seconds after Windows (measured).
+
+## Updates
+
+An inference host updates itself to the inference host release of Magi,
+in the same way as a runner (`magi/README.md`, "Runner updates";
+`lib/selfupdate`). The host needs `connect` (Magi gives the releases) and a
+supervisor (`magi-inference supervise`).
+
+The releases are in `<state>/host`, where `<state>` is `state_dir`, else
+the directory of `connect.token_file`:
+
+| File | Content |
+| --- | --- |
+| `releases/<version>/` | The program of one release (`magi-inference`, `magi-inference.exe` on Windows) and `VERSION` |
+| `current` | The release that the supervisor runs: a link to `releases/<version>`, or on Windows a file with the version |
+| `trial` | The update that is not healthy yet |
+| `update-error` | Why the last update failed |
+
+1. A merged change that touches the inference host program
+   (`primitives/inference`, `contracts/inference.csil`, a module of `lib/`
+   that the host uses, or the client of `primitives/identity`) builds the
+   packages for `linux/amd64`, `linux/arm64`, `darwin/arm64`, and
+   `windows/amd64` in the merge step. After the change is published, the
+   step `rollout` makes them the inference host release.
+2. The host says hello to Magi (`InferenceReleaseService/hello`) when it
+   connects, and each 5 minutes. Magi answers with the release, when the
+   host runs a different one.
+3. The host downloads the package of its platform with its host token,
+   checks the SHA-256 digest, unpacks it in `releases/<version>`, and runs
+   `magi-inference selftest -config FILE` of the new release. The self-test
+   reads and checks the configuration and the issuer keys (`auth_keys`).
+4. The host waits until no request is in flight. Then it refuses new
+   requests with the type `warming`, and Magi uses a different provider.
+   When requests are in flight all the time for 10 minutes, the host
+   refuses new requests at once and waits for the requests in flight.
+5. The host writes the trial, points `current` at the new release, stops
+   its engine, and ends. The supervisor starts the new release.
+6. The new release starts its engine again. It does not adopt the engine
+   of the old release, because it cannot know that the process on the
+   port is an engine that it can stop. A model loads in seconds to a
+   minute. `keep_warm` starts the engine at once; else the next request
+   starts it.
+7. The new release must say hello to Magi in 3 minutes, and must not exit
+   two times before that. Otherwise the supervisor points `current` back
+   at the old release and writes the error. The old release sends the
+   error in its hello, and Magi does not offer that release to the host
+   again. A failed digest, unpack, or self-test also gives an error; a
+   failed download does not, and the next hello tries again.
+
+The status of the host has `version` and `update_error`. The admin report
+shows them for each host, and the release that the hosts must run
+(`magi admin hosts`, or Admin, then Inference hosts in the web app). A host
+with no version runs a program from before the updates.
+
+The supervisor itself changes only when a person installs it again
+(`tools/install-inference.sh`, or the Windows steps above). A host that
+runs without the supervisor reports its version, and it writes a warning
+to its log when a new release is there. It does not update.
+
+### Move a host to the supervised form
+
+Do these steps one time on each host that runs the program that a person
+installed by hand.
+
+Linux or macOS, from a checkout of the repository:
+
+1. Make sure that the configuration has `connect`, and `state_dir` or
+   `connect.token_file`.
+2. Stop the old service: `systemctl --user stop magi-inference` on Linux.
+   On macOS, unload the launchd job that runs the host now
+   (`launchctl bootout` with its label).
+3. Run `tools/install-inference.sh --service` on the host, or
+   `tools/install-inference.sh --ssh USER@HOST --service` from a different
+   machine. Use `--config FILE` when the configuration is not in
+   `~/.config/magi-inference/config.json`. The script replaces
+   `~/.local/bin/magi-inference` with the launcher, installs the first
+   release, and starts the service with `supervise`.
+4. Run `magi admin hosts`. The host shows its version.
+
+Windows, in PowerShell as Administrator:
+
+1. Make the package for `windows/amd64` and copy it to the host ("Windows").
+2. Stop the service: `sc.exe stop magi-inference`.
+3. Replace `C:\magi\bin\magi-inference.exe` with the program of the
+   package, and install the first release with
+   `C:\magi\bin\magi-inference.exe install ...` ("Windows").
+4. Give the service the supervisor:
+   `sc.exe config magi-inference binPath= "C:\magi\bin\magi-inference.exe supervise -config C:\magi\config\config.json -log C:\magi\logs\host.log"`.
+5. Give the service the right to change its releases:
+   `icacls C:\magi\state /grant "NT SERVICE\magi-inference:(OI)(CI)M" /T`.
+6. Start the service: `sc.exe start magi-inference`. Then run
+   `magi admin hosts`.
 
 ## Use from Magi
 
@@ -416,3 +524,5 @@ then uses the next endpoint.
 ## Tests
 
 `go test ./...` uses the test binary as a fake engine and a fake sampler.
+The tests of `update` use a fake release service of Magi on the real HTTP
+transport, and shell scripts as releases (not on Windows).

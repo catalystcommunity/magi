@@ -5,7 +5,11 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows/svc"
 )
@@ -59,4 +63,23 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 			}
 		}
 	}
+}
+
+const createNoWindow = 0x08000000
+
+// killTree ends the host and its engine, a child process of the host,
+// when the host did not stop in time.
+func killTree(p *os.Process) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(p.Pid), "/T", "/F")
+	hideWindow(c)
+	if err := c.Run(); err != nil {
+		return p.Kill()
+	}
+	return nil
+}
+
+func hideWindow(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow, HideWindow: true}
 }

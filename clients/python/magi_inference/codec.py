@@ -527,6 +527,9 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
+    csil_x = v.version
+    if csil_x is not None:
+        csil_m["version"] = csil_x
     csil_x = v.loadable
     if csil_x is not None:
         csil_m["loadable"] = csil_x
@@ -543,6 +546,9 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.last_used_ms
     if csil_x is not None:
         csil_m["last_used_ms"] = csil_x
+    csil_x = v.update_error
+    if csil_x is not None:
+        csil_m["update_error"] = csil_x
     csil_x = v.hold_until_ms
     if csil_x is not None:
         csil_m["hold_until_ms"] = csil_x
@@ -563,6 +569,8 @@ def _decode_status_value(tree: Any) -> "Status":
         loadable=(None if tree.get("loadable") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["loadable"])]),
         hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
         model_files=(None if tree.get("model_files") is None else [_decode_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])]),
+        version=(None if tree.get("version") is None else _csil_expect_text(tree["version"])),
+        update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
     )
 
 
@@ -787,3 +795,138 @@ def _decide_response_from_cbor(data: bytes) -> "DecideResponse":
 
 DecideResponse.to_cbor = _decide_response_to_cbor
 DecideResponse.from_cbor = staticmethod(_decide_response_from_cbor)
+
+def _encode_host_hello_request_value(v: "HostHelloRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["os"] = v.os
+    csil_m["arch"] = v.arch
+    csil_m["version"] = v.version
+    csil_x = v.update_error
+    if csil_x is not None:
+        csil_m["update_error"] = csil_x
+    return csil_m
+
+def _decode_host_hello_request_value(tree: Any) -> "HostHelloRequest":
+    tree = _csil_expect_map(tree)
+    return HostHelloRequest(
+        version=_csil_expect_text(tree["version"]),
+        os=_csil_expect_text(tree["os"]),
+        arch=_csil_expect_text(tree["arch"]),
+        update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
+    )
+
+
+def _host_hello_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_hello_request_value(self))
+
+
+def _host_hello_request_from_cbor(data: bytes) -> "HostHelloRequest":
+    return _decode_host_hello_request_value(cbor_decode(data))
+
+
+HostHelloRequest.to_cbor = _host_hello_request_to_cbor
+HostHelloRequest.from_cbor = staticmethod(_host_hello_request_from_cbor)
+
+def _encode_host_update_value(v: "HostUpdate") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["size"] = v.size
+    csil_m["digest"] = v.digest
+    csil_m["version"] = v.version
+    return csil_m
+
+def _decode_host_update_value(tree: Any) -> "HostUpdate":
+    tree = _csil_expect_map(tree)
+    return HostUpdate(
+        version=_csil_expect_text(tree["version"]),
+        digest=_csil_expect_text(tree["digest"]),
+        size=_csil_expect_uint(tree["size"]),
+    )
+
+
+def _host_update_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_update_value(self))
+
+
+def _host_update_from_cbor(data: bytes) -> "HostUpdate":
+    return _decode_host_update_value(cbor_decode(data))
+
+
+HostUpdate.to_cbor = _host_update_to_cbor
+HostUpdate.from_cbor = staticmethod(_host_update_from_cbor)
+
+def _encode_host_hello_response_value(v: "HostHelloResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.update
+    if csil_x is not None:
+        csil_m["update"] = _encode_host_update_value(csil_x)
+    return csil_m
+
+def _decode_host_hello_response_value(tree: Any) -> "HostHelloResponse":
+    tree = _csil_expect_map(tree)
+    return HostHelloResponse(
+        update=(None if tree.get("update") is None else _decode_host_update_value(tree["update"])),
+    )
+
+
+def _host_hello_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_hello_response_value(self))
+
+
+def _host_hello_response_from_cbor(data: bytes) -> "HostHelloResponse":
+    return _decode_host_hello_response_value(cbor_decode(data))
+
+
+HostHelloResponse.to_cbor = _host_hello_response_to_cbor
+HostHelloResponse.from_cbor = staticmethod(_host_hello_response_from_cbor)
+
+def _encode_host_package_request_value(v: "HostPackageRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["os"] = v.os
+    csil_m["arch"] = v.arch
+    csil_m["version"] = v.version
+    return csil_m
+
+def _decode_host_package_request_value(tree: Any) -> "HostPackageRequest":
+    tree = _csil_expect_map(tree)
+    return HostPackageRequest(
+        version=_csil_expect_text(tree["version"]),
+        os=_csil_expect_text(tree["os"]),
+        arch=_csil_expect_text(tree["arch"]),
+    )
+
+
+def _host_package_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_package_request_value(self))
+
+
+def _host_package_request_from_cbor(data: bytes) -> "HostPackageRequest":
+    return _decode_host_package_request_value(cbor_decode(data))
+
+
+HostPackageRequest.to_cbor = _host_package_request_to_cbor
+HostPackageRequest.from_cbor = staticmethod(_host_package_request_from_cbor)
+
+def _encode_host_package_response_value(v: "HostPackageResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["body"] = v.body
+    csil_m["digest"] = v.digest
+    return csil_m
+
+def _decode_host_package_response_value(tree: Any) -> "HostPackageResponse":
+    tree = _csil_expect_map(tree)
+    return HostPackageResponse(
+        digest=_csil_expect_text(tree["digest"]),
+        body=_csil_expect_bytes(tree["body"]),
+    )
+
+
+def _host_package_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_host_package_response_value(self))
+
+
+def _host_package_response_from_cbor(data: bytes) -> "HostPackageResponse":
+    return _decode_host_package_response_value(cbor_decode(data))
+
+
+HostPackageResponse.to_cbor = _host_package_response_to_cbor
+HostPackageResponse.from_cbor = staticmethod(_host_package_response_from_cbor)

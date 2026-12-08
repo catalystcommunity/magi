@@ -1057,6 +1057,8 @@ type AdminInferenceStatus struct {
 	Engines     []string            `json:"engines" yaml:"engines"`
 	HoldUntilMs *uint64             `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
 	ModelFiles  []AdminModelFile    `json:"model_files" yaml:"model_files"`
+	Version     *string             `json:"version,omitempty" yaml:"version,omitempty"`
+	UpdateError *string             `json:"update_error,omitempty" yaml:"update_error,omitempty"`
 }
 
 // AdminInferenceHost represents a structured data type
@@ -1075,7 +1077,8 @@ type AdminInferenceHostsRequest struct {
 
 // AdminInferenceHostsResponse represents a structured data type
 type AdminInferenceHostsResponse struct {
-	Hosts []AdminInferenceHost `json:"hosts" yaml:"hosts"`
+	Hosts   []AdminInferenceHost `json:"hosts" yaml:"hosts"`
+	Release *string              `json:"release,omitempty" yaml:"release,omitempty"`
 }
 
 // PutRunnerPackageRequest represents a structured data type

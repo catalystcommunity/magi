@@ -275,7 +275,7 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 	var notes []string
 	note := func(s string) { notes = append(notes, s) }
 	current := func() string {
-		rel, ok, err := sys.runnerRelease(ctx)
+		rel, ok, err := sys.fleetRelease(ctx, runnerProgram)
 		if err != nil || !ok {
 			t.Fatalf("no runner release: %v", err)
 		}
@@ -285,15 +285,15 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 	old := build("aaa111") // a task merges and builds
 	time.Sleep(5 * time.Millisecond)
 	// The operator (or a later task) sets a release from newer code.
-	if _, err := sys.putRunnerPackage(ctx, "bbb222", "linux", "amd64", []byte("package of bbb222")); err != nil {
+	if _, err := sys.putFleetPackage(ctx, runnerProgram, "bbb222", "linux", "amd64", []byte("package of bbb222")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sys.setRunnerRelease(ctx, "bbb222"); err != nil {
+	if _, err := sys.setFleetRelease(ctx, runnerProgram, "bbb222"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
 	// The rollout of the first task comes after that: the release stays.
-	res, err := sys.runnerRollout(ctx, old, note)
+	res, err := sys.fleetRollout(ctx, runnerProgram, old, note)
 	if err != nil || res.Outcome != "skipped" || res.Outputs["rollout.kept"] != "bbb222" || current() != "bbb222" {
 		t.Fatalf("the rollout of an older build: %+v, %v, release %s", res, err, current())
 	}
@@ -303,12 +303,12 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 	// A task that builds after the release makes its build the release.
 	fresh := build("ccc333")
 	time.Sleep(5 * time.Millisecond)
-	res, err = sys.runnerRollout(ctx, fresh, note)
+	res, err = sys.fleetRollout(ctx, runnerProgram, fresh, note)
 	if err != nil || res.Outcome != "done" || res.Outputs["rollout.version"] != "ccc333" || current() != "ccc333" {
 		t.Fatalf("the rollout of the newest build: %+v, %v, release %s", res, err, current())
 	}
 	// The same step a second time changes nothing.
-	if res, err = sys.runnerRollout(ctx, fresh, note); err != nil || res.Outcome != "skipped" || current() != "ccc333" {
+	if res, err = sys.fleetRollout(ctx, runnerProgram, fresh, note); err != nil || res.Outcome != "skipped" || current() != "ccc333" {
 		t.Fatalf("the rollout a second time: %+v, %v", res, err)
 	}
 }

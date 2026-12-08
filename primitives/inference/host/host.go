@@ -90,6 +90,10 @@ type Config struct {
 	// "", the host keeps them in memory only and hashes again after a
 	// start.
 	HashCache string
+	// Version is the release of the host program, and UpdateError tells
+	// why its last update failed (nil: none). The status has both.
+	Version     string
+	UpdateError func() string
 }
 
 type Host struct {
@@ -134,6 +138,11 @@ type Host struct {
 	ready     bool
 	readyCh   chan struct{} // closed when ready or when the start failed
 	inFlight  int
+	// agentsInFlight are the requests that agents answer now.
+	agentsInFlight int
+	// closed: the host takes no new request, because it ends for an update
+	// (Drain). It is the reason.
+	closed    string
 	lastUsed  time.Time
 	started   time.Time
 	busy      string    // current busy reason, or ""
@@ -142,6 +151,10 @@ type Host struct {
 	failed    time.Time // when the engine last failed to start or exited
 	ec        *engineClient
 }
+
+// engineEndWait is how long Run waits for the engine to end when the host
+// stops.
+const engineEndWait = 20 * time.Second
 
 // retryFail is how long KeepWarm waits after the engine failed before it
 // starts the engine again.
@@ -310,7 +323,17 @@ func (h *Host) Run(ctx context.Context) {
 		case <-ctx.Done():
 			h.mu.Lock()
 			h.stopLocked("host stopped")
+			stopped := h.stopped
 			h.mu.Unlock()
+			// The next host process (an update) starts its own engine: the
+			// old engine must have given the GPU memory and the port back.
+			// stopLocked kills the engine after 15 s.
+			if stopped != nil {
+				select {
+				case <-stopped:
+				case <-time.After(engineEndWait):
+				}
+			}
 			return
 		case <-t.C:
 			h.check(ctx)
@@ -535,12 +558,79 @@ func (h *Host) Status(ctx context.Context, req api.StatusRequest) (api.Status, e
 		return api.Status{}, err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	st := h.statusLocked()
 	if req.Detail != nil && *req.Detail {
 		h.detailLocked(&st)
 	}
+	h.mu.Unlock()
+	if h.cfg.Version != "" {
+		st.Version = ptr(h.cfg.Version)
+	}
+	if h.cfg.UpdateError != nil {
+		if e := h.cfg.UpdateError(); e != "" {
+			st.UpdateError = ptr(e)
+		}
+	}
 	return st, nil
+}
+
+// drainPoll is how often Drain looks at the requests in flight.
+var drainPoll = 100 * time.Millisecond
+
+// Drain closes the host for new requests when no request is in flight, so
+// that the host can end for an update. A request that comes after that
+// gets the type "warming", and the caller uses a different provider. When
+// the host has requests in flight all the time for longer than wait,
+// Drain closes the host at once and waits for those requests to end.
+// Drain returns when the host is closed and no request is in flight. When
+// ctx ends first, the host is open again.
+func (h *Host) Drain(ctx context.Context, wait time.Duration, why string) error {
+	force := time.Now().Add(wait)
+	for {
+		h.mu.Lock()
+		idle := h.inFlight == 0 && h.agentsInFlight == 0
+		if idle || !time.Now().Before(force) {
+			if h.closed == "" {
+				h.log.Info("closed for new requests", "reason", why, "in_flight", h.inFlight+h.agentsInFlight)
+			}
+			h.closed = why
+		}
+		h.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			h.Reopen()
+			return ctx.Err()
+		case <-time.After(drainPoll):
+		}
+	}
+}
+
+// Reopen takes new requests again after Drain (the update failed).
+func (h *Host) Reopen() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = ""
+}
+
+// enterAgent counts a request of an agent in flight, unless the host is
+// closed.
+func (h *Host) enterAgent() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed != "" {
+		return false
+	}
+	h.agentsInFlight++
+	return true
+}
+
+func (h *Host) leaveAgent() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.agentsInFlight--
 }
 
 // detailLocked adds the facts for a placement: the GPUs, the GPU memory of
@@ -637,6 +727,11 @@ func (h *Host) OpenAI() http.Handler {
 			if a, ok := h.agents[model]; ok {
 				// An agent needs no engine: it answers also while the
 				// machine is busy or a different engine runs.
+				if !h.enterAgent() {
+					refuse(w, "warming", "the host updates itself", 30)
+					return
+				}
+				defer h.leaveAgent()
 				r.Header.Del("Authorization")
 				h.serveAgent(w, r, a, b)
 				return
@@ -709,6 +804,10 @@ const ownUseGrace = 20 * time.Second
 // uses a different model.
 func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 	h.mu.Lock()
+	if h.closed != "" {
+		h.mu.Unlock()
+		return 0, &refusal{"warming", "the host updates itself", 30}
+	}
 	i, ok := h.engineOf(model)
 	if !ok {
 		// A host with one engine sends each name to it, as before. A host
@@ -750,6 +849,10 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 			return 0, ctx.Err()
 		}
 		h.mu.Lock()
+		if h.closed != "" {
+			h.mu.Unlock()
+			return 0, &refusal{"warming", "the host updates itself", 30}
+		}
 		if i != h.active {
 			// A load came while the request waited.
 			msg := fmt.Sprintf("model %s is not loaded: the host runs %s", h.engines[i].Model, h.engines[h.active].Model)
@@ -789,6 +892,10 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 	defer h.mu.Unlock()
 	if !h.ready || h.cmd != cmd {
 		return 0, &refusal{"engine_error", "the engine did not start: " + h.reason, 30}
+	}
+	if h.closed != "" {
+		// Drain closed the host while this request waited for the engine.
+		return 0, &refusal{"warming", "the host updates itself", 30}
 	}
 	h.inFlight++
 	return i, nil

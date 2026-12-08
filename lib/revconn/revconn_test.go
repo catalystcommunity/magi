@@ -225,3 +225,40 @@ func TestCloseMovesAgents(t *testing.T) {
 	p1.Close()
 	waitIdle(t, p2, 1)
 }
+
+// OnConnect runs at the first connection, and again when the agent
+// connects after the server was away; not for each new idle connection.
+func TestOnConnect(t *testing.T) {
+	p := &Pool{MaxAge: 50 * time.Millisecond}
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.Handler = p.Handler(func(r *http.Request) (string, error) { return "box", nil })
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	var mu sync.Mutex
+	n := 0
+	count := func() int { mu.Lock(); defer mu.Unlock(); return n }
+	a := &Agent{URL: srv.URL + "/connect", Idle: 2, HTTP: srv.Client(), OnConnect: func() { mu.Lock(); n++; mu.Unlock() }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { a.Serve(ctx, http.NotFoundHandler()); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitIdle(t, p, 2)
+	// The pool closes idle connections after MaxAge, and the agent opens
+	// new ones: that is no new connect.
+	time.Sleep(300 * time.Millisecond)
+	if c := count(); c != 1 {
+		t.Fatalf("OnConnect ran %d times, want 1", c)
+	}
+	// The server is away, then back.
+	p.Close()
+	time.Sleep(100 * time.Millisecond)
+	p.mu.Lock()
+	p.closed = false
+	p.mu.Unlock()
+	for i := 0; i < 500 && count() < 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if c := count(); c != 2 {
+		t.Fatalf("OnConnect ran %d times after the server came back, want 2", c)
+	}
+}

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
+	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/runner"
 	"github.com/catalystcommunity/magi/primitives/execution/envd"
@@ -80,7 +81,7 @@ func main() {
 				if err := runner.SelfTest(ctx, r); err != nil {
 					return err
 				}
-				fmt.Println("self-test passed", runner.Version())
+				fmt.Println("self-test passed", selfupdate.Version())
 				return nil
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

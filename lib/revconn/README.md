@@ -13,6 +13,9 @@ Lets a machine that only connects out serve HTTP to a server.
   idle connection of the agent, and other requests to the next transport.
   Each connection carries one request. The connection to the server is
   already TLS, so the URL uses `http`.
+- `Agent.OnConnect` runs when the agent connects: at the first
+  connection, and after a time with no connection. An inference host asks
+  Magi for its release then.
 - When the agent opened no connection in the last minute, a request fails
   at once with `ErrNoAgent`. Else it waits up to `Wait` (2 s) for an idle
   connection.

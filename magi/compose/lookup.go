@@ -515,8 +515,11 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	}
 	fmt.Fprintf(&b, "Runners: %d connected, %d busy.\n", len(rs), busy)
 	if s.Artifacts != nil {
-		if rel, ok, err := s.runnerRelease(sctx); err == nil && ok {
+		if rel, ok, err := s.fleetRelease(sctx, runnerProgram); err == nil && ok {
 			fmt.Fprintf(&b, "Runner release: %s.\n", rel.Version)
+		}
+		if rel, ok, err := s.fleetRelease(sctx, inferenceProgram); err == nil && ok {
+			fmt.Fprintf(&b, "Inference host release: %s.\n", rel.Version)
 		}
 		if rel, ok, err := s.appRelease(sctx); err == nil && ok {
 			fmt.Fprintf(&b, "App release: %s (build %d).\n", rel.VersionName, rel.VersionCode)

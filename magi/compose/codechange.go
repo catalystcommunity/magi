@@ -587,7 +587,9 @@ func lastLine(s string) string {
 
 // rollout makes the runner packages that the merge built the runner
 // release, when they differ from the current release. Each runner tests
-// the new release and goes back to its old one if the test fails.
+// the new release and goes back to its old one if the test fails. It does
+// the same with the inference host packages, which the merge builds when
+// the change touches the inference host (InferenceChanged).
 //
 // It also makes the app package that the merge built the app release
 // (appRollout).
@@ -596,9 +598,22 @@ func (s *System) rollout(ctx context.Context, a workflowapi.Assignment, note fun
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := s.runnerRollout(ctx, a, note)
+	res, err := s.fleetRollout(ctx, runnerProgram, a, note)
 	if err != nil {
 		return Result{}, err
+	}
+	inf, err := s.fleetRollout(ctx, inferenceProgram, a, note)
+	if err != nil {
+		return Result{}, err
+	}
+	for k, v := range inf.Outputs {
+		if res.Outputs == nil {
+			res.Outputs = map[string]string{}
+		}
+		res.Outputs[k] = v
+	}
+	if inf.Outcome == "done" {
+		res.Outcome = "done"
 	}
 	if app != "" {
 		if res.Outputs == nil {
@@ -639,26 +654,30 @@ func (s *System) appRollout(ctx context.Context, a workflowapi.Assignment, note 
 	return strconv.FormatUint(rel.VersionCode, 10), nil
 }
 
-func (s *System) runnerRollout(ctx context.Context, a workflowapi.Assignment, note func(string)) (Result, error) {
-	version := a.Vars["runner.version"]
+// fleetRollout makes the packages of p that the merge step built
+// (<p.vars>.version, <p.vars>.packages) the release of p.
+func (s *System) fleetRollout(ctx context.Context, p fleetProgram, a workflowapi.Assignment, note func(string)) (Result, error) {
+	version := a.Vars[p.vars+".version"]
 	var built map[string]string
-	if version == "" || json.Unmarshal([]byte(a.Vars["runner.packages"]), &built) != nil || len(built) == 0 {
+	if version == "" || json.Unmarshal([]byte(a.Vars[p.vars+".packages"]), &built) != nil || len(built) == 0 {
 		return Result{Outcome: "skipped"}, nil
 	}
 	// The runner stored the packages as evidence of the run. Magi keeps
-	// its own copies as fleet records.
+	// its own copies as fleet records. Each package must be there before
+	// the release is set: a release without a package of a platform leaves
+	// the machines of that platform on the old release.
 	bodies, builtMs := map[string][]byte{}, uint64(0)
-	for p, d := range built {
+	for pl, d := range built {
 		g, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
 		if err != nil {
-			return Result{}, fmt.Errorf("runner package %s: %w", p, err)
+			return Result{}, fmt.Errorf("%s package %s: %w", p.name, pl, err)
 		}
-		bodies[p] = g.Body
+		bodies[pl] = g.Body
 		if builtMs == 0 || g.Artifact.CreatedMs < builtMs {
 			builtMs = g.Artifact.CreatedMs
 		}
 	}
-	cur, ok, err := s.runnerRelease(ctx)
+	cur, ok, err := s.fleetRelease(ctx, p)
 	if err != nil {
 		return Result{}, err
 	}
@@ -666,29 +685,29 @@ func (s *System) runnerRollout(ctx context.Context, a workflowapi.Assignment, no
 		// The merge step built these packages, and a different release was
 		// set after that (a different task, or the operator). That release
 		// is from newer code: the build of this task must not go over it,
-		// or the runners lose what the newer release has.
-		note(fmt.Sprintf("The runner release %s was set after this task built its packages (%s). The release stays.", cur.Version, version))
-		s.post(ctx, a, fmt.Sprintf("The runner code changed, but a newer runner release (%s) runs now, so I did not publish the build of this task. The change is in the default branch: the runners get it with the next runner release.", cur.Version))
-		return Result{Outcome: "skipped", Outputs: map[string]string{"rollout.kept": cur.Version}}, nil
+		// or the machines lose what the newer release has.
+		note(fmt.Sprintf("The %s release %s was set after this task built its packages (%s). The release stays.", p.name, cur.Version, version))
+		s.post(ctx, a, fmt.Sprintf("The %[1]s code changed, but a newer %[1]s release (%[2]s) runs now, so I did not publish the build of this task. The change is in the default branch: the %[1]ss get it with the next %[1]s release.", p.name, cur.Version))
+		return Result{Outcome: "skipped", Outputs: map[string]string{p.keptOut: cur.Version}}, nil
 	}
 	pk := map[string]string{}
-	for p, body := range bodies {
-		goos, arch, _ := strings.Cut(p, "/")
-		if pk[p], err = s.putRunnerPackage(ctx, version, goos, arch, body); err != nil {
+	for pl, body := range bodies {
+		goos, arch, _ := strings.Cut(pl, "/")
+		if pk[pl], err = s.putFleetPackage(ctx, p, version, goos, arch, body); err != nil {
 			return Result{}, err
 		}
 	}
 	if ok && maps.Equal(cur.Packages, pk) {
-		note("The runner packages did not change.")
+		note(fmt.Sprintf("The %s packages did not change.", p.name))
 		return Result{Outcome: "skipped"}, nil
 	}
-	rel, err := s.setRunnerRelease(ctx, version)
+	rel, err := s.setFleetRelease(ctx, p, version)
 	if err != nil {
 		return Result{}, err
 	}
-	note(fmt.Sprintf("Runner release %s: %d packages.", rel.Version, len(rel.Packages)))
-	s.post(ctx, a, fmt.Sprintf("The runner code changed, so runners update to %s when they are idle. A runner that fails its test goes back to its old release.", rel.Version))
-	return Result{Outcome: "done", Outputs: map[string]string{"rollout.version": rel.Version}}, nil
+	note(fmt.Sprintf("%s release %s: %d packages.", strings.ToUpper(p.name[:1])+p.name[1:], rel.Version, len(rel.Packages)))
+	s.post(ctx, a, fmt.Sprintf(p.rolledOut, rel.Version))
+	return Result{Outcome: "done", Outputs: map[string]string{p.versionOut: rel.Version}}, nil
 }
 
 // taskEnv adds the placeholder variables of the egress secret rules that

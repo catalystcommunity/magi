@@ -597,6 +597,32 @@ func patchPaths(vars map[string]string) []string {
 	return out
 }
 
+// inferenceInputs are the parts of the repository that go into the
+// inference host program (primitives/inference, cmd/magi-inference): its
+// module, the modules of lib/ that it uses, and the generated client of a
+// different primitive that its command uses. A test keeps the list equal
+// to the replace lines of primitives/inference/go.mod.
+var inferenceInputs = []string{
+	"primitives/inference/", "contracts/inference.csil",
+	"lib/authn/", "lib/revconn/", "lib/rpc/", "lib/selfupdate/",
+	"primitives/identity/api/", "contracts/identity.csil",
+}
+
+// InferenceChanged reports whether the change of a run (patch.files)
+// touches the inference host program. Then the merge step builds the
+// inference host packages, and the rollout makes them the inference host
+// release.
+func InferenceChanged(vars map[string]string) bool {
+	for _, p := range patchPaths(vars) {
+		for _, in := range inferenceInputs {
+			if p == in || (strings.HasSuffix(in, "/") && strings.HasPrefix(p, in)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // undeployedServices returns the services that a change touches but the
 // release does not roll out. It deduplicates and sorts alphabetically.
 func undeployedServices(patchFiles []string) []string {

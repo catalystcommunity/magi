@@ -218,38 +218,18 @@ func (r *Runners) Hello(ctx context.Context, req magiapi.RunnerHelloRequest) (ma
 	r.S.fleet.seen(magiapi.RunnerInfo{Name: name, Version: req.Version, Os: req.Os, Arch: req.Arch, Repos: nonNil(req.Repos),
 		Publishes: nonNil(req.Publishes), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError,
 		RepoFacts: keepRepoFacts(req.RepoFacts, req.Repos)})
-	rel, ok, err := r.S.runnerRelease(ctx)
-	if err != nil || !ok || rel.Version == req.Version {
+	u, err := r.S.fleetUpdate(ctx, runnerProgram, req.Version, req.Os, req.Arch, deref(req.UpdateError))
+	if err != nil || u == nil {
 		return magiapi.RunnerHelloResponse{}, err
 	}
-	// A runner that went back from this version does not get it again.
-	if e := deref(req.UpdateError); strings.Contains(e, rel.Version) {
-		return magiapi.RunnerHelloResponse{}, nil
-	}
-	d, ok := rel.Packages[req.Os+"/"+req.Arch]
-	if !ok {
-		return magiapi.RunnerHelloResponse{}, nil
-	}
-	a, err := r.S.Artifacts.Stat(r.S.AsService(ctx), artifactsapi.StatRequest{Digest: d})
-	if err != nil {
-		return magiapi.RunnerHelloResponse{}, err
-	}
-	return magiapi.RunnerHelloResponse{Update: &magiapi.RunnerUpdate{Version: rel.Version, Digest: d, Size: a.Size}}, nil
+	return magiapi.RunnerHelloResponse{Update: &magiapi.RunnerUpdate{Version: u.version, Digest: u.digest, Size: u.size}}, nil
 }
 
 func (r *Runners) GetPackage(ctx context.Context, req magiapi.RunnerGetPackageRequest) (magiapi.RunnerGetPackageResponse, error) {
 	if _, err := runnerName(ctx); err != nil {
 		return magiapi.RunnerGetPackageResponse{}, err
 	}
-	pk, err := r.S.runnerPackages(ctx, req.Version)
-	if err != nil {
-		return magiapi.RunnerGetPackageResponse{}, err
-	}
-	d, ok := pk[req.Os+"/"+req.Arch]
-	if !ok {
-		return magiapi.RunnerGetPackageResponse{}, rpc.NotFound("runner release %s has no package for %s/%s", req.Version, req.Os, req.Arch)
-	}
-	b, err := r.S.fleetArtifact(ctx, d, kindRunnerPackage)
+	d, b, err := r.S.fleetPackage(ctx, runnerProgram, req.Version, req.Os, req.Arch)
 	return magiapi.RunnerGetPackageResponse{Digest: d, Body: b}, err
 }
 
@@ -723,10 +703,16 @@ func InferenceHostName(ver *authn.Verifier) func(r *http.Request) (string, error
 		if err != nil {
 			return "", errors.New("an inference host token is required")
 		}
-		name, ok := strings.CutPrefix(p.Subject, "inference:")
-		if !ok || name == "" || strings.ContainsAny(name, "./:@ ") || p.Kind != authn.KindService || !p.Has(ScopeInferenceHost) {
-			return "", fmt.Errorf("an inference host token (subject inference:<name>, scope %s) is required", ScopeInferenceHost)
-		}
-		return name, nil
+		return inferenceHost(p)
 	}
+}
+
+// inferenceHost gives the name of the inference host of a principal, or
+// an error when it is not an inference host.
+func inferenceHost(p authn.Principal) (string, error) {
+	name, ok := strings.CutPrefix(p.Subject, "inference:")
+	if !ok || name == "" || strings.ContainsAny(name, "./:@ ") || p.Kind != authn.KindService || !p.Has(ScopeInferenceHost) {
+		return "", fmt.Errorf("an inference host token (subject inference:<name>, scope %s) is required", ScopeInferenceHost)
+	}
+	return name, nil
 }

@@ -66,6 +66,7 @@ require (
 	github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74
 	github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461
 	github.com/catalystcommunity/magi/lib/revconn v0.0.0
+	github.com/catalystcommunity/magi/lib/selfupdate v0.0.0
 	github.com/catalystcommunity/magi/primitives/release/goapi v0.0.0
 	github.com/catalystcommunity/vcsstar/clients/go v0.2.11
 	github.com/google/go-containerregistry v0.20.2
@@ -77,3 +78,5 @@ require (
 replace github.com/catalystcommunity/magi/primitives/release/goapi => ../primitives/release/goapi
 
 replace github.com/catalystcommunity/magi/lib/revconn => ../lib/revconn
+
+replace github.com/catalystcommunity/magi/lib/selfupdate => ../lib/selfupdate

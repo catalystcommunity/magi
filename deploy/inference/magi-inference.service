@@ -1,0 +1,23 @@
+# The inference host as a systemd user service (primitives/inference,
+# "Updates"). The launcher supervises the current release, which Magi
+# updates; it rolls back an update that fails.
+#   ~/.config/systemd/user/magi-inference.service
+#   systemctl --user enable --now magi-inference
+[Unit]
+Description=Magi inference host
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/magi-inference supervise -config %h/.config/magi-inference/config.json
+Restart=always
+RestartSec=10
+Nice=5
+# SIGTERM goes to the launcher only. The launcher stops the host, and the
+# host stops its engine. The launcher waits 30 seconds for the host
+# (superviseStopWait), which is less than TimeoutStopSec. Then systemd
+# kills each process that is left.
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

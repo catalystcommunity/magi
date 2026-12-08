@@ -4348,6 +4348,8 @@ class AdminInferenceStatus:
     started_ms: Optional[int] = None
     engine_mib: Optional[int] = None
     hold_until_ms: Optional[int] = None
+    version: Optional[str] = None
+    update_error: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -4375,12 +4377,16 @@ class AdminInferenceStatus:
             result['hold_until_ms'] = self.hold_until_ms
         if hasattr(self, 'model_files') and self.model_files is not None:
             result['model_files'] = [item0.to_dict() for item0 in self.model_files]
+        if hasattr(self, 'version') and self.version is not None:
+            result['version'] = self.version
+        if hasattr(self, 'update_error') and self.update_error is not None:
+            result['update_error'] = self.update_error
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceStatus':
         """Create instance from dictionary."""
-        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [AdminInferenceGpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), engines=data.get('engines'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [AdminModelFile.from_dict(item0) for item0 in data['model_files']]))
+        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [AdminInferenceGpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), engines=data.get('engines'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [AdminModelFile.from_dict(item0) for item0 in data['model_files']]), version=data.get('version'), update_error=data.get('update_error'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -4439,17 +4445,20 @@ class AdminInferenceHostsRequest:
 @dataclass
 class AdminInferenceHostsResponse:
     hosts: List[AdminInferenceHost]
+    release: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
         if hasattr(self, 'hosts') and self.hosts is not None:
             result['hosts'] = [item0.to_dict() for item0 in self.hosts]
+        if hasattr(self, 'release') and self.release is not None:
+            result['release'] = self.release
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceHostsResponse':
         """Create instance from dictionary."""
-        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]))
+        return cls(hosts=(None if data.get('hosts') is None else [AdminInferenceHost.from_dict(item0) for item0 in data['hosts']]), release=data.get('release'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
