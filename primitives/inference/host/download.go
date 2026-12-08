@@ -176,7 +176,7 @@ func (h *Host) joinLocked(d *download, i int) {
 			switch {
 			case err != nil:
 				sl.reason, sl.held = "download of "+d.path+": "+err.Error(), false
-			case j != 0 && !sl.held:
+			case !sl.held:
 				// The host stopped the engine while it waited.
 			case h.busy != "":
 				sl.reason = "machine busy: " + h.busy
