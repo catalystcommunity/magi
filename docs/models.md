@@ -277,7 +277,10 @@ These rules apply to each load:
   host must serve only less important roles, or no role. The first engine
   of a host gets no protection. The host program has no setting that
   keeps its first engine loaded: the holds of the controller keep the
-  models of the roles.
+  models of the roles. A hold keeps each engine of a host, also the first
+  engine. An engine with a hold does not stop for `idle_stop` of the
+  host. `idle_stop` stops only an engine that a request started with no
+  load.
 - The controller does not stop an engine that served a request in the
   last 20 minutes (the hold of a request load). Else, in the short gaps
   between the model calls of a code change, the controller stops the

@@ -194,6 +194,88 @@ func TestHoldKeepsTheEngineUntilItEnds(t *testing.T) {
 	}
 }
 
+// A load holds the first engine as it holds the other engines: the engine
+// does not stop for IdleStop, and it stops when the hold ends. After that,
+// an engine that a request started with no load stops for IdleStop.
+func TestHoldKeepsTheFirstEngine(t *testing.T) {
+	e, c := twoEngines(t)
+	ctx := context.Background()
+	st, err := c.Load(ctx, api.LoadRequest{Model: "local", HoldSeconds: ptr(uint64(3600))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := e.h.now()
+	if got, want := deref64(st.Engines[0].HoldUntilMs), uint64(start.Add(time.Hour).UnixMilli()); got != want {
+		t.Fatalf("hold of the first engine = %d, want %d", got, want)
+	}
+	waitEngine(t, e, "local", "ready")
+	// IdleStop of the test host is 10 minutes.
+	e.advance(10 * time.Minute)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State != "ready" || es.HoldUntilMs == nil {
+		t.Fatalf("the first engine with a hold stopped at the idle time: %+v", es)
+	}
+	e.advance(50*time.Minute - time.Second)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State != "ready" {
+		t.Fatalf("the first engine stopped 1 s before the end of its hold: %+v", es)
+	}
+	e.advance(time.Second)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State == "ready" || es.HoldUntilMs != nil || deref(es.Reason) != "the hold ended" {
+		t.Fatalf("the first engine at the end of its hold: %+v", es)
+	}
+	waitEngine(t, e, "local", "off")
+	// A request starts the engine with no load: no hold, and IdleStop
+	// applies.
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine after the hold: %d %s", code, model)
+	}
+	if es := e.engine("local"); es.HoldUntilMs != nil {
+		t.Fatalf("a request gave the first engine a hold: %+v", es)
+	}
+	e.advance(10*time.Minute - time.Second)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State != "ready" {
+		t.Fatalf("the first engine stopped 1 s before the idle time: %+v", es)
+	}
+	e.advance(time.Second)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State == "ready" || deref(es.Reason) != "idle" {
+		t.Fatalf("the first engine with no hold at the idle time: %+v", es)
+	}
+}
+
+// A new load of the first engine moves the end of its hold, as the
+// controller renews its holds.
+func TestRenewedHoldMovesTheEndOfTheFirstEngine(t *testing.T) {
+	e, c := twoEngines(t)
+	ctx := context.Background()
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "local", HoldSeconds: ptr(uint64(3600))}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "local", "ready")
+	e.advance(30 * time.Minute)
+	st, err := c.Load(ctx, api.LoadRequest{Model: "local", HoldSeconds: ptr(uint64(3600))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := deref64(st.Engines[0].HoldUntilMs), uint64(e.h.now().Add(time.Hour).UnixMilli()); got != want {
+		t.Fatalf("renewed hold of the first engine = %d, want %d", got, want)
+	}
+	// The end of the first hold passed.
+	e.advance(31 * time.Minute)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State != "ready" {
+		t.Fatalf("the first engine stopped at the end of the first hold: %+v", es)
+	}
+	e.advance(29 * time.Minute)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State == "ready" || deref(es.Reason) != "the hold ended" {
+		t.Fatalf("the first engine at the end of the renewed hold: %+v", es)
+	}
+}
+
 // With room, the first engine stays while a load holds a second engine
 // next to it. When the hold ends, the second engine stops, and the first
 // engine still answers.

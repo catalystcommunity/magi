@@ -2,9 +2,11 @@
 
 The inference primitive runs model engines on a machine that also does
 other work, such as a desktop. It starts the first engine when a request
-comes, and stops it after an idle time. Magi loads more engines next to
-it when the GPU memory permits ("More than one engine"). Magi keeps the
-models of its roles loaded with the holds of loads (`docs/models.md`).
+comes. An engine that a request started stops after an idle time. Magi
+loads engines next to it when the GPU memory permits ("More than one
+engine"). Magi keeps the models of its roles loaded with the holds of
+loads (`docs/models.md`). An engine with a hold does not stop for the idle
+time.
 When the machine is busy with other work, it refuses new work, so that
 callers use a different provider.
 
@@ -178,7 +180,7 @@ fields. Each engine needs its own port.
 - When the memory is not enough, `load` stops engines until there is room:
   the least recently used engine first. It does not stop an engine with a
   request in flight. The first engine has no protection: an idle first
-  engine stops as the other engines do. A new engine starts after the
+  engine stops as the other engines do, also when a load holds it. A new engine starts after the
   stopped engines ended, because a process holds its GPU memory until
   then.
 - When there is still no room, `load` fails with status 503 and a message
@@ -187,11 +189,15 @@ fields. Each engine needs its own port.
   message as its `reason` in the status.
 - A request for a model goes to the engine of that model. Requests for
   different engines run at the same time.
-- The host keeps an engine that a load started (not the first one) for
-  `hold_seconds` after its last request (the default is 900, the maximum
-  is 14400). Then the engine stops, and its memory is free for the first
-  engine again. The first engine starts with the next request. The first
-  engine has no hold.
+- The host keeps an engine that a load started for `hold_seconds` after
+  its last request (the default is 900, the maximum is 14400). This
+  applies to each engine, also to the first engine. A new load of the
+  engine gives it a new hold. Then the engine stops, and its memory is
+  free for the other engines again. The first engine starts with the next
+  request.
+- `idle_stop` applies only to an engine with no hold: an engine that a
+  request started with no load. An engine with a hold does not stop for
+  `idle_stop`.
 - A request for a model of an engine that does not run and that no load
   holds gets status 503 with the type `not_loaded`. With more than one
   engine, a model name that no engine has gets the same answer. A host
@@ -431,6 +437,9 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   provider. A 9B model on one GPU starts in about 2 s, and a hosted
   provider can take 8 to 10 s to answer. Thus a short wait gives a faster
   reply than the fallback.
+- `idle_stop` (default `15m`) is the time without requests after which
+  an engine with no hold stops. An engine that a load holds stops when
+  its hold ends ("More than one engine").
 - `rules` replaces all default rules when it is given.
 - `need_mib` of an engine, `gpu_margin_mib`: the GPU memory of each engine
   ("More than one engine").

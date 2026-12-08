@@ -71,16 +71,16 @@ type LoraScale struct {
 
 type Config struct {
 	Engine Engine
-	// Engines are more engines of the host. Engine starts for a request;
-	// an engine of Engines starts only for a load (Load), and stops when
-	// its hold ends. More than one engine runs at the same time when the
-	// GPU memory permits.
+	// Engines are more engines of the host. Engine starts for a request or
+	// a load; an engine of Engines starts only for a load (Load). An engine
+	// that a load started stops when its hold ends. More than one engine
+	// runs at the same time when the GPU memory permits.
 	Engines []Engine
 	// Agents are model names that a command-line coding agent answers
 	// (agent.go). They run next to the engine, and use no GPU.
 	Agents     []Agent
 	Rules      Rules
-	IdleStop   time.Duration // stop the first engine after this time without requests
+	IdleStop   time.Duration // stop an engine with no hold after this time without requests
 	StartWait  time.Duration // a request waits this long for a cold engine; 0 refuses at once
 	Interval   time.Duration // how often to sample the machine
 	StartLimit time.Duration // the engine must be ready in this time
@@ -140,9 +140,9 @@ type slot struct {
 	inFlight int
 	lastUsed time.Time
 	started  time.Time
-	// held: a load started the engine (not the first one). It stops when
-	// holdUntil passed; each request moves holdUntil to holdFor after the
-	// request.
+	// held: a load started or kept the engine. It stops when holdUntil
+	// passed, not for IdleStop; each request moves holdUntil to holdFor
+	// after the request.
 	held      bool
 	holdFor   time.Duration
 	holdUntil time.Time
@@ -536,9 +536,7 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 		sl.reason = err.Error()
 		return api.Status{}, rpc.Unavailable("%s", err.Error())
 	}
-	if i != 0 {
-		sl.held, sl.holdFor, sl.holdUntil = true, hold, h.now().Add(hold)
-	}
+	sl.held, sl.holdFor, sl.holdUntil = true, hold, h.now().Add(hold)
 	sl.lastUsed = h.now()
 	h.log.Info("load", "model", req.Model, "download", get != nil)
 	st := h.statusLocked()
@@ -662,18 +660,20 @@ func (h *Host) check(ctx context.Context) {
 			}
 		}
 	}
-	for i, sl := range h.slots[1:] {
-		// The hold of a load ended: the engine stops, and its memory is
-		// free for the first engine again. An engine that waits for its
-		// file keeps its hold until the download ends.
-		if sl.held && sl.inFlight == 0 && !now.Before(sl.holdUntil) && h.downloadOfLocked(i+1) == nil {
-			sl.held = false
-			h.stopLocked(i+1, "the hold ended")
+	for i, sl := range h.slots {
+		switch {
+		case sl.held:
+			// The hold of a load ended: the engine stops, and its memory is
+			// free for the other engines again. An engine that waits for
+			// its file keeps its hold until the download ends.
+			if sl.inFlight == 0 && !now.Before(sl.holdUntil) && h.downloadOfLocked(i) == nil {
+				sl.held = false
+				h.stopLocked(i, "the hold ended")
+			}
+		case sl.cmd != nil && sl.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(sl.lastUsed) >= h.cfg.IdleStop:
+			// A request started the engine with no load.
+			h.stopLocked(i, "idle")
 		}
-	}
-	first := h.slots[0]
-	if first.cmd != nil && first.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(first.lastUsed) >= h.cfg.IdleStop {
-		h.stopLocked(0, "idle")
 	}
 }
 
@@ -1328,7 +1328,7 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 }
 
 // touchLocked records a use of engine i. It also moves the end of the
-// hold of an engine that a load started. h.mu is held.
+// hold of an engine that a load holds. h.mu is held.
 func (h *Host) touchLocked(i int) {
 	sl := h.slots[i]
 	sl.lastUsed = h.now()
