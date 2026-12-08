@@ -297,8 +297,12 @@ the items before it are applied: list a server before its clients.
 - One replica of each service. The source service and the release controller
   must stay at one replica.
 - All primitives use one PostgreSQL owner role, in separate databases.
-- Magi releases only its own `magi` Deployment. A merged change to a
-  primitive is not released; build and apply that image as above.
+- Magi releases its own `magi` Deployment, the Go services that are one
+  static binary, and the release controller (`magi/README.md`). A merged
+  change to a primitive with a Dockerfile (execution, source) is not
+  released; build and apply that image as above. The release controller
+  cannot apply its own Role: apply `primitives/release/deploy/rbac.yaml`
+  after a change of it.
 - Without a runner, the hosted `magi` repository does not follow GitHub.
   Update it with `tools/seed-repo.py --update` after you push, or a release
   rebuilds old code. With a runner (`RUNNER` in the values file, see

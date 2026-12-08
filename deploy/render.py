@@ -337,6 +337,10 @@ def render(img, v):
     for name in ("artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"):
         targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,
                                    "health_path": "/healthz", "health_port": 8080})
+    # The release controller itself: a release rolls it out last, and the
+    # new process finishes the release (primitives/release/README.md).
+    targets["targets"].append({"name": "release", "namespace": ns, "deployment": "release", "container": "release",
+                               "health_path": "/healthz", "health_port": 8080, "controller": True})
     out += [
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "release-targets", "namespace": ns, "labels": LABELS},
          "data": {"targets.json": json.dumps(targets)}},

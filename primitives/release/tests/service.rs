@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::*;
 use magi_release::api;
 use magi_release::config::TargetConfig;
-use magi_release::controller::Cluster;
+use magi_release::controller::{Cluster, Guard};
 
 /// Images named "*:bad-preflight" fail the preflight, "*:bad-rollout" fail
 /// the rollout, and "*:unhealthy" fail the health check. With `break_restore`, restoring any image fails.
@@ -18,6 +18,8 @@ struct Fake {
     images: Arc<Mutex<HashMap<String, String>>>,
     log: Arc<Mutex<Vec<String>>>,
     break_restore: bool,
+    /// The image of the pod of the controller process (`own_image`).
+    own: Option<String>,
 }
 
 impl Fake {
@@ -56,6 +58,17 @@ impl Cluster for Fake {
     }
     async fn verify(&self, t: &TargetConfig, _: Duration) -> anyhow::Result<()> {
         if self.image(&t.deployment).ends_with(":unhealthy") { anyhow::bail!("GET /healthz: status 500") }
+        Ok(())
+    }
+    async fn own_image(&self, _: &TargetConfig) -> anyhow::Result<String> {
+        self.own.clone().ok_or_else(|| anyhow::anyhow!("no pod"))
+    }
+    async fn start_guard(&self, t: &TargetConfig, image: &str, previous: &str, _release: &str, _: Guard) -> anyhow::Result<()> {
+        self.log.lock().unwrap().push(format!("guard {}={image} back to {previous}", t.deployment));
+        Ok(())
+    }
+    async fn end_guard(&self, t: &TargetConfig) -> anyhow::Result<()> {
+        self.log.lock().unwrap().push(format!("end guard {}", t.deployment));
         Ok(())
     }
 }
@@ -228,6 +241,155 @@ async fn interrupted_release_is_restored_at_start() {
     drop(tx);
     Worker { store: store.clone(), targets, cluster: f.clone(), timeout: LONG, stabilize: Duration::ZERO }.run(rx).await;
     assert_eq!(store.get("rel_x").unwrap().release.status, "rolled-back");
+    assert_eq!(f.image("web"), "web:1");
+}
+
+/// The targets with the release controller itself.
+fn targets_with_controller() -> Vec<TargetConfig> {
+    let mut me = target("release", "magi", "release", "release", Some("/healthz"), Some(8080));
+    me.controller = true;
+    let mut ts = targets();
+    ts.push(me);
+    ts
+}
+
+/// The record that the old process wrote before it patched its own
+/// Deployment: web is done, and the controller rolls out itself.
+fn rolling_itself() -> magi_release::store::Record {
+    let item = |target: &str, image: &str, previous: &str, status: &str| api::ReleaseItem {
+        target: target.into(), image: image.into(), previous_image: previous.into(), status: status.into(), message: None,
+    };
+    magi_release::store::Record {
+        release: api::Release {
+            id: "rel_self".into(), owner: "service:magi".into(), status: "rolling".into(), reason: None,
+            items: vec![item("web", "web:2", "web:1", "succeeded"), item("release", "release:2", "release:1", "rolling-itself")],
+            created_ms: 1, updated_ms: 1,
+        },
+        rollback_of: None,
+    }
+}
+
+/// The start of a controller process with `store` as its data.
+async fn process(store: Arc<magi_release::store::Store>, f: Fake) {
+    let targets = Arc::new(targets_with_controller().into_iter().map(|t| (t.name.clone(), t)).collect());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    drop(tx);
+    magi_release::controller::Worker { store, targets, cluster: f, timeout: LONG, stabilize: Duration::ZERO }.run(rx).await
+}
+
+/// Runs the start of a new controller process with the record of
+/// `rolling_itself` in its data, and gives the release at the end.
+async fn start_after_self_rollout(f: Fake) -> api::Release {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(magi_release::store::Store::open(dir.path()).unwrap());
+    store.put(rolling_itself()).unwrap();
+    process(store.clone(), f.clone()).await;
+    store.get("rel_self").unwrap().release
+}
+
+/// The controller is an item of the release: it goes last, after each
+/// other item passed. The old process starts the guard, records
+/// "rolling-itself", and patches its own Deployment. Then the platform
+/// stops it; the release is not at its end.
+#[tokio::test]
+async fn the_controller_rolls_out_itself_last() {
+    let f = Fake::with(&[("web", "web:1"), ("api", "api:1"), ("release", "release:1")]);
+    let s = start(f.clone(), targets_with_controller(), 5, 0).await;
+    let op = token("operator");
+    let r = s.create(&op, &[("release", "release:2"), ("web", "web:2")]).await.unwrap();
+    assert_eq!(r.items.iter().map(|i| i.target.as_str()).collect::<Vec<_>>(), ["web", "release"]);
+    let end = std::time::Instant::now() + LONG;
+    let r = loop {
+        let r = s.get(&op, &r.id).await;
+        if r.items[1].status == "rolling-itself" && f.image("release") == "release:2" {
+            break r;
+        }
+        assert!(std::time::Instant::now() < end, "no record of the rollout of the controller: {r:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(r.status, "rolling");
+    assert_eq!((r.items[0].status.as_str(), r.items[1].previous_image.as_str()), ("succeeded", "release:1"));
+    assert_eq!(*f.log.lock().unwrap(), [
+        "preflight web=web:2", "web=web:2", "preflight release=release:2", "end guard release",
+        "guard release=release:2 back to release:1", "release=release:2",
+    ]);
+}
+
+/// A failed item before the controller: the controller does not roll out
+/// itself, and the release restores the other items.
+#[tokio::test]
+async fn the_controller_does_not_roll_out_after_a_failed_item() {
+    let f = Fake::with(&[("web", "web:1"), ("api", "api:1"), ("release", "release:1")]);
+    let s = start(f.clone(), targets_with_controller(), 5, 0).await;
+    let op = token("operator");
+    let r = s.create(&op, &[("release", "release:2"), ("web", "web:unhealthy")]).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "rolled-back");
+    assert!(r.items[1].message.as_deref().unwrap().starts_with("not applied"), "{:?}", r.items[1]);
+    assert_eq!(f.image("release"), "release:1");
+    assert!(!f.log.lock().unwrap().iter().any(|l| l.contains("release=")), "{:?}", f.log.lock().unwrap());
+}
+
+/// The new process finds the record, runs the new image, and its rollout
+/// is ready: the release succeeded, and the guard goes away.
+#[tokio::test]
+async fn the_new_controller_finishes_its_release() {
+    let mut f = Fake::with(&[("web", "web:2"), ("api", "api:1"), ("release", "release:2")]);
+    f.own = Some("release:2".into());
+    let r = start_after_self_rollout(f.clone()).await;
+    assert_eq!(r.status, "succeeded");
+    assert!(r.items.iter().all(|i| i.status == "succeeded" && i.message.is_none()), "{:?}", r.items);
+    assert_eq!(*f.log.lock().unwrap(), ["end guard release"]);
+}
+
+/// The new pod never got ready: the guard put the previous image back, and
+/// the old image starts again. It finds the record, records "failed", and
+/// restores the other items, as for each failed release.
+#[tokio::test]
+async fn the_old_controller_records_a_failed_rollout_of_itself() {
+    let mut f = Fake::with(&[("web", "web:2"), ("api", "api:1"), ("release", "release:1")]);
+    f.own = Some("release:1".into());
+    let r = start_after_self_rollout(f.clone()).await;
+    assert_eq!(r.status, "failed");
+    assert_eq!(r.items[1].status, "failed");
+    assert_eq!(r.items[1].message.as_deref(), Some("the new controller did not get ready; the controller runs release:1 again"));
+    assert_eq!(r.items[0].status, "rolled-back");
+    assert_eq!(f.image("web"), "web:1");
+    // The Deployment of the controller is on the image that runs: no patch.
+    assert_eq!(*f.log.lock().unwrap(), ["end guard release", "web=web:1"]);
+}
+
+/// The new process runs, but it does not pass its health check: it writes
+/// the cause and puts the previous image back. The old image starts again
+/// and finishes the release with that cause.
+#[tokio::test]
+async fn an_unhealthy_new_controller_restores_the_previous_image() {
+    let mut f = Fake::with(&[("web", "web:2"), ("api", "api:1"), ("release", "release:unhealthy")]);
+    f.own = Some("release:unhealthy".into());
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(magi_release::store::Store::open(dir.path()).unwrap());
+    let mut rec = rolling_itself();
+    rec.release.items[1].image = "release:unhealthy".into();
+    store.put(rec).unwrap();
+    // The platform stops the new process after its patch.
+    let new = tokio::spawn(process(store.clone(), f.clone()));
+    let end = std::time::Instant::now() + LONG;
+    while f.image("release") != "release:1" {
+        assert!(std::time::Instant::now() < end, "no restore of the controller");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    new.abort();
+    let r = store.get("rel_self").unwrap().release;
+    assert_eq!((r.status.as_str(), r.items[1].status.as_str()), ("rolling", "rolling-itself"));
+    assert_eq!(r.items[1].message.as_deref(), Some("health: GET /healthz: status 500; restoring release:1"));
+
+    let mut f = f;
+    f.own = Some("release:1".into());
+    process(store.clone(), f.clone()).await;
+    let r = store.get("rel_self").unwrap().release;
+    assert_eq!(r.status, "failed");
+    assert_eq!(r.items[1].message.as_deref(),
+        Some("health: GET /healthz: status 500; restoring release:1; the new controller did not get ready; the controller runs release:1 again"));
     assert_eq!(f.image("web"), "web:1");
 }
 

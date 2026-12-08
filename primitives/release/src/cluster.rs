@@ -10,13 +10,17 @@ use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams, Po
 use tokio::time::{Instant, sleep};
 
 use crate::config::TargetConfig;
-use crate::controller::Cluster;
+use crate::controller::{Cluster, Guard};
 
 pub const ANN_ID: &str = "magi.release/id";
 pub const ANN_PREVIOUS: &str = "magi.release/previous-image";
 /// Label of preflight pods. It is not a label of the Deployment, so no
 /// Service sends requests to a preflight pod.
 pub const LABEL_PREFLIGHT: &str = "magi.release/preflight";
+/// Label of the guard pod of a rollout of the controller itself.
+pub const LABEL_GUARD: &str = "magi.release/guard";
+/// The guard waits this long for the patch of the old controller.
+const GUARD_START: Duration = Duration::from_secs(120);
 pub const REVISION: &str = "deployment.kubernetes.io/revision";
 const POLL: Duration = Duration::from_secs(2);
 /// Waiting reasons that do not recover without a change.
@@ -27,13 +31,15 @@ pub struct KubeCluster {
     pub client: kube::Client,
     /// Probe pods through the API server pod proxy instead of the pod IP.
     pub via_proxy: bool,
+    /// The name of the pod of this process (`own_image`).
+    pub pod_name: Option<String>,
     http: reqwest::Client,
 }
 
 impl KubeCluster {
     pub fn new(client: kube::Client, via_proxy: bool) -> Self {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().expect("http client");
-        KubeCluster { client, via_proxy, http }
+        KubeCluster { client, via_proxy, pod_name: None, http }
     }
 
     /// In-cluster configuration, else the kubeconfig (optionally a named context).
@@ -141,6 +147,74 @@ fn preflight_pod(d: &Deployment, t: &TargetConfig, image: &str, release: &str, a
     Ok(pod)
 }
 
+/// The task of a guard pod: the arguments `guard <JSON>`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GuardSpec {
+    pub target: TargetConfig,
+    pub image: String,
+    pub previous: String,
+    pub release: String,
+    pub timeout_seconds: u64,
+    pub stabilize_seconds: u64,
+    pub via_proxy: bool,
+}
+
+/// The guard pod: like a preflight pod, with the previous image and the
+/// arguments of the guard. It has no volumes: the volume of the controller
+/// can be ReadWriteOnce, and the guard needs only the API.
+fn guard_pod(d: &Deployment, spec: &GuardSpec) -> anyhow::Result<Pod> {
+    let t = &spec.target;
+    let limit = GUARD_START + Duration::from_secs(2 * spec.timeout_seconds + spec.stabilize_seconds + 60);
+    let args = vec!["guard".to_string(), serde_json::to_string(spec)?];
+    let mut pod = preflight_pod(d, t, &spec.previous, &spec.release, &args, limit)?;
+    pod.metadata.generate_name = Some(format!("{}-guard-", t.deployment));
+    pod.metadata.labels = Some(BTreeMap::from([(LABEL_GUARD.to_string(), t.deployment.clone())]));
+    if let Some(s) = pod.spec.as_mut() {
+        s.volumes = None;
+        for c in &mut s.containers {
+            c.volume_mounts = None;
+        }
+    }
+    Ok(pod)
+}
+
+/// Runs the guard of a rollout of the controller itself, in the guard pod.
+/// It waits for the patch of the old controller, then for the rollout and
+/// the stabilization window. When the new pods do not get ready, it
+/// restores the previous image, and the old controller records the release
+/// as failed at its start. Thus a new image that does not start does not
+/// leave the installation without a release controller.
+pub async fn run_guard(c: &KubeCluster, spec: &GuardSpec) -> anyhow::Result<()> {
+    let t = &spec.target;
+    let start = Instant::now() + GUARD_START;
+    loop {
+        match c.current_image(t).await {
+            Ok(img) if img == spec.image => break,
+            Ok(img) if Instant::now() >= start => {
+                tracing::warn!(image = %img, "the Deployment did not get the new image; nothing to guard");
+                return Ok(());
+            }
+            Err(e) if Instant::now() >= start => return Err(e),
+            _ => sleep(POLL).await,
+        }
+    }
+    let res = async {
+        c.wait_rollout(t, Duration::from_secs(spec.timeout_seconds)).await?;
+        c.verify(t, Duration::from_secs(spec.stabilize_seconds)).await
+    }.await;
+    let Err(e) = res else {
+        tracing::info!(image = %spec.image, "the new controller is ready");
+        return Ok(());
+    };
+    // The new controller can have restored the Deployment itself.
+    if c.current_image(t).await? != spec.image {
+        return Ok(());
+    }
+    tracing::warn!(error = %format!("{e:#}"), previous = %spec.previous, "the new controller did not get ready; restoring the previous image");
+    c.set_image(t, &spec.previous, &spec.release, &spec.previous).await?;
+    c.wait_rollout(t, Duration::from_secs(spec.timeout_seconds)).await
+}
+
 fn container_port(d: &Deployment, container: &str) -> Option<u64> {
     let c = d.spec.as_ref()?.template.spec.as_ref()?.containers.iter().find(|c| c.name == container)?;
     Some(c.ports.as_ref()?.first()?.container_port as u64)
@@ -233,6 +307,38 @@ impl Cluster for KubeCluster {
         res
     }
 
+    async fn own_image(&self, t: &TargetConfig) -> anyhow::Result<String> {
+        let name = self.pod_name.as_deref().ok_or_else(|| anyhow!("the name of the pod of this process is not known (MAGI_RELEASE_POD)"))?;
+        let pods: Api<Pod> = Api::namespaced(self.client.clone(), &t.namespace);
+        let p = pods.get(name).await.with_context(|| format!("pod {}/{name}", t.namespace))?;
+        p.spec.and_then(|s| s.containers.into_iter().find(|c| c.name == t.container))
+            .and_then(|c| c.image)
+            .ok_or_else(|| anyhow!("pod {}/{name} has no container {}", t.namespace, t.container))
+    }
+
+    async fn start_guard(&self, t: &TargetConfig, image: &str, previous: &str, release: &str, guard: Guard) -> anyhow::Result<()> {
+        let d = self.deployments(&t.namespace).get(&t.deployment).await
+            .with_context(|| format!("deployment {}/{}", t.namespace, t.deployment))?;
+        let spec = GuardSpec {
+            target: t.clone(), image: image.into(), previous: previous.into(), release: release.into(),
+            timeout_seconds: guard.timeout, stabilize_seconds: guard.stabilize, via_proxy: self.via_proxy,
+        };
+        let pods: Api<Pod> = Api::namespaced(self.client.clone(), &t.namespace);
+        pods.create(&PostParams::default(), &guard_pod(&d, &spec)?).await.context("create guard pod")?;
+        Ok(())
+    }
+
+    async fn end_guard(&self, t: &TargetConfig) -> anyhow::Result<()> {
+        let pods: Api<Pod> = Api::namespaced(self.client.clone(), &t.namespace);
+        // The Role has no deletecollection: delete each pod.
+        let lp = ListParams::default().labels(&format!("{LABEL_GUARD}={}", t.deployment));
+        for p in pods.list(&lp).await?.items {
+            let name = p.metadata.name.unwrap_or_default();
+            pods.delete(&name, &DeleteParams::background()).await.with_context(|| format!("delete guard pod {name}"))?;
+        }
+        Ok(())
+    }
+
     async fn verify(&self, t: &TargetConfig, window: Duration) -> anyhow::Result<()> {
         let deadline = Instant::now() + window;
         let mut first: HashMap<String, i32> = HashMap::new();
@@ -259,5 +365,246 @@ impl Cluster for KubeCluster {
             }
             sleep(POLL).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use axum::body::Bytes;
+    use axum::extract::{Path, Query, State};
+    use axum::routing::get;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::api::{Release, ReleaseItem};
+    use crate::controller::{ROLLING_ITSELF, Worker};
+    use crate::store::{Record, Store};
+
+    /// The Deployment "release" of the controller in a fake API server. A
+    /// patch makes a new revision with one pod of the new image. The pod
+    /// gets ready when its image is in `good`; else it crash-loops. The
+    /// status of the Deployment tells of the new generation only when
+    /// `observe` is set: before that, it is the status of the old pod.
+    #[derive(Default)]
+    struct Dep {
+        image: String,
+        generation: i64,
+        observed: i64,
+        observe: bool,
+        good: Vec<String>,
+        /// The body of each patch.
+        patches: Vec<String>,
+        guards: Vec<String>,
+        deleted: Vec<String>,
+    }
+
+    type S = State<Arc<Mutex<Dep>>>;
+
+    fn deployment(d: &mut Dep) -> Value {
+        if d.observe {
+            d.observed = d.generation;
+        }
+        let ready = d.observed == d.generation && d.good.contains(&d.image);
+        // Before the generation is observed, the status is that of the old
+        // pod, which was ready.
+        let available = if d.observed < d.generation || ready { 1 } else { 0 };
+        json!({"apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "release", "namespace": "magi", "uid": "uid-release", "generation": d.generation,
+                "annotations": {REVISION: d.generation.to_string()}},
+            "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "release"}},
+                "template": {"metadata": {"labels": {"app": "release"}}, "spec": {"containers": [{"name": "release", "image": d.image}]}}},
+            "status": {"observedGeneration": d.observed, "replicas": 1, "updatedReplicas": 1, "availableReplicas": available}})
+    }
+
+    /// The pod of the current revision.
+    fn pod(d: &Dep) -> Value {
+        let ok = d.good.contains(&d.image);
+        let state = if ok { json!({"running": {}}) } else { json!({"waiting": {"reason": "CrashLoopBackOff", "message": "back-off 40s"}}) };
+        json!({"apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": format!("release-{}", d.generation), "namespace": "magi", "labels": {"app": "release"},
+                "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": format!("release-{}", d.generation), "uid": format!("uid-rs-{}", d.generation)}]},
+            "spec": {"containers": [{"name": "release", "image": d.image}]},
+            "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": if ok { "True" } else { "False" }}],
+                "containerStatuses": [{"name": "release", "ready": ok, "restartCount": if ok { 0 } else { 4 }, "image": d.image, "imageID": "", "state": state}]}})
+    }
+
+    fn list(api_version: &str, kind: &str, items: Vec<Value>) -> axum::Json<Value> {
+        axum::Json(json!({"apiVersion": api_version, "kind": kind, "metadata": {}, "items": items}))
+    }
+
+    async fn serve(dep: Arc<Mutex<Dep>>) -> KubeCluster {
+        let pods = |State(a): S, Query(q): Query<HashMap<String, String>>| async move {
+            let d = a.lock().unwrap();
+            if q.get("labelSelector").map(String::as_str) == Some(format!("{LABEL_GUARD}=release").as_str()) {
+                return list("v1", "PodList", d.guards.iter().map(|n| json!({"metadata": {"name": n}})).collect());
+            }
+            list("v1", "PodList", vec![pod(&d)])
+        };
+        let one_pod = |State(a): S, Path(name): Path<String>| async move {
+            let d = a.lock().unwrap();
+            let p = pod(&d);
+            if p["metadata"]["name"] == name.as_str() { Ok(axum::Json(p)) } else { Err(axum::http::StatusCode::NOT_FOUND) }
+        };
+        let create_pod = |State(a): S, body: Bytes| async move {
+            let mut p: Value = serde_json::from_slice(&body).unwrap();
+            let name = format!("{}1", p["metadata"]["generateName"].as_str().unwrap());
+            p["metadata"]["name"] = json!(name.clone());
+            a.lock().unwrap().guards.push(name);
+            axum::Json(p)
+        };
+        let delete_pod = |State(a): S, Path(name): Path<String>| async move {
+            let mut d = a.lock().unwrap();
+            d.guards.retain(|g| *g != name);
+            d.deleted.push(name.clone());
+            axum::Json(json!({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name}}))
+        };
+        let get_dep = |State(a): S| async move { axum::Json(deployment(&mut a.lock().unwrap())) };
+        let patch_dep = |State(a): S, body: Bytes| async move {
+            let p: Value = serde_json::from_slice(&body).unwrap();
+            let mut d = a.lock().unwrap();
+            d.image = p["spec"]["template"]["spec"]["containers"][0]["image"].as_str().unwrap().to_string();
+            d.generation += 1;
+            d.patches.push(String::from_utf8_lossy(&body).into_owned());
+            axum::Json(deployment(&mut d))
+        };
+        let rss = |State(a): S| async move {
+            let g = a.lock().unwrap().generation;
+            list("apps/v1", "ReplicaSetList", vec![json!({
+                "metadata": {"name": format!("release-{g}"), "uid": format!("uid-rs-{g}"), "annotations": {REVISION: g.to_string()},
+                    "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": "release", "uid": "uid-release"}]},
+                "spec": {"selector": {"matchLabels": {"app": "release"}}}})])
+        };
+        let app = axum::Router::new()
+            .route("/api/v1/namespaces/magi/pods", get(pods).post(create_pod))
+            .route("/api/v1/namespaces/magi/pods/{name}", get(one_pod).delete(delete_pod))
+            .route("/apis/apps/v1/namespaces/magi/deployments/release", get(get_dep).patch(patch_dep))
+            .route("/apis/apps/v1/namespaces/magi/replicasets", get(rss))
+            .with_state(dep);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        KubeCluster::new(kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap(), false)
+    }
+
+    fn me() -> TargetConfig {
+        TargetConfig {
+            name: "release".into(), namespace: "magi".into(), deployment: "release".into(), container: "release".into(),
+            health_path: None, health_port: None, timeout_seconds: None, stabilize_seconds: None,
+            preflight_args: None, preflight_timeout_seconds: None, controller: true,
+        }
+    }
+
+    /// The data of the controller after the old process patched its own
+    /// Deployment from release:1 to release:2.
+    fn store_with_record(dir: &std::path::Path) -> Arc<Store> {
+        let store = Arc::new(Store::open(dir).unwrap());
+        store.put(Record {
+            release: Release {
+                id: "rel_self".into(), owner: "service:magi".into(), status: "rolling".into(), reason: None,
+                items: vec![ReleaseItem { target: "release".into(), image: "release:2".into(), previous_image: "release:1".into(),
+                    status: ROLLING_ITSELF.into(), message: None }],
+                created_ms: 1, updated_ms: 1,
+            },
+            rollback_of: None,
+        }).unwrap();
+        store
+    }
+
+    fn worker(store: Arc<Store>, cluster: KubeCluster) -> Worker<KubeCluster> {
+        Worker { store, targets: Arc::new(HashMap::from([("release".to_string(), me())])), cluster,
+            timeout: Duration::from_secs(20), stabilize: Duration::ZERO }
+    }
+
+    /// The new pod never gets ready. The guard puts the previous image
+    /// back, and the old image starts again: it finds the record, records
+    /// "failed", and removes the guard.
+    #[tokio::test]
+    async fn a_new_controller_that_does_not_get_ready_is_rolled_back() {
+        let dep = Arc::new(Mutex::new(Dep {
+            image: "release:2".into(), generation: 2, observed: 2, observe: true, good: vec!["release:1".into()],
+            guards: vec!["release-guard-1".into()], ..Default::default()
+        }));
+        let mut c = serve(dep.clone()).await;
+        let spec = GuardSpec { target: me(), image: "release:2".into(), previous: "release:1".into(), release: "rel_self".into(),
+            timeout_seconds: 20, stabilize_seconds: 0, via_proxy: false };
+        run_guard(&c, &spec).await.unwrap();
+        {
+            let d = dep.lock().unwrap();
+            assert_eq!(d.image, "release:1");
+            assert_eq!(d.patches.len(), 1);
+            assert!(d.patches[0].contains("\"magi.release/id\":\"rel_self\""), "{}", d.patches[0]);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_with_record(dir.path());
+        c.pod_name = Some("release-3".into());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(tx);
+        worker(store.clone(), c).run(rx).await;
+        let r = store.get("rel_self").unwrap().release;
+        assert_eq!((r.status.as_str(), r.items[0].status.as_str()), ("failed", "failed"));
+        assert_eq!(r.items[0].message.as_deref(), Some("the new controller did not get ready; the controller runs release:1 again"));
+        let d = dep.lock().unwrap();
+        assert_eq!((d.patches.len(), d.deleted.clone()), (1, vec!["release-guard-1".to_string()]));
+    }
+
+    /// The new process waits for the rollout of its own revision. The
+    /// status of the old pod (ready, but of the old generation) does not
+    /// finish the release. When the new revision is ready, the release
+    /// succeeded, and the guard goes away.
+    #[tokio::test]
+    async fn the_new_controller_waits_for_its_own_rollout() {
+        let dep = Arc::new(Mutex::new(Dep {
+            image: "release:2".into(), generation: 2, observed: 1, good: vec!["release:1".into(), "release:2".into()],
+            guards: vec!["release-guard-1".into()], ..Default::default()
+        }));
+        let mut c = serve(dep.clone()).await;
+        c.pod_name = Some("release-2".into());
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_with_record(dir.path());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(tx);
+        let run = tokio::spawn(worker(store.clone(), c).run(rx));
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(store.get("rel_self").unwrap().release.items[0].status, ROLLING_ITSELF);
+        assert!(dep.lock().unwrap().deleted.is_empty());
+
+        dep.lock().unwrap().observe = true;
+        tokio::time::timeout(Duration::from_secs(10), run).await.unwrap().unwrap();
+        let r = store.get("rel_self").unwrap().release;
+        assert_eq!((r.status.as_str(), r.items[0].status.as_str()), ("succeeded", "succeeded"));
+        let d = dep.lock().unwrap();
+        assert!(d.patches.is_empty());
+        assert_eq!(d.deleted, ["release-guard-1"]);
+    }
+
+    /// The guard pod runs the previous image with the arguments of the
+    /// guard. It has no volume: the volume of the controller can be
+    /// ReadWriteOnce.
+    #[test]
+    fn the_guard_pod_has_the_previous_image_and_no_volume() {
+        let d: Deployment = serde_json::from_value(json!({
+            "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "release"},
+            "spec": {"selector": {"matchLabels": {"app": "release"}}, "template": {"metadata": {"labels": {"app": "release"}}, "spec": {
+                "serviceAccountName": "release",
+                "containers": [{"name": "release", "image": "release:2", "volumeMounts": [{"name": "data", "mountPath": "/var/lib/magi-release"}],
+                    "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}],
+                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "release-data"}}]}}},
+        })).unwrap();
+        let spec = GuardSpec { target: me(), image: "release:2".into(), previous: "release:1".into(), release: "rel_self".into(),
+            timeout_seconds: 20, stabilize_seconds: 5, via_proxy: false };
+        let p = guard_pod(&d, &spec).unwrap();
+        let s = p.spec.unwrap();
+        let c = &s.containers[0];
+        assert_eq!(c.image.as_deref(), Some("release:1"));
+        let args = c.args.clone().unwrap();
+        assert_eq!(args[0], "guard");
+        assert_eq!(serde_json::from_str::<GuardSpec>(&args[1]).unwrap(), spec);
+        assert!(s.volumes.is_none() && c.volume_mounts.is_none() && c.readiness_probe.is_none());
+        assert_eq!(s.service_account_name.as_deref(), Some("release"));
+        assert_eq!(p.metadata.labels.unwrap()[LABEL_GUARD], "release");
     }
 }
