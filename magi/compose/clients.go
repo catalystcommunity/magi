@@ -32,14 +32,42 @@ import (
 // Persona is the subject that Magi's own utterances use.
 const Persona = "persona:magi"
 
+// serviceScopes are the scopes of the service token of Magi
+// (service:magi), with the calls that need them. deploy/README.md
+// ("Credentials") mints the token with the same list: a test keeps the
+// two equal.
+var serviceScopes = []string{
+	"conversation:act-as", // posts and reads the utterances of a person; notices
+	"conversation:admin",  // put-persona; the devices of all people (fleet)
+	"knowledge:act-as",    // records and reads the knowledge of a person
+	"knowledge:read-all",  // the knowledge of all people for an operator (decision record 0022)
+	"artifacts:act-as",    // artifacts of a person: diffs, voice input, egress reviews
+	"workflow:act-as",     // starts the runs of a person (persona turns, events, code changes)
+	"workflow:worker",     // claims and completes the steps of the runs
+	"execution:act-as",    // the environments of the code changes of a person
+	"source:act-as",       // the repositories of the code changes of a person
+	"release:operate",     // creates a release
+	"release:read",        // reads the releases, the targets, and the incidents
+	"speech:lexicon",      // changes the household lexicon
+	// The egress proxy setup adds the two egress scopes (deploy/README.md,
+	// "Egress proxy"). No call of Magi checks them now; the token of the
+	// installation has them.
+	"egress:review",
+	"egress:read",
+	"identity:act-as",  // begin-grant and the credentials for a person (calendar, Longhouse)
+	"identity:present", // presents the grants of a person
+	"identity:roles",   // list-users: the names of the people in the knowledge admin
+	"models:measure",   // records the GPU memory of the models (placement)
+}
+
 // Config selects the primitive endpoints and the service credential.
 type Config struct {
 	Artifacts, Conversation, Execution, Knowledge, Source, Speech, Workflow string
 	// Models is the model catalog (MAGI_MODELS_URL); "" turns the catalog
 	// off, and each task uses its static chain.
 	Models string
-	// ServiceToken authenticates background work. It needs the act-as
-	// scopes of each primitive and workflow:worker.
+	// ServiceToken authenticates background work. It needs the scopes of
+	// serviceScopes.
 	ServiceToken string
 	// Repo is the default repository for code changes.
 	Repo string

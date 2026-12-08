@@ -353,7 +353,7 @@ func adminInferenceStatus(st inferenceapi.Status) magiapi.AdminInferenceStatus {
 	out.Models = append(out.Models, st.Models...)
 	for _, e := range st.Engines {
 		out.Engines = append(out.Engines, magiapi.AdminInferenceEngine{Model: e.Model, Models: append([]string{}, e.Models...), State: e.State,
-			Port: e.Port, InFlight: e.InFlight, LastUsedMs: e.LastUsedMs, StartedMs: e.StartedMs, UsedMib: e.UsedMib, NeedMib: e.NeedMib,
+			Port: e.Port, InFlight: e.InFlight, LastUsedMs: e.LastUsedMs, StartedMs: e.StartedMs, UsedMib: e.UsedMib, UsedMeasure: e.UsedMeasure, NeedMib: e.NeedMib,
 			HoldUntilMs: e.HoldUntilMs, Reason: e.Reason})
 	}
 	if len(out.Engines) == 0 {

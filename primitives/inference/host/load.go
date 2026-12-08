@@ -25,6 +25,22 @@ type Sample struct {
 	GPUs []GPU
 }
 
+// allUsedMiB gives the sum of the used memory of the GPUs that tell it, or
+// -1 when no GPU tells it. An engine can use more than one GPU, and the
+// sum holds the memory of the engine on each one.
+func (s Sample) allUsedMiB() int {
+	n, known := 0, false
+	for _, g := range s.GPUs {
+		if g.UsedMiB >= 0 {
+			n, known = n+g.UsedMiB, true
+		}
+	}
+	if !known {
+		return -1
+	}
+	return n
+}
+
 // GPU is one GPU of the machine. A value below zero is unknown.
 type GPU struct {
 	Name     string
@@ -83,8 +99,9 @@ func (r Rules) busyReason(s Sample, engineRunning, engineActive bool) string {
 // System samples the machine (sample_unix.go: Linux /proc;
 // sample_windows.go: Windows) and nvidia-smi. It works in a VM with a
 // passed-through GPU in the same way. Without nvidia-smi, GPU values are
-// unknown.
-type System struct{ NvidiaSMI string }
+// unknown. DRM is the directory of the other graphics cards (default: the
+// directory of Linux); a test gives a different one.
+type System struct{ NvidiaSMI, DRM string }
 
 func (sys System) Sample(ctx context.Context, enginePIDs []int) Sample {
 	s := Sample{GPUUtil: -1, GPUUsedMiB: -1, GPUTotalMiB: -1}
@@ -105,12 +122,18 @@ func (sys System) Sample(ctx context.Context, enginePIDs []int) Sample {
 		s.GPUs = append(s.GPUs, g)
 	}
 	// A GPU of another maker has no nvidia-smi. Linux tells its memory.
-	s.GPUs = append(s.GPUs, sysGPUs(sysDRM)...)
+	drm := sys.DRM
+	if drm == "" {
+		drm = sysDRM
+	}
+	s.GPUs = append(s.GPUs, sysGPUs(drm)...)
 	if len(enginePIDs) > 0 {
 		s.EngineMiB = map[int]int{}
 		for _, r := range csvCmd(ctx, smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits") {
 			if len(r) == 2 && slices.Contains(enginePIDs, atoi(r[0])) {
 				// A process can use more than one GPU: one line for each.
+				// nvidia-smi on Windows (WDDM) gives "[N/A]": the value is
+				// 0, and the host measures by the used memory of the GPUs.
 				s.EngineMiB[atoi(r[0])] += max(atoi(r[1]), 0)
 			}
 		}

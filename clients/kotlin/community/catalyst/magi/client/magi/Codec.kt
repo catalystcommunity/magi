@@ -3784,6 +3784,7 @@ fun AdminInferenceEngine.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("in_flight") to CborValue.CUint(this.inFlight))
     this.startedMs?.let { csilV -> csilEntries.add(CborValue.CText("started_ms") to CborValue.CUint(csilV)) }
     this.lastUsedMs?.let { csilV -> csilEntries.add(CborValue.CText("last_used_ms") to CborValue.CUint(csilV)) }
+    this.usedMeasure?.let { csilV -> csilEntries.add(CborValue.CText("used_measure") to CborValue.CText(csilV)) }
     this.holdUntilMs?.let { csilV -> csilEntries.add(CborValue.CText("hold_until_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -3801,10 +3802,11 @@ fun adminInferenceEngineFromCborValue(cbor: CborValue): AdminInferenceEngine {
     val lastUsedMs = CsilCbor.mapGet(cbor, "last_used_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val startedMs = CsilCbor.mapGet(cbor, "started_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val usedMib = CsilCbor.mapGet(cbor, "used_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val usedMeasure = CsilCbor.mapGet(cbor, "used_measure")?.let { csilV -> CsilCbor.asText(csilV) }
     val needMib = CsilCbor.mapGet(cbor, "need_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
     val holdUntilMs = CsilCbor.mapGet(cbor, "hold_until_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val reason = CsilCbor.mapGet(cbor, "reason")?.let { csilV -> CsilCbor.asText(csilV) }
-    return AdminInferenceEngine(model = model, models = models, state = state, port = port, inFlight = inFlight, lastUsedMs = lastUsedMs, startedMs = startedMs, usedMib = usedMib, needMib = needMib, holdUntilMs = holdUntilMs, reason = reason)
+    return AdminInferenceEngine(model = model, models = models, state = state, port = port, inFlight = inFlight, lastUsedMs = lastUsedMs, startedMs = startedMs, usedMib = usedMib, usedMeasure = usedMeasure, needMib = needMib, holdUntilMs = holdUntilMs, reason = reason)
 }
 
 /** Decode CSIL CBOR bytes into a AdminInferenceEngine. */

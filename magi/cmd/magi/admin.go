@@ -280,6 +280,9 @@ func engineText(e magiapi.AdminInferenceEngine) string {
 	s := "loaded, " + e.State
 	if e.UsedMib != nil {
 		s += fmt.Sprintf(", %d MiB", *e.UsedMib)
+		if e.UsedMeasure != nil {
+			s += " (" + *e.UsedMeasure + ")"
+		}
 	} else if e.NeedMib != nil {
 		s += fmt.Sprintf(", needs %d MiB", *e.NeedMib)
 	}

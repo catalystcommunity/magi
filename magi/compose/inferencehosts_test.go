@@ -167,7 +167,7 @@ func TestAdminInferenceHosts(t *testing.T) {
 		Gpus:   []inferenceapi.Gpu{{Name: "NVIDIA RTX 4080", TotalMib: ptr(uint64(16000)), UsedMib: ptr(uint64(9000))}},
 		Models: []string{"qwen", "qwen-notes"},
 		Engines: []inferenceapi.EngineStatus{
-			{Model: "qwen", Models: []string{"qwen", "qwen-notes"}, State: "ready", Port: 18091, InFlight: 1, UsedMib: ptr(uint64(7000)), NeedMib: ptr(uint64(7000))},
+			{Model: "qwen", Models: []string{"qwen", "qwen-notes"}, State: "ready", Port: 18091, InFlight: 1, UsedMib: ptr(uint64(7000)), UsedMeasure: ptr("gpu_used"), NeedMib: ptr(uint64(7000))},
 			{Model: "gemma", Models: []string{"gemma"}, State: "starting", Port: 18092, NeedMib: ptr(uint64(6000)), HoldUntilMs: ptr(uint64(1770000900000))},
 		},
 		Downloads: []inferenceapi.Download{{Artifact: "sha256:cd34", Sha256: "cd34", Path: "/models/gemma.gguf", Done: 1 << 30, Total: 8 << 30, Models: []string{"gemma"}}},
@@ -204,6 +204,10 @@ func TestAdminInferenceHosts(t *testing.T) {
 	}
 	if e := st.Engines[0]; e.Model != "qwen" || e.State != "ready" || e.Port != 18091 || e.InFlight != 1 || *e.UsedMib != 7000 || strings.Join(e.Models, ",") != "qwen,qwen-notes" {
 		t.Fatalf("first engine %+v", e)
+	}
+	// How the host measured the memory of the engine.
+	if m := st.Engines[0].UsedMeasure; m == nil || *m != "gpu_used" {
+		t.Fatalf("measure of the first engine %v", m)
 	}
 	if e := st.Engines[1]; e.Model != "gemma" || e.State != "starting" || *e.NeedMib != 6000 || e.UsedMib != nil || *e.HoldUntilMs != 1770000900000 {
 		t.Fatalf("second engine %+v", e)

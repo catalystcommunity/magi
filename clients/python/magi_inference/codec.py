@@ -536,6 +536,9 @@ def _encode_engine_status_value(v: "EngineStatus") -> Dict[Any, Any]:
     csil_x = v.last_used_ms
     if csil_x is not None:
         csil_m["last_used_ms"] = csil_x
+    csil_x = v.used_measure
+    if csil_x is not None:
+        csil_m["used_measure"] = csil_x
     csil_x = v.hold_until_ms
     if csil_x is not None:
         csil_m["hold_until_ms"] = csil_x
@@ -552,6 +555,7 @@ def _decode_engine_status_value(tree: Any) -> "EngineStatus":
         last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
         started_ms=(None if tree.get("started_ms") is None else _csil_expect_uint(tree["started_ms"])),
         used_mib=(None if tree.get("used_mib") is None else _csil_expect_uint(tree["used_mib"])),
+        used_measure=(None if tree.get("used_measure") is None else _csil_expect_text(tree["used_measure"])),
         need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
         hold_until_ms=(None if tree.get("hold_until_ms") is None else _csil_expect_uint(tree["hold_until_ms"])),
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),

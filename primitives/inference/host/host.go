@@ -155,6 +155,16 @@ type slot struct {
 	reason    string    // the last reason the engine stopped or did not start
 	failed    time.Time // when the engine last failed to start or exited
 	ec        *engineClient
+
+	// usedMeasure tells how the host measured usedMiB: "process" (the GPU
+	// report has the memory of the process) or "gpu_used" (the used memory
+	// of all GPUs less baseMiB).
+	usedMeasure string
+	// baseMiB is the used memory of all GPUs in the last sample before the
+	// start of the process. It is -1 when that sample did not hold all the
+	// memory of the other engines, or when the memory of an other engine
+	// changed after the start: then the difference is not of this engine.
+	baseMiB int
 }
 
 // stoppingLocked tells if a stopped process of the slot did not end yet.
@@ -220,6 +230,7 @@ type Host struct {
 	closed    string
 	busy      string    // current busy reason, or ""
 	quietFrom time.Time // when the machine became quiet
+	changeSeq uint64    // seq when the GPU memory of an engine changed last (changedLocked)
 }
 
 // engineEndWait is how long Run waits for the engines to end when the host
@@ -249,7 +260,7 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	}
 	h.files = newModelFiles(h.engines, cfg.ModelDirs, cfg.HashCache, log)
 	for _, e := range h.engines {
-		h.slots = append(h.slots, &slot{})
+		h.slots = append(h.slots, &slot{baseMiB: -1})
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", e.Port))
 		proxy := httputil.NewSingleHostReverseProxy(target)
 		proxy.FlushInterval = -1
@@ -612,8 +623,17 @@ func (h *Host) check(ctx context.Context) {
 	for _, sl := range h.slots {
 		// A sample that began before the engine was ready has a part of
 		// its memory only.
-		if sl.cmd != nil && sl.ready && seq > sl.readySeq && s.EngineMiB[sl.pid] > 0 {
-			sl.usedMiB = s.EngineMiB[sl.pid]
+		if sl.cmd == nil || !sl.ready || seq <= sl.readySeq {
+			continue
+		}
+		if n := s.EngineMiB[sl.pid]; n > 0 {
+			sl.usedMiB, sl.usedMeasure = n, "process"
+		} else if all := s.allUsedMiB(); sl.baseMiB >= 0 && all > sl.baseMiB {
+			// No memory of the process in the GPU report (nvidia-smi on
+			// Windows, a GPU of AMD). No other engine changed its memory
+			// since the start (changedLocked), so the GPUs use the
+			// difference for this engine.
+			sl.usedMiB, sl.usedMeasure = all-sl.baseMiB, "gpu_used"
 		}
 	}
 	switch {
@@ -705,7 +725,21 @@ func (h *Host) startLocked(i int) {
 		h.log.Error("engine start", "model", e.Model, "err", err)
 		return
 	}
+	// The base of a measure with no memory of each process: the last sample
+	// must have begun after the last change of the memory of an engine, and
+	// no other engine loads now.
+	base := h.sample.allUsedMiB()
+	if h.sampleSeq <= h.changeSeq {
+		base = -1
+	}
+	for _, o := range h.slots {
+		if o.cmd != nil && !o.ready {
+			base = -1
+		}
+	}
 	sl.cmd, sl.pid, sl.ready, sl.readyCh, sl.exited = cmd, cmd.Process.Pid, false, make(chan struct{}), make(chan struct{})
+	h.changedLocked(sl)
+	sl.baseMiB = base
 	sl.started, sl.lastUsed = h.now(), h.now()
 	h.log.Info("engine starting", "pid", cmd.Process.Pid, "model", e.Model)
 	exited, readyCh := sl.exited, sl.readyCh
@@ -715,6 +749,10 @@ func (h *Host) startLocked(i int) {
 		close(exited)
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		// The process gave its memory back. Also a new process of this
+		// engine that started before this line cannot use a sample from
+		// before as its base.
+		h.changedLocked(nil)
 		if sl.cmd == cmd {
 			sl.reason, sl.failed = fmt.Sprintf("engine exited: %v", err), h.now()
 			h.log.Warn("engine exited", "model", e.Model, "err", err)
@@ -762,6 +800,7 @@ func (h *Host) waitReady(i int, cmd *exec.Cmd, port int, readyCh, exited chan st
 				h.mu.Lock()
 				if sl.cmd == cmd {
 					sl.ready, sl.readySeq = true, h.seq
+					h.changedLocked(sl)
 					h.log.Info("engine ready", "model", h.engines[i].Model, "after_ms", time.Since(sl.started).Milliseconds())
 				}
 				h.mu.Unlock()
@@ -809,6 +848,22 @@ func (h *Host) stopLocked(i int, why string) {
 func (h *Host) markStopLocked(i int) {
 	sl := h.slots[i]
 	sl.stopPid, sl.stopReady, sl.stopReadySeq, sl.stopEnded, sl.stopMiB = sl.pid, sl.ready, sl.readySeq, false, max(h.needLocked(i), 0)
+	// The process gives its memory back from now until it ends.
+	h.changedLocked(nil)
+}
+
+// changedLocked records that the GPU memory of an engine changes now. A
+// sample that began before cannot be the base of a measure, and an engine
+// that measures by the used memory of the GPUs cannot tell its part from
+// that of the other engine: each engine but keep loses its base. h.mu is
+// held.
+func (h *Host) changedLocked(keep *slot) {
+	h.changeSeq = h.seq
+	for _, sl := range h.slots {
+		if sl != keep {
+			sl.baseMiB = -1
+		}
+	}
 }
 
 func closeOnce(c chan struct{}) {
@@ -847,7 +902,7 @@ func (h *Host) engineStatusLocked(i int) api.EngineStatus {
 		es.StartedMs = msOf(sl.started)
 	}
 	if sl.usedMiB > 0 {
-		es.UsedMib = ptr(uint64(sl.usedMiB))
+		es.UsedMib, es.UsedMeasure = ptr(uint64(sl.usedMiB)), ptr(sl.usedMeasure)
 	}
 	if n := h.needLocked(i); n > 0 {
 		es.NeedMib = ptr(uint64(n))

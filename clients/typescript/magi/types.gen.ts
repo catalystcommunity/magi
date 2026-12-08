@@ -1325,6 +1325,7 @@ export interface AdminInferenceEngine {
   lastUsedMs?: number;
   startedMs?: number;
   usedMib?: number;
+  usedMeasure?: string;
   needMib?: number;
   holdUntilMs?: number;
   reason?: string;

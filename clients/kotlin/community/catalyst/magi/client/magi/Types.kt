@@ -1283,6 +1283,8 @@ data class AdminInferenceEngine(
     val startedMs: ULong? = null,
     // wire key: used_mib
     val usedMib: ULong? = null,
+    // wire key: used_measure
+    val usedMeasure: String? = null,
     // wire key: need_mib
     val needMib: ULong? = null,
     // wire key: hold_until_ms

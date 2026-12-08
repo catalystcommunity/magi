@@ -46,8 +46,9 @@ engine: `off`, `starting`, `ready`, `stopping`.
 Each `status` has `engines`: one entry for each engine of the host, with
 its base model, its model names, its state, its port, its requests in
 flight, its last use, and its GPU memory. `used_mib` is the GPU memory
-that the host measured after the engine was ready. `need_mib` is the GPU
-memory that the host counts for a start ("More than one engine"). While a
+that the host measured after the engine was ready. `used_measure` tells
+how the host measured it ("Measure of the GPU memory"). `need_mib` is the
+GPU memory that the host counts for a start ("More than one engine"). While a
 load holds an engine, `hold_until_ms` tells when the engine stops.
 `reason` tells why an engine stopped or did not start, for example
 `no_room: ...`. Each `status` also has `downloads` ("Model downloads").
@@ -64,6 +65,27 @@ NVIDIA GPUs come from `nvidia-smi`. On Linux, AMD and Intel GPUs come from
 rules and the room of an engine use the first NVIDIA GPU only.
 
 The status with detail also has `model_files` ("Model files").
+
+### Measure of the GPU memory
+
+The host measures the GPU memory of an engine in each sample after the
+engine was ready. Magi learns the need of a model from it
+(`docs/models.md`, "Placement controller").
+
+- `process`: the GPU report has the memory of the engine process
+  (`nvidia-smi` on Linux). The host uses that value.
+- `gpu_used`: the GPU report has no memory of each process (`nvidia-smi`
+  on Windows gives `[N/A]`; an AMD GPU on Linux has no such value). The
+  measure is the used memory of all GPUs less that of the last sample
+  before the start. The sum of all GPUs holds an engine that uses more
+  than one GPU.
+- The host does not measure with `gpu_used` when the GPU memory of an
+  other engine changes in that time: an other engine starts, becomes
+  ready, stops, or ends. It also does not measure when the last sample
+  before the start began before such a change. Then the engine keeps the
+  measure from before, or `need_mib` of its configuration.
+- The `gpu_used` measure also holds the GPU memory that other work of the
+  machine took in that time.
 
 An admin reads the reports of all hosts in Magi: `magi admin hosts`, or
 Admin, then Inference hosts, in the web app (`admin-inference-hosts`).
@@ -137,8 +159,9 @@ fields. Each engine needs its own port.
   engines that were not ready when the sample began. The memory of an
   engine that stopped after the sample is free.
 - On Windows, `nvidia-smi` gives no GPU memory for each process (WDDM).
-  Then the host does not measure the use of an engine, and the used GPU
-  memory of the sample holds the engines that were ready.
+  Then the host measures the use of an engine by the used GPU memory
+  ("Measure of the GPU memory"), and the used GPU memory of the sample
+  holds the engines that were ready.
 - When the memory is not enough, `load` stops engines until there is room:
   the least recently used engine first. It does not stop an engine with a
   request in flight. It does not stop the first engine while `keep_warm`
@@ -478,8 +501,10 @@ link needs a privilege.
 - The engine: a llama.cpp release for Windows with CUDA
   (`llama-<build>-bin-win-cuda-<version>-x64.zip` and the `cudart-*` zip in
   one folder).
-- `nvidia-smi` comes with the NVIDIA driver. It gives the GPU memory of
-  each engine.
+- `nvidia-smi` comes with the NVIDIA driver. It gives the used memory of
+  each GPU, but not the memory of each process (`[N/A]`): the host
+  measures an engine by the used memory of the GPUs ("Measure of the GPU
+  memory").
 - The free disk of a download comes from `GetDiskFreeSpaceExW`: the bytes
   that the service account can write.
 - The host stops the engine with `taskkill /T /F`. The supervisor stops
@@ -629,7 +654,8 @@ then uses the next endpoint.
 
 ## Tests
 
-`go test ./...` uses the test binary as a fake engine and a fake sampler.
+`go test ./...` uses the test binary as a fake engine, a fake sampler, and
+a fake `nvidia-smi`.
 The tests of downloads use a fake release service of Magi on the real
 HTTP transport.
 The tests of `update` use a fake release service of Magi on the real HTTP

@@ -3565,6 +3565,8 @@ export function toAdminInferenceEngineCborValue(v) {
         csilMap.set("started_ms", v.startedMs);
     if (v.lastUsedMs !== undefined)
         csilMap.set("last_used_ms", v.lastUsedMs);
+    if (v.usedMeasure !== undefined)
+        csilMap.set("used_measure", v.usedMeasure);
     if (v.holdUntilMs !== undefined)
         csilMap.set("hold_until_ms", v.holdUntilMs);
     return csilMap;
@@ -3579,6 +3581,7 @@ export function fromAdminInferenceEngineCborValue(value) {
         lastUsedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "last_used_ms")),
         startedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
         usedMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "used_mib")),
+        usedMeasure: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "used_measure")),
         needMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
         holdUntilMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
         reason: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
