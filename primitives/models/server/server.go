@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
@@ -98,8 +100,8 @@ func (s *Service) PutModel(ctx context.Context, req api.PutModelRequest) (api.Mo
 	if !nameRE.MatchString(m.Name) {
 		return api.Model{}, rpc.Invalid("name must be 1-100 of a-z 0-9 . _ - and start with a letter or digit")
 	}
-	if m.Endpoint.BaseUrl == "" || m.Endpoint.Model == "" {
-		return api.Model{}, rpc.Invalid("endpoint base_url and model are required")
+	if err := checkEndpoint(m); err != nil {
+		return api.Model{}, err
 	}
 	if len(m.Tags) > 64 || len(m.Attributes) > 64 || len(m.Scores) > 256 || len(m.Calibration) > 256 {
 		return api.Model{}, rpc.Invalid("too many tags, attributes, scores, or calibrations")
@@ -134,6 +136,56 @@ func (s *Service) PutModel(ctx context.Context, req api.PutModelRequest) (api.Mo
 	}
 	m.UpdatedMs = s.now()
 	return m, s.DB.PutModel(ctx, m)
+}
+
+var (
+	hostRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+	hexRE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// checkEndpoint checks the endpoint and the inference record of m. A model
+// of the inference hosts has no host in its endpoint (decision record
+// 0016): Magi selects the host of each request, and a model that can run
+// on one host only names it in inference.host.
+func checkEndpoint(m api.Model) error {
+	if m.Endpoint.Model == "" {
+		return rpc.Invalid("endpoint model is required")
+	}
+	base := ""
+	if m.Endpoint.BaseUrl != nil {
+		base = *m.Endpoint.BaseUrl
+	}
+	in := m.Inference
+	switch {
+	case in == nil && base == "":
+		return rpc.Invalid("endpoint base_url or inference is required")
+	case in != nil && base != "":
+		return rpc.Invalid("a model of the inference hosts has no endpoint base_url: Magi selects the host")
+	case in == nil:
+		u, err := url.Parse(base)
+		if err != nil || u.Host == "" {
+			return rpc.Invalid("endpoint base_url %q is not a URL", base)
+		}
+		if strings.HasSuffix(u.Hostname(), ".revconn") {
+			return rpc.Invalid("endpoint base_url %q names an inference host: give inference, and inference.host for a model of one host only", base)
+		}
+		return nil
+	}
+	if in.Host != nil && !hostRE.MatchString(*in.Host) {
+		return rpc.Invalid("inference host %q: use 1-63 of A-Z a-z 0-9 . _ -", *in.Host)
+	}
+	if f := in.File; f != nil && (f.Artifact == "" || !hexRE.MatchString(f.Sha256) || f.Size == 0) {
+		return rpc.Invalid("inference file needs artifact, sha256 (64 lowercase hex digits), and size")
+	}
+	if len(in.Adapters) > 64 {
+		return rpc.Invalid("too many adapters")
+	}
+	for _, a := range in.Adapters {
+		if a == "" || len(a) > 200 {
+			return rpc.Invalid("adapter %q: use 1-200 bytes", a)
+		}
+	}
+	return nil
 }
 
 func (s *Service) GetModel(ctx context.Context, req api.GetModelRequest) (api.Model, error) {

@@ -8,8 +8,8 @@ import json
 
 @dataclass
 class Endpoint:
-    base_url: str
     model: str
+    base_url: Optional[str] = None
     key_ref: Optional[str] = None
     timeout_s: Optional[int] = None
     attempts: Optional[int] = None
@@ -81,6 +81,71 @@ class Cost:
 
 
 @dataclass
+class FileRef:
+    artifact: str
+    sha_256: str
+    size: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'artifact') and self.artifact is not None:
+            result['artifact'] = self.artifact
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'FileRef':
+        """Create instance from dictionary."""
+        return cls(artifact=data.get('artifact'), sha_256=data.get('sha_256'), size=data.get('size'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'FileRef':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class Inference:
+    host: Optional[str] = None
+    need_mib: Optional[int] = None
+    file: Optional[FileRef] = None
+    adapters: Optional[List[str]] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'host') and self.host is not None:
+            result['host'] = self.host
+        if hasattr(self, 'need_mib') and self.need_mib is not None:
+            result['need_mib'] = self.need_mib
+        if hasattr(self, 'file') and self.file is not None:
+            result['file'] = self.file.to_dict()
+        if hasattr(self, 'adapters') and self.adapters is not None:
+            result['adapters'] = self.adapters
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'Inference':
+        """Create instance from dictionary."""
+        return cls(host=data.get('host'), need_mib=data.get('need_mib'), file=(None if data.get('file') is None else FileRef.from_dict(data['file'])), adapters=data.get('adapters'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'Inference':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class Model:
     name: str
     description: str
@@ -92,6 +157,7 @@ class Model:
     calibration: Dict[str, float]
     enabled: bool
     updated_ms: int
+    inference: Optional[Inference] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -101,6 +167,8 @@ class Model:
             result['description'] = self.description
         if hasattr(self, 'endpoint') and self.endpoint is not None:
             result['endpoint'] = self.endpoint.to_dict()
+        if hasattr(self, 'inference') and self.inference is not None:
+            result['inference'] = self.inference.to_dict()
         if hasattr(self, 'tags') and self.tags is not None:
             result['tags'] = self.tags
         if hasattr(self, 'attributes') and self.attributes is not None:
@@ -120,7 +188,7 @@ class Model:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Model':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), description=data.get('description'), endpoint=(None if data.get('endpoint') is None else Endpoint.from_dict(data['endpoint'])), tags=data.get('tags'), attributes=data.get('attributes'), cost=(None if data.get('cost') is None else Cost.from_dict(data['cost'])), scores=data.get('scores'), calibration=data.get('calibration'), enabled=data.get('enabled'), updated_ms=data.get('updated_ms'))
+        return cls(name=data.get('name'), description=data.get('description'), endpoint=(None if data.get('endpoint') is None else Endpoint.from_dict(data['endpoint'])), inference=(None if data.get('inference') is None else Inference.from_dict(data['inference'])), tags=data.get('tags'), attributes=data.get('attributes'), cost=(None if data.get('cost') is None else Cost.from_dict(data['cost'])), scores=data.get('scores'), calibration=data.get('calibration'), enabled=data.get('enabled'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

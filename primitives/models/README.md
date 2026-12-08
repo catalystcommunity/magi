@@ -43,6 +43,22 @@ narrow the default but not go past its limits (for example, its cost).
 
 A disabled model is never selected.
 
+## Models of the inference hosts
+
+A model that an inference host runs has `inference` and no
+`endpoint.base_url`: Magi selects the host of each request
+(`docs/models.md`, "Placement"). `put_model` refuses:
+
+- a model with neither `base_url` nor `inference`, or with both;
+- a `base_url` of an inference host (`http://<host>.revconn/v1`): the
+  catalog has one entry for each model, not one for each model on each
+  host;
+- an `inference.file` with no artifact, a sha256 that is not 64 lowercase
+  hex digits, or the size 0.
+
+`inference.host` names the one host of a model that can run only there
+(a pin).
+
 ## Keys
 
 The catalog has no keys. `endpoint.key_ref` names a key that Magi has:

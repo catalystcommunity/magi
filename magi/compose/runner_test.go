@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -139,6 +141,19 @@ type proxyCatalog struct {
 	attrs map[string]map[string]string
 	// byTask are the models of a select for a task, when the task is here.
 	byTask map[string][]string
+	// models are the models of the inference hosts, by name: a select
+	// gives such a model as it is.
+	models map[string]modelsapi.Model
+}
+
+func (f *proxyCatalog) ListModels(context.Context, modelsapi.ListModelsRequest) (modelsapi.ListModelsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := modelsapi.ListModelsResponse{Models: []modelsapi.Model{}}
+	for _, n := range slices.Sorted(maps.Keys(f.models)) {
+		out.Models = append(out.Models, f.models[n])
+	}
+	return out, nil
 }
 
 func (f *proxyCatalog) GetTask(_ context.Context, r modelsapi.GetTaskRequest) (modelsapi.TaskDefault, error) {
@@ -170,11 +185,15 @@ func (f *proxyCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (mod
 	}
 	out := modelsapi.SelectResponse{}
 	for _, n := range names {
+		if m, ok := f.models[n]; ok {
+			out.Candidates = append(out.Candidates, modelsapi.Candidate{Model: m, Reason: "test"})
+			continue
+		}
 		if _, ok := f.bases[n]; !ok {
 			continue
 		}
 		out.Candidates = append(out.Candidates, modelsapi.Candidate{Model: modelsapi.Model{Name: n,
-			Endpoint: modelsapi.Endpoint{BaseUrl: f.bases[n], Model: n, KeyRef: ptr("inference")}, Attributes: f.attrs[n], Enabled: true}, Reason: "test"})
+			Endpoint: modelsapi.Endpoint{BaseUrl: ptr(f.bases[n]), Model: n, KeyRef: ptr("inference")}, Attributes: f.attrs[n], Enabled: true}, Reason: "test"})
 	}
 	return out, nil
 }
@@ -327,21 +346,21 @@ func TestModelProxyCatalogDownNamedModel(t *testing.T) {
 }
 
 // The proxy sends a catalog model through the transport of the router:
-// that transport reaches inference hosts that connect out
-// (http://<host>.revconn/v1), which the client of the proxy cannot.
+// that transport reaches the providers through the egress proxy and the
+// inference hosts that connect out, which the client of the proxy cannot.
+// (The models of the inference hosts have their own test: placement_test.go.)
 func TestModelProxyRouterTransport(t *testing.T) {
 	var seen []string
 	hosts := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		seen = append(seen, r.URL.Host)
-		if r.URL.Host != "ht0.revconn" {
+		if r.URL.Host != "models.example.local" {
 			return nil, errors.New("no such host: " + r.URL.Host)
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
 			Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))}, nil
 	})
-	// The endpoint of the catalog is a revconn host. Only the transport of
-	// the router reaches it.
-	cat := &proxyCatalog{bases: map[string]string{"local-coder": "http://ht0.revconn/v1"}, chain: []string{"local-coder"},
+	// Only the transport of the router reaches the endpoint of the catalog.
+	cat := &proxyCatalog{bases: map[string]string{"local-coder": "http://models.example.local/v1"}, chain: []string{"local-coder"},
 		tasks: map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr("local-coder")}}}
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
@@ -361,7 +380,7 @@ func TestModelProxyRouterTransport(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "ok") {
 		t.Fatalf("router transport: %d %s", code, body)
 	}
-	if len(seen) != 1 || seen[0] != "ht0.revconn" {
+	if len(seen) != 1 || seen[0] != "models.example.local" {
 		t.Fatalf("the call did not go through the transport of the router: %v", seen)
 	}
 }
@@ -450,11 +469,11 @@ func TestModelProxySampling(t *testing.T) {
 	defer provider.Close()
 	body := map[string]any{"model": "m", "temperature": 0.2, "messages": []any{}}
 	card := &runnerModel{BaseURL: provider.URL, Model: "qwen4", Attributes: map[string]string{
-		"sampling.temperature": "1.0", "sampling.top_p": "0.95", "sampling.top_k": "20", "sampling.min_p": "0", "host": "gpu-1"}}
-	plain := &runnerModel{BaseURL: provider.URL, Model: "other", Attributes: map[string]string{"host": "gpu-1"}}
+		"sampling.temperature": "1.0", "sampling.top_p": "0.95", "sampling.top_k": "20", "sampling.min_p": "0", "base": "qwen4"}}
+	plain := &runnerModel{BaseURL: provider.URL, Model: "other", Attributes: map[string]string{"base": "other"}}
 	bad := &runnerModel{BaseURL: provider.URL, Model: "bad", Attributes: map[string]string{"sampling.top_k": "many"}}
 	for _, m := range []*runnerModel{card, plain, bad} {
-		resp, err := postModel(context.Background(), provider.Client(), m, body)
+		resp, err := postModel(context.Background(), provider.Client(), m, m.BaseURL, body)
 		if err != nil {
 			t.Fatal(err)
 		}

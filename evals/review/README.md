@@ -26,7 +26,7 @@ repository.
 
 ```sh
 python3 evals/review/run.py --url https://magi.example.local/runner/v1 \
-  --token-file runner.token --model qwen3.6-35b-a3b-studiodt \
+  --token-file runner.token --model qwen3.6-35b-a3b \
   --cases cases.jsonl --label qwen-s3 --samples 3
 ```
 

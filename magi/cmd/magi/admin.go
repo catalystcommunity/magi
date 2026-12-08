@@ -22,10 +22,10 @@ func (c *cli) admin(args []string) error {
 	if len(args) > 0 && args[0] == "model-file" {
 		return c.adminModelFile(args[1:])
 	}
-	if len(args) == 0 || args[0] != "hosts" {
-		return errors.New("admin hosts [-json] | admin model-file FILE [-name NAME]")
+	if len(args) == 0 || (args[0] != "hosts" && args[0] != "models") {
+		return errors.New("admin hosts [-json] | admin models [-json] | admin model-file FILE [-name NAME]")
 	}
-	fs := flag.NewFlagSet("admin hosts", flag.ContinueOnError)
+	fs := flag.NewFlagSet("admin "+args[0], flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -33,6 +33,12 @@ func (c *cli) admin(args []string) error {
 	res, err := c.magi.AdminInferenceHosts(c.ctx, magiapi.AdminInferenceHostsRequest{})
 	if err != nil {
 		return err
+	}
+	if args[0] == "models" {
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(res.Models)
+		}
+		return printModels(os.Stdout, res.Models)
 	}
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(res.Hosts)
@@ -42,9 +48,68 @@ func (c *cli) admin(args []string) error {
 	}
 	if len(res.Hosts) == 0 {
 		fmt.Println("No inference host connected to this Magi since it started.")
+	} else if err := printHosts(os.Stdout, res.Hosts); err != nil {
+		return err
+	}
+	if len(res.Models) == 0 {
 		return nil
 	}
-	return printHosts(os.Stdout, res.Hosts)
+	fmt.Println()
+	return printModels(os.Stdout, res.Models)
+}
+
+// printModels prints one line for each model of the inference hosts: its
+// engine, its pin, the memory that it needs, and its hosts.
+func printModels(out io.Writer, models []magiapi.AdminPlacedModel) error {
+	if len(models) == 0 {
+		_, err := fmt.Fprintln(out, "The model catalog has no model of the inference hosts.")
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "MODEL\tENGINE\tON\tPIN\tNEEDS\tHOSTS")
+	for _, m := range models {
+		on, pin, need := "on", "-", "?"
+		if !m.Enabled {
+			on = "off"
+		}
+		if m.Pin != nil {
+			pin = *m.Pin
+		}
+		if m.NeedMib != nil {
+			need = fmt.Sprintf("%d MiB", *m.NeedMib)
+		}
+		hosts := "none"
+		if len(m.Hosts) > 0 {
+			var hs []string
+			for _, h := range m.Hosts {
+				hs = append(hs, h.Name+": "+modelHostText(h))
+			}
+			hosts = strings.Join(hs, "; ")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", m.Name, m.Model, on, pin, need, hosts)
+	}
+	return w.Flush()
+}
+
+// modelHostText tells the state of a host for a model.
+func modelHostText(h magiapi.AdminModelHost) string {
+	free := ""
+	if h.FreeMib != nil {
+		free = fmt.Sprintf(", %d MiB free", *h.FreeMib)
+	}
+	switch h.State {
+	case "ready":
+		return fmt.Sprintf("loaded, %d in flight", h.InFlight)
+	case "starting":
+		return "loading"
+	case "room":
+		return "can load" + free
+	case "no_room":
+		return "no room" + free
+	case "busy":
+		return "busy with the work of its owner"
+	}
+	return h.State
 }
 
 // printHosts prints one table: for each host a line of the host, then a

@@ -62,6 +62,13 @@ type Client struct {
 	// KeepReasoning sends the reasoning of earlier assistant messages back
 	// to the model (Qwen4 "preserve_thinking"). Without it, Magi drops it.
 	KeepReasoning bool
+	// Place gives the base URL of each attempt of a model with no fixed
+	// host (decision record 0016), in place of BaseURL. done tells the end
+	// of the attempt with its HTTP status (0 when no answer came), so that
+	// the placement counts the requests in flight and reads the host again
+	// after a refusal. An error of Place ends the call with no retry: the
+	// chain goes on to its next model.
+	Place func(ctx context.Context) (baseURL string, done func(status int), err error)
 }
 
 // Sampling is the sampling of one model.
@@ -315,7 +322,15 @@ func (c *Client) send(ctx context.Context, req request) (Message, error) {
 			case <-time.After(time.Duration(attempt*attempt) * 2 * time.Second):
 			}
 		}
-		m, retry, err := c.once(ctx, body)
+		base, done := c.BaseURL, func(int) {}
+		if c.Place != nil {
+			var err error
+			if base, done, err = c.Place(ctx); err != nil {
+				return Message{}, err
+			}
+		}
+		m, status, retry, err := c.once(ctx, base, body)
+		done(status)
 		if err == nil {
 			if m.Served == "" {
 				m.Served = c.Model
@@ -330,10 +345,12 @@ func (c *Client) send(ctx context.Context, req request) (Message, error) {
 	return Message{}, last
 }
 
-func (c *Client) once(ctx context.Context, body []byte) (Message, bool, error) {
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+// once sends one attempt to base. It gives the HTTP status of the answer
+// (0 with no answer), and if a retry can help.
+func (c *Client) once(ctx context.Context, base string, body []byte) (Message, int, bool, error) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return Message{}, false, err
+		return Message{}, 0, false, err
 	}
 	r.Header.Set("Content-Type", "application/json")
 	if c.APIKey != "" {
@@ -341,25 +358,26 @@ func (c *Client) once(ctx context.Context, body []byte) (Message, bool, error) {
 	}
 	resp, err := c.HTTP.Do(r)
 	if err != nil {
-		return Message{}, ctx.Err() == nil, err
+		return Message{}, 0, ctx.Err() == nil, err
 	}
 	defer resp.Body.Close()
+	code := resp.StatusCode
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return Message{}, true, err
+		return Message{}, code, true, err
 	}
-	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
-		return Message{}, true, fmt.Errorf("model: status %d: %.200s", resp.StatusCode, b)
+	if code == 429 || code >= 500 {
+		return Message{}, code, true, fmt.Errorf("model: status %d: %.200s", code, b)
 	}
 	var out response
 	if err := json.Unmarshal(b, &out); err != nil {
-		return Message{}, false, fmt.Errorf("model: bad response: %w", err)
+		return Message{}, code, false, fmt.Errorf("model: bad response: %w", err)
 	}
 	if out.Error != nil {
-		return Message{}, false, fmt.Errorf("model: %s", out.Error.Message)
+		return Message{}, code, false, fmt.Errorf("model: %s", out.Error.Message)
 	}
-	if resp.StatusCode != 200 || len(out.Choices) == 0 {
-		return Message{}, false, fmt.Errorf("model: status %d: %.200s", resp.StatusCode, b)
+	if code != 200 || len(out.Choices) == 0 {
+		return Message{}, code, false, fmt.Errorf("model: status %d: %.200s", code, b)
 	}
 	m := out.Choices[0].Message
 	m.Role = "assistant"
@@ -367,7 +385,7 @@ func (c *Client) once(ctx context.Context, body []byte) (Message, bool, error) {
 	// The model that answered, as the server names it: an inference host
 	// can serve another model than the name in the request.
 	m.Served = out.Model
-	return m, false, nil
+	return m, code, false, nil
 }
 
 // templateText is chat template text that some engines leave in the

@@ -267,16 +267,13 @@ func nonNil(v []string) []string {
 // that the runner sees a provider that stops sending (its idle limit).
 // Each call is logged with its status and time.
 //
-// A host with more than one engine refuses a model that it did not load
-// ("not_loaded"). For the first model of the chain, the model that the run
-// names or that the task prefers, the proxy tells the host to load it
-// (decision record 0016), waits, and sends the call again. The host goes
-// back to its first engine after the hold of the load.
+// A model of the inference hosts has no host: the placement selects the
+// host of each call (decision record 0016, placement.go). It loads the
+// model when no host has it. For the first model of the chain, the model
+// that the run names or that the task prefers, the host can stop idle
+// engines to make room. A host that refuses a model that its report
+// called loaded ("not_loaded") gets a second placement, from a new report.
 func ModelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *slog.Logger) http.Handler {
-	return modelProxy(ver, c, router, log, newPlacer())
-}
-
-func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *slog.Logger, place *placer) http.Handler {
 	// The gateway route /runner/v1/ permits 900 s (deploy/render.py).
 	hc := &http.Client{Timeout: 15 * time.Minute}
 	if c.HTTP != nil {
@@ -315,17 +312,33 @@ func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 		}
 		start := time.Now()
 		stream, _ := body["stream"].(bool)
-		loaded := false
+		replaced := false
 		for i := 0; i < len(chain); i++ {
 			m := chain[i]
+			last := i == len(chain)-1
 			// A busy inference host answers 503; a host that is down fails
 			// the connection. The next model of the chain takes the call.
 			body["model"] = m.Model
-			resp, err := postModel(r.Context(), hc, m, body)
+			base, done := m.BaseURL, func(int) {}
+			if m.Placed != nil {
+				root, d, err := router.Hosts.route(r.Context(), *m.Placed, i == 0)
+				if err != nil {
+					log.Warn("runner model call", "runner", p.Subject, "model", m.Model, "catalog", m.Name, "stream", stream,
+						"err", err, "ms", time.Since(start).Milliseconds())
+					if last {
+						http.Error(w, `{"error":{"type":"not_loaded","message":`+strconv.Quote(err.Error())+`}}`, http.StatusServiceUnavailable)
+						return
+					}
+					continue
+				}
+				base, done = root+"/v1", d
+			}
+			resp, err := postModel(r.Context(), hc, m, base, body)
 			if err != nil {
+				done(0)
 				log.Warn("runner model call", "runner", p.Subject, "model", m.Model, "catalog", m.Name, "stream", stream,
 					"err", err, "ms", time.Since(start).Milliseconds())
-				if i == len(chain)-1 {
+				if last {
 					http.Error(w, `{"error":{"message":"the model provider is not available"}}`, http.StatusBadGateway)
 					return
 				}
@@ -334,26 +347,24 @@ func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 			var src io.Reader = resp.Body
 			if resp.StatusCode == http.StatusServiceUnavailable {
 				refusal, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-				if i == 0 && !loaded && m.Name != "" && notLoaded(refusal) {
-					// One load for a call: a host that refuses again after
-					// its load has a different problem.
-					loaded = true
-					resp.Body.Close()
-					err := place.load(r.Context(), m)
-					log.Info("model load", "runner", p.Subject, "model", m.Model, "catalog", m.Name, "err", err,
-						"ms", time.Since(start).Milliseconds())
-					if err == nil {
-						i--
-						continue
-					}
+				resp.Body.Close()
+				done(resp.StatusCode)
+				if m.Placed != nil && !replaced && notLoaded(refusal) {
+					// The report was old: the engine stopped after its
+					// hold. One more placement for a call, from a new
+					// report: it loads the model, or it selects a
+					// different host.
+					replaced = true
+					i--
+					continue
 				}
-				if i < len(chain)-1 {
-					resp.Body.Close()
+				if !last {
 					log.Log(r.Context(), slog.LevelWarn, "runner model call", "runner", p.Subject, "model", m.Model, "catalog", m.Name,
 						"stream", stream, "status", resp.StatusCode, "ms", time.Since(start).Milliseconds())
 					continue
 				}
 				src = bytes.NewReader(refusal)
+				done = func(int) {}
 			}
 			defer resp.Body.Close()
 			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
@@ -363,6 +374,7 @@ func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 			w.WriteHeader(resp.StatusCode)
 			first := time.Since(start).Milliseconds()
 			n, err := flushCopy(w, src)
+			done(resp.StatusCode)
 			lvl := slog.LevelInfo
 			if resp.StatusCode >= 400 || err != nil {
 				lvl = slog.LevelWarn
@@ -376,12 +388,14 @@ func modelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 
 // postModel sends body to one model endpoint, with the model name of that
 // endpoint.
-func postModel(ctx context.Context, hc *http.Client, m *runnerModel, body map[string]any) (*http.Response, error) {
+// base is the base URL of the call: the base URL of the model, or the
+// host of the placement.
+func postModel(ctx context.Context, hc *http.Client, m *runnerModel, base string, body map[string]any) (*http.Response, error) {
 	b, err := json.Marshal(withSampling(body, m.Attributes))
 	if err != nil {
 		return nil, err
 	}
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+"/chat/completions", bytes.NewReader(b))
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}
@@ -450,6 +464,9 @@ type runnerModel struct {
 	HTTP *http.Client
 	// Attributes are the attributes of the catalog model.
 	Attributes map[string]string
+	// Placed is the model of the inference hosts, with no BaseURL; nil for
+	// a model with a base URL.
+	Placed *placedModel
 }
 
 // RunnerModelLimits serves GET /runner/v1/models/<name>: the limits of a
@@ -537,7 +554,8 @@ func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, nam
 			}
 			continue
 		}
-		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, HTTP: cl.HTTP, Attributes: m.Attributes})
+		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, HTTP: cl.HTTP, Attributes: m.Attributes,
+			Placed: placedOf(m)})
 	}
 	if len(out) == 0 {
 		if sel != nil {

@@ -344,9 +344,9 @@ func TestEnvironmentLine(t *testing.T) {
 // A runner with a supervisor model passes it to each work round.
 func TestWorkStepPassesSupervisorModel(t *testing.T) {
 	var cfg Config
-	cfg.Apprentice.SupervisorModel = "gemma-4-12b-vr1"
+	cfg.Apprentice.SupervisorModel = "gemma-4-12b"
 	_, _, args := workStepConfig(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, nil, cfg)
-	if !strings.Contains(args, "--supervisor-model\ngemma-4-12b-vr1") {
+	if !strings.Contains(args, "--supervisor-model\ngemma-4-12b") {
 		t.Errorf("arguments = %q", args)
 	}
 	_, _, args = workStepResult(t, `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`, nil)

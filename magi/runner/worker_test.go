@@ -40,7 +40,7 @@ func TestOutsideWorkerChoice(t *testing.T) {
 		// the catalog and gets the apprentice.
 		{map[string]string{"repo": "closed", "model": "claude-agent"}, "claude-agent"},
 		{map[string]string{"repo": "open", "model": `{"name": "codex-agent"}`}, "codex-agent"},
-		{map[string]string{"repo": "open", "model": `{"name": "qwen4-35b-a3b-vr1", "context_tokens": 60000}`}, ""},
+		{map[string]string{"repo": "open", "model": `{"name": "qwen4-35b-a3b", "context_tokens": 60000}`}, ""},
 		// A question is for the apprentice.
 		{map[string]string{"repo": "open", "mode": compose.QuestionMode}, ""},
 	}

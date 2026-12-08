@@ -307,7 +307,7 @@ def main(argv=None, client=None, sleep=time.sleep):
     ap.add_argument("--url", required=True)
     ap.add_argument("--token-file", required=True)
     ap.add_argument("--model", default="",
-                    help='the model field of StartTask, for example \'{"name": "qwen3.6-35b-a3b-studiodt"}\'')
+                    help='the model field of StartTask, for example \'{"name": "qwen3.6-35b-a3b"}\'')
     ap.add_argument("--routes", action="store_true",
                     help="name no model: the routes of the catalog select it, and a backup round is possible")
     ap.add_argument("--label", required=True, help="names the candidate in the output path")

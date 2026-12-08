@@ -13,16 +13,79 @@ Each model has:
 | --- | --- |
 | `name` | `gemma-4-12b-notetaker` |
 | `description` | "Tuned for the note taker. Other tasks: not measured." |
-| `endpoint` | `base_url` (`http://<host name>.revconn/v1` for an inference host that connects out), `model`, `key_ref` |
+| `endpoint` | `base_url` (a provider; a model of the inference hosts has none), `model`, `key_ref`, `timeout_s`, `attempts` |
+| `inference` | a model of the inference hosts: `host` (a pin), `need_mib`, `file`, `adapters` ("Models of the inference hosts") |
 | `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker` |
-| `attributes` | `base: gemma-4-12b`, `gpu: rx7600`, `context: 32768` |
+| `attributes` | `base: gemma-4-12b`, `context: 32768` |
 | `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price |
 | `scores` | eval results, for example `notetaker/data5-test: 0.93` |
 | `calibration` | the temperature of each decision question (`record: 1.57`) |
 | `enabled` | a disabled model is never selected |
 
-The name tells the purpose. An adapter has the name `<base>-<purpose>`.
-Any call can use it, but its description and scores tell what it is for.
+The name tells the purpose. It has no host. An adapter has the name
+`<base>-<purpose>`. Any call can use it, but its description and scores
+tell what it is for.
+
+## Models of the inference hosts
+
+A model that an inference host runs has one entry in the catalog, with no
+host in its name and no `base_url` (decision record 0016). Magi selects
+the host of each request ("Placement"). The entry has `inference`:
+
+| Field | Meaning |
+| --- | --- |
+| `endpoint.model` | The model name of the engine on the hosts, for example `gemma-4-12b` |
+| `endpoint.key_ref` | `inference`: the token of Magi for the hosts |
+| `inference.need_mib` | The GPU memory that the engine needs. Without it, Magi uses the memory that a host reports for the engine |
+| `inference.file` | Optional. The model file: `artifact`, `sha256`, and `size` from `magi admin model-file`. A host that does not have the file gets it with the load |
+| `inference.adapters` | The model names of the adapters of the engine. Give each adapter that a task selects its own entry, with the attribute `base` |
+| `inference.host` | Optional. The one host that can run the model (a pin), for example an agent with the sign-in of that machine |
+
+For example:
+
+```json
+{"models": [
+  {"name": "gemma-4-12b", "endpoint": {"model": "gemma-4-12b", "key_ref": "inference"},
+   "inference": {"need_mib": 9000, "adapters": ["gemma-4-12b-notetaker"],
+                 "file": {"artifact": "sha256:…", "sha256": "…", "size": 7516192768}},
+   "tags": ["local", "chat", "tools", "schema"], "attributes": {"context": "32768"}},
+  {"name": "gemma-4-12b-notetaker", "endpoint": {"model": "gemma-4-12b-notetaker", "key_ref": "inference"},
+   "inference": {}, "tags": ["local", "schema", "notetaker"], "attributes": {"base": "gemma-4-12b"}},
+  {"name": "claude-opus-5-5-cli", "endpoint": {"model": "claude-opus-5-5", "key_ref": "inference", "timeout_s": 900, "attempts": 1},
+   "inference": {"host": "<host name>"}, "tags": ["agent", "tools", "schema"]}
+],
+ "remove": ["gemma-4-12b-<host name>"]}
+```
+
+`put_model` refuses a `base_url` of an inference host
+(`http://<host>.revconn/v1`), and a model with both `base_url` and
+`inference`.
+
+### Change a catalog of the earlier form
+
+A catalog of the earlier form has one entry for each model on each host,
+with the host in the name and in `base_url`
+(`gemma-4-12b-<host>`). `tools/models.py convert` makes the new form:
+
+```sh
+tools/models.py convert ~/.config/magi/models.json > models-new.json
+tools/models.py --url URL --token-file F apply models-new.json
+```
+
+- The entries of one model on its hosts become one model with no host.
+  The model has the tags and the scores of all its entries, and the other
+  fields of the first entry by name.
+- The attributes `host` and `gpu` go away. The attribute `gpu_mib` becomes
+  `inference.need_mib`.
+- A model with the tag `agent` keeps its host as `inference.host`. Give
+  `--pin NAME` for each other model that must stay on its host.
+- An adapter (the attribute `base`) goes into `inference.adapters` of its
+  base model.
+- The tasks name the new names. `remove` has the old names: `apply` puts
+  the models and the tasks first, then it removes the old entries.
+- The command writes to stderr what it cannot convert, for example a
+  selector with the attribute `host`. Read these lines, and change the
+  file before you apply it.
 
 ## Tasks
 
@@ -71,7 +134,7 @@ takes the field `model`. It is a JSON object for the apprentice:
   the catalog ("Limits of a run").
 - `review_model`: the catalog model of the reviews of the run. Without it,
   the reviews use the review model of the runner. Name the model of the
-  run here when its host must load it: a different review model on the
+  run here when a host must load it: a different review model on the
   same host makes the host change its engine for each review.
 
 The CLI has a flag for it: `magi start -model '{"name": "glm-5.3-coder"}'
@@ -97,26 +160,47 @@ setting of the runner. Give each local model its `context`: a compaction
 limit above the window of the engine makes each long call fail one time
 before the apprentice recovers.
 
-## Models that a host must load
+## Placement
 
-A host with more than one engine runs its first engine, and the engines
-that Magi loaded. It refuses a model of an engine that does not run
-(`primitives/inference/README.md`, "More than one engine"). The model
-proxy tells the host to load the model when the refused model is the
-first model of the chain: the model that the run names, or the model that
-the task prefers. The host starts the engine next to the engines that
-run when the GPU memory permits; else it stops the engines that it used
-least recently. The proxy waits until the engine is ready (5 minutes at
-most), and sends the call again. When the load fails or the engine stops
-first, the run gets the refusal of the host. The host keeps the model for
-20 minutes after its last call, which is longer than the checks of a code
-change. Then the engine stops with no action of Magi, and its memory is
-free for the first engine again.
+A request names a role or a model, never a host. For a model of the
+inference hosts, Magi selects the host of each request
+(`magi/compose/placement.go`):
 
-A later model of a chain gets no load: a fallback must not take the GPU
-from the models that the host runs. A persona turn loads nothing. While a
-host does not run the engine of a model, a turn uses the next model of
-its chain.
+1. Magi uses the last status report of each host. It asks each connected
+   host for its report each 15 seconds, so a request has no extra round
+   trip to a host.
+2. A host that has the model loaded and ready takes the request. Of two
+   such hosts, the host with fewer requests in flight takes it. The
+   requests that Magi sent after the last report count too.
+3. When no host has the model, Magi loads it on a host whose
+   configuration has an engine for it and that has room. A host where a
+   load runs comes first, then the host with the most free GPU memory.
+   With `inference.file`, the load names the file. Magi waits until the
+   engine is ready, at most the timeout of the model (`timeout_s`, else
+   10 minutes) and 5 minutes. The host keeps the model for 20 minutes
+   after its last request, which is longer than the checks of a code
+   change.
+4. When no host can take the model, the route goes on to its next model,
+   as when a model fails.
+5. A host that is busy with the work of its owner gets no request and no
+   load.
+6. A model with `inference.host` goes only to that host.
+
+"Room" is free GPU memory for `need_mib`. Only the first model of a code
+change can make a host stop its idle engines that are not its first
+engine: the model that the run names, or the model that the task prefers.
+A later model of a route, a persona turn, and a decision load only where
+the memory is free: a fallback must not take the GPU from the models that
+the host runs. A host with no known memory for the engine loads it only
+when it runs no other engine.
+
+A host refuses a model that it stopped after the last report
+(`not_loaded`). Then Magi reads the host again, and places the request one
+more time. An agent needs no GPU, and its host answers also while its
+owner uses the machine.
+
+`magi admin models` and the page "Inference hosts" show each model with
+the hosts that have it loaded or that can load it.
 
 ## Backup model
 
@@ -148,9 +232,9 @@ workflow starts one work round with the backup model (`magi/README.md`,
   of the work task has the next endpoint.
 
 Give the backup model the attributes `context` and `work_seconds`, and no
-tag that puts it in the chain of a different task. When its host must load
-it, the load takes the GPU from the usual model for the time of the round
-and 20 minutes after it.
+tag that puts it in the chain of a different task. When a host must load
+it, the load can take the GPU from the usual model for the time of the
+round and 20 minutes after it.
 
 ## Sampling of a model
 
@@ -195,8 +279,9 @@ turn use their own tasks, not the selection of the request.
    matches the other fields).
 2. Then the models that match: with `rank_by`, the higher score first;
    then the lower cost; then the name.
-3. Magi tries the models in this order. A busy inference host refuses, and
-   Magi tries the next model.
+3. Magi tries the models in this order. A model of the inference hosts
+   goes to the host that the placement selects ("Placement"). When no
+   host can take it, or a host refuses, Magi tries the next model.
 
 Magi caches a selection for 30 seconds. Its log has the task, the models,
 and the reason of each (`model selection`). Each answer has the model that
@@ -209,7 +294,9 @@ agent: Claude Code or Codex, with the sign-in of the person who owns the
 host (`primitives/inference/README.md`, "Agents";
 `docs/decisions/0024-agent-models.md`). Give such a model the tag
 `agent`, not `hosted`: it costs no money for each token, so a selector
-with `"none": ["hosted"]` can choose it.
+with `"none": ["hosted"]` can choose it. Give it its host in
+`inference.host`: the sign-in is on that machine only. Its name has no
+host (`claude-opus-5-5-cli`, `codex-cli`).
 
 - `persona-turn` and `persona.engineering` name the Claude agent:
   `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}`.

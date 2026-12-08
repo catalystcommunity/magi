@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,43 +19,172 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
 )
 
-// fakeHost is an inference host with the engines "usual" and "careful".
-// One engine fits on its GPU: it runs "usual" until a load. A chat request
-// for the other engine gets 503 with the error type "not_loaded".
-type fakeHost struct {
+// engineHost is an inference host with the engines of its configuration
+// and one GPU. A load starts an engine when the GPU has room, after it
+// stops the idle engines that are not the first; the engine is ready
+// after polls status calls. A chat request for a model of an engine that
+// is not ready gets 503 with the error type "not_loaded".
+type engineHost struct {
 	inferenceapi.InferenceService
-	mu     sync.Mutex
-	active string
-	loads  []inferenceapi.LoadRequest
-	// polls is how many status calls answer "starting" after a load.
+	mu      sync.Mutex
+	engines []inferenceapi.EngineStatus
+	// total and used: the GPU memory in MiB; used counts the engines that
+	// run.
+	total, used uint64
+	// agents are model names of command-line agents (no engine).
+	agents []string
+	// busy: the owner uses the machine, with this reason.
+	busy string
+	// inFlight are the requests in flight that the host reports.
+	inFlight uint64
+	// polls is how many status calls answer "starting" after a load (the
+	// earlier program: also before a load).
 	polls int
-	// busy: the machine is busy, so the host refuses a load.
-	busy bool
-	// chats counts the chat requests that the host answered with 200.
-	chats int
-	// gone: after a load, the engine stops with this reason (for example
-	// a later load stopped it to make room).
+	// gone: when the polls end, the engine stops with this reason.
 	gone string
+	// slow delays each status call after a load.
+	slow time.Duration
 	// earlier: the host runs the program from before more engines at
-	// once: its load and status answers have no engines, and have loadable.
-	// single: such a host with one engine (no loadable).
+	// once; active is its engine. single: such a host with one engine.
+	// later: the next status changes the engine to this model.
 	earlier, single bool
-	// later: a later load changes the engine of an earlier host to this
-	// model at the next status.
-	later string
-	// url and key: the root of the host and the key of Magi for it.
-	url, key string
+	active, later   string
+
+	loads    []inferenceapi.LoadRequest
+	statuses int
+	chats    map[string]int
+	keys     []string
+	loaded   bool
+}
+
+// eng is an engine of a configuration.
+func eng(model, state string, need uint64) inferenceapi.EngineStatus {
+	return inferenceapi.EngineStatus{Model: model, Models: []string{model}, State: state, Port: 18090, NeedMib: ptr(need)}
+}
+
+func newEngineHost(total uint64, engines ...inferenceapi.EngineStatus) *engineHost {
+	f := &engineHost{total: total, engines: engines, chats: map[string]int{}}
+	for _, e := range engines {
+		if e.State == "ready" || e.State == "starting" {
+			f.used += *e.NeedMib
+		}
+	}
+	return f
+}
+
+// engine gives the index of the engine of model, or -1.
+func (f *engineHost) engine(model string) int {
+	return slices.IndexFunc(f.engines, func(e inferenceapi.EngineStatus) bool { return slices.Contains(e.Models, model) })
+}
+
+// set changes the state of the engine of model, as the host does when a
+// hold ends.
+func (f *engineHost) set(model, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.engines[f.engine(model)].State = state
+}
+
+func (f *engineHost) statusLocked() inferenceapi.Status {
+	st := inferenceapi.Status{Model: f.engines[0].Model, InFlight: f.inFlight, Models: []string{}, Engines: []inferenceapi.EngineStatus{},
+		Gpus: []inferenceapi.Gpu{{Name: "GPU", TotalMib: ptr(f.total), UsedMib: ptr(f.used)}}}
+	ready, starting := false, false
+	for _, e := range f.engines {
+		if f.busy != "" && e.State == "off" {
+			e.Reason = ptr("machine busy: " + f.busy)
+		}
+		st.Engines = append(st.Engines, e)
+		if e.State == "ready" || e.State == "starting" {
+			st.Models = append(st.Models, e.Models...)
+		}
+		ready = ready || e.State == "ready"
+		starting = starting || e.State == "starting"
+	}
+	st.Models = append(st.Models, f.agents...)
+	switch {
+	case f.busy != "" && !ready && !starting:
+		st.State, st.Reason = "busy", ptr(f.busy)
+	case ready:
+		st.State = "ready"
+	case starting:
+		st.State = "starting"
+	default:
+		st.State = "off"
+	}
+	return st
+}
+
+func (f *engineHost) Status(context.Context, inferenceapi.StatusRequest) (inferenceapi.Status, error) {
+	f.mu.Lock()
+	slow := f.slow
+	if !f.loaded {
+		slow = 0
+	}
+	f.mu.Unlock()
+	time.Sleep(slow)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statuses++
+	if f.loaded && f.polls > 0 {
+		if f.polls--; f.polls == 0 {
+			for i, e := range f.engines {
+				if e.State != "starting" {
+					continue
+				}
+				f.engines[i].State = "ready"
+				if f.gone != "" {
+					f.engines[i].State, f.engines[i].Reason = "off", ptr(f.gone)
+					f.used -= *e.NeedMib
+				}
+			}
+		}
+	}
+	return f.statusLocked(), nil
+}
+
+func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (inferenceapi.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loads = append(f.loads, r)
+	f.loaded = true
+	if f.busy != "" {
+		return inferenceapi.Status{}, rpc.Unavailable("host_busy: the host is busy: %s", f.busy)
+	}
+	i := f.engine(r.Model)
+	if i < 0 {
+		return inferenceapi.Status{}, rpc.NotFound("no model %q on this host", r.Model)
+	}
+	e := &f.engines[i]
+	if e.State == "off" {
+		need := *e.NeedMib
+		for j := len(f.engines) - 1; j > 0 && f.used+need > f.total; j-- {
+			if o := &f.engines[j]; j != i && o.State == "ready" && o.InFlight == 0 {
+				o.State, o.Reason = "off", ptr("stopped to make room for "+e.Model)
+				f.used -= *o.NeedMib
+			}
+		}
+		if f.used+need > f.total {
+			return inferenceapi.Status{}, rpc.Unavailable("no_room: %s needs %d MiB", e.Model, need)
+		}
+		f.used += need
+		e.State, e.Reason = "ready", nil
+		if f.polls > 0 {
+			e.State = "starting"
+		}
+	}
+	return f.statusLocked(), nil
 }
 
 // earlierStatus is the status of the earlier host program, encoded by
 // hand: one engine at a time, and model is the engine that it runs or
 // starts next.
-func (f *fakeHost) earlierStatus() []byte {
+func (f *engineHost) earlierStatus() []byte {
 	state := "ready"
 	if f.polls > 0 {
 		f.polls--
@@ -61,13 +192,17 @@ func (f *fakeHost) earlierStatus() []byte {
 	}
 	st := []kv{{"state", state}, {"model", f.active}, {"in_flight", uint64(0)}, {"models", []any{f.active}}, {"version", "v41"}}
 	if !f.single {
-		st = append(st, kv{"loadable", []any{"usual", "careful"}}, kv{"hold_until_ms", uint64(1 << 41)})
+		var all []any
+		for _, e := range f.engines {
+			all = append(all, e.Model)
+		}
+		st = append(st, kv{"loadable", all}, kv{"hold_until_ms", uint64(1 << 41)})
 	}
 	return cborOf(st)
 }
 
 // serveEarlier answers load and status as the earlier host program.
-func (f *fakeHost) serveEarlier(w http.ResponseWriter, r *http.Request) {
+func (f *engineHost) serveEarlier(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,239 +221,378 @@ func (f *fakeHost) serveEarlier(w http.ResponseWriter, r *http.Request) {
 	w.Write(f.earlierStatus())
 }
 
-func (f *fakeHost) status() inferenceapi.Status {
-	st := inferenceapi.Status{State: "ready", Model: "usual", Models: []string{f.active}}
-	state := "ready"
-	if f.polls > 0 {
-		f.polls--
-		st.State, state = "starting", "starting"
-	}
-	for _, m := range []string{"usual", "careful"} {
-		e := inferenceapi.EngineStatus{Model: m, Models: []string{m}, State: "off", Reason: ptr("stopped to make room for " + f.active)}
-		if m == f.active {
-			e.State, e.Reason = state, nil
-			if f.gone != "" && f.polls == 0 {
-				e.State, e.Reason = "off", ptr(f.gone)
-			}
-		}
-		st.Engines = append(st.Engines, e)
-	}
-	return st
-}
-
-func (f *fakeHost) Load(_ context.Context, r inferenceapi.LoadRequest) (inferenceapi.Status, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if r.Model != "usual" && r.Model != "careful" {
-		return inferenceapi.Status{}, rpc.NotFound("no model %q on this host", r.Model)
-	}
-	f.loads = append(f.loads, r)
-	if f.busy {
-		return inferenceapi.Status{}, rpc.Unavailable("host_busy: the host is busy: process vrserver")
-	}
-	f.active = r.Model
-	return f.status(), nil
-}
-
-func (f *fakeHost) Status(context.Context, inferenceapi.StatusRequest) (inferenceapi.Status, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.status(), nil
-}
-
-func (f *fakeHost) chat(w http.ResponseWriter, r *http.Request) {
+func (f *engineHost) chat(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	json.NewDecoder(r.Body).Decode(&body)
+	m, _ := body["model"].(string)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.keys = append(f.keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	ready := slices.Contains(f.agents, m)
+	if f.earlier {
+		ready = ready || m == f.active
+	} else if i := f.engine(m); i >= 0 && f.busy == "" {
+		ready = ready || f.engines[i].State == "ready"
+	}
 	w.Header().Set("Content-Type", "application/json")
-	if body["model"] != f.active || f.busy {
+	if !ready {
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(503)
-		kind := "not_loaded"
-		if f.busy && body["model"] == f.active {
-			kind = "host_busy"
-		}
-		fmt.Fprintf(w, `{"error":{"type":%q,"message":"model %v is not loaded: the host runs %s"}}`, kind, body["model"], f.active)
+		fmt.Fprintf(w, `{"error":{"type":"not_loaded","message":"model %s is not loaded"}}`, m)
 		return
 	}
-	f.chats++
-	fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":"ok"}}]}`, body["model"])
+	f.chats[m]++
+	fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":"ok"}}]}`, m)
 }
 
-// placementTest starts a model proxy with a catalog whose models "usual"
-// and "careful" are on one fake host. def is the default of the coding
-// task; chain are the models of a select with no name.
-func placementTest(t *testing.T, def string, chain ...string) (string, string, *fakeHost, *proxyCatalog) {
+// seen gives the loads, the status calls, and the chats of the host.
+func (f *engineHost) seen() ([]inferenceapi.LoadRequest, int, map[string]int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]inferenceapi.LoadRequest{}, f.loads...), f.statuses, maps.Clone(f.chats)
+}
+
+// placeTest is a model proxy and a model router with a catalog of models
+// of the inference hosts, and fake hosts that connect out to Magi
+// through lib/revconn, as real hosts do.
+type placeTest struct {
+	url, runner string
+	ih          *InferenceHosts
+	router      *ModelRouter
+	cat         *proxyCatalog
+	key         string
+}
+
+// freeModel is a model of the inference hosts with no host.
+func freeModel(name string, need uint64) modelsapi.Model {
+	return modelsapi.Model{Name: name, Endpoint: modelsapi.Endpoint{Model: name, KeyRef: ptr("inference")},
+		Inference: &modelsapi.Inference{NeedMib: ptr(need)}, Enabled: true}
+}
+
+// placeEnv starts the hosts and a proxy. def is the model of the default
+// of the coding task ("" for no default); models are the catalog, and a
+// select with no name gives them in this order.
+func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...modelsapi.Model) *placeTest {
 	t.Helper()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
-	issue := func(p authn.Principal) string {
-		tok, err := iss.Issue(p, time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return tok
+	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+		f := hosts[name]
+		rs := &rpc.Server{Verifier: ver, Log: quiet}
+		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(f))
+		mux := rpc.Mux(rs, nil)
+		mux.HandleFunc("/v1/chat/completions", f.chat)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			earlier := f.earlier
+			f.mu.Unlock()
+			if earlier && (r.URL.Path == "/rpc/InferenceService/load" || r.URL.Path == "/rpc/InferenceService/status") {
+				f.serveEarlier(w, r)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	})
+	ih := &InferenceHosts{Pool: pool, Key: key, place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
+	cat := &proxyCatalog{models: map[string]modelsapi.Model{}}
+	for _, m := range models {
+		cat.models[m.Name] = m
+		cat.chain = append(cat.chain, m.Name)
 	}
-	hostKey := issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"inference:use"}})
-	f := &fakeHost{active: "usual"}
-	hs := &rpc.Server{Verifier: ver, Log: quiet}
-	hs.Register("InferenceService", inferenceapi.InferenceServiceOps(f))
-	mux := rpc.Mux(hs, nil)
-	mux.HandleFunc("/v1/chat/completions", f.chat)
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		earlier := f.earlier
-		f.mu.Unlock()
-		if earlier && (r.URL.Path == "/rpc/InferenceService/load" || r.URL.Path == "/rpc/InferenceService/status") {
-			f.serveEarlier(w, r)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	}))
-	t.Cleanup(host.Close)
-	f.url, f.key = host.URL, hostKey
-
-	// A second host with one engine that is always busy.
-	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"error":{"type":"host_busy","message":"busy"}}`, 503)
-	}))
-	t.Cleanup(busy.Close)
-	cat := &proxyCatalog{chain: chain, bases: map[string]string{"usual": host.URL + "/v1", "careful": host.URL + "/v1", "busy": busy.URL},
-		attrs: map[string]map[string]string{"usual": {"context": "65536"}, "careful": {"context": "131072", "work_seconds": "7200"}}}
 	if def != "" {
 		cat.tasks = map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr(def)}}
 	}
-	tok := issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService})
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	cs := &rpc.Server{Verifier: ver, Log: quiet}
 	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	ch := httptest.NewServer(rpc.Mux(cs, nil))
 	t.Cleanup(ch.Close)
 	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(ch.URL, rpc.StaticToken(tok))), Token: tok,
-		Keys: map[string]string{"inference": hostKey}, Log: quiet}
+		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: ih, Log: quiet}
 	fixed := &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"}
 	pm := http.NewServeMux()
-	pm.Handle("/runner/v1/chat/completions", modelProxy(ver, fixed, router, quiet, &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}))
+	pm.Handle("/runner/v1/chat/completions", ModelProxy(ver, fixed, router, quiet))
 	pm.Handle("/runner/v1/models/", RunnerModelLimits(ver, fixed, router))
 	proxy := httptest.NewServer(pm)
 	t.Cleanup(proxy.Close)
-	runner := issue(authn.Principal{Subject: "runner:ht0", Kind: authn.KindService, Scopes: []string{ScopeRunner}})
-	return proxy.URL + "/runner/v1", runner, f, cat
+	runner, _ := iss.Issue(authn.Principal{Subject: "runner:ht0", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
+	return &placeTest{url: proxy.URL + "/runner/v1", runner: runner, ih: ih, router: router, cat: cat, key: key}
 }
 
-// A run names a model that its host did not load: the proxy tells the
-// host to load it, waits until it is ready, and the call gets its answer.
-func TestModelProxyLoadsANamedModel(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	f.polls = 3
-	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"careful","messages":[]}`)
-	if code != 200 || !strings.Contains(body, `"model":"careful"`) {
-		t.Fatalf("named model that was not loaded: %d %s", code, body)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.loads) != 1 || f.loads[0].Model != "careful" || f.loads[0].HoldSeconds == nil || *f.loads[0].HoldSeconds != 1200 {
-		t.Fatalf("loads = %+v", f.loads)
-	}
-	if f.polls != 0 || f.chats != 1 {
-		t.Fatalf("the call did not wait for the engine: %d polls left, %d chats", f.polls, f.chats)
-	}
+// call sends one chat request of a runner for model.
+func (p *placeTest) call(t *testing.T, model string) (int, string) {
+	t.Helper()
+	return callProxy(t, p.url+"/chat/completions", p.runner, `{"model":"`+model+`","messages":[]}`)
 }
 
-// The model that the task prefers is not loaded (the host still holds a
-// different model): the proxy loads it also for a call with no name.
-func TestModelProxyLoadsTheModelOfTheTask(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	f.active = "careful"
-	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"coder","messages":[]}`)
-	if code != 200 || !strings.Contains(body, `"model":"usual"`) {
-		t.Fatalf("task model that was not loaded: %d %s", code, body)
+// A request goes to the host that has the model loaded. The placement
+// uses the reports that Magi has: a request makes no status call, and no
+// load. The host gets the key of Magi.
+func TestPlacementToTheHostWithTheModel(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	b := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	p := placeEnv(t, map[string]*engineHost{"a": a, "b": b}, "gemma-4-12b", freeModel("gemma-4-12b", 9000))
+	if got := p.ih.current(context.Background()); len(got) != 2 {
+		t.Fatalf("reports %v", got)
 	}
-	if len(f.loads) != 1 || f.loads[0].Model != "usual" {
-		t.Fatalf("loads = %+v", f.loads)
+	for range 3 {
+		if code, body := p.call(t, "coder"); code != 200 || !strings.Contains(body, `"model":"gemma-4-12b"`) {
+			t.Fatalf("call: %d %s", code, body)
+		}
 	}
-}
-
-// A model that is loaded gets no load call.
-func TestModelProxyNoLoadForALoadedModel(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	if code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"coder","messages":[]}`); code != 200 {
-		t.Fatalf("loaded model: %d %s", code, body)
+	aLoads, aStatus, aChats := a.seen()
+	bLoads, bStatus, bChats := b.seen()
+	if aChats["gemma-4-12b"] != 3 || len(bChats) != 0 || len(aLoads)+len(bLoads) != 0 {
+		t.Fatalf("chats a %v b %v, loads a %v b %v", aChats, bChats, aLoads, bLoads)
 	}
-	if len(f.loads) != 0 {
-		t.Fatalf("loads = %+v", f.loads)
+	if aStatus != 1 || bStatus != 1 {
+		t.Fatalf("the requests asked the hosts for status: a %d, b %d calls", aStatus, bStatus)
+	}
+	if a.keys[0] != p.key {
+		t.Fatalf("the host got the key %q", a.keys[0])
 	}
 }
 
-// The host is busy with the work of its owner: it refuses the load, and
-// the runner gets the refusal of the host with its Retry-After.
-func TestModelProxyLoadOnABusyHost(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	f.busy = true
-	req, _ := http.NewRequest("POST", url+"/chat/completions", strings.NewReader(`{"model":"careful","messages":[]}`))
-	req.Header.Set("Authorization", "Bearer "+runner)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+// Of two hosts with the model ready, the one with fewer requests in
+// flight takes the request. The requests that Magi sent after the last
+// report count too.
+func TestPlacementToTheLessBusyHost(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	b := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	a.inFlight = 1
+	p := placeEnv(t, map[string]*engineHost{"a": a, "b": b}, "gemma-4-12b", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("call: %d %s", code, body)
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 503 || !strings.Contains(string(b), "not_loaded") || resp.Header.Get("Retry-After") != "30" {
-		t.Fatalf("busy host: %d %q Retry-After %q", resp.StatusCode, b, resp.Header.Get("Retry-After"))
+	if _, _, chats := b.seen(); chats["gemma-4-12b"] != 1 {
+		t.Fatalf("the less busy host did not get the request: b %v", chats)
 	}
-	if len(f.loads) != 1 || f.chats != 0 {
-		t.Fatalf("loads = %+v, chats = %d", f.loads, f.chats)
+	pm := placedOf(p.cat.models["gemma-4-12b"])
+	ctx := context.Background()
+	first, done1, err := p.ih.route(ctx, *pm, false)
+	if err != nil || first != hostRoot("b") {
+		t.Fatalf("first route %q %v", first, err)
+	}
+	// b has one request of Magi in flight, as a has in its report: a
+	// tie, and the name decides.
+	second, done2, err := p.ih.route(ctx, *pm, false)
+	if err != nil || second != hostRoot("a") {
+		t.Fatalf("second route %q %v, want a", second, err)
+	}
+	done1(200)
+	done2(200)
+	if third, done3, err := p.ih.route(ctx, *pm, false); err != nil || third != hostRoot("b") {
+		t.Fatalf("third route %q %v, want b again", third, err)
+	} else {
+		done3(200)
 	}
 }
 
-// The engine of the load stops before it is ready: the proxy stops to
-// wait, and the runner gets the refusal of the host.
-func TestModelProxyLoadOfAnEngineThatStops(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	f.polls, f.gone = 2, "download of /models/careful.gguf: the file has sha256 00, and the load names 11; the host deleted it"
-	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"careful","messages":[]}`)
-	if code != 503 || !strings.Contains(body, "not_loaded") {
+// No host has the model loaded: Magi loads it on a host whose
+// configuration has an engine for it and that has room, with its model
+// file, and waits until it is ready. The next request finds it loaded.
+func TestPlacementLoadsWhenNoHostHasIt(t *testing.T) {
+	a := newEngineHost(24000, eng("qwen3.6-35b-a3b", "ready", 14000), eng("gemma-4-12b", "off", 9000))
+	a.polls = 3
+	b := newEngineHost(24000, eng("qwen3.6-35b-a3b", "ready", 14000))
+	m := freeModel("gemma-4-12b", 9000)
+	sha := strings.Repeat("cd", 32)
+	m.Inference.File = &modelsapi.FileRef{Artifact: "sha256:" + sha, Sha256: sha, Size: 7 << 30}
+	p := placeEnv(t, map[string]*engineHost{"a": a, "b": b}, "", m)
+	for range 2 {
+		if code, body := p.call(t, "gemma-4-12b"); code != 200 || !strings.Contains(body, `"model":"gemma-4-12b"`) {
+			t.Fatalf("call: %d %s", code, body)
+		}
+	}
+	loads, _, chats := a.seen()
+	if len(loads) != 1 || loads[0].Model != "gemma-4-12b" || deref(loads[0].HoldSeconds) != 1200 || loads[0].File == nil ||
+		loads[0].File.Sha256 != sha || loads[0].File.Size != 7<<30 || loads[0].File.Artifact != "sha256:"+sha {
+		t.Fatalf("loads %+v", loads)
+	}
+	if chats["gemma-4-12b"] != 2 || a.polls != 0 {
+		t.Fatalf("chats %v, %d polls left: the call did not wait for the engine", chats, a.polls)
+	}
+	if bl, _, _ := b.seen(); len(bl) != 0 {
+		t.Fatalf("a host with no engine for the model got loads %+v", bl)
+	}
+}
+
+// No host can load the model: the route goes on to its next model, in a
+// persona turn (the chain of the router) and in a code change (the proxy).
+// The first model of a code change can make the host stop idle engines,
+// but not the first engine.
+func TestPlacementNextModelWhenNoneCanLoad(t *testing.T) {
+	a := newEngineHost(16000, eng("qwen3.6-35b-a3b", "ready", 14000), eng("gemma-4-12b", "off", 9000))
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "gemma-4-12b", freeModel("gemma-4-12b", 9000), freeModel("qwen3.6-35b-a3b", 14000))
+	p.cat.tasks["persona-turn"] = modelsapi.Selector{Name: ptr("gemma-4-12b")}
+	static := model.Chain{{BaseURL: "http://static.invalid", Model: "static", HTTP: &http.Client{}}}
+	msg, err := p.router.For("persona-turn", static).Chat(context.Background(), []model.Message{{Role: "user", Content: "hello"}}, nil, 10)
+	if err != nil || msg.Served != "qwen3.6-35b-a3b" || len(msg.Skipped) != 1 ||
+		msg.Skipped[0] != "gemma-4-12b: gemma-4-12b: no host has it loaded or room to load it (a: no_room)" {
+		t.Fatalf("persona turn: %+v %v", msg, err)
+	}
+	if code, body := p.call(t, "coder"); code != 200 || !strings.Contains(body, `"model":"qwen3.6-35b-a3b"`) {
+		t.Fatalf("code change: %d %s", code, body)
+	}
+	if loads, _, _ := a.seen(); len(loads) != 0 {
+		t.Fatalf("loads %+v", loads)
+	}
+}
+
+// A later model of a route loads only where the GPU memory is free; the
+// first model can make the host stop an idle engine that is not its first.
+func TestPlacementEvictsOnlyForTheFirstModel(t *testing.T) {
+	a := newEngineHost(24000, eng("qwen3.6-35b-a3b", "ready", 10000), eng("embed", "ready", 8000), eng("qwen3.8-27b-gsq", "off", 8000))
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "nowhere", freeModel("nowhere", 1000), freeModel("qwen3.8-27b-gsq", 8000))
+	if code, body := p.call(t, "coder"); code != 503 || !strings.Contains(body, "qwen3.8-27b-gsq: no host has it loaded or room to load it (a: no_room)") {
+		t.Fatalf("a later model: %d %s", code, body)
+	}
+	if code, body := p.call(t, "qwen3.8-27b-gsq"); code != 200 || !strings.Contains(body, `"model":"qwen3.8-27b-gsq"`) {
+		t.Fatalf("the first model: %d %s", code, body)
+	}
+	if loads, _, _ := a.seen(); len(loads) != 1 || a.engines[1].State != "off" {
+		t.Fatalf("loads %+v, engines %+v", loads, a.engines)
+	}
+}
+
+// A host that is busy with the work of its owner gets no request and no
+// load, also when it still has the model ready.
+func TestPlacementSkipsABusyHost(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	a.busy = "process vrserver"
+	b := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	p := placeEnv(t, map[string]*engineHost{"a": a, "b": b}, "", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("call: %d %s", code, body)
+	}
+	aLoads, _, aChats := a.seen()
+	bLoads, _, bChats := b.seen()
+	if len(aLoads) != 0 || len(aChats) != 0 || len(bLoads) != 1 || bChats["gemma-4-12b"] != 1 {
+		t.Fatalf("a: loads %+v chats %v; b: loads %+v chats %v", aLoads, aChats, bLoads, bChats)
+	}
+
+	// The owner started a game: the host stopped its idle engines, and
+	// one engine still has the model ready for its requests in flight.
+	c := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000), eng("qwen3.6-35b-a3b", "off", 14000))
+	c.busy = "process game.exe"
+	d := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	d.inFlight = 3
+	p = placeEnv(t, map[string]*engineHost{"c": c, "d": d}, "", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("call: %d %s", code, body)
+	}
+	if _, _, chats := c.seen(); len(chats) != 0 {
+		t.Fatalf("the busy host got chats %v", chats)
+	}
+
+	// The only host is busy: the route has no host, and the runner gets
+	// a refusal.
+	p = placeEnv(t, map[string]*engineHost{"a": a}, "", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 503 || !strings.Contains(body, "(a: busy)") {
+		t.Fatalf("only a busy host: %d %s", code, body)
+	}
+}
+
+// A pinned model goes only to its host: a command-line agent that the
+// other host also has, and an engine model that the other host has ready
+// (its host loads it). A pin to a host that is not connected gives no
+// host.
+func TestPlacementPinnedModel(t *testing.T) {
+	studio := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	studio.agents = []string{"claude-opus-5-5"}
+	other := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	other.agents = []string{"claude-opus-5-5"}
+	agent := modelsapi.Model{Name: "claude-opus-5-5-cli", Endpoint: modelsapi.Endpoint{Model: "claude-opus-5-5", KeyRef: ptr("inference")},
+		Inference: &modelsapi.Inference{Host: ptr("studio")}, Enabled: true}
+	gemma := freeModel("gemma-4-12b-studio", 9000)
+	gemma.Endpoint.Model, gemma.Inference.Host = "gemma-4-12b", ptr("studio")
+	gone := freeModel("gone", 1000)
+	gone.Inference.Host = ptr("laptop")
+	p := placeEnv(t, map[string]*engineHost{"studio": studio, "other": other}, "", agent, gemma, gone)
+	for _, name := range []string{"claude-opus-5-5-cli", "claude-opus-5-5-cli", "gemma-4-12b-studio"} {
+		if code, body := p.call(t, name); code != 200 {
+			t.Fatalf("%s: %d %s", name, code, body)
+		}
+	}
+	sLoads, _, sChats := studio.seen()
+	oLoads, _, oChats := other.seen()
+	if sChats["claude-opus-5-5"] != 2 || sChats["gemma-4-12b"] != 1 || len(sLoads) != 1 || len(oChats) != 0 || len(oLoads) != 0 {
+		t.Fatalf("studio: chats %v loads %+v; other: chats %v loads %+v", sChats, sLoads, oChats, oLoads)
+	}
+	_, _, err := p.ih.route(context.Background(), *placedOf(gone), true)
+	if err == nil || err.Error() != "gone: no host has it loaded or room to load it (no host is connected)" {
+		t.Fatalf("a pin to a host that is not connected: %v", err)
+	}
+}
+
+// The report said that the host has the model, but its hold ended: the
+// host refuses with "not_loaded", and the proxy places the call again
+// from a new report. The host loads the model, and the call gets its
+// answer.
+func TestPlacementAfterAnOldReport(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "", freeModel("gemma-4-12b", 9000))
+	p.ih.current(context.Background())
+	a.set("gemma-4-12b", "off")
+	a.used = 0
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("call: %d %s", code, body)
+	}
+	if loads, statuses, chats := a.seen(); len(loads) != 1 || statuses != 2 || chats["gemma-4-12b"] != 1 {
+		t.Fatalf("loads %+v, %d status calls, chats %v", loads, statuses, chats)
+	}
+}
+
+// The engine of a load stops before it is ready (a wrong sha256 of its
+// file): the route has no host, and the runner gets the reason.
+func TestPlacementLoadOfAnEngineThatStops(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	a.polls, a.gone = 2, "download of /models/gemma.gguf: the file has sha256 00, and the load names 11; the host deleted it"
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "", freeModel("gemma-4-12b", 9000))
+	code, body := p.call(t, "gemma-4-12b")
+	if code != 503 || !strings.Contains(body, "load on a: the engine is off: download of /models/gemma.gguf") {
 		t.Fatalf("an engine that stopped: %d %s", code, body)
 	}
-	if len(f.loads) != 1 || f.chats != 0 {
-		t.Fatalf("loads = %+v, chats = %d", f.loads, f.chats)
-	}
 }
 
-// Only the first model of the chain gets a load: a later model is a
-// fallback, and a fallback must not take the GPU from the model that the
-// host runs.
-func TestModelProxyNoLoadForAFallback(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "busy", "busy", "careful")
-	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"coder","messages":[]}`)
-	if code != 503 || !strings.Contains(body, "not_loaded") {
-		t.Fatalf("fallback that is not loaded: %d %s", code, body)
+// A load waits at most the timeout of the route (timeout_s of the model),
+// with one deadline: a status call that does not answer in the time that
+// is left ends at that deadline, not at the limit of one call.
+func TestPlacementLoadUsesTheTimeOfTheRoute(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	a.polls, a.slow = 1000, 700*time.Millisecond
+	m := freeModel("gemma-4-12b", 9000)
+	m.Endpoint.TimeoutS = ptr(uint64(1))
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "", m)
+	p.ih.current(context.Background())
+	start := time.Now()
+	_, _, err := p.ih.route(context.Background(), *placedOf(m), true)
+	took := time.Since(start)
+	if err == nil || err.Error() != "gemma-4-12b: load on a: not ready in the time of the route" {
+		t.Fatalf("route: %v", err)
 	}
-	if len(f.loads) != 0 {
-		t.Fatalf("loads = %+v", f.loads)
+	if took < time.Second || took > 1300*time.Millisecond {
+		t.Fatalf("the load ended after %s, want the deadline of 1 s", took)
 	}
 }
 
 // During the roll-out of a release (or after an update went back) a host
 // runs the earlier program: its load and status answers have no engines.
-// The proxy reads models, loadable, and state, waits until the engine is
-// ready, and the call gets its answer.
-func TestModelProxyLoadsOnAHostOfTheEarlierProgram(t *testing.T) {
-	url, runner, f, _ := placementTest(t, "usual", "usual")
-	f.earlier, f.polls = true, 3
-	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"careful","messages":[]}`)
+// The placement reads models, loadable, and state, loads the model, waits
+// until it is ready, and the call gets its answer.
+func TestPlacementOnAHostOfTheEarlierProgram(t *testing.T) {
+	a := newEngineHost(24000, eng("usual", "ready", 9000), eng("careful", "off", 9000))
+	a.earlier, a.active, a.polls = true, "usual", 3
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "usual", freeModel("usual", 9000), freeModel("careful", 9000))
+	code, body := p.call(t, "careful")
 	if code != 200 || !strings.Contains(body, `"model":"careful"`) {
 		t.Fatalf("load on a host of the earlier program: %d %s", code, body)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.loads) != 1 || f.loads[0].Model != "careful" || f.loads[0].HoldSeconds == nil || *f.loads[0].HoldSeconds != 1200 {
-		t.Fatalf("loads = %+v", f.loads)
-	}
-	if f.polls != 0 || f.chats != 1 {
-		t.Fatalf("the call did not wait for the engine: %d polls left, %d chats", f.polls, f.chats)
+	loads, _, chats := a.seen()
+	if len(loads) != 1 || loads[0].Model != "careful" || deref(loads[0].HoldSeconds) != 1200 || chats["careful"] != 1 || a.polls != 0 {
+		t.Fatalf("loads %+v, chats %v, %d polls left", loads, chats, a.polls)
 	}
 }
 
@@ -326,21 +600,24 @@ func TestModelProxyLoadsOnAHostOfTheEarlierProgram(t *testing.T) {
 // engine ends the wait with its reason, and a host with one engine (no
 // loadable) serves each model name.
 func TestPlacerOnAHostOfTheEarlierProgram(t *testing.T) {
-	_, _, f, _ := placementTest(t, "usual", "usual")
-	f.earlier, f.polls, f.later = true, 2, "usual"
-	p := &placer{Hold: time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}
-	if err := p.load(context.Background(), &runnerModel{BaseURL: f.url + "/v1", Model: "careful", APIKey: f.key}); err == nil ||
-		err.Error() != "load careful: the host changed to usual: a later load" {
+	a := newEngineHost(24000, eng("usual", "ready", 9000), eng("careful", "off", 9000))
+	a.earlier, a.active, a.polls, a.later = true, "usual", 2, "usual"
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "usual", freeModel("usual", 9000), freeModel("careful", 9000))
+	pl := &placer{Hold: time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}
+	careful := placedModel{Name: "careful", Model: "careful", Wait: time.Minute}
+	if err := pl.load(context.Background(), p.ih, "a", careful, time.Now().Add(5*time.Second)); err == nil ||
+		err.Error() != "load on a: the host changed to usual: a later load" {
 		t.Fatalf("a later load: %v", err)
 	}
-	f.single = true
-	if err := p.load(context.Background(), &runnerModel{BaseURL: f.url + "/v1", Model: "careful", APIKey: f.key}); err != nil {
+	a.mu.Lock()
+	a.single = true
+	a.mu.Unlock()
+	if err := pl.load(context.Background(), p.ih, "a", careful, time.Now().Add(5*time.Second)); err != nil {
 		t.Fatalf("a host with one engine: %v", err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.loads) != 2 || f.loads[1].Model != "careful" || f.active != "careful" || f.polls != 0 {
-		t.Fatalf("loads = %+v, active %q, %d polls left", f.loads, f.active, f.polls)
+	loads, _, _ := a.seen()
+	if len(loads) != 2 || loads[1].Model != "careful" || a.active != "careful" || a.polls != 0 {
+		t.Fatalf("loads = %+v, active %q, %d polls left", loads, a.active, a.polls)
 	}
 }
 
@@ -371,6 +648,46 @@ func TestPlacerReadsTheEarlierStatus(t *testing.T) {
 	}
 }
 
+// The admin view shows each model of the inference hosts with the hosts
+// that have it loaded or that can load it.
+func TestAdminInferenceHostsModels(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000), eng("qwen3.6-35b-a3b", "off", 22000))
+	a.inFlight = 2
+	a.agents = []string{"claude-opus-5-5"}
+	b := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	c := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	c.busy = "process vrserver"
+	agent := modelsapi.Model{Name: "claude-opus-5-5-cli", Endpoint: modelsapi.Endpoint{Model: "claude-opus-5-5", KeyRef: ptr("inference")},
+		Inference: &modelsapi.Inference{Host: ptr("a")}, Enabled: true}
+	provider := modelsapi.Model{Name: "glm-5.3", Endpoint: modelsapi.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3"}, Enabled: true}
+	p := placeEnv(t, map[string]*engineHost{"a": a, "b": b, "c": c}, "", agent, freeModel("gemma-4-12b", 9000), freeModel("qwen3.6-35b-a3b", 22000), provider)
+	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
+	sys.InferenceHosts, sys.Router = p.ih, p.router
+	r, err := mc.AdminInferenceHosts(as("user:admin@example.local"), magiapi.AdminInferenceHostsRequest{})
+	if err != nil || len(r.Hosts) != 3 {
+		t.Fatalf("report %+v, %v", r, err)
+	}
+	text := func(m magiapi.AdminPlacedModel) string {
+		var hs []string
+		for _, h := range m.Hosts {
+			hs = append(hs, fmt.Sprintf("%s %s %d %d", h.Name, h.State, h.InFlight, deref(h.FreeMib)))
+		}
+		return fmt.Sprintf("%s (%s, pin %q, need %d): %s", m.Name, m.Model, deref(m.Pin), deref(m.NeedMib), strings.Join(hs, "; "))
+	}
+	var got []string
+	for _, m := range r.Models {
+		got = append(got, text(m))
+	}
+	want := []string{
+		`claude-opus-5-5-cli (claude-opus-5-5, pin "a", need 0): a ready 2 15000`,
+		`gemma-4-12b (gemma-4-12b, pin "", need 9000): a ready 2 15000; b room 0 24000; c busy 0 24000`,
+		`qwen3.6-35b-a3b (qwen3.6-35b-a3b, pin "", need 22000): a no_room 2 15000`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("models:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func getLimits(t *testing.T, url, tok string) (int, map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequest("GET", url, nil)
@@ -389,27 +706,30 @@ func getLimits(t *testing.T, url, tok string) (int, map[string]any) {
 
 // The limits of a run come from the attributes of the catalog model.
 func TestRunnerModelLimits(t *testing.T) {
-	url, runner, _, _ := placementTest(t, "usual", "usual", "careful")
-	code, out := getLimits(t, url+"/models/coder", runner)
+	usual, careful := freeModel("usual", 9000), freeModel("careful", 9000)
+	usual.Attributes = map[string]string{"context": "65536"}
+	careful.Attributes = map[string]string{"context": "131072", "work_seconds": "7200"}
+	p := placeEnv(t, map[string]*engineHost{"a": newEngineHost(24000, eng("usual", "ready", 9000))}, "usual", usual, careful)
+	code, out := getLimits(t, p.url+"/models/coder", p.runner)
 	if code != 200 || out["context"] != float64(65536) || out["work_seconds"] != nil || fmt.Sprint(out["models"]) != "[usual careful]" {
 		t.Fatalf("limits of the task model: %d %v", code, out)
 	}
-	code, out = getLimits(t, url+"/models/careful", runner)
+	code, out = getLimits(t, p.url+"/models/careful", p.runner)
 	if code != 200 || out["context"] != float64(131072) || out["work_seconds"] != float64(7200) || fmt.Sprint(out["models"]) != "[careful]" {
 		t.Fatalf("limits of a named model: %d %v", code, out)
 	}
-	if code, _ := getLimits(t, url+"/models/nope", runner); code != 400 {
+	if code, _ := getLimits(t, p.url+"/models/nope", p.runner); code != 400 {
 		t.Fatalf("unknown model: %d", code)
 	}
-	if code, _ := getLimits(t, url+"/models/coder", ""); code != 401 {
+	if code, _ := getLimits(t, p.url+"/models/coder", ""); code != 401 {
 		t.Fatalf("no token: %d", code)
 	}
 }
 
 // With no catalog default for the task, the fixed model has no limits.
 func TestRunnerModelLimitsOfTheFixedModel(t *testing.T) {
-	url, runner, _, _ := placementTest(t, "")
-	code, out := getLimits(t, url+"/models/coder", runner)
+	p := placeEnv(t, map[string]*engineHost{"a": newEngineHost(24000, eng("usual", "ready", 9000))}, "")
+	code, out := getLimits(t, p.url+"/models/coder", p.runner)
 	if code != 200 || out["id"] != "coder" || len(out) != 1 {
 		t.Fatalf("fixed model: %d %v", code, out)
 	}

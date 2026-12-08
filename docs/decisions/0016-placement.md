@@ -70,8 +70,12 @@ person can make such a list with no Magi.
       artifact is in parts, `magi admin model-file`;
       `primitives/inference/README.md`, "More than one engine", "Model
       downloads").
-- [ ] The registry has models with no host in the name, and the routes of
-      the roles use them.
+- [x] The registry has models with no host in the name, and the routes of
+      the roles use them. A request goes to a host that has the model
+      loaded, or Magi loads it on a host with room, or the route goes on
+      to its next model (`inference` in `contracts/models.csil`,
+      `magi/compose/placement.go`; `docs/models.md`, "Placement";
+      `tools/models.py convert`; `magi admin models`).
 - [ ] Magi makes the placement from the roles and the reports of the
       hosts, and makes a new one when a host leaves.
 - [ ] The scoring head for the host question runs on a GPU that Magi

@@ -125,8 +125,18 @@ func (s *System) decideWith(ctx context.Context, mdl modelsapi.Model, state stri
 		}
 		key = k
 	}
-	// The host root: the base URL without /v1.
-	root := strings.TrimSuffix(strings.TrimRight(mdl.Endpoint.BaseUrl, "/"), "/v1")
+	// The host root: the base URL without /v1, or the host that the
+	// placement selects for a model of the inference hosts. A decision
+	// makes no room on a host: it must be fast.
+	root := strings.TrimSuffix(strings.TrimRight(deref(mdl.Endpoint.BaseUrl), "/"), "/v1")
+	done := func(int) {}
+	if pm := placedOf(mdl); pm != nil {
+		r, d, err := s.Router.Hosts.route(ctx, *pm, false)
+		if err != nil {
+			return magiapi.DecisionResponse{}, err
+		}
+		root, done = r, d
+	}
 	c := rpc.NewClient(root, rpc.StaticToken(key))
 	c.HTTP = &http.Client{Timeout: 60 * time.Second, Transport: s.Router.Transport}
 	iq := make([]inferenceapi.Question, len(qs))
@@ -145,6 +155,16 @@ func (s *System) decideWith(ctx context.Context, mdl modelsapi.Model, state stri
 	// The key of the model, never a token of the context: a turn has the
 	// service token of Magi in its context, and a model host must not get it.
 	res, err := inferenceapi.NewInferenceClient(c).Decide(rpc.WithToken(ctx, key), inferenceapi.DecideRequest{State: state, Questions: iq, Model: model})
+	// A refusal of the host (503) or no answer makes the placement read
+	// the host again.
+	switch code := rpc.CodeOf(err); {
+	case err == nil:
+		done(200)
+	case code == 0:
+		done(0)
+	default:
+		done(code)
+	}
 	if err != nil {
 		return magiapi.DecisionResponse{}, err
 	}

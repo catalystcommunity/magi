@@ -16,7 +16,7 @@ import (
 )
 
 func (f *fakePages) AdminInferenceHosts(context.Context, magiapi.AdminInferenceHostsRequest) (magiapi.AdminInferenceHostsResponse, error) {
-	return magiapi.AdminInferenceHostsResponse{Hosts: f.hosts, Release: f.hostRelease}, nil
+	return magiapi.AdminInferenceHostsResponse{Hosts: f.hosts, Release: f.hostRelease, Models: f.placed}, nil
 }
 
 // adminHosts are a host with a report and a host that did not answer.
@@ -87,6 +87,51 @@ func TestAdminHostsJSON(t *testing.T) {
 	if len(got) != 3 || got[0].Status == nil || *got[0].Status.Version != "abc123" || len(got[0].Status.ModelFiles) != 2 || *got[0].Status.ModelFiles[0].Sha256 != "0123456789abcdef0123" ||
 		got[1].Error == nil || *got[1].Error != "context deadline exceeded" {
 		t.Fatalf("hosts %+v", got)
+	}
+}
+
+// adminModels are a model with no host, a pinned agent that is off, and
+// a model that no host can run.
+func adminModels() []magiapi.AdminPlacedModel {
+	return []magiapi.AdminPlacedModel{
+		{Name: "gemma-4-12b", Model: "gemma-4-12b", Enabled: true, NeedMib: ptr(uint64(9000)), Hosts: []magiapi.AdminModelHost{
+			{Name: "alpha", State: "ready", InFlight: 2, FreeMib: ptr(uint64(7000))},
+			{Name: "beta", State: "room", FreeMib: ptr(uint64(24000))},
+			{Name: "delta", State: "no_room", FreeMib: ptr(uint64(2000))},
+			{Name: "gamma", State: "busy"},
+		}},
+		{Name: "claude-opus-5-5-cli", Model: "claude-opus-5-5", Pin: ptr("alpha"), Hosts: []magiapi.AdminModelHost{{Name: "alpha", State: "ready"}}},
+		{Name: "qwen3.8-27b-gsq", Model: "qwen3.8-27b-gsq", Enabled: true, Hosts: []magiapi.AdminModelHost{{Name: "beta", State: "starting"}}},
+		{Name: "big", Model: "big", Enabled: true, NeedMib: ptr(uint64(80000)), Hosts: []magiapi.AdminModelHost{}},
+	}
+}
+
+// admin models prints each model of the inference hosts with the hosts
+// that have it loaded or can load it; admin hosts prints the same table
+// after the hosts.
+func TestAdminModelsCommand(t *testing.T) {
+	c := jsonCLI(t, &fakePages{placed: adminModels()})
+	out := capture(t, func() error { return c.run("admin", []string{"models"}) })
+	want := "MODEL                ENGINE           ON   PIN    NEEDS      HOSTS\n" +
+		"gemma-4-12b          gemma-4-12b      on   -      9000 MiB   alpha: loaded, 2 in flight; beta: can load, 24000 MiB free; delta: no room, 2000 MiB free; gamma: busy with the work of its owner\n" +
+		"claude-opus-5-5-cli  claude-opus-5-5  off  alpha  ?          alpha: loaded, 0 in flight\n" +
+		"qwen3.8-27b-gsq      qwen3.8-27b-gsq  on   -      ?          beta: loading\n" +
+		"big                  big              on   -      80000 MiB  none\n"
+	if out != want {
+		t.Fatalf("admin models\n got:\n%s\nwant:\n%s", out, want)
+	}
+	hosts := capture(t, func() error { return c.run("admin", []string{"hosts"}) })
+	if hosts != "No inference host connected to this Magi since it started.\n\n"+want {
+		t.Fatalf("admin hosts with models:\n%s", hosts)
+	}
+	js := capture(t, func() error { return c.run("admin", []string{"models", "-json"}) })
+	var got []magiapi.AdminPlacedModel
+	if err := json.Unmarshal([]byte(js), &got); err != nil || len(got) != 4 || got[0].Hosts[1].State != "room" || *got[1].Pin != "alpha" {
+		t.Fatalf("admin models -json: %q %v", js, err)
+	}
+	none := jsonCLI(t, &fakePages{})
+	if out := capture(t, func() error { return none.run("admin", []string{"models"}) }); out != "The model catalog has no model of the inference hosts.\n" {
+		t.Fatalf("no models: %q", out)
 	}
 }
 

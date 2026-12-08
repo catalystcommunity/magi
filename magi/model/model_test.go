@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,5 +99,42 @@ func TestSamplingAndReasoning(t *testing.T) {
 	}
 	if _, _, err := FromAttributes(map[string]string{"sampling.temperature": "warm"}); err == nil {
 		t.Fatal("a bad number passed")
+	}
+}
+
+// A client with Place asks for the base URL of each attempt and tells the
+// end of each attempt with its status. A refused attempt goes again to the
+// endpoint of a new Place. An error of Place ends the call with no retry,
+// and the chain goes on to its next model.
+func TestPlace(t *testing.T) {
+	refuse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+		w.Write([]byte(`{"error":{"type":"not_loaded","message":"not loaded"}}`))
+	}))
+	defer refuse.Close()
+	serve := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"model":"gemma","choices":[{"message":{"role":"assistant","content":"hi"}}]}`))
+	}))
+	defer serve.Close()
+	bases := []string{refuse.URL, serve.URL}
+	var places int
+	var ends []int
+	c := &Client{Model: "gemma", Attempts: 2, HTTP: &http.Client{}, Place: func(context.Context) (string, func(int), error) {
+		b := bases[places]
+		places++
+		return b, func(status int) { ends = append(ends, status) }, nil
+	}}
+	m, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "hello"}}, nil, 10)
+	if err != nil || m.Content != "hi" || places != 2 || len(ends) != 2 || ends[0] != 503 || ends[1] != 200 {
+		t.Fatalf("chat = %+v %v; %d places, ends %v", m, err, places, ends)
+	}
+	none := &Client{Model: "nowhere", Attempts: 4, HTTP: &http.Client{}, Place: func(context.Context) (string, func(int), error) {
+		places++
+		return "", nil, errors.New("no host has nowhere loaded or room to load it")
+	}}
+	places = 0
+	m, err = Chain{none, {BaseURL: serve.URL, Model: "next", HTTP: serve.Client()}}.Chat(context.Background(), []Message{{Role: "user", Content: "hello"}}, nil, 10)
+	if err != nil || places != 1 || len(m.Skipped) != 1 || m.Skipped[0] != "nowhere: no host has nowhere loaded or room to load it" {
+		t.Fatalf("no place: %+v %v; %d places", m, err, places)
 	}
 }

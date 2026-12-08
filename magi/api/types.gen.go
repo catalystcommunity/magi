@@ -1099,10 +1099,29 @@ type AdminInferenceHost struct {
 type AdminInferenceHostsRequest struct {
 }
 
+// AdminModelHost represents a structured data type
+type AdminModelHost struct {
+	Name     string  `json:"name" yaml:"name"`
+	State    string  `json:"state" yaml:"state"`
+	InFlight uint64  `json:"in_flight" yaml:"in_flight"`
+	FreeMib  *uint64 `json:"free_mib,omitempty" yaml:"free_mib,omitempty"`
+}
+
+// AdminPlacedModel represents a structured data type
+type AdminPlacedModel struct {
+	Name    string           `json:"name" yaml:"name"`
+	Model   string           `json:"model" yaml:"model"`
+	Enabled bool             `json:"enabled" yaml:"enabled"`
+	Pin     *string          `json:"pin,omitempty" yaml:"pin,omitempty"`
+	NeedMib *uint64          `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	Hosts   []AdminModelHost `json:"hosts" yaml:"hosts"`
+}
+
 // AdminInferenceHostsResponse represents a structured data type
 type AdminInferenceHostsResponse struct {
 	Hosts   []AdminInferenceHost `json:"hosts" yaml:"hosts"`
 	Release *string              `json:"release,omitempty" yaml:"release,omitempty"`
+	Models  []AdminPlacedModel   `json:"models" yaml:"models"`
 }
 
 // PutRunnerPackageRequest represents a structured data type

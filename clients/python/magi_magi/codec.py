@@ -4837,9 +4837,78 @@ def _admin_inference_hosts_request_from_cbor(data: bytes) -> "AdminInferenceHost
 AdminInferenceHostsRequest.to_cbor = _admin_inference_hosts_request_to_cbor
 AdminInferenceHostsRequest.from_cbor = staticmethod(_admin_inference_hosts_request_from_cbor)
 
+def _encode_admin_model_host_value(v: "AdminModelHost") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_m["state"] = v.state
+    csil_x = v.free_mib
+    if csil_x is not None:
+        csil_m["free_mib"] = csil_x
+    csil_m["in_flight"] = v.in_flight
+    return csil_m
+
+def _decode_admin_model_host_value(tree: Any) -> "AdminModelHost":
+    tree = _csil_expect_map(tree)
+    return AdminModelHost(
+        name=_csil_expect_text(tree["name"]),
+        state=_csil_expect_text(tree["state"]),
+        in_flight=_csil_expect_uint(tree["in_flight"]),
+        free_mib=(None if tree.get("free_mib") is None else _csil_expect_uint(tree["free_mib"])),
+    )
+
+
+def _admin_model_host_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_model_host_value(self))
+
+
+def _admin_model_host_from_cbor(data: bytes) -> "AdminModelHost":
+    return _decode_admin_model_host_value(cbor_decode(data))
+
+
+AdminModelHost.to_cbor = _admin_model_host_to_cbor
+AdminModelHost.from_cbor = staticmethod(_admin_model_host_from_cbor)
+
+def _encode_admin_placed_model_value(v: "AdminPlacedModel") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.pin
+    if csil_x is not None:
+        csil_m["pin"] = csil_x
+    csil_m["name"] = v.name
+    csil_m["hosts"] = [_encode_admin_model_host_value(csil_e) for csil_e in v.hosts]
+    csil_m["model"] = v.model
+    csil_m["enabled"] = v.enabled
+    csil_x = v.need_mib
+    if csil_x is not None:
+        csil_m["need_mib"] = csil_x
+    return csil_m
+
+def _decode_admin_placed_model_value(tree: Any) -> "AdminPlacedModel":
+    tree = _csil_expect_map(tree)
+    return AdminPlacedModel(
+        name=_csil_expect_text(tree["name"]),
+        model=_csil_expect_text(tree["model"]),
+        enabled=_csil_expect_bool(tree["enabled"]),
+        pin=(None if tree.get("pin") is None else _csil_expect_text(tree["pin"])),
+        need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        hosts=[_decode_admin_model_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
+    )
+
+
+def _admin_placed_model_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_placed_model_value(self))
+
+
+def _admin_placed_model_from_cbor(data: bytes) -> "AdminPlacedModel":
+    return _decode_admin_placed_model_value(cbor_decode(data))
+
+
+AdminPlacedModel.to_cbor = _admin_placed_model_to_cbor
+AdminPlacedModel.from_cbor = staticmethod(_admin_placed_model_from_cbor)
+
 def _encode_admin_inference_hosts_response_value(v: "AdminInferenceHostsResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["hosts"] = [_encode_admin_inference_host_value(csil_e) for csil_e in v.hosts]
+    csil_m["models"] = [_encode_admin_placed_model_value(csil_e) for csil_e in v.models]
     csil_x = v.release
     if csil_x is not None:
         csil_m["release"] = csil_x
@@ -4850,6 +4919,7 @@ def _decode_admin_inference_hosts_response_value(tree: Any) -> "AdminInferenceHo
     return AdminInferenceHostsResponse(
         hosts=[_decode_admin_inference_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
         release=(None if tree.get("release") is None else _csil_expect_text(tree["release"])),
+        models=[_decode_admin_placed_model_value(csil_e) for csil_e in _csil_expect_array(tree["models"])],
     )
 
 

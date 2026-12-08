@@ -1335,10 +1335,32 @@ data class AdminInferenceHost(
 /** AdminInferenceHostsRequest record. */
 class AdminInferenceHostsRequest
 
+/** AdminModelHost record. */
+data class AdminModelHost(
+    val name: String,
+    val state: String,
+    // wire key: in_flight
+    val inFlight: ULong,
+    // wire key: free_mib
+    val freeMib: ULong? = null
+)
+
+/** AdminPlacedModel record. */
+data class AdminPlacedModel(
+    val name: String,
+    val model: String,
+    val enabled: Boolean,
+    val pin: String? = null,
+    // wire key: need_mib
+    val needMib: ULong? = null,
+    val hosts: List<AdminModelHost>
+)
+
 /** AdminInferenceHostsResponse record. */
 data class AdminInferenceHostsResponse(
     val hosts: List<AdminInferenceHost>,
-    val release: String? = null
+    val release: String? = null,
+    val models: List<AdminPlacedModel>
 )
 
 /** PutRunnerPackageRequest record. */

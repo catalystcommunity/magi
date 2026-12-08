@@ -3700,9 +3700,61 @@ export function toAdminInferenceHostsRequestCbor(v) {
 export function fromAdminInferenceHostsRequestCbor(bytes) {
     return fromAdminInferenceHostsRequestCborValue(decode(bytes));
 }
+export function toAdminModelHostCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    csilMap.set("state", v.state);
+    if (v.freeMib !== undefined)
+        csilMap.set("free_mib", v.freeMib);
+    csilMap.set("in_flight", v.inFlight);
+    return csilMap;
+}
+export function fromAdminModelHostCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        state: asString(requireKey(value, "state")),
+        inFlight: asNumber(requireKey(value, "in_flight")),
+        freeMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "free_mib")),
+    };
+}
+export function toAdminModelHostCbor(v) {
+    return encodeValue(toAdminModelHostCborValue(v));
+}
+export function fromAdminModelHostCbor(bytes) {
+    return fromAdminModelHostCborValue(decode(bytes));
+}
+export function toAdminPlacedModelCborValue(v) {
+    const csilMap = new Map();
+    if (v.pin !== undefined)
+        csilMap.set("pin", v.pin);
+    csilMap.set("name", v.name);
+    csilMap.set("hosts", v.hosts.map((csilE) => toAdminModelHostCborValue(csilE)));
+    csilMap.set("model", v.model);
+    csilMap.set("enabled", v.enabled);
+    if (v.needMib !== undefined)
+        csilMap.set("need_mib", v.needMib);
+    return csilMap;
+}
+export function fromAdminPlacedModelCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        model: asString(requireKey(value, "model")),
+        enabled: asBool(requireKey(value, "enabled")),
+        pin: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pin")),
+        needMib: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
+        hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminModelHostCborValue(csilE)),
+    };
+}
+export function toAdminPlacedModelCbor(v) {
+    return encodeValue(toAdminPlacedModelCborValue(v));
+}
+export function fromAdminPlacedModelCbor(bytes) {
+    return fromAdminPlacedModelCborValue(decode(bytes));
+}
 export function toAdminInferenceHostsResponseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("hosts", v.hosts.map((csilE) => toAdminInferenceHostCborValue(csilE)));
+    csilMap.set("models", v.models.map((csilE) => toAdminPlacedModelCborValue(csilE)));
     if (v.release !== undefined)
         csilMap.set("release", v.release);
     return csilMap;
@@ -3711,6 +3763,7 @@ export function fromAdminInferenceHostsResponseCborValue(value) {
     return {
         hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminInferenceHostCborValue(csilE)),
         release: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "release")),
+        models: asArray(requireKey(value, "models")).map((csilE) => fromAdminPlacedModelCborValue(csilE)),
     };
 }
 export function toAdminInferenceHostsResponseCbor(v) {

@@ -102,7 +102,9 @@ var usage = `usage: magi [--server URL] <command> [args]
                              the next requests (dismiss: no rule); a new decision
                              of a decided review replaces its rule
   admin hosts [-json]        admin: the inference hosts with their GPUs,
-                             engines, and model files
+                             engines, and model files, then the models
+  admin models [-json]       admin: each model of the inference hosts with the
+                             hosts that have it loaded or can load it
   admin model-file FILE [-name NAME]
                              operator: put a model file in the artifacts in
                              parts; prints the file of an inference host load

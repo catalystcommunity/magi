@@ -88,7 +88,10 @@ type ModelRouter struct {
 	// "inference"). A model whose key_ref is not here is skipped.
 	Keys      map[string]string
 	Transport http.RoundTripper
-	Log       *slog.Logger
+	// Hosts place the models of the inference hosts (placement.go). A
+	// model with inference is skipped without them.
+	Hosts *InferenceHosts
+	Log   *slog.Logger
 	// TTL is how long a selection stays in the cache (default 30 s).
 	TTL time.Duration
 
@@ -253,8 +256,22 @@ func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 		r.log().Warn("model catalog: sampling", "model", m.Name, "err", err)
 		return nil, false
 	}
-	return &model.Client{BaseURL: strings.TrimRight(m.Endpoint.BaseUrl, "/"), Model: m.Endpoint.Model, APIKey: key,
-		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep}, true
+	c := &model.Client{BaseURL: strings.TrimRight(deref(m.Endpoint.BaseUrl), "/"), Model: m.Endpoint.Model, APIKey: key,
+		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep}
+	if pm := placedOf(m); pm != nil {
+		if r.Hosts == nil || r.Hosts.Pool == nil {
+			r.log().Warn("model catalog: no inference hosts", "model", m.Name)
+			return nil, false
+		}
+		// Each attempt goes to the host that the placement selects. A
+		// model of a persona turn or of background work makes no room on
+		// a host: it loads only where the GPU memory is free.
+		c.Place = func(ctx context.Context) (string, func(int), error) {
+			root, done, err := r.Hosts.route(ctx, *pm, false)
+			return root + "/v1", done, err
+		}
+	}
+	return c, true
 }
 
 func (r *ModelRouter) log() *slog.Logger {
@@ -332,7 +349,7 @@ func (r *ModelRouter) Models(ctx context.Context, task string, sel *modelsapi.Se
 }
 
 // describeModels is the text of the tool list_models: the models that are
-// on, each with its host and GPU, and the first model of each task.
+// on, each with where it runs, and the first model of each task.
 func (s *System) describeModels(ctx context.Context) string {
 	r := s.Router
 	if r == nil || r.Catalog == nil {
@@ -357,11 +374,11 @@ func (s *System) describeModels(ctx context.Context) string {
 			continue
 		}
 		where := "a hosted provider"
-		if h := m.Attributes["host"]; h != "" {
-			where = "host " + h
-			if g := m.Attributes["gpu"]; g != "" {
-				where += ", GPU " + g
-			}
+		switch {
+		case m.Inference != nil && m.Inference.Host != nil:
+			where = "inference host " + *m.Inference.Host
+		case m.Inference != nil:
+			where = "an inference host that Magi selects"
 		}
 		fmt.Fprintf(&b, "- %s (%s): %s\n", m.Name, where, clip(m.Description, 240))
 	}
