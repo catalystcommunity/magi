@@ -106,7 +106,9 @@ startListening((w) => {
 // overlapCase is hands-free listening while a persona message "plays"
 // (speaking is set), with a fake check-overlap that answers DECISION. With
 // "stop" the speech becomes a turn; with "continue" it is a backchannel:
-// no turn, and the last check is final.
+// no turn, and the last check is final. The case waits for the end state,
+// not for a fixed time: under load the final check can come late. It fails
+// after 30 s, or at once when the end state can no longer come.
 const overlapCase = `
 import { startListening } from "/s/@/js/magi/web/src/listen.js";
 import { setSpeaking } from "/s/@/js/magi/web/src/speech.js";
@@ -115,14 +117,30 @@ const checks = [];
 magi.checkOverlap = async (r) => { checks.push(r); return { decision: "DECISION", words: "w", ack: 0, turn: 0, speechMs: 500, elapsedMs: 1 }; };
 setSpeaking("utt_playing");
 document.body.textContent = "WAITING";
-let turns = 0;
-const done = () => {
-  const finals = checks.filter((c) => c.final).length;
-  const ok = checks.length > 0 && checks.every((c) => c.message === "utt_playing" && c.audio.length > 44) &&
-    ("DECISION" === "stop" ? turns === 1 : turns === 0 && finals === 1);
-  document.body.textContent = (ok ? "PASS " : "FAIL ") + "checks=" + checks.length + " finals=" + finals + " turns=" + turns;
+let turns = 0, ended = false, settling = false;
+const finals = () => checks.filter((c) => c.final).length;
+const state = () => {
+  if (checks.some((c) => c.message !== "utt_playing" || c.audio.length <= 44)) return "lost";
+  if ("DECISION" === "stop") return turns > 1 ? "lost" : turns === 1 && checks.length > 0 ? "reached" : "wait";
+  return turns > 0 || finals() > 1 ? "lost" : finals() === 1 ? "reached" : "wait";
 };
-setTimeout(done, 7000);
+const end = (ok) => {
+  if (ended) return;
+  ended = true;
+  clearInterval(poll);
+  clearTimeout(limit);
+  document.body.textContent = (ok ? "PASS " : "FAIL ") + "checks=" + checks.length + " finals=" + finals() + " turns=" + turns;
+};
+const poll = setInterval(() => {
+  const s = state();
+  if (s === "lost") return end(false);
+  if (s !== "reached" || settling) return;
+  if ("DECISION" === "stop") return end(true);
+  // A turn can come after the final check: look again after 500 ms.
+  settling = true;
+  setTimeout(() => end(state() === "reached"), 500);
+}, 100);
+const limit = setTimeout(() => end(false), 30000);
 startListening(() => { turns++; }).catch((e) => { document.body.textContent = "FAIL " + e; });
 `
 
@@ -365,11 +383,13 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 		t.Fatalf("%s: %v", b, err)
 	}
 	defer func() { cancel(); cmd.Wait() }()
+	// The overlap case can wait 30 s for its end state, after the start of
+	// the browser: a loaded host needs time for both.
 	select {
 	case got := <-result:
 		return got
-	case <-time.After(30 * time.Second):
-		return "no result in 30 s"
+	case <-time.After(60 * time.Second):
+		return "no result in 60 s"
 	}
 }
 
