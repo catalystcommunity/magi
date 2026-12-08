@@ -236,6 +236,9 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if plan != "" {
 		instructions += "\n\n" + planNote + plan
 	}
+	if c := a.Vars["conflict.brief"]; c != "" && !ask {
+		instructions += "\n\n" + c
+	}
 	if err := os.WriteFile(instr, []byte(instructions), 0o600); err != nil {
 		return Result{}, err
 	}
@@ -311,7 +314,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
 	if !ask {
-		r.post(ctx, st, "The apprentice started.")
+		r.post(ctx, st, "The apprentice started."+rebaseRound(a.Vars))
 	}
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
@@ -457,6 +460,16 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		return Result{Outcome: "retry", Outputs: outputs}, nil
 	}
 	return Result{Outcome: "done", Outputs: outputs}, nil
+}
+
+// rebaseRound tells the person that a work round rebases the change after
+// a merge conflict, or it is "".
+func rebaseRound(vars map[string]string) string {
+	if vars["conflict.brief"] == "" {
+		return ""
+	}
+	return fmt.Sprintf(" It rebases the change onto the newest %s after a merge conflict (conflict round %s of %d). Then the change goes through the checks and the review again.",
+		vars["default_branch"], vars["conflict.rounds"], compose.MaxConflictRounds)
 }
 
 // statusLine matches a status line of the apprentice: "step 12, 30 tool
@@ -865,6 +878,10 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	// The checked change replaces the patch of a round that stopped.
 	out["work.patch"], out["work.patch.files"] = "", ""
 	out["check_output"], out["check.attempts"] = "", "0"
+	rebase, err := r.rebaseNote(ctx, a, st, out)
+	if err != nil {
+		return Result{}, err
+	}
 	hint := ""
 	if len(r.Cfg.Checker.Command) > 0 {
 		var must, edge string
@@ -937,6 +954,7 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		hint += "\n\n" + sum
 		reviewed = reviewed && verdict == "approve"
 	}
+	hint += rebase
 	gate, why := gateOf(a.Vars), ""
 	if gate == GateCI && !reviewed {
 		// The checks of the pull request do not read the change. When the
@@ -971,6 +989,32 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	r.note(ctx, st, "Checks passed."+readers+" Waiting for review.")
 	r.report(ctx, st, "normal", "Ready for review", review+hint)
 	return Result{Outcome: "pass", Outputs: out}, nil
+}
+
+// rebaseNote gives the part of the review request after a merge conflict
+// (compose.RebaseNote), and keeps the range diff as an artifact
+// (rebase.range_diff). The rebase is done when its checks pass: a later
+// work round gets no brief.
+func (r *Runner) rebaseNote(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, out map[string]string) (string, error) {
+	if a.Vars["conflict.brief"] != "" {
+		out["conflict.brief"], out["task.result"] = "", ""
+	}
+	if a.Vars["conflict.approved_head"] == "" {
+		return "", nil
+	}
+	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], compose.RangeDiffScript(a.Vars), 120000)
+	if err == nil && res.ExitCode != 0 {
+		err = errors.New(tail(string(res.Stdout)+string(res.Stderr), 500))
+	}
+	if err == nil {
+		d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "text/x-diff", Body: res.Stdout,
+			Labels: map[string]string{"kind": "range-diff"}})
+		if err != nil {
+			return "", fmt.Errorf("store range diff: %w", err)
+		}
+		out["rebase.range_diff"] = d.Digest
+	}
+	return compose.RebaseNote(a.Vars, string(res.Stdout), err), nil
 }
 
 // checkerFindings runs the checker on the tree of the branch. It gives the
@@ -1018,20 +1062,39 @@ func (r *Runner) merge(ctx context.Context, a magiapi.RunnerAssignment, st magia
 	if err := r.writeFile(ctx, env, w+"/upstream.bundle", bundle.Bundle); err != nil {
 		return Result{}, err
 	}
+	// The checked commit, not the branch: after a conflict, the branch has
+	// the newest default branch, and a second attempt of this step must
+	// merge the change again. -f drops what such an attempt left.
+	head := firstNonEmpty(a.Vars["head_commit"], branch)
 	res, err := r.exec(ctx, env, workdir, fmt.Sprintf(`set -e
 git fetch -q %[4]s/upstream.bundle +refs/heads/%[1]s:refs/remotes/upstream/%[1]s
-git checkout -q -B %[3]s %[2]s
+git checkout -q -f -B %[3]s %[2]s
 if ! git rebase -q refs/remotes/upstream/%[1]s; then git rebase --abort; echo MERGE_CONFLICT; exit 0; fi
-git rev-parse HEAD`, repo.DefaultBranch, branch, candidate(a.Run), shellQuote(w)), 120000)
+git rev-parse HEAD`, repo.DefaultBranch, shellQuote(head), candidate(a.Run), shellQuote(w)), 120000)
 	if err != nil {
 		return Result{}, err
 	}
-	if res.ExitCode != 0 || strings.Contains(string(res.Stdout), "MERGE_CONFLICT") {
-		r.report(ctx, st, "normal", "Merge failed", fmt.Sprintf("I could not merge %s onto the newest %s (upstream %.12s): there is a conflict.", branch, repo.DefaultBranch, sync.UpstreamCommit))
-		return Result{Outcome: "conflict", Outputs: map[string]string{"task.result": "conflict"}}, nil
+	if res.ExitCode != 0 {
+		return Result{}, fmt.Errorf("merge onto the newest %s (upstream %.12s): %s", repo.DefaultBranch, sync.UpstreamCommit, tail(string(res.Stdout)+string(res.Stderr), 2000))
+	}
+	if strings.Contains(string(res.Stdout), "MERGE_CONFLICT") {
+		// The work round after the conflict works on the newest default
+		// branch with the change applied as far as it applies.
+		res, err := r.exec(ctx, env, workdir, compose.ConflictScript(a.Vars["base_commit"], head, branch, "refs/remotes/upstream/"+repo.DefaultBranch, w+"/approved.patch"), 120000)
+		if err != nil {
+			return Result{}, err
+		}
+		if res.ExitCode != 0 {
+			return Result{}, fmt.Errorf("prepare the rebase after the conflict: %s", tail(string(res.Stdout)+string(res.Stderr), 2000))
+		}
+		c := compose.MergeConflict(a.Vars, repo.DefaultBranch, string(res.Stdout))
+		r.report(ctx, st, "normal", c.Title, c.Text)
+		return Result{Outcome: c.Outcome, Outputs: c.Outputs}, nil
 	}
 	commit := lastLine(string(res.Stdout))
-	out := map[string]string{"merge.commit": commit}
+	// The approved change is on the default branch now: a later review
+	// is not a review of a rebase.
+	out := map[string]string{"merge.commit": commit, "conflict.approved_base": "", "conflict.approved_head": ""}
 	r.note(ctx, st, "Merged as "+commit)
 	// The merge leaves as a bundle, so that any runner that can push
 	// publishes it.

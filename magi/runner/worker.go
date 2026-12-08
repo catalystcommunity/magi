@@ -132,6 +132,9 @@ func workerTask(a magiapi.RunnerAssignment, checkCommand string) string {
 		b.WriteString("\n" + resumeNote)
 	}
 	b.WriteString("\nTASK:\n\n" + taskText(a.Vars) + "\n")
+	if c := a.Vars["conflict.brief"]; c != "" {
+		b.WriteString("\n" + c)
+	}
 	if c := roundComment(a.Vars); c != "" {
 		b.WriteString("\nTHE REVIEW COMMENT OF THE EARLIER ROUND (do each item):\n" + c + "\n")
 	}

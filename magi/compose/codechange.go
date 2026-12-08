@@ -72,7 +72,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// that went wrong (a loop, no progress, stalled thinking). The work
 			// stays in the environment. A check failure here would start
 			// another work round, so a person decides first.
-			{Id: "blocked", Kind: "human", Prompt: ptr("The apprentice stopped (apprentice.status, apprentice.summary, apprentice.error), or the environment broke the checks (check.blocked). Resume to start another work round (the comment goes to the apprentice), check to run the checks on the work as it is, or reject."),
+			{Id: "blocked", Kind: "human", Prompt: ptr("The apprentice stopped (apprentice.status, apprentice.summary, apprentice.error), the environment broke the checks (check.blocked), or the merge met a conflict too many times (conflict.rounds, conflict.files). Resume to start another work round (the comment goes to the apprentice), check to run the checks on the work as it is, or reject."),
 				Outcomes: []string{"resume", "check", "reject"}, Next: map[string]string{"resume": "work", "check": "check", "reject": "cleanup"}},
 			// "guard-stop": the work round ended in a loop or a stall, and the
 			// checks failed on the change that it left.
@@ -90,7 +90,15 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			{Id: "merge-wait", Kind: "human", Prompt: ptr("Another task of this repository (merge.after) is between its merge and the default branch. This change merges after it. Magi looks again in one minute. No decision is necessary. stop: Magi stops this task."),
 				Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(60 * 1000)), TimeoutOutcome: ptr("check"),
 				Next: map[string]string{"check": "merge-turn", "stop": "cleanup"}},
-			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "cleanup", "build-failed": "cleanup"}, 2),
+			// "conflict": other tasks merged first and changed the same code.
+			// The merge step put the newest default branch in the work
+			// directory with the change applied as far as it applies, and a
+			// work round rebases the change (conflict.go). The rebased change
+			// can differ from the approved one, so it goes through the check
+			// and the review again. "blocked": the task had
+			// MaxConflictRounds such rounds, and a person decides. A run of
+			// an older revision of this definition still ends at a conflict.
+			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "work", "blocked": "blocked", "build-failed": "cleanup"}, 2),
 			task("release", "magi.release", map[string]string{"done": "publish", "skipped": "publish", "build-failed": "cleanup", "rolled-back": "cleanup", "fail": "cleanup"}, 3),
 			// Only a change that released and stayed healthy (or that has
 			// no release) goes to the upstream.
@@ -384,8 +392,12 @@ git rev-parse HEAD`, msg, a.Vars["base_commit"], branch)
 	}
 	out["check_output"] = ""
 	out["check.attempts"] = "0"
+	rebase, err := s.rebaseNote(ctx, a, out)
+	if err != nil {
+		return Result{}, err
+	}
 	note("Checks passed. Waiting for review.")
-	review := fmt.Sprintf("The checks passed. The change on %s is ready for your review. Tell me to approve, revise with a comment, or reject, or decide in the Tasks view.", branch)
+	review := fmt.Sprintf("The checks passed. The change on %s is ready for your review. Tell me to approve, revise with a comment, or reject, or decide in the Tasks view.%s", branch, rebase)
 	if base := a.Vars["base"]; base != "" {
 		// An eval run never merges: the grade of the eval decides, so the
 		// reviewer must not approve it.
@@ -404,6 +416,31 @@ git rev-parse HEAD`, msg, a.Vars["base_commit"], branch)
 	return Result{Outcome: "pass", Outputs: out}, nil
 }
 
+// rebaseNote gives the part of the review request after a merge conflict
+// (RebaseNote), and keeps the range diff as an artifact (rebase.range_diff).
+// The rebase is done when its checks pass: a later work round gets no brief.
+func (s *System) rebaseNote(ctx context.Context, a workflowapi.Assignment, out map[string]string) (string, error) {
+	if a.Vars["conflict.brief"] != "" {
+		out["conflict.brief"], out["task.result"] = "", ""
+	}
+	if a.Vars["conflict.approved_head"] == "" {
+		return "", nil
+	}
+	r, err := s.exec(ctx, a.Vars["environment"], a.Vars["workdir"], RangeDiffScript(a.Vars), 120000)
+	if err == nil && r.ExitCode != 0 {
+		err = fmt.Errorf("%s", tail(string(r.Stderr), 500))
+	}
+	if err == nil {
+		art, perr := s.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "text/x-diff", Body: r.Stdout, Owner: ptr(a.Owner),
+			Labels: map[string]string{"kind": "range-diff", "run": a.Run}})
+		if perr != nil {
+			return "", fmt.Errorf("store range diff: %w", perr)
+		}
+		out["rebase.range_diff"] = art.Digest
+	}
+	return RebaseNote(a.Vars, string(r.Stdout), err), nil
+}
+
 func (s *System) merge(ctx context.Context, a workflowapi.Assignment, note func(string)) (Result, error) {
 	// Merge onto the newest upstream commit, so publish is a fast-forward.
 	if st, ok := s.syncUpstream(ctx, a.Vars["repo"]); ok {
@@ -417,12 +454,40 @@ func (s *System) merge(ctx context.Context, a workflowapi.Assignment, note func(
 		return Result{}, err
 	}
 	if !m.Merged {
-		s.report(ctx, a, "normal", "Merge failed", fmt.Sprintf("I could not merge %s: %s", a.Vars["branch"], deref(m.Message)))
-		return Result{Outcome: "conflict", Outputs: map[string]string{"task.result": "conflict"}}, nil
+		note("Conflict: " + deref(m.Message))
+		return s.mergeConflict(ctx, a)
 	}
 	note("Merged as " + m.Commit)
 	s.report(ctx, a, "low", "Merged", fmt.Sprintf("I merged the change into %s as commit %.12s.", a.Vars["default_branch"], m.Commit))
-	return Result{Outcome: "done", Outputs: map[string]string{"task.result": "merged", "merge.commit": m.Commit}}, nil
+	return Result{Outcome: "done", Outputs: map[string]string{"task.result": "merged", "merge.commit": m.Commit,
+		"conflict.approved_base": "", "conflict.approved_head": ""}}, nil
+}
+
+// mergeConflict prepares the work round after a merge conflict in the
+// environment of the task: the newest default branch with the change of
+// the task applied as far as it applies (ConflictScript).
+func (s *System) mergeConflict(ctx context.Context, a workflowapi.Assignment) (Result, error) {
+	def := a.Vars["default_branch"]
+	b, err := s.Source.Bundle(ctx, sourceapi.BundleRequest{Repo: a.Vars["repo"], Refs: []string{def}})
+	if err != nil {
+		return Result{}, fmt.Errorf("bundle: %w", err)
+	}
+	if _, err := s.Execution.WriteFile(ctx, executionapi.WriteFileRequest{Environment: a.Vars["environment"], Path: "/work/upstream.bundle", Body: b.Bundle}); err != nil {
+		return Result{}, fmt.Errorf("write bundle: %w", err)
+	}
+	up := "refs/remotes/upstream/" + def
+	script := fmt.Sprintf("set -e\ngit fetch -q /work/upstream.bundle %s\n", shellQuote("+refs/heads/"+def+":"+up)) +
+		ConflictScript(a.Vars["base_commit"], firstNonEmpty(a.Vars["head_commit"], a.Vars["branch"]), a.Vars["branch"], up, "/work/approved.patch")
+	r, err := s.exec(ctx, a.Vars["environment"], a.Vars["workdir"], script, 120000)
+	if err != nil {
+		return Result{}, err
+	}
+	if r.ExitCode != 0 {
+		return Result{}, fmt.Errorf("prepare the rebase after the conflict: %s", tail(string(r.Stdout)+string(r.Stderr), 2000))
+	}
+	c := MergeConflict(a.Vars, def, string(r.Stdout))
+	s.report(ctx, a, "normal", c.Title, c.Text)
+	return Result{Outcome: c.Outcome, Outputs: c.Outputs}, nil
 }
 
 func (s *System) cleanup(ctx context.Context, a workflowapi.Assignment, note func(string)) (Result, error) {

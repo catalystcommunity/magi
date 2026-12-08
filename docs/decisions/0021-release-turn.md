@@ -13,14 +13,19 @@ Code gives the turn of a repository to one change at a time:
 - A change with the gate `task` merges, builds, and releases before it
   goes to the default branch (record 0018). It takes the turn of its
   repository at the step `merge-turn`, before its merge. It keeps the
-  turn until its change is on the default branch, or until the task
-  ends.
+  turn until its change is on the default branch, until its merge has a
+  conflict, or until the task ends.
 - A change with the gate `ci` or `review` releases after the merge of
   its pull request. It takes the turn at the step `rebuild-turn`. Then
   the runner builds the newest default branch (`rebuild`), and
   `pr-release` releases that build.
 - A change that does not get the turn waits, and looks again each
   minute. After 30 looks, its person gets a notice.
+- A change whose merge has a conflict gives the turn back. It goes back
+  to the work step for a rebase (`magi/README.md`, "Code-change
+  workflow"), and it takes the turn again at its next merge. A rebase
+  round can take hours: the other changes of the repository merge in
+  that time.
 - The workflow service gives the turn in one transaction (`complete`
   with `exclusive`). Two processes of Magi in a rollout cannot give it
   two times.

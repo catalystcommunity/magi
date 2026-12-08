@@ -139,6 +139,10 @@ class Worker:
         except (ValueError, TypeError) as e:
             self._complete(a, "fail", {}, f"invalid model var: {e}")
             return
+        if v.get("conflict.brief") and v.get("mode") != QUESTION:
+            # A merge conflict sent the change back: this round rebases it
+            # onto the newest default branch (magi/compose/conflict.go).
+            instructions += "\n\n" + v["conflict.brief"]
         task = Task(instructions=instructions, workdir=v.get("workdir") or "/work/repo",
                     check_command=v.get("check_command") or self.check_command or None,
                     check_output=v.get("check_output") or None, title=v.get("title") or None,

@@ -73,7 +73,7 @@ API in `contracts/magi.csil`, two clients, and the background workers.
 ```text
 prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merge -> release -> cleanup
               ^              |                   | revise                  |
-              +-- fail-checks+                   +--> work                 +-- conflict -> cleanup
+              +-- fail-checks+                   +--> work                 +-- conflict -> work (rebase round)
 ```
 
 - `prepare` creates an environment, moves the repository in as a Git bundle,
@@ -107,6 +107,31 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   get it: the tool `task_diff` gives a checked change only.
 - `review` waits for `decide` from the run owner. A message is not a
   decision.
+- `merge` merges the change onto the newest default branch. When a
+  different task merged first and changed the same code, the merge has a
+  conflict, and the task goes back to `work` (`compose/conflict.go`):
+  - The merge step moves the branch of the task to the newest default
+    branch. It applies the change of the task on it with a three-way
+    merge: a file with a conflict gets conflict markers. When the
+    three-way merge cannot start, it applies the hunks that apply.
+  - The work round gets the files with a conflict, the conflict hunks
+    (at most 6000 bytes), the commits of the default branch since the
+    base of the task with the files that each changed, and the
+    instruction to rebase the change and keep its intent
+    (`conflict.brief`). The ref `refs/magi/approved` and the var
+    `conflict.approved_head` keep the approved change.
+  - The task gives back the turn of its repository
+    (`docs/decisions/0021-release-turn.md`).
+  - The rebased change goes through `check` and `review` again. The
+    review request says that the change is a rebase after a conflict. It
+    shows the range diff between the approved patch and the new patch
+    (`git range-diff`, also the artifact `rebase.range_diff`).
+  - After 3 such rounds, the next conflict sends the task to `blocked`
+    with the reason. `resume` starts one more round, `reject` ends the
+    task.
+  - A task keeps the revision of the workflow of its start. A task that
+    started before this change still ends at a conflict, with the result
+    `conflict`.
 - `release` builds `magi-server` in the environment, pushes an image, and
   asks the release controller to roll it out. The controller rolls back a
   failed version. The step can resume after Magi itself restarts.
