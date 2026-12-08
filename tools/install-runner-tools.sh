@@ -2,7 +2,9 @@
 # Install the toolchains that runner sandboxes use, for the current user,
 # without root, into ~/.local/share/magi-runner-tools (TOOLS):
 #   go       Go GO_VERSION (go.dev, checked against its SHA-256)
-#   rust     Rust stable through rustup (CARGO_HOME and RUSTUP_HOME in TOOLS)
+#   rust     Rust stable through rustup (CARGO_HOME and RUSTUP_HOME in TOOLS),
+#            with the target x86_64-unknown-linux-musl: the release step
+#            builds the release controller as a static binary for it
 #   python   Python 3.13 (python-build-standalone) when python3 is older than 3.11
 #   csilgen  csilgen CSILGEN_VERSION with its generators (GitHub, checked
 #            against its SHA-256). A contract change needs it for
@@ -74,6 +76,11 @@ if ! "$CARGO_HOME/bin/cargo" --version >/dev/null 2>&1; then
   curl -fsSL -o "$tmp/rustup-init.sh" https://sh.rustup.rs
   sh "$tmp/rustup-init.sh" -y -q --no-modify-path --profile minimal --default-toolchain stable
   echo "installed $("$CARGO_HOME/bin/cargo" --version)"
+fi
+# The image of the release controller has no C library: its binary is
+# static, for musl (ServiceBuildScript in magi/compose/release.go).
+if ! "$CARGO_HOME/bin/rustup" target list --installed | grep -qx x86_64-unknown-linux-musl; then
+  "$CARGO_HOME/bin/rustup" target add x86_64-unknown-linux-musl
 fi
 
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && ! "$TOOLS/python/bin/python3" --version >/dev/null 2>&1; then
@@ -155,6 +162,7 @@ fi
 echo "tools in $TOOLS:"
 "$TOOLS/go/bin/go" version
 "$TOOLS/cargo/bin/cargo" --version
+"$TOOLS/cargo/bin/rustup" target list --installed | tr '\n' ' '; echo
 { "$TOOLS/python/bin/python3" --version 2>/dev/null || python3 --version; }
 [[ -x $TOOLS/csilgen/lib/csilgen ]] && "$TOOLS/csilgen/lib/csilgen" --version
 [[ -x $TOOLS/postgres/bin/postgres ]] && "$TOOLS/postgres/bin/postgres" --version

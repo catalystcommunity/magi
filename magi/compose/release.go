@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,11 +34,8 @@ type ReleaseConfig struct {
 	PullRegistry string // address in image references, such as localhost:30500
 	Username     string
 	Password     string
-	BaseImage    string
-	// CBaseImage is the base of the image of the release controller: a
-	// Rust program that needs the C library.
-	CBaseImage string
-	Target     string // release target name of the magi Deployment
+	BaseImage    string // the base of each image: static binaries only
+	Target       string // release target name of the magi Deployment
 }
 
 // controllerService is the release controller (primitives/release). A
@@ -146,13 +144,12 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	// The services that the change touches and that the runner built go
 	// first: Magi is their client, and the preflight of Magi runs against
 	// them (primitives/release: "List a server before its clients").
-	images, missing, err := s.serviceImages(ctx, rc, a, tag, note)
+	images, refused, err := s.serviceImages(ctx, rc, a, tag, note)
 	if err != nil {
 		return Result{}, err
 	}
-	if missing != "" {
-		msg := "I did not release this change: it changes services that the release cannot roll out with Magi: " + missing +
-			". Magi alone would be a new client of an old service. Nothing was released or published."
+	if refused != "" {
+		msg := "I did not release this change: " + refused + " Nothing was released or published."
 		s.report(ctx, a, "normal", "Release failed", msg)
 		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
 	}
@@ -242,8 +239,10 @@ var serviceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
 // service is a Go primitive with primitives/<name>/cmd/<name>; a different
 // name is not built (the person deploys it). "all services" builds each Go
 // primitive. The release controller ("release") is a Rust program: cargo
-// builds it for linux/amd64 with the C library (its base image is
-// CBaseImage), and only when it is named.
+// builds it only when it is named, as a static binary for
+// x86_64-unknown-linux-musl. Its image has the static base of the Go
+// services, with no C library. A build against the C library of the host
+// would not start on that base, or on a base with an older C library.
 func ServiceBuildScript(work string, names []string) string {
 	var list []string
 	for _, n := range names {
@@ -259,8 +258,15 @@ mkdir -p "$work/out"
 names="%[2]s"
 case " $names " in *" release "*)
   if [ -f primitives/release/Cargo.toml ]; then
-    (cd primitives/release && cargo build -q --release --locked --target x86_64-unknown-linux-gnu \
-      && cp "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu/release/magi-release" "$work/out/svc-release")
+    musl=x86_64-unknown-linux-musl
+    if ! ls "$(rustc --print target-libdir --target $musl 2>/dev/null)"/libstd-*.rlib >/dev/null 2>&1; then
+      echo "The Rust target $musl is not installed. The release controller must build as a static binary for it. Run tools/install-runner-tools.sh on the runner: it adds the target." >&2
+      exit 1
+    fi
+    # ring has C code. With no musl-gcc, the C compiler of the host builds it.
+    command -v musl-gcc >/dev/null || export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-cc}"
+    (cd primitives/release && cargo build -q --release --locked --target $musl \
+      && cp "${CARGO_TARGET_DIR:-target}/$musl/release/magi-release" "$work/out/svc-release")
     echo "BUILT release"
   fi ;;
 esac
@@ -301,8 +307,10 @@ func IsCommit(s string) bool {
 // Each service of requiredServices must have a build and a target: a
 // release of Magi alone would put a new client in front of an old service,
 // and the release controller cannot roll back an item that it never got.
-// missing names the services that do not; the release must not start.
-func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) (images []releaseapi.TargetImage, missing string, err error) {
+// The build of the release controller must be a static binary
+// (staticBinary). refused tells why the release must not start; nothing
+// was pushed then.
+func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
 	names := requiredServices(a.Vars)
 	if len(names) == 0 {
 		return nil, "", nil
@@ -325,21 +333,29 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		}
 	}
 	if len(lacks) > 0 {
-		return nil, strings.Join(lacks, ", "), nil
+		return nil, "it changes services that the release cannot roll out with Magi: " + strings.Join(lacks, ", ") +
+			". Magi alone would be a new client of an old service.", nil
 	}
-	var out []releaseapi.TargetImage
+	bodies := map[string][]byte{}
 	for _, n := range names {
 		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["build.service."+n]})
 		if err != nil {
 			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
 		}
-		base := rc.BaseImage
-		if n == controllerService {
-			if base = rc.CBaseImage; base == "" {
-				return nil, "", fmt.Errorf("no base image for the release controller (MAGI_IMAGE_BASE_CC)")
-			}
+		bodies[n] = got.Body
+	}
+	// The other services are Go programs that the build script builds
+	// with CGO_ENABLED=0. The controller is built by cargo: a build
+	// against the C library of the host would fail at start on the static
+	// base, and then each rollout of the controller would roll back.
+	if b, ok := bodies[controllerService]; ok {
+		if err := staticBinary(b); err != nil {
+			return nil, fmt.Sprintf("the build of the release controller is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for x86_64-unknown-linux-musl: tools/install-runner-tools.sh adds that Rust target to a runner.", err), nil
 		}
-		digest, err := pushImage(ctx, rc, base, "magi/"+n, tag, got.Body)
+	}
+	var out []releaseapi.TargetImage
+	for _, n := range names {
+		digest, err := pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, bodies[n])
 		if err != nil {
 			return nil, "", fmt.Errorf("push image of %s: %w", n, err)
 		}
@@ -347,6 +363,33 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		out = append(out, releaseapi.TargetImage{Target: n, Image: fmt.Sprintf("%s/magi/%s:%s@%s", rc.PullRegistry, n, tag, digest)})
 	}
 	return out, "", nil
+}
+
+// staticBinary checks that b is an x86-64 ELF executable that needs no
+// dynamic loader and no shared library: it has no PT_INTERP segment and no
+// DT_NEEDED entry. A static PIE (the default of the musl target of Rust)
+// has a dynamic section with no DT_NEEDED entry, and passes.
+func staticBinary(b []byte) error {
+	f, err := elf.NewFile(bytes.NewReader(b))
+	if err != nil {
+		return fmt.Errorf("not an ELF file: %w", err)
+	}
+	if f.Class != elf.ELFCLASS64 || f.Machine != elf.EM_X86_64 {
+		return fmt.Errorf("an ELF file for %s %s, not for x86-64", f.Class, f.Machine)
+	}
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_INTERP {
+			return fmt.Errorf("it has a program interpreter (PT_INTERP): it is dynamically linked")
+		}
+	}
+	libs, err := f.ImportedLibraries()
+	if err != nil {
+		return fmt.Errorf("read the dynamic section: %w", err)
+	}
+	if len(libs) > 0 {
+		return fmt.Errorf("it needs the shared libraries %s (DT_NEEDED)", strings.Join(libs, ", "))
+	}
+	return nil
 }
 
 // releasedAfter gives a release that succeeded after the time ms, when
