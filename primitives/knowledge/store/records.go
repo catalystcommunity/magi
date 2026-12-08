@@ -17,9 +17,10 @@ import (
 // parser of PostgreSQL reads "CI/CD" as one token (a file), and a search
 // for "ci" does not match it. "CI CD" after it gives the words "ci" and
 // "cd". The original text stays, so a URL or a path matches as before.
+// The function is in schema.sql, because the describe column of entities
+// uses it too.
 func withSlashParts(t string) string {
-	return `(SELECT concat_ws(' ', t, (SELECT string_agg(replace(m[1], '/', ' '), ' ') FROM regexp_matches(t, '\S*/\S*', 'g') m))
-		FROM (SELECT ` + t + ` t) s)`
+	return `knowledge_slash_parts(` + t + `)`
 }
 
 // entitySearch and claimSearch compute search_text in an UPDATE of the

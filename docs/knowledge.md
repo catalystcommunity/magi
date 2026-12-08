@@ -213,6 +213,54 @@ that a model that writes the search did not help. Thus links are made when
 data comes in, and the search is simple. Embedding search is the next step
 when a test set shows that it is necessary.
 
+### Search speed
+
+A person and the personas search all the time, so a search must feel
+instant. On the development installation (2026-12-08: 4,318 entities, 6,164
+claims) a search with text took 170 to 540 ms ("magi" 538 ms). The cause:
+the store computed the score for each entity that matched, with the
+description (`to_tsvector` of the summary and the `is-a` values) and the
+count of links computed for each row. The match also had
+`OR word_similarity(...) OR EXISTS (...)`, so PostgreSQL read all entities
+and did not use the indexes. `EXPLAIN (ANALYZE, BUFFERS)` on a database
+with 10 times the data showed a sequential scan of 45,000 entities and
+two subplans for each of 5,000 matches.
+
+Now the search has two steps:
+
+1. Candidates from indexes: the full-text match of the entity and of its
+   current `is-a` claims, the labels that are whole words of the text, and
+   the labels that are similar to the whole text (`%` of `pg_trgm`). A
+   first rank from two stored columns keeps the best 300 of the full-text
+   candidates. The label candidates stay: a named thing is never cut.
+2. The full score of above (five parts, unchanged) for the candidates
+   only.
+
+The stored columns of an entity are `describe` (the tsvector of the summary
+and of the current `is-a` values) and `links` (the count of current links).
+Triggers change them in the transaction of each change of the entity or of
+a claim. The score uses `describe` when the caller can read all the `is-a`
+claims of the entity. Else it computes the description of the claims that
+the caller can read, as before. It counts at most 8 links: the link part
+is at most 2, and ln(8) is more than 2.
+
+`about` runs its queries at the same time. `neighbors` reads one depth at a
+time and stops at the limit: before, it read the whole neighborhood of an
+entity with thousands of links. The admin view of an entity calls `about`
+and `neighbors` at the same time.
+
+The benchmark of the knowledge primitive (README, "Speed") seeds 10 times
+the data of the development installation. The p95 of a search with text
+went from 200 to 530 ms to 10 to 25 ms (all) and from 140 to 330 ms to 2 to
+25 ms (a normal principal). A long question with many common words takes
+about 50 ms. The p95 of `about` went from 108 ms to 14 ms, and of
+`neighbors` (depth 3, limit 100) from 85 ms to 5 ms.
+
+The candidates change the matches in two cases (README, "Limits"). A label
+that is similar to a word of a long question, and has no word of it, is
+not always found. When more than 300 entities match, an entity whose label
+is similar to the text, but not whole words of it, can be cut.
+
 ## Note taker
 
 A persona model can say "I recorded it" and not call a tool. A small local

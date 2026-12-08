@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
 
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
 )
@@ -50,8 +54,8 @@ func (s *Store) claimTime(at *uint64, includeEnded bool, args *[]any) string {
 }
 
 // isaClaims are the current is-a claims of entity e that the caller can
-// read (ISAVIS): what the entity is ("forum for communities").
-const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' AND c.status = 'current' AND ISAVIS`
+// read ($ISAVIS): what the entity is ("forum for communities").
+const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' AND c.status = 'current' AND $ISAVIS`
 
 // entityScore ranks an entity for the words of a question. A label that
 // is similar to a part of the text adds up to 2: a whole name ("Corndogs")
@@ -91,22 +95,102 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 //
 // The description part also has the parts of the words with a slash
 // (withSlashParts): "CI" is a word of the description "CI/CD system".
-var entityScore = `ts_rank(e.search, to_tsquery('english', $Q))
-	+ least(ln(greatest(1, (SELECT count(*) FROM claims c WHERE (c.subject = e.id OR c.object = e.id) AND c.object <> c.subject
-		AND c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > $NOW) AND ISAVIS))), 2.0)
-	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), lower($TEXT)) ELSE 0 END
-	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN ' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ') > 0
+//
+// The score uses two columns that the store keeps (schema.sql): describe,
+// the description of all owners, and links, the count of current links of
+// all owners. describe is the description for a caller that can read all
+// is-a claims of the entity. Else describeVisible computes the description
+// of the claims that the caller can read, as before. The link part counts
+// at most 8 links: ln(8) is more than the limit 2. An entity with links 0
+// or 1 has the link part 0 for each caller, because a caller sees at most
+// links current links.
+//
+// p is one row with the query (q), the text in lower case (t), the text as
+// words with a space before and after each word (n), and the distinct
+// tsqueries of the words (ws). $DESCCOUNT is the count of the ws that the
+// description d.v matches (descCount).
+var entityScore = `ts_rank(e.search, p.q)
+	+ CASE WHEN e.links <= 1 THEN 0 ELSE least(ln(greatest(1, (SELECT count(*) FROM (
+		SELECT 1 FROM claims c WHERE c.subject = e.id AND c.object <> e.id AND $LINKTIME AND $ISAVIS
+		UNION ALL SELECT 1 FROM claims c WHERE c.object = e.id AND c.subject <> e.id AND $LINKTIME AND $ISAVIS
+		LIMIT 8) l))), 2.0) END
+	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), p.t) ELSE 0 END
+	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN p.n) > 0
 		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END
-		FROM (SELECT trim(regexp_replace(lower(e.label), '[^[:alnum:]]+', ' ', 'g')) n) l)
-	+ 1.5 * (SELECT count(*) FROM (SELECT to_tsvector('english', ` + withSlashParts(`concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') `+isaClaims+`))`) + `) v) d,
-		unnest((SELECT array_agg(DISTINCT x) FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0)) q WHERE d.v @@ q)`
+		FROM (SELECT ` + nameLabel + ` n) l)
+	+ 1.5 * (SELECT $DESCCOUNT FROM (SELECT $DESCRIBE v) d)`
+
+// describeVisible is the description of e for a caller that cannot read
+// all current is-a claims of e.
+var describeVisible = `CASE WHEN NOT EXISTS (SELECT 1 FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' AND c.status = 'current' AND NOT $ISAVIS)
+	THEN e.describe ELSE to_tsvector('english', ` + withSlashParts(`concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') `+isaClaims+`))`) + `) END`
+
+// nameLabel is the label of e as words: lower case, one space between the
+// alphanumeric parts. The index entities_name has the same expression.
+const nameLabel = `trim(regexp_replace(lower(e.label), '[^[:alnum:]]+', ' ', 'g'))`
+
+// entityPrerank is entityScore without the label parts, from the stored
+// columns only. It selects the candidates of a text that matches many
+// entities ("magi" matches thousands). It is not less than the description
+// and link parts of entityScore.
+const entityPrerank = `ts_rank(e.search, p.q) + least(ln(greatest(1, e.links)), 2.0) + 1.5 * ($PRECOUNT)`
+
+// descCount is the SQL count of the tsqueries in p.ws that the tsvector v
+// matches. ws has at most n items: one for each distinct word that is not
+// a stop word. An item past the end is NULL and adds 0. It is a sum and not
+// a subquery, because the search computes it for thousands of rows.
+func descCount(v string, n int) string {
+	terms := []string{"0"}
+	for i := range n {
+		terms = append(terms, fmt.Sprintf("coalesce((%s @@ p.ws[%d])::int, 0)", v, i+1))
+	}
+	return strings.Join(terms, " + ")
+}
+
+// entityCandidates is the count of the entities with the highest
+// entityPrerank that get the full score.
+func entityCandidates(limit int) int { return max(300, 2*limit) }
+
+// entityQuery is the entity query of a text. Its candidates are:
+//   - found: the entities whose search text matches, and the entities with
+//     a current is-a claim that matches and that the caller can read. Only
+//     the entityCandidates(LIMIT) of them with the highest entityPrerank.
+//   - named: the entities whose label is whole words of the text (the name
+//     part), with an index on nameLabel. A name is thus never cut from the
+//     found entities. It uses the first 128 words, and names of at most 8
+//     words.
+//   - like_label: the entities whose label is similar to the whole text (the
+//     % operator of pg_trgm, with the index on the label).
+//
+// entityScore ranks only these. An entity is a candidate only when it
+// matches as before: its search text, a visible is-a claim, or a label
+// similar to a part of the text (word_similarity 0.6 or more).
+var entityQuery = `WITH p AS MATERIALIZED (SELECT to_tsquery('english', $Q) q, lower($TEXT) t,
+		' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ' n,
+		ARRAY(SELECT DISTINCT x FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0) ws,
+		string_to_array(trim(regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g')), ' ') words),
+	found AS (
+		SELECT e.id, ` + entityPrerank + ` r FROM entities e, p WHERE e.search @@ to_tsquery('english', $Q) AND $COND
+		UNION ALL
+		SELECT e.id, ` + entityPrerank + ` FROM entities e, p WHERE e.id IN (SELECT c.subject FROM claims c WHERE c.relation = 'is-a'
+			AND c.status = 'current' AND c.search @@ to_tsquery('english', $Q) AND $ISAVIS) AND NOT e.search @@ to_tsquery('english', $Q) AND $COND),
+	named AS (
+		SELECT e.id FROM entities e, p WHERE ` + nameLabel + ` = ANY(ARRAY(SELECT array_to_string(p.words[i:j], ' ')
+			FROM p, generate_series(1, least(cardinality(p.words), 128)) i, generate_series(i, least(i + 7, cardinality(p.words))) j))
+			AND length(` + nameLabel + `) >= 4 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND),
+	like_label AS (
+		SELECT e.id FROM entities e, p WHERE lower(e.label) % lower($TEXT) AND length(e.label) >= 3 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND)
+	SELECT e.id, ($SCORE)::float8 AS score FROM entities e, p
+	WHERE e.id IN (SELECT id FROM (SELECT id FROM found ORDER BY r DESC LIMIT $CANDIDATES) f UNION SELECT id FROM named UNION SELECT id FROM like_label)
+	ORDER BY score DESC LIMIT $LIMIT`
 
 const latestProcedure = `NOT r.retracted AND NOT EXISTS (SELECT 1 FROM procedures n WHERE n.name = r.name AND n.owners = r.owners AND n.revision > r.revision AND NOT n.retracted)`
 
 // Search finds records with any of the words of the text (full-text
 // search), entities whose label is similar to a part of the text, and
 // entities whose is-a claims match (entityScore ranks them). Without text
-// it gives the records that changed last.
+// it gives the records that changed last. The queries of the record types
+// run at the same time.
 func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchResponse, error) {
 	out := api.SearchResponse{Hits: []api.Hit{}, Entities: []api.Entity{}, Claims: []api.Claim{}, Episodes: []api.Episode{}, Procedures: []api.Procedure{}}
 	want := func(t string) bool { return len(in.Types) == 0 || slices.Contains(in.Types, t) }
@@ -137,7 +221,9 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 	if want("procedure") {
 		parts = append(parts, part{"procedure", "procedures", "r", latestProcedure, `ts_rank(r.search, to_tsquery('english', $Q))`})
 	}
-	for _, p := range parts {
+	hits := make([][]api.Hit, len(parts))
+	queries := make([]func() error, len(parts))
+	for i, p := range parts {
 		args := []any{}
 		named := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
 		cond := p.cond
@@ -152,41 +238,49 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 		}
 		cond += " AND " + access(w, p.alias, false, &args)
 		var sql string
-		if q == "" {
+		switch {
+		case q == "":
 			sql = fmt.Sprintf(`SELECT %s.id, 0::float8 FROM %s %s WHERE %s ORDER BY %s.updated_ms DESC LIMIT %d`, p.alias, p.table, p.alias, cond, p.alias, in.Limit)
-		} else {
+		case p.typ == "entity":
+			vis := access(w, "c", false, &args)
+			describe := "e.describe"
+			if !w.All {
+				describe = describeVisible
+			}
+			words := strings.Split(q, " | ")
+			score := strings.NewReplacer("$DESCCOUNT", descCount("d.v", len(words)), "$DESCRIBE", describe, "$LINKTIME", `c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > `+named(s.now())+`)`).Replace(p.score)
+			sql = strings.NewReplacer("$SCORE", score, "$PRECOUNT", descCount("e.describe", len(words)), "$COND", cond, "$CANDIDATES", fmt.Sprint(entityCandidates(in.Limit)), "$LIMIT", fmt.Sprint(in.Limit)).Replace(entityQuery)
+			sql = strings.ReplaceAll(sql, "$ISAVIS", vis)
+			sql = strings.ReplaceAll(sql, "$Q", named(q))
+			sql = strings.ReplaceAll(sql, "$TEXT", named(in.Text))
+			sql = strings.ReplaceAll(sql, "$WORDS", named(words))
+		default:
 			score := strings.ReplaceAll(p.score, "$Q", named(q))
-			if strings.Contains(score, "$TEXT") {
-				score = strings.ReplaceAll(score, "$TEXT", named(in.Text))
-			}
 			match := fmt.Sprintf(`%s.search @@ to_tsquery('english', %s)`, p.alias, named(q))
-			if p.typ == "entity" {
-				score = strings.ReplaceAll(score, "$WORDS", named(strings.Split(q, " | ")))
-				score = strings.ReplaceAll(score, "$NOW", named(s.now()))
-				match = fmt.Sprintf(`(%s OR (length(e.label) >= 3 AND word_similarity(lower(e.label), lower(%s)) >= 0.6)
-					OR EXISTS (SELECT 1 %s AND c.search @@ to_tsquery('english', %s)))`, match, named(in.Text), isaClaims, named(q))
-				vis := access(w, "c", false, &args)
-				score, match = strings.ReplaceAll(score, "ISAVIS", vis), strings.ReplaceAll(match, "ISAVIS", vis)
-			}
 			sql = fmt.Sprintf(`SELECT id, score FROM (SELECT %s.id, (%s)::float8 AS score FROM %s %s WHERE %s AND %s) x ORDER BY score DESC LIMIT %d`,
 				p.alias, score, p.table, p.alias, cond, match, in.Limit)
 		}
-		rows, err := s.DB.Query(ctx, sql, args...)
-		if err != nil {
-			return out, err
-		}
-		for rows.Next() {
-			h := api.Hit{Type: p.typ}
-			if err := rows.Scan(&h.Id, &h.Score); err != nil {
-				rows.Close()
-				return out, err
+		queries[i] = func() error {
+			rows, err := s.DB.Query(ctx, sql, args...)
+			if err != nil {
+				return err
 			}
-			out.Hits = append(out.Hits, h)
+			defer rows.Close()
+			for rows.Next() {
+				h := api.Hit{Type: p.typ}
+				if err := rows.Scan(&h.Id, &h.Score); err != nil {
+					return err
+				}
+				hits[i] = append(hits[i], h)
+			}
+			return rows.Err()
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return out, err
-		}
+	}
+	if err := parallel(queries...); err != nil {
+		return out, err
+	}
+	for _, h := range hits {
+		out.Hits = append(out.Hits, h...)
 	}
 	slices.SortStableFunc(out.Hits, func(a, b api.Hit) int {
 		switch {
@@ -241,7 +335,9 @@ func (s *Store) claims(ctx context.Context, w Who, cond string, args ...any) ([]
 }
 
 // About gives an entity with its claims, the entities that they name, its
-// episodes and procedures, the evidence, and the open disputes.
+// episodes and procedures, the evidence, and the open disputes. The queries
+// run at the same time: the queries of the entities, the evidence, and the
+// disputes select the claims again in a subquery.
 func (s *Store) About(ctx context.Context, w Who, id string, at *uint64, includeEnded bool) (api.AboutResponse, error) {
 	var out api.AboutResponse
 	e, err := s.Entity(ctx, s.DB, w, id)
@@ -249,82 +345,118 @@ func (s *Store) About(ctx context.Context, w Who, id string, at *uint64, include
 		return out, err
 	}
 	out.Entity = e
-	args := []any{e.Id}
-	cond := `(c.subject = $1 OR c.object = $1) AND ` + s.claimTime(at, includeEnded, &args)
-	if out.Claims, err = s.claims(ctx, w, cond, args...); err != nil {
-		return out, err
-	}
-	var other, subjects []string
-	subjects = append(subjects, e.Id)
-	for _, c := range out.Claims {
-		subjects = append(subjects, c.Id)
-		other = append(other, c.Subject)
-		if c.Object != nil {
-			other = append(other, *c.Object)
-		}
-	}
-	other = slices.DeleteFunc(Set(other), func(x string) bool { return x == e.Id })
-	if out.Related, err = s.Entities(ctx, s.DB, w, other); err != nil {
-		return out, err
-	}
-	args = []any{e.Id}
-	if out.Episodes, err = collect(ctx, s.DB, scanEpisode, `SELECT `+episodeCols+` FROM episodes p WHERE $1 = ANY(p.entities) AND p.status = 'current' AND `+
-		access(w, "p", false, &args)+` ORDER BY p.started_ms DESC LIMIT 20`, args...); err != nil {
-		return out, err
-	}
-	args = []any{e.Id}
-	if out.Procedures, err = collect(ctx, s.DB, scanProcedure, `SELECT `+procedureCols+` FROM procedures r WHERE $1 = ANY(r.entities) AND `+latestProcedure+` AND `+
-		access(w, "r", false, &args)+` ORDER BY r.updated_ms DESC LIMIT 20`, args...); err != nil {
-		return out, err
-	}
-	if out.Evidence, err = collect(ctx, s.DB, scanEvidence, `SELECT `+evidenceCols+` FROM evidence v WHERE v.subject = ANY($1) AND NOT v.retracted ORDER BY v.created_ms`, subjects); err != nil {
-		return out, err
-	}
-	args = []any{subjects, w.Subject}
-	out.Disputes, err = collect(ctx, s.DB, scanDispute, `SELECT `+disputeCols+` FROM disputes d WHERE d.record = ANY($1) AND d.state = 'open'
-		AND (d.by_subject = $2 OR `+access(w, "d", true, &args)+`) ORDER BY d.created_ms`, args...)
+	claimArgs := []any{e.Id}
+	claimCond := `(c.subject = $1 OR c.object = $1) AND ` + s.claimTime(at, includeEnded, &claimArgs)
+	claimCond += ` AND ` + access(w, "c", false, &claimArgs)
+	claimIDs := `SELECT c.id FROM claims c WHERE ` + claimCond
+	err = parallel(func() (err error) {
+		out.Claims, err = collect(ctx, s.DB, scanClaim, `SELECT `+claimCols+` FROM claims c WHERE `+claimCond+` ORDER BY c.created_ms`, claimArgs...)
+		out.Claims = s.ended(out.Claims)
+		return err
+	}, func() (err error) {
+		args := slices.Clone(claimArgs)
+		// An array, so that the plan looks up each entity by its key.
+		out.Related, err = collect(ctx, s.DB, scanEntity, `SELECT `+entityCols+` FROM entities e WHERE e.id = ANY(ARRAY(
+			SELECT CASE WHEN c.subject = $1 THEN c.object ELSE c.subject END FROM claims c WHERE `+claimCond+`))
+			AND e.id <> $1 AND e.status = 'current' AND `+access(w, "e", false, &args), args...)
+		return err
+	}, func() (err error) {
+		args := []any{e.Id}
+		out.Episodes, err = collect(ctx, s.DB, scanEpisode, `SELECT `+episodeCols+` FROM episodes p WHERE $1 = ANY(p.entities) AND p.status = 'current' AND `+
+			access(w, "p", false, &args)+` ORDER BY p.started_ms DESC LIMIT 20`, args...)
+		return err
+	}, func() (err error) {
+		args := []any{e.Id}
+		out.Procedures, err = collect(ctx, s.DB, scanProcedure, `SELECT `+procedureCols+` FROM procedures r WHERE $1 = ANY(r.entities) AND `+latestProcedure+` AND `+
+			access(w, "r", false, &args)+` ORDER BY r.updated_ms DESC LIMIT 20`, args...)
+		return err
+	}, func() (err error) {
+		out.Evidence, err = collect(ctx, s.DB, scanEvidence, `SELECT `+evidenceCols+` FROM evidence v WHERE (v.subject = $1 OR v.subject IN (`+claimIDs+`))
+			AND NOT v.retracted ORDER BY v.created_ms`, claimArgs...)
+		return err
+	}, func() (err error) {
+		args := append(slices.Clone(claimArgs), w.Subject)
+		by := len(args)
+		out.Disputes, err = collect(ctx, s.DB, scanDispute, `SELECT `+disputeCols+` FROM disputes d WHERE (d.record = $1 OR d.record IN (`+claimIDs+`)) AND d.state = 'open'
+			AND (d.by_subject = $`+fmt.Sprint(by)+` OR `+access(w, "d", true, &args)+`) ORDER BY d.created_ms`, args...)
+		return err
+	})
 	return out, err
 }
 
+// parallel runs fs at the same time and returns their errors.
+func parallel(fs ...func() error) error {
+	errs := make([]error, len(fs))
+	var wg sync.WaitGroup
+	for i, f := range fs {
+		wg.Go(func() { errs[i] = f() })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
 // Neighbors gives the entities at most depth current claims from an entity,
-// and the claims between them.
+// and the claims between them. It reads one depth at a time and stops at
+// limit entities (the entity itself is the first). Thus the nearest
+// entities come first, and an entity with thousands of links does not read
+// all the entities of its neighborhood.
 func (s *Store) Neighbors(ctx context.Context, w Who, id, relation string, depth, limit int) (api.NeighborsResponse, error) {
 	out := api.NeighborsResponse{Entities: []api.Entity{}, Claims: []api.Claim{}}
 	e, err := s.Entity(ctx, s.DB, w, id)
 	if err != nil {
 		return out, err
 	}
-	args := []any{e.Id, depth, relation}
-	vis := access(w, "c", false, &args)
-	t := s.claimTime(nil, false, &args)
-	args = append(args, limit)
-	rows, err := s.DB.Query(ctx, fmt.Sprintf(`WITH RECURSIVE hood(id, d) AS (
-			SELECT $1::text, 0
-			UNION
-			SELECT CASE WHEN c.subject = h.id THEN c.object ELSE c.subject END, h.d + 1
-			FROM hood h JOIN claims c ON (c.subject = h.id OR c.object = h.id) AND c.object IS NOT NULL
-				AND ($3 = '' OR c.relation = $3) AND %s AND %s
-			WHERE h.d < $2
-		) SELECT id FROM hood GROUP BY id ORDER BY min(d) LIMIT $%d`, vis, t, len(args)), args...)
-	if err != nil {
-		return out, err
-	}
-	var ids []string
-	for rows.Next() {
-		var x string
-		if err := rows.Scan(&x); err != nil {
-			rows.Close()
+	ids := []string{e.Id}
+	for d, ring := 1, ids; d <= depth && len(ids) < limit && len(ring) > 0; d++ {
+		if ring, err = s.ring(ctx, w, ring, ids, relation, limit-len(ids)); err != nil {
 			return out, err
 		}
-		ids = append(ids, x)
+		ids = append(ids, ring...)
 	}
-	rows.Close()
 	if out.Entities, err = s.Entities(ctx, s.DB, w, ids); err != nil {
 		return out, err
 	}
-	args = []any{nonNil(ids), relation}
+	args := []any{nonNil(ids), relation}
 	out.Claims, err = s.claims(ctx, w, `c.subject = ANY($1) AND c.object = ANY($1) AND ($2 = '' OR c.relation = $2) AND `+s.claimTime(nil, false, &args), args...)
 	return out, err
+}
+
+// ring gives at most n entities that a current claim that w can read links
+// to an entity of from, and that are not in seen.
+func (s *Store) ring(ctx context.Context, w Who, from, seen []string, relation string, n int) ([]string, error) {
+	args := []any{from, seen, relation}
+	vis := access(w, "c", false, &args)
+	t := s.claimTime(nil, false, &args)
+	args = append(args, 0)
+	sql := fmt.Sprintf(`SELECT x FROM (
+			SELECT c.object x FROM claims c WHERE c.subject = ANY($1) AND c.object IS NOT NULL AND ($3 = '' OR c.relation = $3) AND %[1]s AND %[2]s
+			UNION ALL
+			SELECT c.subject FROM claims c WHERE c.object = ANY($1) AND ($3 = '' OR c.relation = $3) AND %[1]s AND %[2]s
+		) n WHERE NOT x = ANY($2) LIMIT $%[3]d`, vis, t, len(args))
+	// Two claims can link the same entity: read more rows until there are
+	// n entities or no more rows.
+	for rows := n; ; rows *= 4 {
+		args[len(args)-1] = rows
+		r, err := s.DB.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		xs, err := pgx.CollectRows(r, pgx.RowTo[string])
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		have := map[string]bool{}
+		for _, x := range xs {
+			if !have[x] {
+				have[x] = true
+				out = append(out, x)
+			}
+		}
+		if len(out) >= n || len(xs) < rows {
+			return out[:min(n, len(out))], nil
+		}
+	}
 }
 
 // Timeline gives the episodes, claims, and changes in a period, of one

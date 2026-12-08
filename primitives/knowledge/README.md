@@ -108,10 +108,80 @@ The integration tests make a new database for each test and drop it after.
 They use the real HTTP transport and the generated client. They skip when
 `MAGI_TEST_DATABASE_URL` is not set.
 
+## Speed
+
+`search` computes the full score of an entity (`entityScore`) only for a
+few hundred candidates. The candidates come from indexes:
+
+- The entities whose search text matches, and the entities with a current
+  `is-a` claim that matches. A first rank from stored columns selects the
+  best 300 of them (two times the limit when the limit is more than 150).
+- The entities whose label is whole words of the text. Thus a named thing
+  is always a candidate.
+- The entities whose label is similar to the whole text (the `%` operator
+  of `pg_trgm`).
+
+Each entity has two stored columns for the search. `describe` is the
+tsvector of the summary and of the values of the current `is-a` claims.
+`links` is the count of the current links. Triggers change them in the
+transaction of each change. The first start after an upgrade computes
+them for the existing rows.
+
+The queries of the record types run at the same time. `about` runs its
+queries at the same time. `neighbors` reads one depth at a time and stops
+at the limit.
+
+The benchmark seeds 10 times the data of the development installation of
+2026-12-08: 45,000 entities and 60,000 claims (18,000 `is-a` claims, 6,000
+values, and 36,000 links with a long-tail degree: "Magi" has 4,700 links).
+There are 12 users and 2 groups, and 20% of the records have readers. It
+measures the time of the store call, 30 times for each query. "all" is a
+call with `all`. "user" is a normal principal: the owner of 40% of the
+records and a member of the two groups. Search has limit 20. About and
+neighbors (depth 3, limit 100) use "Magi" and two other things.
+
+| Call | Access | p95 before (ms) | p50 after (ms) | p95 after (ms) |
+| --- | --- | --- | --- | --- |
+| search: one word | all | 352.9 | 14.7 | 18.3 |
+| search: two words | all | 531.6 | 11.8 | 24.9 |
+| search: name | all | 279.7 | 2.2 | 10.0 |
+| search: installation ("magi") | all | 483.2 | 14.2 | 15.8 |
+| search: question | all | 1359.9 | 49.5 | 52.4 |
+| search: no match | all | 197.3 | 1.7 | 1.9 |
+| about | all | 107.5 | 0.4 | 14.1 |
+| neighbors depth 3 | all | 84.8 | 1.6 | 2.3 |
+| search: one word | user | 215.6 | 15.3 | 17.7 |
+| search: two words | user | 311.2 | 14.1 | 24.9 |
+| search: name | user | 156.0 | 6.1 | 13.2 |
+| search: installation ("magi") | user | 324.6 | 16.6 | 18.2 |
+| search: question | user | 1100.6 | 32.5 | 45.1 |
+| search: no match | user | 140.7 | 0.7 | 1.9 |
+| about | user | 49.5 | 0.4 | 10.1 |
+| neighbors depth 3 | user | 59.7 | 1.7 | 5.4 |
+
+Run the benchmark (PostgreSQL 18 on the development machine, 16 cores):
+
+```sh
+tools/test-db.sh -- sh -c 'cd primitives/knowledge && GOWORK=off go test -count=1 -tags knowledgebench -run TestSearchBenchmark -v ./store'
+```
+
+`TestSearchSpeed` is a normal database test with the same data and fewer
+rounds. It fails when a p95 is more than 200 ms.
+
 ## Limits
 
 - The search is full-text (English) and similar-label search. There is no
   embedding search yet.
+- The similar-label candidates compare a label with the whole text. For a
+  text of one to three words, they find the labels that the search found
+  before. For a longer question, a label that is similar to a word of the
+  question ("Riveria" for "Rivera") is not always found when the label has
+  no word of the question.
+- When more than 300 entities match, the first rank does not use the label
+  parts. Thus an entity whose label is similar to the text, but not whole
+  words of it, can be cut. A name is never cut.
+- A question with many common words is slower. A question that matches
+  10,000 entities takes about 50 ms.
 - `magi` does not yet keep a group for the audience of each shared persona.
 - An investigation does not yet record episodes or procedures (see
   `docs/knowledge.md`, "Investigations").

@@ -116,8 +116,19 @@ func (s *Store) migrate(ctx context.Context) error {
 			WHERE search_text = '' OR (search_text LIKE '%/%' AND search_text <> `+entitySearch+`)`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE claims c SET search_text = `+claimSearch+`
-			WHERE c.search_text = '' OR (c.search_text LIKE '%/%' AND c.search_text <> `+claimSearch+`)`)
+		if _, err := tx.Exec(ctx, `UPDATE claims c SET search_text = `+claimSearch+`
+			WHERE c.search_text = '' OR (c.search_text LIKE '%/%' AND c.search_text <> `+claimSearch+`)`); err != nil {
+			return err
+		}
+		// The rows of the schema before links and describe have NULL in
+		// them. The triggers keep them after this (schema.sql).
+		if _, err := tx.Exec(ctx, `WITH n AS (SELECT x id, count(*) n FROM claims c, LATERAL (VALUES (c.subject), (c.object)) v(x)
+				WHERE c.status = 'current' AND c.object IS NOT NULL AND c.object <> c.subject GROUP BY x)
+			UPDATE entities e SET links = coalesce(n.n, 0) FROM entities f LEFT JOIN n ON n.id = f.id
+			WHERE f.id = e.id AND e.links IS NULL`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE entities SET describe = knowledge_describe(id, summary) WHERE describe IS NULL`)
 		return err
 	})
 }
@@ -174,16 +185,17 @@ func (s *Store) Principals(ctx context.Context, subject string) ([]string, error
 	return append([]string{subject}, gs...), err
 }
 
-// Set returns the sorted, unique, non-empty items of v.
+// Set returns the sorted, unique, non-empty items of v. It sorts first:
+// About gives it thousands of IDs for an entity with many links.
 func Set(v []string) []string {
 	out := []string{}
 	for _, x := range v {
-		if x = strings.TrimSpace(x); x != "" && !slices.Contains(out, x) {
+		if x = strings.TrimSpace(x); x != "" {
 			out = append(out, x)
 		}
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 // access is an SQL condition on the columns owners and readers of alias t.

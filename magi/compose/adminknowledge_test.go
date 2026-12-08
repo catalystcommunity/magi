@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -95,5 +96,54 @@ func TestAdminKnowledge(t *testing.T) {
 	}
 	if _, err := mc.AdminKnowledgeEntity(admin, magiapi.AdminKnowledgeEntityRequest{Id: "clm_gift"}); rpc.CodeOf(err) != 400 {
 		t.Fatalf("a claim id: %v", err)
+	}
+}
+
+// TestAdminKnowledgeEntityAtSameTime: the entity view calls about and
+// neighbors at the same time. Each fake waits until the other one started:
+// calls one after the other fail. An error of about is the error of the
+// view.
+func TestAdminKnowledgeEntityAtSameTime(t *testing.T) {
+	bike := knowledgeapi.Entity{Id: "ent_bike", Kind: "thing", Label: "Bike", Owners: []string{"user:alice@example.local"}}
+	started := map[string]chan struct{}{"about": make(chan struct{}), "neighbors": make(chan struct{})}
+	var missing bool
+	meet := func(op, other string) error {
+		close(started[op])
+		select {
+		case <-started[other]:
+			return nil
+		case <-time.After(5 * time.Second):
+			return rpc.Unavailable("%s did not start while %s ran", other, op)
+		}
+	}
+	knowledge := map[string]func(context.Context, []byte) ([]byte, error){
+		"about": func(context.Context, []byte) ([]byte, error) {
+			if err := meet("about", "neighbors"); err != nil {
+				return nil, err
+			}
+			if missing {
+				return nil, rpc.NotFound("no entity")
+			}
+			return knowledgeapi.EncodeAboutResponse(knowledgeapi.AboutResponse{Entity: bike, Claims: []knowledgeapi.Claim{}, Related: []knowledgeapi.Entity{}})
+		},
+		"neighbors": func(context.Context, []byte) ([]byte, error) {
+			if err := meet("neighbors", "about"); err != nil {
+				return nil, err
+			}
+			return knowledgeapi.EncodeNeighborsResponse(knowledgeapi.NeighborsResponse{Entities: []knowledgeapi.Entity{bike}, Claims: []knowledgeapi.Claim{}})
+		},
+	}
+	_, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"KnowledgeService": knowledge,
+	})
+	admin := as("user:admin@example.local")
+	e, err := mc.AdminKnowledgeEntity(admin, magiapi.AdminKnowledgeEntityRequest{Id: bike.Id})
+	if err != nil || e.Entity.Id != bike.Id {
+		t.Fatalf("entity: %+v %v", e, err)
+	}
+	started = map[string]chan struct{}{"about": make(chan struct{}), "neighbors": make(chan struct{})}
+	missing = true
+	if _, err := mc.AdminKnowledgeEntity(admin, magiapi.AdminKnowledgeEntityRequest{Id: bike.Id}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("about not found: want 404, got %v", err)
 	}
 }
