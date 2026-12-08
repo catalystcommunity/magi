@@ -635,6 +635,14 @@ func (h *Host) check(ctx context.Context) {
 		if now.Sub(h.quietFrom) >= time.Duration(h.cfg.Rules.QuietFor) {
 			h.log.Info("machine quiet")
 			h.busy = ""
+			// Magi skips a host with an engine that stopped for the
+			// owner. A reason that stays after the owner's work ended
+			// keeps the host out of the placement for good.
+			for _, sl := range h.slots {
+				if strings.HasPrefix(sl.reason, "machine busy: ") {
+					sl.reason = ""
+				}
+			}
 		}
 	}
 	for i, sl := range h.slots[1:] {

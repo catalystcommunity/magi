@@ -103,6 +103,32 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(new["remove"], ["coder-lab"])
         self.assertEqual(warnings, ["coder-studio: a different engine model than coder-lab; it keeps its name, pinned to studio"])
 
+    def test_a_name_with_the_last_part_of_the_host(self):
+        # The hosts are rig0-lab and rig0-studio; the names end with lab
+        # and studio only.
+        old = {"models": [entry("gemma-4-12b-studio", "rig0-studio", "gemma-4-12b", attributes={"gpu_mib": "9000"}),
+                          entry("gemma-4-12b-lab", "rig0-lab", "gemma-4-12b"),
+                          entry("qwen3.6-35b-a3b-lab", "rig0-lab", "qwen3.6-35b-a3b"),
+                          entry("claude-opus-5-5-cli", "rig0-studio", "claude-opus-5-5", tags=["agent"])],
+               "tasks": [{"task": "persona-turn", "selector": {"name": "gemma-4-12b-lab"}},
+                         {"task": "step.code-change.work", "selector": {"name": "qwen3.6-35b-a3b-lab"}}]}
+        warnings = []
+        new = tool.convert(old, warn=warnings.append)
+        by = {m["name"]: m for m in new["models"]}
+        self.assertEqual(sorted(by), ["claude-opus-5-5-cli", "gemma-4-12b", "qwen3.6-35b-a3b"])
+        self.assertEqual(by["gemma-4-12b"]["inference"], {"need_mib": 9000})
+        self.assertEqual(by["claude-opus-5-5-cli"]["inference"], {"host": "rig0-studio"})
+        self.assertEqual([t["selector"]["name"] for t in new["tasks"]], ["gemma-4-12b", "qwen3.6-35b-a3b"])
+        self.assertEqual(new["remove"], ["gemma-4-12b-lab", "gemma-4-12b-studio", "qwen3.6-35b-a3b-lab"])
+        self.assertEqual(warnings, [])
+
+    def test_a_name_with_no_part_of_the_host_is_a_warning(self):
+        old = {"models": [entry("gemma-big", "rig0-lab", "gemma-4-12b"), entry("gemma-4-12b", "rig0-studio", "gemma-4-12b")]}
+        warnings = []
+        new = tool.convert(old, warn=warnings.append)
+        self.assertEqual(sorted(m["name"] for m in new["models"]), ["gemma-4-12b", "gemma-big"])
+        self.assertEqual(warnings, ["gemma-big: the name has no part of the host rig0-lab; it keeps its name"])
+
     def test_the_output_is_a_valid_catalog(self):
         # Each model of the new form builds with the types of the client,
         # with a model file too.

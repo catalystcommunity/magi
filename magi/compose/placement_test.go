@@ -493,6 +493,19 @@ func TestPlacementSkipsABusyHost(t *testing.T) {
 	if code, body := p.call(t, "gemma-4-12b"); code != 503 || !strings.Contains(body, "(a: busy)") {
 		t.Fatalf("only a busy host: %d %s", code, body)
 	}
+
+	// The owner's work ended: no engine runs, the state is not "busy",
+	// and an engine still tells why it stopped. The host is in the
+	// placement again, and a load starts the engine.
+	e := newEngineHost(24000, eng("gemma-4-12b", "off", 9000))
+	e.engines[0].Reason = ptr("machine busy: process rustc is running")
+	p = placeEnv(t, map[string]*engineHost{"e": e}, "", freeModel("gemma-4-12b", 9000))
+	if code, body := p.call(t, "gemma-4-12b"); code != 200 {
+		t.Fatalf("a host that was busy earlier: %d %s", code, body)
+	}
+	if loads, _, chats := e.seen(); len(loads) != 1 || chats["gemma-4-12b"] != 1 {
+		t.Fatalf("a host that was busy earlier: loads %+v chats %v", loads, chats)
+	}
 }
 
 // A pinned model goes only to its host: a command-line agent that the
