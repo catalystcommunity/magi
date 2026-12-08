@@ -100,15 +100,16 @@ first model of its route. That model is the scoring head
 route of `decide.host` has the scoring head first. The decision models of
 the task `decide` come after it: the adapter `gemma-4-e4b-decide`.
 
-1. At 11:19 local time, a person stopped the inference host service on
-   `ht0-gamelt1`.
+1. At 11:19 local time, the operator (a coding agent) stopped the
+   inference host service on `ht0-gamelt1`.
 2. Approximately 70 seconds later, Magi logged "inference host left; each
    of its roles has a loaded model". The placement showed `decide.host` on
    `gemma-4-e4b-decide` (`lab-nas`), with the state `ready`. The role
    always had a loaded model. Thus Magi opened no incident and sent no
    notice.
-3. At 11:22, the person started the service again. In less than 60
-   seconds, `decide.host` was on the scoring head on `ht0-gamelt1` again.
+3. At 11:22, the operator (a coding agent) started the service again. In
+   less than 60 seconds, `decide.host` was on the scoring head on
+   `ht0-gamelt1` again.
    The controller stopped no engine and moved no engine for it.
 
 The hosts measured these GPU memory needs, and Magi learned them (PR 107,
