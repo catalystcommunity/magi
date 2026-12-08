@@ -15,8 +15,10 @@ import (
 )
 
 // placer tells an inference host to load a model (decision record 0016).
-// A host with more than one engine runs one of them, and refuses a request
-// for a model of a different engine with the error type "not_loaded".
+// A host with more than one engine starts an engine for a load, next to
+// the engines that run when the GPU memory permits. It refuses a request
+// for a model of an engine that it did not load with the error type
+// "not_loaded".
 type placer struct {
 	// Hold is how long the host keeps the model after its last request.
 	// A code change has no model call while its checks run, so the hold is
@@ -43,6 +45,16 @@ func notLoaded(body []byte) bool {
 		} `json:"error"`
 	}
 	return json.Unmarshal(body, &e) == nil && e.Error.Type == "not_loaded"
+}
+
+// engineFor gives the status of the engine of the host that serves model.
+func engineFor(st inferenceapi.Status, model string) (inferenceapi.EngineStatus, bool) {
+	for _, e := range st.Engines {
+		if slices.Contains(e.Models, model) {
+			return e, true
+		}
+	}
+	return inferenceapi.EngineStatus{}, false
 }
 
 // load makes the host of m run the engine of m, and waits until the engine
@@ -78,16 +90,19 @@ func (p *placer) load(ctx context.Context, m *runnerModel) error {
 	}
 	deadline := time.Now().Add(p.Wait)
 	for {
+		e, ok := engineFor(st, m.Model)
 		switch {
-		case !slices.Contains(st.Models, m.Model):
-			// A different load came after this one.
-			return fmt.Errorf("load %s: the host runs %s", m.Model, st.Model)
-		case st.State == "ready":
+		case !ok:
+			return fmt.Errorf("load %s: the host has no engine for it", m.Model)
+		case e.State == "ready":
 			return nil
-		case st.State == "busy" || st.State == "off":
-			// The machine is busy with the work of its owner, or the engine
-			// did not start.
-			return fmt.Errorf("load %s: the host is %s: %s", m.Model, st.State, deref(st.Reason))
+		case st.State == "busy":
+			// The machine became busy with the work of its owner.
+			return fmt.Errorf("load %s: the host is busy: %s", m.Model, deref(st.Reason))
+		case e.State == "off" || e.State == "stopping":
+			// The engine did not start, or a later load stopped it to make
+			// room.
+			return fmt.Errorf("load %s: the engine is %s: %s", m.Model, e.State, deref(e.Reason))
 		case time.Now().After(deadline):
 			return fmt.Errorf("load %s: not ready after %s", m.Model, p.Wait)
 		}

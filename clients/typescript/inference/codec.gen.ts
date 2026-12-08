@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Answer, DecideRequest, DecideResponse, Gpu, HostHelloRequest, HostHelloResponse, HostPackageRequest, HostPackageResponse, HostUpdate, LoadRequest, ModelFile, Question, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import type { Answer, DecideRequest, DecideResponse, Download, EngineStatus, Gpu, HostHelloRequest, HostHelloResponse, HostModelFileRequest, HostModelFileResponse, HostPackageRequest, HostPackageResponse, HostUpdate, LoadFile, LoadRequest, ModelFile, Question, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -532,6 +532,76 @@ export function fromModelFileCbor(bytes: Uint8Array): ModelFile {
   return fromModelFileCborValue(decode(bytes));
 }
 
+export function toEngineStatusCborValue(v: EngineStatus): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("port", v.port);
+  csilMap.set("model", v.model);
+  csilMap.set("state", v.state);
+  csilMap.set("models", v.models);
+  if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  if (v.needMib !== undefined) csilMap.set("need_mib", v.needMib);
+  if (v.usedMib !== undefined) csilMap.set("used_mib", v.usedMib);
+  csilMap.set("in_flight", v.inFlight);
+  if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
+  if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
+  if (v.holdUntilMs !== undefined) csilMap.set("hold_until_ms", v.holdUntilMs);
+  return csilMap;
+}
+
+export function fromEngineStatusCborValue(value: CborValue): EngineStatus {
+  return {
+    model: asString(requireKey(value, "model")),
+    models: asArray(requireKey(value, "models")).map((csilE) => asString(csilE)),
+    state: asString(requireKey(value, "state")),
+    port: asNumber(requireKey(value, "port")),
+    inFlight: asNumber(requireKey(value, "in_flight")),
+    lastUsedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "last_used_ms")),
+    startedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
+    usedMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "used_mib")),
+    needMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
+    holdUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
+    reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+  };
+}
+
+export function toEngineStatusCbor(v: EngineStatus): Uint8Array {
+  return encodeValue(toEngineStatusCborValue(v));
+}
+
+export function fromEngineStatusCbor(bytes: Uint8Array): EngineStatus {
+  return fromEngineStatusCborValue(decode(bytes));
+}
+
+export function toDownloadCborValue(v: Download): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("done", v.done);
+  csilMap.set("path", v.path);
+  csilMap.set("total", v.total);
+  csilMap.set("models", v.models);
+  csilMap.set("sha256", v.sha256);
+  csilMap.set("artifact", v.artifact);
+  return csilMap;
+}
+
+export function fromDownloadCborValue(value: CborValue): Download {
+  return {
+    artifact: asString(requireKey(value, "artifact")),
+    sha256: asString(requireKey(value, "sha256")),
+    path: asString(requireKey(value, "path")),
+    done: asNumber(requireKey(value, "done")),
+    total: asNumber(requireKey(value, "total")),
+    models: asArray(requireKey(value, "models")).map((csilE) => asString(csilE)),
+  };
+}
+
+export function toDownloadCbor(v: Download): Uint8Array {
+  return encodeValue(toDownloadCborValue(v));
+}
+
+export function fromDownloadCbor(bytes: Uint8Array): Download {
+  return fromDownloadCborValue(decode(bytes));
+}
+
 export function toStatusCborValue(v: Status): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.gpus !== undefined) csilMap.set("gpus", v.gpus.map((csilE): CborValue => toGpuCborValue(csilE)));
@@ -539,15 +609,13 @@ export function toStatusCborValue(v: Status): CborValue {
   csilMap.set("state", v.state);
   if (v.models !== undefined) csilMap.set("models", v.models);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  csilMap.set("engines", v.engines.map((csilE): CborValue => toEngineStatusCborValue(csilE)));
   if (v.version !== undefined) csilMap.set("version", v.version);
-  if (v.loadable !== undefined) csilMap.set("loadable", v.loadable);
+  csilMap.set("downloads", v.downloads.map((csilE): CborValue => toDownloadCborValue(csilE)));
   csilMap.set("in_flight", v.inFlight);
-  if (v.engineMib !== undefined) csilMap.set("engine_mib", v.engineMib);
-  if (v.startedMs !== undefined) csilMap.set("started_ms", v.startedMs);
   if (v.modelFiles !== undefined) csilMap.set("model_files", v.modelFiles.map((csilE): CborValue => toModelFileCborValue(csilE)));
   if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
   if (v.updateError !== undefined) csilMap.set("update_error", v.updateError);
-  if (v.holdUntilMs !== undefined) csilMap.set("hold_until_ms", v.holdUntilMs);
   return csilMap;
 }
 
@@ -558,12 +626,10 @@ export function fromStatusCborValue(value: CborValue): Status {
     model: asString(requireKey(value, "model")),
     inFlight: asNumber(requireKey(value, "in_flight")),
     lastUsedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "last_used_ms")),
-    startedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "started_ms")),
+    engines: asArray(requireKey(value, "engines")).map((csilE) => fromEngineStatusCborValue(csilE)),
+    downloads: asArray(requireKey(value, "downloads")).map((csilE) => fromDownloadCborValue(csilE)),
     gpus: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromGpuCborValue(csilE)))(mapGet(value, "gpus")),
-    engineMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "engine_mib")),
     models: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "models")),
-    loadable: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "loadable")),
-    holdUntilMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_until_ms")),
     modelFiles: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromModelFileCborValue(csilE)))(mapGet(value, "model_files")),
     version: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "version")),
     updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
@@ -618,8 +684,33 @@ export function fromWarmRequestCbor(bytes: Uint8Array): WarmRequest {
   return fromWarmRequestCborValue(decode(bytes));
 }
 
+export function toLoadFileCborValue(v: LoadFile): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("size", v.size);
+  csilMap.set("sha256", v.sha256);
+  csilMap.set("artifact", v.artifact);
+  return csilMap;
+}
+
+export function fromLoadFileCborValue(value: CborValue): LoadFile {
+  return {
+    artifact: asString(requireKey(value, "artifact")),
+    sha256: asString(requireKey(value, "sha256")),
+    size: asNumber(requireKey(value, "size")),
+  };
+}
+
+export function toLoadFileCbor(v: LoadFile): Uint8Array {
+  return encodeValue(toLoadFileCborValue(v));
+}
+
+export function fromLoadFileCbor(bytes: Uint8Array): LoadFile {
+  return fromLoadFileCborValue(decode(bytes));
+}
+
 export function toLoadRequestCborValue(v: LoadRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.file !== undefined) csilMap.set("file", toLoadFileCborValue(v.file));
   csilMap.set("model", v.model);
   if (v.holdSeconds !== undefined) csilMap.set("hold_seconds", v.holdSeconds);
   return csilMap;
@@ -629,6 +720,7 @@ export function fromLoadRequestCborValue(value: CborValue): LoadRequest {
   return {
     model: asString(requireKey(value, "model")),
     holdSeconds: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "hold_seconds")),
+    file: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromLoadFileCborValue(csilV))(mapGet(value, "file")),
   };
 }
 
@@ -864,5 +956,51 @@ export function toHostPackageResponseCbor(v: HostPackageResponse): Uint8Array {
 
 export function fromHostPackageResponseCbor(bytes: Uint8Array): HostPackageResponse {
   return fromHostPackageResponseCborValue(decode(bytes));
+}
+
+export function toHostModelFileRequestCborValue(v: HostModelFileRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.length !== undefined) csilMap.set("length", v.length);
+  csilMap.set("offset", v.offset);
+  csilMap.set("artifact", v.artifact);
+  return csilMap;
+}
+
+export function fromHostModelFileRequestCborValue(value: CborValue): HostModelFileRequest {
+  return {
+    artifact: asString(requireKey(value, "artifact")),
+    offset: asNumber(requireKey(value, "offset")),
+    length: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "length")),
+  };
+}
+
+export function toHostModelFileRequestCbor(v: HostModelFileRequest): Uint8Array {
+  return encodeValue(toHostModelFileRequestCborValue(v));
+}
+
+export function fromHostModelFileRequestCbor(bytes: Uint8Array): HostModelFileRequest {
+  return fromHostModelFileRequestCborValue(decode(bytes));
+}
+
+export function toHostModelFileResponseCborValue(v: HostModelFileResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("body", v.body);
+  csilMap.set("size", v.size);
+  return csilMap;
+}
+
+export function fromHostModelFileResponseCborValue(value: CborValue): HostModelFileResponse {
+  return {
+    size: asNumber(requireKey(value, "size")),
+    body: asBytes(requireKey(value, "body")),
+  };
+}
+
+export function toHostModelFileResponseCbor(v: HostModelFileResponse): Uint8Array {
+  return encodeValue(toHostModelFileResponseCborValue(v));
+}
+
+export function fromHostModelFileResponseCbor(bytes: Uint8Array): HostModelFileResponse {
+  return fromHostModelFileResponseCborValue(decode(bytes));
 }
 

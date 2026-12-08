@@ -99,19 +99,24 @@ before the apprentice recovers.
 
 ## Models that a host must load
 
-A host with more than one engine runs one of them, and refuses a model of
-a different engine (`primitives/inference/README.md`, "More than one
-engine"). The model proxy tells the host to load the model when the
-refused model is the first model of the chain: the model that the run
-names, or the model that the task prefers. It waits until the engine is
-ready (5 minutes at most), and sends the call again. The host keeps the
-model for 20 minutes after its last call, which is longer than the checks
-of a code change. Then the host goes back to its first engine with no
-action of Magi.
+A host with more than one engine runs its first engine, and the engines
+that Magi loaded. It refuses a model of an engine that does not run
+(`primitives/inference/README.md`, "More than one engine"). The model
+proxy tells the host to load the model when the refused model is the
+first model of the chain: the model that the run names, or the model that
+the task prefers. The host starts the engine next to the engines that
+run when the GPU memory permits; else it stops the engines that it used
+least recently. The proxy waits until the engine is ready (5 minutes at
+most), and sends the call again. When the load fails or the engine stops
+first, the run gets the refusal of the host. The host keeps the model for
+20 minutes after its last call, which is longer than the checks of a code
+change. Then the engine stops with no action of Magi, and its memory is
+free for the first engine again.
 
 A later model of a chain gets no load: a fallback must not take the GPU
-from the model that the host runs. A persona turn loads nothing. While a
-host runs a different engine, a turn uses the next model of its chain.
+from the models that the host runs. A persona turn loads nothing. While a
+host does not run the engine of a model, a turn uses the next model of
+its chain.
 
 ## Backup model
 

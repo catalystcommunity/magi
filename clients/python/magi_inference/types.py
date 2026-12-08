@@ -101,18 +101,111 @@ class ModelFile:
 
 
 @dataclass
+class EngineStatus:
+    model: str
+    models: List[str]
+    state: str
+    port: int
+    in_flight: int
+    last_used_ms: Optional[int] = None
+    started_ms: Optional[int] = None
+    used_mib: Optional[int] = None
+    need_mib: Optional[int] = None
+    hold_until_ms: Optional[int] = None
+    reason: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = self.models
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'port') and self.port is not None:
+            result['port'] = self.port
+        if hasattr(self, 'in_flight') and self.in_flight is not None:
+            result['in_flight'] = self.in_flight
+        if hasattr(self, 'last_used_ms') and self.last_used_ms is not None:
+            result['last_used_ms'] = self.last_used_ms
+        if hasattr(self, 'started_ms') and self.started_ms is not None:
+            result['started_ms'] = self.started_ms
+        if hasattr(self, 'used_mib') and self.used_mib is not None:
+            result['used_mib'] = self.used_mib
+        if hasattr(self, 'need_mib') and self.need_mib is not None:
+            result['need_mib'] = self.need_mib
+        if hasattr(self, 'hold_until_ms') and self.hold_until_ms is not None:
+            result['hold_until_ms'] = self.hold_until_ms
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'EngineStatus':
+        """Create instance from dictionary."""
+        return cls(model=data.get('model'), models=data.get('models'), state=data.get('state'), port=data.get('port'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), used_mib=data.get('used_mib'), need_mib=data.get('need_mib'), hold_until_ms=data.get('hold_until_ms'), reason=data.get('reason'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'EngineStatus':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class Download:
+    artifact: str
+    sha_256: str
+    path: str
+    done: int
+    total: int
+    models: List[str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'artifact') and self.artifact is not None:
+            result['artifact'] = self.artifact
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'path') and self.path is not None:
+            result['path'] = self.path
+        if hasattr(self, 'done') and self.done is not None:
+            result['done'] = self.done
+        if hasattr(self, 'total') and self.total is not None:
+            result['total'] = self.total
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = self.models
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'Download':
+        """Create instance from dictionary."""
+        return cls(artifact=data.get('artifact'), sha_256=data.get('sha_256'), path=data.get('path'), done=data.get('done'), total=data.get('total'), models=data.get('models'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'Download':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class Status:
     state: str
     model: str
     in_flight: int
+    engines: List[EngineStatus]
+    downloads: List[Download]
     reason: Optional[str] = None
     last_used_ms: Optional[int] = None
-    started_ms: Optional[int] = None
     gpus: Optional[List[Gpu]] = None
-    engine_mib: Optional[int] = None
     models: Optional[List[str]] = None
-    loadable: Optional[List[str]] = None
-    hold_until_ms: Optional[int] = None
     model_files: Optional[List[ModelFile]] = None
     version: Optional[str] = None
     update_error: Optional[str] = None
@@ -129,18 +222,14 @@ class Status:
             result['in_flight'] = self.in_flight
         if hasattr(self, 'last_used_ms') and self.last_used_ms is not None:
             result['last_used_ms'] = self.last_used_ms
-        if hasattr(self, 'started_ms') and self.started_ms is not None:
-            result['started_ms'] = self.started_ms
+        if hasattr(self, 'engines') and self.engines is not None:
+            result['engines'] = [item0.to_dict() for item0 in self.engines]
+        if hasattr(self, 'downloads') and self.downloads is not None:
+            result['downloads'] = [item0.to_dict() for item0 in self.downloads]
         if hasattr(self, 'gpus') and self.gpus is not None:
             result['gpus'] = [item0.to_dict() for item0 in self.gpus]
-        if hasattr(self, 'engine_mib') and self.engine_mib is not None:
-            result['engine_mib'] = self.engine_mib
         if hasattr(self, 'models') and self.models is not None:
             result['models'] = self.models
-        if hasattr(self, 'loadable') and self.loadable is not None:
-            result['loadable'] = self.loadable
-        if hasattr(self, 'hold_until_ms') and self.hold_until_ms is not None:
-            result['hold_until_ms'] = self.hold_until_ms
         if hasattr(self, 'model_files') and self.model_files is not None:
             result['model_files'] = [item0.to_dict() for item0 in self.model_files]
         if hasattr(self, 'version') and self.version is not None:
@@ -152,7 +241,7 @@ class Status:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Status':
         """Create instance from dictionary."""
-        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), engine_mib=data.get('engine_mib'), models=data.get('models'), loadable=data.get('loadable'), hold_until_ms=data.get('hold_until_ms'), model_files=(None if data.get('model_files') is None else [ModelFile.from_dict(item0) for item0 in data['model_files']]), version=data.get('version'), update_error=data.get('update_error'))
+        return cls(state=data.get('state'), reason=data.get('reason'), model=data.get('model'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), engines=(None if data.get('engines') is None else [EngineStatus.from_dict(item0) for item0 in data['engines']]), downloads=(None if data.get('downloads') is None else [Download.from_dict(item0) for item0 in data['downloads']]), gpus=(None if data.get('gpus') is None else [Gpu.from_dict(item0) for item0 in data['gpus']]), models=data.get('models'), model_files=(None if data.get('model_files') is None else [ModelFile.from_dict(item0) for item0 in data['model_files']]), version=data.get('version'), update_error=data.get('update_error'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -215,9 +304,41 @@ class WarmRequest:
 
 
 @dataclass
+class LoadFile:
+    artifact: str
+    sha_256: str
+    size: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'artifact') and self.artifact is not None:
+            result['artifact'] = self.artifact
+        if hasattr(self, 'sha_256') and self.sha_256 is not None:
+            result['sha_256'] = self.sha_256
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'LoadFile':
+        """Create instance from dictionary."""
+        return cls(artifact=data.get('artifact'), sha_256=data.get('sha_256'), size=data.get('size'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'LoadFile':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class LoadRequest:
     model: str
     hold_seconds: Optional[int] = None
+    file: Optional[LoadFile] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -225,12 +346,14 @@ class LoadRequest:
             result['model'] = self.model
         if hasattr(self, 'hold_seconds') and self.hold_seconds is not None:
             result['hold_seconds'] = self.hold_seconds
+        if hasattr(self, 'file') and self.file is not None:
+            result['file'] = self.file.to_dict()
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'LoadRequest':
         """Create instance from dictionary."""
-        return cls(model=data.get('model'), hold_seconds=data.get('hold_seconds'))
+        return cls(model=data.get('model'), hold_seconds=data.get('hold_seconds'), file=(None if data.get('file') is None else LoadFile.from_dict(data['file'])))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -532,6 +655,65 @@ class HostPackageResponse:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'HostPackageResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostModelFileRequest:
+    artifact: str
+    offset: int
+    length: Optional[int] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'artifact') and self.artifact is not None:
+            result['artifact'] = self.artifact
+        if hasattr(self, 'offset') and self.offset is not None:
+            result['offset'] = self.offset
+        if hasattr(self, 'length') and self.length is not None:
+            result['length'] = self.length
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostModelFileRequest':
+        """Create instance from dictionary."""
+        return cls(artifact=data.get('artifact'), offset=data.get('offset'), length=data.get('length'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostModelFileRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class HostModelFileResponse:
+    size: int
+    body: bytes
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'size') and self.size is not None:
+            result['size'] = self.size
+        if hasattr(self, 'body') and self.body is not None:
+            result['body'] = _csil_json_bytes_out(self.body)
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HostModelFileResponse':
+        """Create instance from dictionary."""
+        return cls(size=data.get('size'), body=(None if data.get('body') is None else _csil_json_bytes_in(data['body'])))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HostModelFileResponse':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

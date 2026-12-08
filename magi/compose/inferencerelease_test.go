@@ -148,6 +148,60 @@ func TestInferenceReleases(t *testing.T) {
 	}
 }
 
+// A host reads a model file in parts with its host token. It reads only
+// an artifact with the label kind "model-file": for any other artifact the
+// answer is 404, as for an artifact that is not there.
+func TestInferenceModelFile(t *testing.T) {
+	sys, _, client := releaseEnv(t)
+	ctx := sys.AsService(context.Background())
+	put := func(body []byte, kind string) string {
+		t.Helper()
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body, Labels: map[string]string{"kind": kind}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Digest
+	}
+	file := put([]byte("0123456789"), "model-file")
+	host := client("inference:box", ScopeInferenceHost)
+	bg := context.Background()
+	part := func(digest string, off uint64, n *uint64) (inferenceapi.HostModelFileResponse, error) {
+		return host.GetModelFile(bg, inferenceapi.HostModelFileRequest{Artifact: digest, Offset: off, Length: n})
+	}
+	if r, err := part(file, 0, ptr(uint64(4))); err != nil || r.Size != 10 || string(r.Body) != "0123" {
+		t.Fatalf("first part = %+v, %v", r, err)
+	}
+	if r, err := part(file, 8, ptr(uint64(4))); err != nil || r.Size != 10 || string(r.Body) != "89" {
+		t.Fatalf("last part = %+v, %v", r, err)
+	}
+	if r, err := part(file, 3, nil); err != nil || string(r.Body) != "3456789" {
+		t.Fatalf("part with no length = %+v, %v", r, err)
+	}
+	if _, err := part(file, 10, nil); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "offset 10 is not in the 10 bytes of "+file) {
+		t.Fatalf("a part after the end: %v", err)
+	}
+	// A part is at most 8 MiB.
+	big := put(make([]byte, 9<<20), "model-file")
+	if r, err := part(big, 0, ptr(uint64(16<<20))); err != nil || r.Size != 9<<20 || len(r.Body) != 8<<20 {
+		t.Fatalf("a part of more than 8 MiB: %d of %d, %v", len(r.Body), r.Size, err)
+	}
+	// Only a model file.
+	pkg := put([]byte("inference package"), "inference-package")
+	if _, err := part(pkg, 0, nil); rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "no model file "+pkg) {
+		t.Fatalf("a package as a model file: %v", err)
+	}
+	missing := "sha256:" + strings.Repeat("ab", 32)
+	if _, err := part(missing, 0, nil); rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "no model file "+missing) {
+		t.Fatalf("an artifact that is not there: %v", err)
+	}
+	// Only an inference host.
+	for _, c := range []*inferenceapi.InferenceReleaseClient{client("runner:r1", "magi:runner"), client("inference:box"), client("service:magi", ScopeInferenceHost)} {
+		if _, err := c.GetModelFile(bg, inferenceapi.HostModelFileRequest{Artifact: file}); rpc.CodeOf(err) != 403 {
+			t.Fatalf("get-model-file of a different caller: %v", err)
+		}
+	}
+}
+
 // The rollout sets the release only when each package that the merge
 // built is there. A package that is not there fails the step, and the
 // release stays.

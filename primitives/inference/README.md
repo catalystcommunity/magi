@@ -1,10 +1,12 @@
 # inference
 
-The inference primitive runs a model engine on a machine that also does
-other work, such as a desktop. It starts the engine when a request comes,
-and stops it after an idle time. With `keep_warm`, it starts the engine
-before the first request and keeps it loaded. When the machine is busy with other work,
-it refuses new work, so that callers use a different provider.
+The inference primitive runs model engines on a machine that also does
+other work, such as a desktop. It starts the first engine when a request
+comes, and stops it after an idle time. With `keep_warm`, it starts the
+first engine before the first request and keeps it loaded. Magi loads more
+engines next to it when the GPU memory permits ("More than one engine").
+When the machine is busy with other work, it refuses new work, so that
+callers use a different provider.
 
 The host is a plain process. It runs in the same way on a host and in a VM.
 It does not need Kubernetes.
@@ -20,7 +22,7 @@ Contract: `contracts/inference.csil`, service `InferenceService`.
 | `InferenceService/status` | State, reason, model, requests in flight, version, update error; with `detail`, the report for a placement |
 | `InferenceService/decide` | Probabilities for typed questions about a state ("Decide") |
 | `InferenceService/warm` | Starts the engine if the machine is not busy. It does not wait. |
-| `InferenceService/load` | Makes the engine of a model the engine of the host ("More than one engine"). It does not wait. |
+| `InferenceService/load` | Starts the engine of a model next to the engines that run, and gets its model file when it is not on the disk ("More than one engine", "Model downloads"). It does not wait. |
 | `GET /healthz` | Health of the host process |
 
 Every request, except `/healthz`, needs a Magi token with the scope
@@ -34,27 +36,36 @@ error with one of these types:
 | `warming` | The engine is starting. Use another provider now, or try again soon. |
 | `host_busy` | The machine is busy. The message tells why. |
 | `engine_error` | The engine did not start or did not answer. |
-| `not_loaded` | The model is a model of an engine that the host does not run now. Load it, or use a different model. |
+| `not_loaded` | The model is a model of an engine that the host does not run now, or the first engine has no room. Load it, or use a different model. |
 
-States: `off`, `starting`, `ready`, `busy`.
+States of the host: `off`, `starting`, `ready`, `busy`. States of an
+engine: `off`, `starting`, `ready`, `stopping`.
 
 ## Report for a placement
 
+Each `status` has `engines`: one entry for each engine of the host, with
+its base model, its model names, its state, its port, its requests in
+flight, its last use, and its GPU memory. `used_mib` is the GPU memory
+that the host measured after the engine was ready. `need_mib` is the GPU
+memory that the host counts for a start ("More than one engine"). While a
+load holds an engine, `hold_until_ms` tells when the engine stops.
+`reason` tells why an engine stopped or did not start, for example
+`no_room: ...`. Each `status` also has `downloads` ("Model downloads").
+
 `status` with `detail` adds the facts that Magi needs to place models
 (`docs/decisions/0016-placement.md`): each GPU of the machine with its
-total and used memory, the GPU memory of the engine, and the model names
-that the engine serves. NVIDIA GPUs come from `nvidia-smi`. On Linux, AMD
-and Intel GPUs come from `/sys/class/drm`. A value that the host cannot
-read is absent. The busy rules use the first NVIDIA GPU only.
-
-A host with more than one engine also reports `loadable`: the base model
-of each engine. While an engine that is not the first one is loaded,
-`hold_until_ms` tells when the host goes back to its first engine.
+total and used memory, and the model names that a request can use: those
+of the first engine, of each engine that a load holds, and of the agents.
+NVIDIA GPUs come from `nvidia-smi`. On Linux, AMD and Intel GPUs come from
+`/sys/class/drm`. A value that the host cannot read is absent. The busy
+rules and the room of an engine use the first NVIDIA GPU only.
 
 The status with detail also has `model_files` ("Model files").
 
 An admin reads the reports of all hosts in Magi: `magi admin hosts`, or
 Admin, then Inference hosts, in the web app (`admin-inference-hosts`).
+The report shows the loaded models of each host, each engine with its
+state and GPU memory, and each download with its progress.
 
 ## Model files
 
@@ -92,43 +103,102 @@ model directories again each minute.
 
 ## More than one engine
 
-A GPU that holds one large model can serve a second model, but not at the
-same time. Give the host each engine: `engine` is the first engine, and
-`engines` is a list of more engines with the same fields.
+A host can have more than one engine. Give the host each engine: `engine`
+is the first engine, and `engines` is a list of more engines with the same
+fields. Each engine needs its own port.
 
 ```json
-"engine": {"command": ["llama-server", "-m", "usual.gguf", "--port", "18091", "..."], "port": 18091, "model": "usual"},
+"engine": {"command": ["llama-server", "-m", "usual.gguf", "--port", "18091", "..."], "port": 18091, "model": "usual",
+  "need_mib": 7000},
 "engines": [
-  {"command": ["llama-server", "-m", "careful.gguf", "--port", "18092", "..."], "port": 18092, "model": "careful"}
-]
+  {"command": ["llama-server", "-m", "careful.gguf", "--port", "18092", "..."], "port": 18092, "model": "careful",
+   "need_mib": 9000}
+],
+"gpu_margin_mib": 1024
 ```
 
-- The host runs one engine at a time. It runs the first engine until a
-  load.
-- `InferenceService/load` with `model` makes the engine of that model the
-  engine of the host. Requests in flight get their answers from the old
-  engine. Then the old engine stops, and the new engine starts after the
-  old process ended, because the old process holds the GPU memory until
-  then. `load` does not wait: `status` has the state `starting` until the
-  new engine is ready.
-- The host keeps a loaded engine for `hold_seconds` after its last request
-  (the default is 900, the maximum is 14400). Then it goes back to its
-  first engine. Thus a caller that stops does not leave the host on the
-  wrong model. With `keep_warm`, the first engine starts at once; else it
-  starts with the next request.
-- A load of a model of the first engine ends the hold at once.
-- A chat request does not change the engine. A request for a model of an
-  engine that is not loaded gets status 503 with the type `not_loaded`.
-  With more than one engine, a model name that no engine has gets the same
-  answer. A host with one engine sends each model name to that engine.
+- A request with no model name, or with a name of the first engine,
+  starts the first engine. A request never starts a different engine.
+- `InferenceService/load` with `model` starts the engine of that model
+  next to the engines that run. `load` does not wait: the engine has the
+  state `starting` until it is ready.
+- The host starts an engine only when the free GPU memory, less
+  `gpu_margin_mib` (default 1024), is at least the need of the engine. The
+  need is the GPU memory that the host measured the last time that the
+  engine was ready. Before the first measurement, the need is `need_mib`
+  of the engine. An engine with neither runs alone.
+- The free GPU memory is that of the last sample, less the need of the
+  engines that started after the sample.
+- When the memory is not enough, `load` stops engines until there is room:
+  the least recently used engine first. It does not stop an engine with a
+  request in flight. It does not stop the first engine while `keep_warm`
+  holds it. A new engine starts after the stopped engines ended, because a
+  process holds its GPU memory until then.
+- When there is still no room, `load` fails with status 503 and a message
+  that starts with `no_room:`. The message tells the need, the free
+  memory, and the engines that cannot stop. The engine has the same
+  message as its `reason` in the status.
+- A request for a model goes to the engine of that model. Requests for
+  different engines run at the same time.
+- The host keeps an engine that a load started (not the first one) for
+  `hold_seconds` after its last request (the default is 900, the maximum
+  is 14400). Then the engine stops, and its memory is free for the first
+  engine again. With `keep_warm`, the first engine starts at once when it
+  fits; else it starts with the next request. The first engine has no
+  hold.
+- A request for a model of an engine that does not run and that no load
+  holds gets status 503 with the type `not_loaded`. With more than one
+  engine, a model name that no engine has gets the same answer. A host
+  with one engine sends each model name to that engine.
 - Each model name (base models and adapter names) must be in one engine
-  only, and each engine needs `model`. The host does not start with a
-  configuration that breaks this rule.
-- The busy rules apply to each engine: a busy machine starts no engine, and
-  a load on a busy machine leaves the state `busy`.
+  only, and each engine needs `model` and its own `port`. The host does
+  not start with a configuration that breaks this rule.
+- The rules of the owner come first. A busy machine starts no engine, and
+  `load` on a busy machine fails with status 503 and a message that starts
+  with `host_busy:`. When the machine becomes busy, the host stops each
+  engine as soon as no request uses it ("Busy rules").
 
 Magi loads a model for a code change that names it (`docs/models.md`,
 "Backup model").
+
+## Model downloads
+
+`load` can name the model file of the engine in `file`: an artifact of
+the installation with its `sha256` and its `size` in bytes. When the file
+is not on the disk, the host gets it from Magi before it starts the
+engine.
+
+- The file of an engine is `file` of the engine in the configuration.
+  Without it, the file is the file after `-m` or `--model` in `command`.
+- When the file is on the disk with the size of the load, the host uses
+  it. When the size, or a sha256 that the host knows, is different, `load`
+  fails with status 400. The host does not replace a file of its owner.
+- The host gets the file with its host token
+  (`InferenceReleaseService/get-model-file`), in parts of 8 MiB. Magi
+  gives only an artifact with the label `kind` `model-file`. The host
+  needs `connect` for this.
+- A model file must be in the artifacts first. The artifacts primitive
+  keeps bodies up to its maximum body size (`primitives/artifacts`). A
+  larger file cannot be an artifact now.
+- The host writes the parts to a temporary file in the directory of the
+  file (`.<name>.part-*`). Then it checks the size and the sha256, and
+  renames the file into place. Only then does it start the engine.
+- A wrong sha256 deletes the file. The engine stays `off`, and its
+  `reason` has the error.
+- The host refuses a download (status 503, `no_disk:`) when the free disk
+  of the directory, less the downloads that run, would fall under
+  `min_free_disk_mib` (default 10240).
+- The status has each download that runs in `downloads`: the path, the
+  bytes `done` of the `total`, and the engines that wait for it. The
+  engine has the state `starting`.
+- Two loads of the same file share one download. A load of a different
+  file to the same path while a download runs fails with status 400.
+- A load with a file checks the room first: when the engine can never
+  fit, `load` fails with `no_room:` before the download. The engine starts
+  when the download ends, with the room rules above. Its hold counts from
+  the end of the download.
+- When the host stops (also for an update), it stops the downloads and
+  deletes their temporary files.
 
 ## Models
 
@@ -252,19 +322,21 @@ these is true:
 - The CPU load is more than `cpu_load` (0.6). On Linux, this is the
   1-minute load average per CPU. On Windows, it is the CPU use (0 to 1)
   since the last sample.
-- The GPU use is more than `gpu_util` percent (40) while the engine does
-  not answer a request.
-- The engine does not run, and the free GPU memory is less than `need_mib`
-  (7000).
+- The GPU use is more than `gpu_util` percent (40) while no engine
+  answers a request.
+- No engine runs, and the free GPU memory is less than `need_mib` of
+  `rules` (7000). This is not `need_mib` of an engine.
+- Without `nvidia-smi` the host does not know the free GPU memory. Then
+  each engine runs alone ("More than one engine").
 
 On Windows, the process names are the image names in lower case, without
 `.exe`. The default list is `cl`, `link`, `rustc`, `compile`, `javac`,
 `msbuild`, `vrserver`, and `vrcompositor` (SteamVR). Most games show as GPU
 use.
 
-When the machine becomes busy, the host stops the engine as soon as no
+When the machine becomes busy, the host stops each engine as soon as no
 request uses it. This gives the GPU back. The machine must then be quiet
-for `quiet_for` (60 s) before the host starts the engine again.
+for `quiet_for` (60 s) before the host starts an engine again.
 
 GPU values come from `nvidia-smi`. Without it, the GPU rules do not apply.
 
@@ -310,6 +382,10 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   the model to load. If the engine fails, the host waits 1 minute before
   it starts the engine again.
 - `rules` replaces all default rules when it is given.
+- `need_mib` of an engine, `gpu_margin_mib`: the GPU memory of each engine
+  ("More than one engine").
+- `file` of an engine, `min_free_disk_mib`: the model file of a download
+  and the free disk that it must leave ("Model downloads").
 - `model_dirs` are more directories with model files ("Model files").
 - `state_dir` is a directory that the host can write. The cache of the
   model file hashes is there ("Model files"), and the releases of the
@@ -378,7 +454,10 @@ link needs a privilege.
 - The engine: a llama.cpp release for Windows with CUDA
   (`llama-<build>-bin-win-cuda-<version>-x64.zip` and the `cudart-*` zip in
   one folder).
-- `nvidia-smi` comes with the NVIDIA driver.
+- `nvidia-smi` comes with the NVIDIA driver. It gives the GPU memory of
+  each engine.
+- The free disk of a download comes from `GetDiskFreeSpaceExW`: the bytes
+  that the service account can write.
 - The host stops the engine with `taskkill /T /F`. The supervisor stops
   the host: it closes the standard input of the host, because Windows has
   no stop signal for a program with no console. After 30 seconds it ends
@@ -524,5 +603,7 @@ then uses the next endpoint.
 ## Tests
 
 `go test ./...` uses the test binary as a fake engine and a fake sampler.
+The tests of downloads use a fake release service of Magi on the real
+HTTP transport.
 The tests of `update` use a fake release service of Magi on the real HTTP
 transport, and shell scripts as releases (not on Windows).

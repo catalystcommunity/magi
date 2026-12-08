@@ -8,19 +8,17 @@ export interface ServiceError {
 }
 
 /**
- * An inference host runs a model engine on one machine (a host or a VM)
- * that also has other work. It starts the engine when a request comes and
- * stops it after an idle time. When the machine is busy with other work
- * (a compile, a game, high CPU, or not enough free GPU memory), the host
- * refuses new work so that callers use another provider.
+ * An inference host runs model engines on one machine (a host or a VM)
+ * that also has other work. It starts an engine when a request comes or
+ * when Magi loads its model, and it runs more than one engine at the same
+ * time when the GPU memory permits. When the machine is busy with other
+ * work (a compile, a game, high CPU, or not enough free GPU memory), the
+ * host refuses new work so that callers use another provider.
  * 
  * Chat requests use the OpenAI Chat Completions format at
  * POST /v1/chat/completions. A refused request has status 503 and the JSON
  * error type "host_busy", "warming", or "not_loaded". Every request needs a Magi token
  * with the scope "inference:use".
- * 
- * state: "off", "starting", "ready", or "busy".
- * reason: why the host is busy, or why the engine stopped.
  * One GPU of the machine. A value that the host cannot read is absent.
  * used_mib is the memory that all processes use, also the engine.
  */
@@ -53,16 +51,64 @@ export interface ModelFile {
 }
 
 /**
+ * One engine of the host. model: its base model. models: all its model
+ * names (the base model and its adapters). state: "off", "starting" (the
+ * process starts, or the engine waits for a download, for room, or for
+ * the end of the engines that stop), "ready", or "stopping". port: its
+ * port on 127.0.0.1. used_mib: the GPU memory that the engine used when
+ * the host measured it last, after the engine was ready. need_mib: the
+ * GPU memory that the host counts for a start of the engine: used_mib,
+ * else need_mib of the configuration; absent when the host knows neither
+ * (then the engine runs alone). in_flight: its requests in flight.
+ * hold_until_ms: an engine that a load started for a hold (not the first
+ * engine) stops at this time, unless a request moves it. reason: why the
+ * engine stopped or did not start, for example "no_room: ...".
+ */
+export interface EngineStatus {
+  model: string;
+  models: string[];
+  state: string;
+  port: number;
+  inFlight: number;
+  lastUsedMs?: number;
+  startedMs?: number;
+  usedMib?: number;
+  needMib?: number;
+  holdUntilMs?: number;
+  reason?: string;
+}
+
+/**
+ * A download of a model file from the artifacts of the installation
+ * (load with file). path: the file on the host. done and total: bytes.
+ * models: the base model of each engine that starts when the download
+ * ends.
+ */
+export interface Download {
+  artifact: string;
+  sha256: string;
+  path: string;
+  done: number;
+  total: number;
+  models: string[];
+}
+
+/**
+ * state: "busy" when the machine is busy and no engine runs; else
+ * "ready" when an engine is ready, "starting" when an engine starts, or
+ * "off". reason: why the host is busy, or why the first engine stopped.
+ * model: the base model of the first engine (the engine that the host
+ * starts for a request with no model name). in_flight: the requests in
+ * flight of all engines. engines: each engine of the host. downloads:
+ * the model files that the host gets now.
+ * 
  * With detail in the request, the status also has the GPUs of the
- * machine, the GPU memory of the engine, and the model names that the
- * engine serves. Magi places the models with these facts
- * (docs/decisions/0016-placement.md).
- * model: the base model of the engine that the host runs or starts next.
- * loadable: the base model of each engine of a host with more than one
- * engine (load). hold_until_ms: when the host goes back to its first
- * engine, while a different engine is loaded. model_files: the model
- * files on the disk of the host. The host never waits for a hash before
- * it answers.
+ * machine, the model names that a request can use (models: those of the
+ * first engine, of each engine that a load holds or that runs, and of
+ * the agents), and the model files on the disk of the host.
+ * Magi places the models with these facts
+ * (docs/decisions/0016-placement.md). The host never waits for a hash
+ * before it answers.
  * version: the release of the host program ("dev" for a build that is
  * not a release). update_error: why the last update of the host failed
  * (InferenceReleaseService).
@@ -73,12 +119,10 @@ export interface Status {
   model: string;
   inFlight: number;
   lastUsedMs?: number;
-  startedMs?: number;
+  engines: EngineStatus[];
+  downloads: Download[];
   gpus?: Gpu[];
-  engineMib?: number;
   models?: string[];
-  loadable?: string[];
-  holdUntilMs?: number;
   modelFiles?: ModelFile[];
   version?: string;
   updateError?: string;
@@ -97,20 +141,39 @@ export interface WarmRequest {
 }
 
 /**
- * A host with more than one engine runs one of them: its first engine,
- * until a load. load makes the engine that serves model the engine of the
- * host. Requests in flight end first, then the old engine stops and the
- * new one starts. load does not wait: the status has the state "starting"
- * until the new engine is ready. A chat request for a model of an engine
- * that is not loaded has status 503 and the error type "not_loaded".
+ * The model file of a load: an artifact of the installation, with its
+ * sha256 (64 hex digits) and its size in bytes.
+ */
+export interface LoadFile {
+  artifact: string;
+  sha256: string;
+  size: number;
+}
+
+/**
+ * load starts the engine that serves model next to the engines that run,
+ * when the free GPU memory (less a safety margin) is enough. Else the
+ * host stops engines with no request in flight, the least recently used
+ * first, until there is room. It never stops the first engine while
+ * keep_warm holds it. With no room, load fails with status 503 and a
+ * message that starts with "no_room:", and the engine has that reason in
+ * the status. A host that is busy with the work of its owner refuses a
+ * load ("host_busy:"). load does not wait: the engine has the state
+ * "starting" until it is ready.
  * hold_seconds: the host keeps an engine that is not its first one for
  * this time after its last request (default 900, at most 14400). Then it
- * goes back to its first engine. A load of a model of the first engine
- * ends the hold at once. The answer is the status with detail.
+ * stops that engine. The first engine has no hold.
+ * file: the model file of the engine. When the file is not on the disk,
+ * the host gets it from Magi (InferenceReleaseService get-model-file),
+ * checks the size and the sha256, and then starts the engine. A load that
+ * would leave less free disk than the minimum of the host fails
+ * ("no_disk:"). A wrong sha256 deletes the file, and the engine has the
+ * error as its reason. The answer is the status with detail.
  */
 export interface LoadRequest {
   model: string;
   holdSeconds?: number;
+  file?: LoadFile;
 }
 
 /**
@@ -166,8 +229,9 @@ export interface DecideResponse {
 /**
  * Magi serves InferenceReleaseService to its inference hosts, at the
  * origin of connect.url. A host calls it with its host token (subject
- * inference:<name>, scope inference:host). It updates itself so
- * (README.md, "Updates"):
+ * inference:<name>, scope inference:host). It gets the model files of
+ * its loads with get-model-file, and it updates itself so (README.md,
+ * "Updates"):
  * hello: the host tells its release, its platform, and why its last
  * update failed. Magi answers with the release that the host must run,
  * when that is a different one. A host that went back from a release does
@@ -200,6 +264,25 @@ export interface HostPackageRequest {
 
 export interface HostPackageResponse {
   digest: string;
+  body: Uint8Array;
+}
+
+/**
+ * get-model-file: a part of a model file for a load (InferenceService
+ * load with file). artifact: the digest of the artifact. The host reads
+ * the file in parts: offset is the first byte, length the number of bytes
+ * (default and maximum 8 MiB). size: the size of the whole file. A host
+ * can read only an artifact with the label "kind" "model-file"; for any
+ * other artifact the answer is 404.
+ */
+export interface HostModelFileRequest {
+  artifact: string;
+  offset: number;
+  length?: number;
+}
+
+export interface HostModelFileResponse {
+  size: number;
   body: Uint8Array;
 }
 

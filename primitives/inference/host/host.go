@@ -1,5 +1,5 @@
-// Package host runs a model engine on demand on a machine that also has
-// other work, and gives it to callers only while the machine is quiet.
+// Package host runs model engines on demand on a machine that also has
+// other work, and gives them to callers only while the machine is quiet.
 package host
 
 import (
@@ -47,6 +47,13 @@ type Engine struct {
 	// adapter (llama-server per-request LoRA; start the engine with
 	// --lora FILE --lora-init-without-apply).
 	Models map[string]Variant `json:"models,omitempty"`
+	// NeedMiB is the GPU memory that the engine needs. After the engine
+	// was ready, the host uses the memory that it measured. With neither,
+	// the engine runs alone.
+	NeedMiB int `json:"need_mib,omitempty"`
+	// File is the model file of the engine: a load with a file writes it
+	// there. Default: the file after -m or --model in Command.
+	File string `json:"file,omitempty"`
 }
 
 // Variant is a model name of the engine with an adapter.
@@ -64,24 +71,35 @@ type LoraScale struct {
 
 type Config struct {
 	Engine Engine
-	// Engines are more engines of the host. One engine runs at a time:
-	// Engine, until Magi loads a different one (Load). After the hold of a
-	// load ends, the host goes back to Engine.
+	// Engines are more engines of the host. Engine starts for a request;
+	// an engine of Engines starts only for a load (Load), and stops when
+	// its hold ends. More than one engine runs at the same time when the
+	// GPU memory permits.
 	Engines []Engine
 	// Agents are model names that a command-line coding agent answers
 	// (agent.go). They run next to the engine, and use no GPU.
 	Agents   []Agent
 	Rules    Rules
-	IdleStop time.Duration // stop the engine after this time without requests
-	// KeepWarm: start the engine when the host starts and each time the
-	// machine becomes quiet, and do not stop it for idle time. Then the
-	// first request does not wait for the model to load.
+	IdleStop time.Duration // stop the first engine after this time without requests
+	// KeepWarm: start the first engine when the host starts and each time
+	// the machine becomes quiet, and do not stop it for idle time or to
+	// make room for a load. Then the first request does not wait for the
+	// model to load.
 	KeepWarm   bool
 	StartWait  time.Duration // a request waits this long for a cold engine; 0 refuses at once
 	Interval   time.Duration // how often to sample the machine
 	StartLimit time.Duration // the engine must be ready in this time
 	MaxBody    int64
 	LogFile    string // engine output; empty discards it
+	// GPUMarginMiB is the GPU memory that stays free when the host starts
+	// an engine.
+	GPUMarginMiB int
+	// MinFreeDiskMiB is the free disk that a download of a model file must
+	// leave.
+	MinFreeDiskMiB int
+	// Artifacts gives the model files of loads (InferenceReleaseService of
+	// Magi). Without it, the host cannot get a file that it does not have.
+	Artifacts ModelFileSource
 	// ModelDirs are more model directories. The host reports the model
 	// files in these directories and in the directories of the files that
 	// the engines name (status with detail).
@@ -96,14 +114,66 @@ type Config struct {
 	UpdateError func() string
 }
 
+// slot is the state of one engine. h.mu protects it.
+type slot struct {
+	cmd *exec.Cmd // the process; nil when it does not run or it stops
+	pid int
+	// stopped is the exit of the process that the host stopped last. A new
+	// engine starts after it ended, because the old process holds GPU
+	// memory and its port until then. stopPid is the pid of the last
+	// process that stopped or ended: a sample from before its end still
+	// counts its memory as used.
+	stopped chan struct{}
+	stopPid int
+	exited  chan struct{}
+	ready   bool
+	readyCh chan struct{} // closed when ready or when the start failed
+	// pending: the engine starts as soon as the engines that stop ended.
+	pending  bool
+	inFlight int
+	lastUsed time.Time
+	started  time.Time
+	// held: a load started the engine (not the first one). It stops when
+	// holdUntil passed; each request moves holdUntil to holdFor after the
+	// request.
+	held      bool
+	holdFor   time.Duration
+	holdUntil time.Time
+	usedMiB   int       // the measured GPU memory; 0 when not measured
+	reason    string    // the last reason the engine stopped or did not start
+	failed    time.Time // when the engine last failed to start or exited
+	ec        *engineClient
+}
+
+// stoppingLocked tells if a stopped process of the slot did not end yet.
+// h.mu is held.
+func (s *slot) stoppingLocked() bool {
+	if s.stopped == nil {
+		return false
+	}
+	select {
+	case <-s.stopped:
+		s.stopped = nil
+		return false
+	default:
+		return true
+	}
+}
+
+// live tells if the engine runs or starts soon.
+func (s *slot) live() bool { return s.cmd != nil || s.pending }
+
 type Host struct {
 	cfg     Config
 	sampler Sampler
-	// sample is the last look at the machine, for the detail of the status.
+	// sample is the last look at the machine, for the detail of the status
+	// and for the room of a start.
 	sample Sample
 	ver    *authn.Verifier
 	log    *slog.Logger
 	now    func() time.Time
+	// diskFree gives the free bytes of a directory; a test replaces it.
+	diskFree func(dir string) (uint64, error)
 
 	// engines is Engine and then Engines; proxies has the reverse proxy of
 	// each one.
@@ -113,46 +183,31 @@ type Host struct {
 	agents map[string]*agentRunner
 	// files are the model files on the disk of the host (files.go).
 	files *modelFiles
+	// life ends when Run ends; it stops the downloads.
+	life      context.Context
+	endLife   context.CancelFunc
+	fetchings sync.WaitGroup
 
 	// checkMu protects the entire check operation so only one check runs at
 	// a time. This ensures the sample that the host read last is stored last.
 	// The host takes checkMu before mu, and never the other way.
 	checkMu sync.Mutex
 	mu      sync.Mutex
-	cmd     *exec.Cmd
-	// active is the engine that the host runs, or starts next. running is
-	// the engine of cmd: it is not active while the engine before a load
-	// still answers its last requests.
-	active, running int
-	// stopped is the exit of the engine that the host stopped last. The
-	// next engine starts after it, because the old process holds the GPU
-	// memory until it ends.
-	stopped chan struct{}
-	// pending: the active engine starts as soon as the engine before it ended.
-	pending bool
-	// holdFor and holdUntil keep an engine that is not the first one: each
-	// request moves holdUntil to holdFor after the request.
-	holdFor   time.Duration
-	holdUntil time.Time
-	exited    chan struct{}
-	ready     bool
-	readyCh   chan struct{} // closed when ready or when the start failed
-	inFlight  int
+	slots   []*slot
+	// downloads are the model files that the host gets now, by path.
+	downloads map[string]*download
+	// inFlight are the requests of all engines.
+	inFlight int
 	// agentsInFlight are the requests that agents answer now.
 	agentsInFlight int
 	// closed: the host takes no new request, because it ends for an update
 	// (Drain). It is the reason.
 	closed    string
-	lastUsed  time.Time
-	started   time.Time
 	busy      string    // current busy reason, or ""
 	quietFrom time.Time // when the machine became quiet
-	reason    string    // last reason the engine stopped or failed
-	failed    time.Time // when the engine last failed to start or exited
-	ec        *engineClient
 }
 
-// engineEndWait is how long Run waits for the engine to end when the host
+// engineEndWait is how long Run waits for the engines to end when the host
 // stops.
 const engineEndWait = 20 * time.Second
 
@@ -170,7 +225,8 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	if cfg.MaxBody == 0 {
 		cfg.MaxBody = 16 << 20
 	}
-	h := &Host{cfg: cfg, sampler: s, ver: v, log: log, now: time.Now}
+	h := &Host{cfg: cfg, sampler: s, ver: v, log: log, now: time.Now, diskFree: freeDisk, downloads: map[string]*download{}}
+	h.life, h.endLife = context.WithCancel(context.Background())
 	h.engines = append([]Engine{cfg.Engine}, cfg.Engines...)
 	h.agents = map[string]*agentRunner{}
 	for _, a := range cfg.Agents {
@@ -178,6 +234,7 @@ func New(cfg Config, s Sampler, v *authn.Verifier, log *slog.Logger) *Host {
 	}
 	h.files = newModelFiles(h.engines, cfg.ModelDirs, cfg.HashCache, log)
 	for _, e := range h.engines {
+		h.slots = append(h.slots, &slot{})
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", e.Port))
 		proxy := httputil.NewSingleHostReverseProxy(target)
 		proxy.FlushInterval = -1
@@ -197,10 +254,10 @@ const (
 )
 
 // engineOf gives the engine that serves the model name: a base model or a
-// name of Models. An empty name is the active engine. h.mu is held.
+// name of Models. An empty name is the first engine.
 func (h *Host) engineOf(model string) (int, bool) {
 	if model == "" {
-		return h.active, true
+		return 0, true
 	}
 	for i, e := range h.engines {
 		if e.Model == model {
@@ -213,26 +270,23 @@ func (h *Host) engineOf(model string) (int, bool) {
 	return 0, false
 }
 
-// baseOf gives the base model of the engine that serves the model name.
-func (h *Host) baseOf(model string) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	i, _ := h.engineOf(model)
-	return h.engines[i].Model
-}
-
 // CheckEngines tells what is wrong with the engines of a configuration:
 // the first engine and the others. With more than one engine, a request
-// finds its engine by the model name, so each name must be there one time.
+// finds its engine by the model name, so each name must be there one time,
+// and engines that run at the same time need their own ports.
 func CheckEngines(first Engine, more []Engine) error {
 	if len(more) == 0 {
 		return nil
 	}
-	seen := map[string]bool{}
+	seen, ports := map[string]bool{}, map[int]bool{}
 	for i, e := range append([]Engine{first}, more...) {
 		if len(e.Command) == 0 || e.Port == 0 || e.Model == "" {
 			return fmt.Errorf("engine %d: command, port, and model are required when the host has more than one engine", i)
 		}
+		if ports[e.Port] {
+			return fmt.Errorf("engine %d: port %d is the port of a different engine", i, e.Port)
+		}
+		ports[e.Port] = true
 		for _, n := range e.names() {
 			if seen[n] {
 				return fmt.Errorf("model name %q is in more than one engine", n)
@@ -243,41 +297,142 @@ func CheckEngines(first Engine, more []Engine) error {
 	return nil
 }
 
-// switchLocked makes engine i the active one. The engine that runs stops
-// when no request uses it; the new engine starts after the old one ended.
-// h.mu is held.
-func (h *Host) switchLocked(i int, start bool, why string) {
-	if h.active == i {
-		return
+// noRoom is the error of a start with not enough free GPU memory.
+type noRoom struct{ msg string }
+
+func (e *noRoom) Error() string { return "no_room: " + e.msg }
+
+// needLocked gives the GPU memory that engine i needs: the measured use,
+// else the configured need, else -1 (unknown). h.mu is held.
+func (h *Host) needLocked(i int) int {
+	if n := h.slots[i].usedMiB; n > 0 {
+		return n
 	}
-	h.log.Info("engine change", "from", h.engines[h.active].Model, "to", h.engines[i].Model, "reason", why)
-	h.active, h.pending = i, start
-	h.drainLocked(why)
+	if n := h.engines[i].NeedMiB; n > 0 {
+		return n
+	}
+	return -1
 }
 
-// drainLocked stops an engine that is not the active one when no request
-// uses it, and starts the active engine after it. h.mu is held.
-func (h *Host) drainLocked(why string) {
-	if h.cmd == nil || h.running == h.active || h.inFlight > 0 {
-		return
+// roomLocked tells which engines must stop so that engine i fits on the
+// GPU. With evict false, a start that needs a stop is an error. The free
+// memory is that of the last sample, less the margin, less the memory
+// that engines which started after the sample will take. A process that
+// stops gives its memory back before the start (startLocked waits for it).
+// An engine whose need is unknown runs alone. h.mu is held.
+func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
+	s := h.sample
+	need := h.needLocked(i)
+	known := s.GPUTotalMiB > 0 && s.GPUUsedMiB >= 0 && need > 0
+	free := s.GPUTotalMiB - s.GPUUsedMiB - h.cfg.GPUMarginMiB
+	charge := map[int]int{}   // the memory of each other engine in free
+	unknown := map[int]bool{} // the other engines with a use that the host cannot count
+	var others []int
+	for j, sl := range h.slots {
+		// A process that stops or ended gives its memory back; the start
+		// waits for the processes that stop.
+		if sl.stopPid != 0 && (sl.cmd == nil || sl.stopPid != sl.pid) {
+			free += s.EngineMiB[sl.stopPid]
+		}
+		if j == i || !sl.live() {
+			continue
+		}
+		others = append(others, j)
+		got := 0
+		if sl.cmd != nil {
+			got = s.EngineMiB[sl.pid]
+		}
+		// got is in GPUUsedMiB; an engine that starts takes up to its need.
+		switch n := h.needLocked(j); {
+		case n > 0:
+			free -= max(n-got, 0)
+			charge[j] = max(n, got)
+		case got > 0 && sl.ready:
+			charge[j] = got
+		default:
+			unknown[j], charge[j] = true, got
+		}
 	}
-	h.stopLocked(why)
-	if h.pending {
-		go h.startAfter(h.stopped)
+	fits := func(left int) bool {
+		if !known {
+			return left == 0
+		}
+		return len(unknown) == 0 && free >= need
 	}
+	if fits(len(others)) {
+		return nil, nil
+	}
+	var stops, kept []int
+	for _, j := range others {
+		sl := h.slots[j]
+		if sl.inFlight > 0 || (j == 0 && h.cfg.KeepWarm) {
+			kept = append(kept, j)
+		} else {
+			stops = append(stops, j)
+		}
+	}
+	// The least recently used first.
+	sort.SliceStable(stops, func(a, b int) bool { return h.slots[stops[a]].lastUsed.Before(h.slots[stops[b]].lastUsed) })
+	left := len(others)
+	var out []int
+	for _, j := range stops {
+		if !evict {
+			break
+		}
+		out = append(out, j)
+		free += charge[j]
+		delete(unknown, j)
+		left--
+		if fits(left) {
+			return out, nil
+		}
+	}
+	var why []string
+	for _, j := range kept {
+		if h.slots[j].inFlight > 0 {
+			why = append(why, fmt.Sprintf("%s has %d requests in flight", h.engines[j].Model, h.slots[j].inFlight))
+		} else {
+			why = append(why, h.engines[j].Model+" is the first engine and keep_warm holds it")
+		}
+	}
+	if !evict {
+		for _, j := range stops {
+			why = append(why, h.engines[j].Model+" runs")
+		}
+	}
+	msg := ""
+	if known {
+		msg = fmt.Sprintf("%s needs %d MiB of GPU memory, and %d MiB are free (margin %d MiB)", h.engines[i].Model, need, max(free, 0), h.cfg.GPUMarginMiB)
+	} else {
+		msg = fmt.Sprintf("%s runs alone, because the host does not know the GPU memory that it needs (need_mib) or the free GPU memory", h.engines[i].Model)
+	}
+	if len(why) > 0 {
+		msg += "; " + strings.Join(why, "; ")
+	}
+	return nil, &noRoom{msg}
 }
 
-// startAfter starts the active engine when the stopped engine ended.
-func (h *Host) startAfter(stopped chan struct{}) {
-	<-stopped
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.pending = false
-	h.startLocked()
+// placeLocked starts engine i next to the engines that run. It stops the
+// engines that must make room, and fails when there is no room. h.mu is
+// held.
+func (h *Host) placeLocked(i int) error {
+	if h.slots[i].live() {
+		return nil
+	}
+	stops, err := h.roomLocked(i, true)
+	if err != nil {
+		return err
+	}
+	for _, j := range stops {
+		h.stopLocked(j, "stopped to make room for "+h.engines[i].Model)
+		h.slots[j].held = false
+	}
+	h.startLocked(i)
+	return nil
 }
 
-// Load implements InferenceService: the engine of req.Model becomes the
-// engine of the host. It does not wait for the engine to be ready.
+// Load implements InferenceService: it starts the engine of req.Model next
+// to the engines that run. It does not wait for the engine to be ready.
 func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error) {
 	if err := h.allowed(ctx); err != nil {
 		return api.Status{}, err
@@ -286,10 +441,15 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 	if req.HoldSeconds != nil && *req.HoldSeconds > 0 {
 		hold = min(time.Duration(*req.HoldSeconds)*time.Second, maxHold)
 	}
+	if req.File != nil {
+		if err := checkLoadFile(*req.File); err != nil {
+			return api.Status{}, err
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.agents[req.Model]; ok {
-		// An agent is always there: the engine of the host stays.
+		// An agent is always there: no engine changes.
 		st := h.statusLocked()
 		h.detailLocked(&st)
 		return st, nil
@@ -298,18 +458,44 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 	if !ok || req.Model == "" {
 		return api.Status{}, rpc.NotFound("no model %q on this host", req.Model)
 	}
-	h.holdFor, h.holdUntil = hold, h.now().Add(hold)
-	h.switchLocked(i, true, "load "+req.Model)
-	if h.cmd == nil {
-		h.startLocked()
+	// The rules of the owner come first.
+	if h.closed != "" {
+		return api.Status{}, rpc.Unavailable("warming: the host updates itself")
 	}
-	h.lastUsed = h.now()
+	if h.busy != "" {
+		return api.Status{}, rpc.Unavailable("host_busy: the host is busy: %s", h.busy)
+	}
+	sl := h.slots[i]
+	var get *download
+	if req.File != nil {
+		var err error
+		if get, err = h.fileLocked(i, *req.File); err != nil {
+			return api.Status{}, err
+		}
+	}
+	if get != nil {
+		// The engine starts after the download; it fails now when it can
+		// never fit.
+		if _, err := h.roomLocked(i, true); err != nil && !sl.live() {
+			sl.reason = err.Error()
+			return api.Status{}, rpc.Unavailable("%s", err.Error())
+		}
+		h.joinLocked(get, i)
+	} else if err := h.placeLocked(i); err != nil {
+		sl.reason = err.Error()
+		return api.Status{}, rpc.Unavailable("%s", err.Error())
+	}
+	if i != 0 {
+		sl.held, sl.holdFor, sl.holdUntil = true, hold, h.now().Add(hold)
+	}
+	sl.lastUsed = h.now()
+	h.log.Info("load", "model", req.Model, "download", get != nil)
 	st := h.statusLocked()
 	h.detailLocked(&st)
 	return st, nil
 }
 
-// Run samples the machine until ctx ends, then stops the engine. It also
+// Run samples the machine until ctx ends, then stops the engines. It also
 // hashes the model files in the background.
 func (h *Host) Run(ctx context.Context) {
 	files := make(chan struct{})
@@ -321,17 +507,27 @@ func (h *Host) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			// A download ends and removes its temporary file.
+			h.endLife()
+			h.fetchings.Wait()
 			h.mu.Lock()
-			h.stopLocked("host stopped")
-			stopped := h.stopped
+			var stopped []chan struct{}
+			for i, sl := range h.slots {
+				h.stopLocked(i, "host stopped")
+				if sl.stoppingLocked() {
+					stopped = append(stopped, sl.stopped)
+				}
+			}
 			h.mu.Unlock()
-			// The next host process (an update) starts its own engine: the
-			// old engine must have given the GPU memory and the port back.
-			// stopLocked kills the engine after 15 s.
-			if stopped != nil {
+			// The next host process (an update) starts its own engines: the
+			// old engines must have given the GPU memory and the ports back.
+			// stopLocked kills an engine after 15 s.
+			end := time.After(engineEndWait)
+			for _, c := range stopped {
 				select {
-				case <-stopped:
-				case <-time.After(engineEndWait):
+				case <-c:
+				case <-end:
+					return
 				}
 			}
 			return
@@ -345,31 +541,46 @@ func (h *Host) check(ctx context.Context) {
 	h.checkMu.Lock()
 	defer h.checkMu.Unlock()
 	h.mu.Lock()
-	pid := 0
-	if h.cmd != nil && h.cmd.Process != nil {
-		pid = h.cmd.Process.Pid
+	var pids []int
+	running, active := false, h.inFlight > 0
+	for _, sl := range h.slots {
+		if sl.stoppingLocked() {
+			pids = append(pids, sl.stopPid)
+		}
+		if sl.cmd == nil {
+			continue
+		}
+		pids = append(pids, sl.pid)
+		// GPU use is the engine's own while it loads, while it answers,
+		// and for a short time after an answer (the utilization sample
+		// lags).
+		running = true
+		active = active || !sl.ready || h.now().Sub(sl.lastUsed) < ownUseGrace
 	}
-	// GPU use is the engine's own while it loads, while it answers, and
-	// for a short time after an answer (the utilization sample lags).
-	running := h.cmd != nil
-	active := h.inFlight > 0 || (running && !h.ready) || (running && h.now().Sub(h.lastUsed) < ownUseGrace)
 	h.mu.Unlock()
-	s := h.sampler.Sample(ctx, pid)
+	s := h.sampler.Sample(ctx, pids)
 	why := h.cfg.Rules.busyReason(s, running, active)
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sample = s
 	now := h.now()
+	for _, sl := range h.slots {
+		if sl.cmd != nil && sl.ready && s.EngineMiB[sl.pid] > 0 {
+			sl.usedMiB = s.EngineMiB[sl.pid]
+		}
+	}
 	switch {
 	case why != "":
 		if h.busy == "" {
 			h.log.Info("machine busy", "reason", why)
 		}
 		h.busy, h.quietFrom = why, time.Time{}
-		// Give the GPU back while no request uses the engine.
-		if h.cmd != nil && h.inFlight == 0 {
-			h.stopLocked("machine busy: " + why)
+		// Give the GPU back while no request uses an engine.
+		for i, sl := range h.slots {
+			if sl.live() && sl.inFlight == 0 {
+				h.stopLocked(i, "machine busy: "+why)
+			}
 		}
 	case h.busy != "":
 		if h.quietFrom.IsZero() {
@@ -380,55 +591,52 @@ func (h *Host) check(ctx context.Context) {
 			h.busy = ""
 		}
 	}
-	if h.active != 0 && h.inFlight == 0 && !now.Before(h.holdUntil) {
-		// The hold of a load ended: the first engine is the engine of the
-		// host again.
-		// It starts by the rules of the host: at once with KeepWarm, else
-		// with a request.
-		h.switchLocked(0, h.cfg.KeepWarm, "the hold ended")
-	}
-	if !h.cfg.KeepWarm && h.cmd != nil && h.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(h.lastUsed) >= h.cfg.IdleStop {
-		h.stopLocked("idle")
-	}
-	if h.cfg.KeepWarm && h.cmd == nil && h.busy == "" && now.Sub(h.failed) >= retryFail {
-		h.log.Info("keep warm: starting the engine")
-		h.startLocked()
-	}
-}
-
-// stoppingLocked tells if a stopped engine did not end yet. h.mu is held.
-func (h *Host) stoppingLocked() bool {
-	if h.stopped == nil {
-		return false
-	}
-	select {
-	case <-h.stopped:
-		h.stopped = nil
-		return false
-	default:
-		return true
-	}
-}
-
-// startLocked starts the active engine if no engine runs. While a stopped
-// engine did not end, the start waits for it. h.mu is held.
-func (h *Host) startLocked() {
-	if h.cmd != nil || h.busy != "" {
-		return
-	}
-	if h.stoppingLocked() {
-		if !h.pending {
-			h.pending = true
-			go h.startAfter(h.stopped)
+	for i, sl := range h.slots[1:] {
+		// The hold of a load ended: the engine stops, and its memory is
+		// free for the first engine again. An engine that waits for its
+		// file keeps its hold until the download ends.
+		if sl.held && sl.inFlight == 0 && !now.Before(sl.holdUntil) && h.downloadOfLocked(i+1) == nil {
+			sl.held = false
+			h.stopLocked(i+1, "the hold ended")
 		}
+	}
+	first := h.slots[0]
+	if !h.cfg.KeepWarm && first.cmd != nil && first.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(first.lastUsed) >= h.cfg.IdleStop {
+		h.stopLocked(0, "idle")
+	}
+	if h.cfg.KeepWarm && !first.live() && h.busy == "" && now.Sub(first.failed) >= retryFail {
+		// It starts when it fits; it does not stop the engines of loads.
+		if stops, err := h.roomLocked(0, false); err == nil && len(stops) == 0 {
+			h.log.Info("keep warm: starting the engine")
+			h.startLocked(0)
+		}
+	}
+}
+
+// stoppingLocked gives the exits of the processes that stop. h.mu is held.
+func (h *Host) stoppingLocked() []chan struct{} {
+	var out []chan struct{}
+	for _, sl := range h.slots {
+		if sl.stoppingLocked() {
+			out = append(out, sl.stopped)
+		}
+	}
+	return out
+}
+
+// startLocked starts engine i if it does not run. While a stopped engine
+// did not end, the start waits for it. h.mu is held.
+func (h *Host) startLocked(i int) {
+	sl := h.slots[i]
+	if sl.live() || h.busy != "" {
 		return
 	}
-	e := h.engines[h.active]
-	if h.running != h.active {
-		// The token ids of the labels are those of one model.
-		h.ec = nil
+	if waits := h.stoppingLocked(); len(waits) > 0 {
+		sl.pending = true
+		go h.startAfter(i, waits)
+		return
 	}
-	h.running, h.pending = h.active, false
+	e := h.engines[i]
 	c := e.Command
 	cmd := exec.Command(c[0], c[1:]...)
 	setGroup(cmd)
@@ -439,30 +647,47 @@ func (h *Host) startLocked() {
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		h.reason, h.failed = "engine did not start: "+err.Error(), h.now()
-		h.log.Error("engine start", "err", err)
+		sl.reason, sl.failed = "engine did not start: "+err.Error(), h.now()
+		h.log.Error("engine start", "model", e.Model, "err", err)
 		return
 	}
-	h.cmd, h.ready, h.readyCh, h.exited = cmd, false, make(chan struct{}), make(chan struct{})
-	h.started, h.lastUsed = h.now(), h.now()
+	sl.cmd, sl.pid, sl.ready, sl.readyCh, sl.exited = cmd, cmd.Process.Pid, false, make(chan struct{}), make(chan struct{})
+	sl.started, sl.lastUsed = h.now(), h.now()
 	h.log.Info("engine starting", "pid", cmd.Process.Pid, "model", e.Model)
-	exited, readyCh := h.exited, h.readyCh
+	exited, readyCh := sl.exited, sl.readyCh
 	go func() {
 		err := cmd.Wait()
 		close(exited)
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.cmd == cmd {
-			h.reason, h.failed = fmt.Sprintf("engine exited: %v", err), h.now()
-			h.log.Warn("engine exited", "err", err)
-			h.cmd, h.ready = nil, false
+		if sl.cmd == cmd {
+			sl.reason, sl.failed = fmt.Sprintf("engine exited: %v", err), h.now()
+			h.log.Warn("engine exited", "model", e.Model, "err", err)
+			sl.cmd, sl.ready, sl.stopPid = nil, false, sl.pid
 			closeOnce(readyCh)
 		}
 	}()
-	go h.waitReady(cmd, e.Port, readyCh, exited)
+	go h.waitReady(i, cmd, e.Port, readyCh, exited)
 }
 
-func (h *Host) waitReady(cmd *exec.Cmd, port int, readyCh, exited chan struct{}) {
+// startAfter starts engine i when the processes that stop ended.
+func (h *Host) startAfter(i int, waits []chan struct{}) {
+	for _, c := range waits {
+		<-c
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sl := h.slots[i]
+	if !sl.pending {
+		// The engine stopped while it waited.
+		return
+	}
+	sl.pending = false
+	h.startLocked(i)
+}
+
+func (h *Host) waitReady(i int, cmd *exec.Cmd, port int, readyCh, exited chan struct{}) {
+	sl := h.slots[i]
 	deadline := time.Now().Add(h.cfg.StartLimit)
 	hc := &http.Client{Timeout: 2 * time.Second}
 	for time.Now().Before(deadline) {
@@ -476,9 +701,9 @@ func (h *Host) waitReady(cmd *exec.Cmd, port int, readyCh, exited chan struct{})
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
 				h.mu.Lock()
-				if h.cmd == cmd {
-					h.ready = true
-					h.log.Info("engine ready", "after_ms", time.Since(h.started).Milliseconds())
+				if sl.cmd == cmd {
+					sl.ready = true
+					h.log.Info("engine ready", "model", h.engines[i].Model, "after_ms", time.Since(sl.started).Milliseconds())
 				}
 				h.mu.Unlock()
 				closeOnce(readyCh)
@@ -487,22 +712,27 @@ func (h *Host) waitReady(cmd *exec.Cmd, port int, readyCh, exited chan struct{})
 		}
 	}
 	h.mu.Lock()
-	if h.cmd == cmd {
-		h.failed = h.now()
-		h.stopLocked("engine was not ready in time")
+	if sl.cmd == cmd {
+		sl.failed = h.now()
+		h.stopLocked(i, "engine was not ready in time")
 	}
 	h.mu.Unlock()
 }
 
-// stopLocked stops the engine process group. h.mu is held.
-func (h *Host) stopLocked(why string) {
-	if h.cmd == nil {
+// stopLocked stops the process group of engine i, or its start that waits.
+// h.mu is held.
+func (h *Host) stopLocked(i int, why string) {
+	sl := h.slots[i]
+	if sl.pending {
+		sl.pending, sl.reason = false, why
+	}
+	if sl.cmd == nil {
 		return
 	}
-	cmd, exited := h.cmd, h.exited
-	h.cmd, h.ready, h.reason, h.stopped = nil, false, why, exited
-	closeOnce(h.readyCh)
-	h.log.Info("engine stopping", "reason", why)
+	cmd, exited := sl.cmd, sl.exited
+	sl.cmd, sl.ready, sl.reason, sl.stopped, sl.stopPid = nil, false, why, exited, sl.pid
+	closeOnce(sl.readyCh)
+	h.log.Info("engine stopping", "model", h.engines[i].Model, "reason", why)
 	pid := cmd.Process.Pid
 	stopGroup(pid, false)
 	go func() {
@@ -525,30 +755,77 @@ func closeOnce(c chan struct{}) {
 	}
 }
 
-func (h *Host) statusLocked() api.Status {
-	st := api.Status{Model: h.engines[h.active].Model, InFlight: uint64(h.inFlight)}
+func msOf(t time.Time) *uint64 {
+	if t.IsZero() {
+		return nil
+	}
+	return ptr(uint64(t.UnixMilli()))
+}
+
+// engineStatusLocked is the status of engine i. h.mu is held.
+func (h *Host) engineStatusLocked(i int) api.EngineStatus {
+	e, sl := h.engines[i], h.slots[i]
+	es := api.EngineStatus{Model: e.Model, Models: e.names(), Port: uint64(e.Port), InFlight: uint64(sl.inFlight), LastUsedMs: msOf(sl.lastUsed)}
 	switch {
-	case h.cmd != nil && h.running != h.active, h.cmd == nil && h.pending && h.busy == "":
-		// The engine before a load ends its requests, or its process ends.
-		st.State = "starting"
-	case h.busy != "" && h.cmd == nil:
-		st.State, st.Reason = "busy", ptr(h.busy)
-	case h.cmd == nil:
-		st.State = "off"
-		if h.reason != "" {
-			st.Reason = ptr(h.reason)
+	case sl.cmd != nil && sl.ready:
+		es.State = "ready"
+	case sl.live(), h.downloadOfLocked(i) != nil:
+		es.State = "starting"
+	case sl.stoppingLocked():
+		es.State = "stopping"
+	default:
+		es.State = "off"
+	}
+	if sl.cmd != nil {
+		es.StartedMs = msOf(sl.started)
+	}
+	if sl.usedMiB > 0 {
+		es.UsedMib = ptr(uint64(sl.usedMiB))
+	}
+	if n := h.needLocked(i); n > 0 {
+		es.NeedMib = ptr(uint64(n))
+	}
+	if sl.held {
+		es.HoldUntilMs = msOf(sl.holdUntil)
+	}
+	if sl.reason != "" && (es.State == "off" || es.State == "stopping") {
+		es.Reason = ptr(sl.reason)
+	}
+	return es
+}
+
+func (h *Host) statusLocked() api.Status {
+	st := api.Status{Model: h.engines[0].Model, InFlight: uint64(h.inFlight), Engines: []api.EngineStatus{}, Downloads: []api.Download{}}
+	var last time.Time
+	ready, starting, runs := false, false, false
+	for i, sl := range h.slots {
+		es := h.engineStatusLocked(i)
+		st.Engines = append(st.Engines, es)
+		ready = ready || es.State == "ready"
+		starting = starting || es.State == "starting"
+		runs = runs || sl.cmd != nil
+		if sl.lastUsed.After(last) {
+			last = sl.lastUsed
 		}
-	case !h.ready:
+	}
+	switch {
+	case h.busy != "" && !runs:
+		st.State, st.Reason = "busy", ptr(h.busy)
+	case ready:
+		st.State = "ready"
+	case starting:
 		st.State = "starting"
 	default:
-		st.State = "ready"
+		st.State = "off"
+		if r := h.slots[0].reason; r != "" {
+			st.Reason = ptr(r)
+		}
 	}
-	if !h.lastUsed.IsZero() {
-		st.LastUsedMs = ptr(uint64(h.lastUsed.UnixMilli()))
+	st.LastUsedMs = msOf(last)
+	for _, d := range h.downloads {
+		st.Downloads = append(st.Downloads, d.statusLocked(h.engines))
 	}
-	if h.cmd != nil {
-		st.StartedMs = ptr(uint64(h.started.UnixMilli()))
-	}
+	sort.Slice(st.Downloads, func(a, b int) bool { return st.Downloads[a].Path < st.Downloads[b].Path })
 	return st
 }
 
@@ -633,8 +910,8 @@ func (h *Host) leaveAgent() {
 	h.agentsInFlight--
 }
 
-// detailLocked adds the facts for a placement: the GPUs, the GPU memory of
-// the engine, the model names that the engine serves, and the model files.
+// detailLocked adds the facts for a placement: the GPUs, the model names
+// that a request can use, and the model files.
 func (h *Host) detailLocked(st *api.Status) {
 	known := func(v int) *uint64 {
 		if v < 0 {
@@ -646,21 +923,17 @@ func (h *Host) detailLocked(st *api.Status) {
 	for _, g := range h.sample.GPUs {
 		st.Gpus = append(st.Gpus, api.Gpu{Name: g.Name, TotalMib: known(g.TotalMiB), UsedMib: known(g.UsedMiB), Util: known(g.Util)})
 	}
-	if h.cmd != nil && h.sample.EngineMiB > 0 {
-		st.EngineMib = ptr(uint64(h.sample.EngineMiB))
-	}
-	st.Models = h.engines[h.active].names()
-	for _, a := range h.cfg.Agents {
-		st.Models = append(st.Models, a.Model)
-	}
-	if len(h.engines) > 1 {
-		st.Loadable = []string{}
-		for _, e := range h.engines {
-			st.Loadable = append(st.Loadable, e.Model)
+	// A request starts the first engine; an other engine serves while a
+	// load holds it.
+	st.Models = []string{}
+	for i, e := range h.engines {
+		sl := h.slots[i]
+		if i == 0 || sl.held || sl.live() {
+			st.Models = append(st.Models, e.names()...)
 		}
 	}
-	if h.active != 0 {
-		st.HoldUntilMs = ptr(uint64(h.holdUntil.UnixMilli()))
+	for _, a := range h.cfg.Agents {
+		st.Models = append(st.Models, a.Model)
 	}
 	// The last report: a hash runs in the background, never here.
 	st.ModelFiles = h.files.Report()
@@ -677,14 +950,19 @@ func (e Engine) names() []string {
 	return append([]string{e.Model}, names...)
 }
 
+// Warm starts the first engine when it fits next to the engines that run.
 func (h *Host) Warm(ctx context.Context, _ api.WarmRequest) (api.Status, error) {
 	if err := h.allowed(ctx); err != nil {
 		return api.Status{}, err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.startLocked()
-	h.lastUsed = h.now()
+	if stops, err := h.roomLocked(0, false); err == nil && len(stops) == 0 {
+		h.startLocked(0)
+	} else if err != nil && !h.slots[0].live() {
+		h.slots[0].reason = err.Error()
+	}
+	h.slots[0].lastUsed = h.now()
 	return h.statusLocked(), nil
 }
 
@@ -747,7 +1025,7 @@ func (h *Host) OpenAI() http.Handler {
 			refuse(w, "engine_error", err.Error(), 0)
 			return
 		}
-		defer h.release()
+		defer h.release(i)
 		e, proxy := h.engines[i], h.proxies[i]
 		r.Header.Del("Authorization")
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
@@ -798,10 +1076,15 @@ func (r *refusal) Error() string { return r.msg }
 // engine's own.
 const ownUseGrace = 20 * time.Second
 
+// startPoll is how often a request that waits looks at an engine that
+// waits for the end of a stopped engine.
+const startPoll = 20 * time.Millisecond
+
 // acquire counts a request for model in flight once the engine of the
-// model is ready, and gives the index of that engine. A model of an engine
-// that is not the active one is refused: Magi loads it first (Load), or it
-// uses a different model.
+// model is ready, and gives the index of that engine. A request starts the
+// first engine when it fits next to the engines that run; it never stops
+// an engine. A model of an other engine that no load holds is refused:
+// Magi loads it first (Load), or it uses a different model.
 func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 	h.mu.Lock()
 	if h.closed != "" {
@@ -818,105 +1101,91 @@ func (h *Host) acquire(ctx context.Context, model string) (int, error) {
 		}
 		i = 0
 	}
-	if i != h.active {
-		msg := fmt.Sprintf("model %s is not loaded: the host runs %s", h.engines[i].Model, h.engines[h.active].Model)
-		h.mu.Unlock()
-		return 0, &refusal{"not_loaded", msg, 30}
-	}
-	if h.busy != "" && h.cmd == nil {
+	sl, name := h.slots[i], h.engines[i].Model
+	if h.busy != "" && sl.cmd == nil {
 		why := h.busy
 		h.mu.Unlock()
 		return 0, &refusal{"host_busy", "the host is busy: " + why, 60}
 	}
-	if h.cmd != nil && h.running != h.active {
-		// The engine before a load ends its requests.
+	if h.downloadOfLocked(i) != nil {
 		h.mu.Unlock()
-		return 0, &refusal{"warming", "the host changes its engine", 15}
+		return 0, &refusal{"warming", "the host gets the model file of " + name, 60}
 	}
-	h.startLocked()
-	if h.cmd == nil && h.pending {
-		// A stopped engine did not end yet; the engine starts after it.
-		stopped := h.stopped
+	if !sl.live() {
+		if i != 0 && !sl.held {
+			h.mu.Unlock()
+			return 0, &refusal{"not_loaded", fmt.Sprintf("model %s is not loaded", name), 30}
+		}
+		if stops, err := h.roomLocked(i, false); err != nil || len(stops) > 0 {
+			h.mu.Unlock()
+			return 0, &refusal{"not_loaded", fmt.Sprintf("model %s is not loaded: %v", name, err), 30}
+		}
+		h.startLocked(i)
+	}
+	var deadline <-chan time.Time
+	if h.cfg.StartWait > 0 {
+		t := time.NewTimer(h.cfg.StartWait)
+		defer t.Stop()
+		deadline = t.C
+	}
+	for {
+		switch {
+		case h.closed != "":
+			// Drain closed the host while this request waited.
+			h.mu.Unlock()
+			return 0, &refusal{"warming", "the host updates itself", 30}
+		case sl.cmd != nil && sl.ready:
+			sl.inFlight++
+			h.inFlight++
+			h.touchLocked(i)
+			h.mu.Unlock()
+			return i, nil
+		case !sl.live():
+			why, busy := sl.reason, h.busy
+			h.mu.Unlock()
+			if busy != "" {
+				return 0, &refusal{"host_busy", "the host is busy: " + busy, 60}
+			}
+			return 0, &refusal{"engine_error", "the engine did not start: " + why, 30}
+		}
+		h.touchLocked(i)
+		wake := sl.readyCh
+		if sl.cmd == nil {
+			// The start waits for an engine that stops.
+			wake = nil
+		}
 		h.mu.Unlock()
-		if h.cfg.StartWait <= 0 || stopped == nil {
+		if deadline == nil {
 			return 0, &refusal{"warming", "the engine is starting", 15}
 		}
 		select {
-		case <-stopped:
-		case <-time.After(h.cfg.StartWait):
+		case <-wake:
+		case <-time.After(startPoll):
+		case <-deadline:
 			return 0, &refusal{"warming", "the engine is starting", 15}
 		case <-ctx.Done():
 			return 0, ctx.Err()
 		}
 		h.mu.Lock()
-		if h.closed != "" {
-			h.mu.Unlock()
-			return 0, &refusal{"warming", "the host updates itself", 30}
-		}
-		if i != h.active {
-			// A load came while the request waited.
-			msg := fmt.Sprintf("model %s is not loaded: the host runs %s", h.engines[i].Model, h.engines[h.active].Model)
-			h.mu.Unlock()
-			return 0, &refusal{"not_loaded", msg, 30}
-		}
-		// startAfter can be behind this request: start the engine here.
-		if !h.stoppingLocked() {
-			h.pending = false
-		}
-		h.startLocked()
 	}
-	if h.cmd == nil {
-		why := h.reason
-		h.mu.Unlock()
-		return 0, &refusal{"engine_error", why, 30}
+}
+
+// touchLocked records a use of engine i. It also moves the end of the
+// hold of an engine that a load started. h.mu is held.
+func (h *Host) touchLocked(i int) {
+	sl := h.slots[i]
+	sl.lastUsed = h.now()
+	if sl.held {
+		sl.holdUntil = sl.lastUsed.Add(sl.holdFor)
 	}
-	h.touchLocked()
-	if h.ready {
-		h.inFlight++
-		h.mu.Unlock()
-		return i, nil
-	}
-	cmd, readyCh := h.cmd, h.readyCh
-	h.mu.Unlock()
-	if h.cfg.StartWait <= 0 {
-		return 0, &refusal{"warming", "the engine is starting", 15}
-	}
-	select {
-	case <-readyCh:
-	case <-time.After(h.cfg.StartWait):
-		return 0, &refusal{"warming", "the engine is starting", 15}
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	}
+}
+
+func (h *Host) release(i int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.ready || h.cmd != cmd {
-		return 0, &refusal{"engine_error", "the engine did not start: " + h.reason, 30}
-	}
-	if h.closed != "" {
-		// Drain closed the host while this request waited for the engine.
-		return 0, &refusal{"warming", "the host updates itself", 30}
-	}
-	h.inFlight++
-	return i, nil
-}
-
-// touchLocked records a use of the engine. It also moves the end of the
-// hold of an engine that is not the first one. h.mu is held.
-func (h *Host) touchLocked() {
-	h.lastUsed = h.now()
-	if h.active != 0 && h.running == h.active {
-		h.holdUntil = h.lastUsed.Add(h.holdFor)
-	}
-}
-
-func (h *Host) release() {
-	h.mu.Lock()
+	h.slots[i].inFlight--
 	h.inFlight--
-	h.touchLocked()
-	// A load came while this request ran: the old engine can stop now.
-	h.drainLocked("engine change to " + h.engines[h.active].Model)
-	h.mu.Unlock()
+	h.touchLocked(i)
 }
 
 func refuse(w http.ResponseWriter, kind, msg string, retry int) {

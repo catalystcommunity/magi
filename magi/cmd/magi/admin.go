@@ -42,7 +42,7 @@ func (c *cli) admin(args []string) error {
 }
 
 // printHosts prints one table: for each host a line of the host, then a
-// line for each GPU, engine, and model file.
+// line for each GPU, engine, download, and model file.
 func printHosts(out io.Writer, hosts []magiapi.AdminInferenceHost) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "HOST\tPART\tNAME\tFACTS")
@@ -61,7 +61,7 @@ func printHosts(out io.Writer, hosts []magiapi.AdminInferenceHost) error {
 			if st.Reason != nil {
 				state += " (" + *st.Reason + ")"
 			}
-			facts = append(facts, state, fmt.Sprintf("%d in flight", st.InFlight))
+			facts = append(facts, state, fmt.Sprintf("%d in flight", st.InFlight), "loaded "+loadedText(st.Engines))
 			// A host program from before the updates reports no version.
 			if st.Version != nil {
 				facts = append(facts, "version "+*st.Version)
@@ -80,7 +80,10 @@ func printHosts(out io.Writer, hosts []magiapi.AdminInferenceHost) error {
 			fmt.Fprintf(w, "%s\tgpu\t%s\t%s\n", h.Name, g.Name, gpuText(g))
 		}
 		for _, e := range st.Engines {
-			fmt.Fprintf(w, "%s\tengine\t%s\t%s\n", h.Name, e, engineState(*st, e))
+			fmt.Fprintf(w, "%s\tengine\t%s\t%s\n", h.Name, e.Model, engineText(e))
+		}
+		for _, d := range st.Downloads {
+			fmt.Fprintf(w, "%s\tdownload\t%s\t%s\n", h.Name, d.Path, downloadText(d))
 		}
 		for _, f := range st.ModelFiles {
 			fmt.Fprintf(w, "%s\tfile\t%s\t%s\n", h.Name, f.Path, fileText(f))
@@ -105,17 +108,54 @@ func gpuText(g magiapi.AdminInferenceGpu) string {
 	return s
 }
 
-// engineState tells if the engine of a host is the loaded one: the host
-// runs it or starts it next, in the state of the host.
-func engineState(st magiapi.AdminInferenceStatus, engine string) string {
-	if engine != st.Model {
-		return "not loaded"
+// loaded tells if an engine is loaded: it runs or it starts.
+func loaded(e magiapi.AdminInferenceEngine) bool { return e.State == "ready" || e.State == "starting" }
+
+// loadedText gives the base models of the loaded engines, or "none".
+func loadedText(engines []magiapi.AdminInferenceEngine) string {
+	var out []string
+	for _, e := range engines {
+		if loaded(e) {
+			out = append(out, e.Model)
+		}
 	}
-	s := "loaded, " + st.State
-	if st.EngineMib != nil {
-		s += fmt.Sprintf(", %d MiB", *st.EngineMib)
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ", ")
+}
+
+// engineText tells the state of an engine of a host: a loaded engine with
+// its GPU memory, its requests, and the end of its hold; an other engine
+// with why it stopped.
+func engineText(e magiapi.AdminInferenceEngine) string {
+	if !loaded(e) {
+		s := "not loaded"
+		if e.State == "stopping" {
+			s += ", stopping"
+		}
+		if e.Reason != nil {
+			s += ": " + *e.Reason
+		}
+		return s
+	}
+	s := "loaded, " + e.State
+	if e.UsedMib != nil {
+		s += fmt.Sprintf(", %d MiB", *e.UsedMib)
+	} else if e.NeedMib != nil {
+		s += fmt.Sprintf(", needs %d MiB", *e.NeedMib)
+	}
+	s += fmt.Sprintf(", %d in flight", e.InFlight)
+	if e.HoldUntilMs != nil {
+		s += ", hold until " + time.UnixMilli(int64(*e.HoldUntilMs)).Format("15:04:05")
 	}
 	return s
+}
+
+// downloadText tells the progress of a download and the engines that wait
+// for it.
+func downloadText(d magiapi.AdminInferenceDownload) string {
+	return fmt.Sprintf("%s of %s, sha256 %s, for %s", sizeText(d.Done), sizeText(d.Total), shortHash(d.Sha256), strings.Join(d.Models, ","))
 }
 
 // fileText tells the format, the size, the short hash, the directory, and

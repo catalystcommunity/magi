@@ -26,6 +26,16 @@ func stopGroup(pid int, kill bool) {
 	syscall.Kill(-pid, sig)
 }
 
+// freeDisk gives the bytes that the account of the host can write in the
+// file system of dir.
+func freeDisk(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
 func cpuLoad() float64 {
 	b, err := os.ReadFile("/proc/loadavg")
 	if err != nil {

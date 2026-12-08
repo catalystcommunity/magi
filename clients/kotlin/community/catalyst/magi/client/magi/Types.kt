@@ -1269,6 +1269,37 @@ data class AdminModelFile(
     val engines: List<String>
 )
 
+/** AdminInferenceEngine record. */
+data class AdminInferenceEngine(
+    val model: String,
+    val models: List<String>,
+    val state: String,
+    val port: ULong,
+    // wire key: in_flight
+    val inFlight: ULong,
+    // wire key: last_used_ms
+    val lastUsedMs: ULong? = null,
+    // wire key: started_ms
+    val startedMs: ULong? = null,
+    // wire key: used_mib
+    val usedMib: ULong? = null,
+    // wire key: need_mib
+    val needMib: ULong? = null,
+    // wire key: hold_until_ms
+    val holdUntilMs: ULong? = null,
+    val reason: String? = null
+)
+
+/** AdminInferenceDownload record. */
+data class AdminInferenceDownload(
+    val artifact: String,
+    val sha256: String,
+    val path: String,
+    val done: ULong,
+    val total: ULong,
+    val models: List<String>
+)
+
 /** AdminInferenceStatus record. */
 data class AdminInferenceStatus(
     val state: String,
@@ -1278,15 +1309,10 @@ data class AdminInferenceStatus(
     val inFlight: ULong,
     // wire key: last_used_ms
     val lastUsedMs: ULong? = null,
-    // wire key: started_ms
-    val startedMs: ULong? = null,
     val gpus: List<AdminInferenceGpu>,
-    // wire key: engine_mib
-    val engineMib: ULong? = null,
     val models: List<String>,
-    val engines: List<String>,
-    // wire key: hold_until_ms
-    val holdUntilMs: ULong? = null,
+    val engines: List<AdminInferenceEngine>,
+    val downloads: List<AdminInferenceDownload>,
     // wire key: model_files
     val modelFiles: List<AdminModelFile>,
     val version: String? = null,

@@ -743,8 +743,10 @@ AdminKnowledgeEntityResponse = {
 
 ;;; The inference hosts and their reports (decision record 0016). The
 ;;; fields are those of the status with detail of an inference host
-;;; (contracts/inference.csil). engines: the base model of each engine of
-;;; the host; model is the engine that runs or starts next.
+;;; (contracts/inference.csil). engines: each engine of the host with its
+;;; state; the engines in the state "ready" or "starting" are the loaded
+;;; models. model is the first engine. downloads: the model files that the
+;;; host gets now.
 AdminInferenceGpu = { name: text, ? total_mib: uint, ? used_mib: uint, ? util: uint }
 AdminModelFile = {
   dir: text,
@@ -756,18 +758,30 @@ AdminModelFile = {
   ? error: text,
   engines: [* text],
 }
+AdminInferenceEngine = {
+  model: text,
+  models: [* text],
+  state: text,
+  port: uint,
+  in_flight: uint,
+  ? last_used_ms: uint,
+  ? started_ms: uint,
+  ? used_mib: uint,
+  ? need_mib: uint,
+  ? hold_until_ms: uint,
+  ? reason: text,
+}
+AdminInferenceDownload = { artifact: text, sha256: text, path: text, done: uint, total: uint, models: [* text] }
 AdminInferenceStatus = {
   state: text,
   ? reason: text,
   model: text,
   in_flight: uint,
   ? last_used_ms: uint,
-  ? started_ms: uint,
   gpus: [* AdminInferenceGpu],
-  ? engine_mib: uint,
   models: [* text],
-  engines: [* text],
-  ? hold_until_ms: uint,
+  engines: [* AdminInferenceEngine],
+  downloads: [* AdminInferenceDownload],
   model_files: [* AdminModelFile],
   ? version: text,
   ? update_error: text,

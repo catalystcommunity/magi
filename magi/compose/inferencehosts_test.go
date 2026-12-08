@@ -116,9 +116,14 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 // time: two hosts that do not answer cost one wait of 3 s, and each is in
 // the answer with its error.
 func TestAdminInferenceHosts(t *testing.T) {
-	alpha := &reportHost{status: inferenceapi.Status{State: "ready", Model: "qwen", InFlight: 1, EngineMib: ptr(uint64(7000)),
+	alpha := &reportHost{status: inferenceapi.Status{State: "ready", Model: "qwen", InFlight: 1,
 		Gpus:   []inferenceapi.Gpu{{Name: "NVIDIA RTX 4080", TotalMib: ptr(uint64(16000)), UsedMib: ptr(uint64(9000))}},
-		Models: []string{"qwen", "qwen-notes"}, Loadable: []string{"qwen", "gemma"},
+		Models: []string{"qwen", "qwen-notes"},
+		Engines: []inferenceapi.EngineStatus{
+			{Model: "qwen", Models: []string{"qwen", "qwen-notes"}, State: "ready", Port: 18091, InFlight: 1, UsedMib: ptr(uint64(7000)), NeedMib: ptr(uint64(7000))},
+			{Model: "gemma", Models: []string{"gemma"}, State: "starting", Port: 18092, NeedMib: ptr(uint64(6000)), HoldUntilMs: ptr(uint64(1770000900000))},
+		},
+		Downloads: []inferenceapi.Download{{Artifact: "sha256:cd34", Sha256: "cd34", Path: "/models/gemma.gguf", Done: 1 << 30, Total: 8 << 30, Models: []string{"gemma"}}},
 		ModelFiles: []inferenceapi.ModelFile{
 			{Dir: "/models", Path: "qwen.gguf", Size: 20 << 30, Format: "gguf", State: "hashed", Sha256: ptr("ab12"), Engines: []string{"qwen"}},
 			{Dir: "/models", Path: "gemma.gguf", Size: 8 << 30, Format: "gguf", State: "hashing", Engines: []string{"gemma"}},
@@ -147,9 +152,17 @@ func TestAdminInferenceHosts(t *testing.T) {
 		t.Fatalf("alpha %+v", a)
 	}
 	st := *a.Status
-	if st.State != "ready" || st.Model != "qwen" || st.InFlight != 1 || *st.EngineMib != 7000 ||
-		strings.Join(st.Engines, ",") != "qwen,gemma" || strings.Join(st.Models, ",") != "qwen,qwen-notes" {
+	if st.State != "ready" || st.Model != "qwen" || st.InFlight != 1 || len(st.Engines) != 2 || strings.Join(st.Models, ",") != "qwen,qwen-notes" {
 		t.Fatalf("alpha status %+v", st)
+	}
+	if e := st.Engines[0]; e.Model != "qwen" || e.State != "ready" || e.Port != 18091 || e.InFlight != 1 || *e.UsedMib != 7000 || strings.Join(e.Models, ",") != "qwen,qwen-notes" {
+		t.Fatalf("first engine %+v", e)
+	}
+	if e := st.Engines[1]; e.Model != "gemma" || e.State != "starting" || *e.NeedMib != 6000 || e.UsedMib != nil || *e.HoldUntilMs != 1770000900000 {
+		t.Fatalf("second engine %+v", e)
+	}
+	if len(st.Downloads) != 1 || st.Downloads[0].Path != "/models/gemma.gguf" || st.Downloads[0].Done != 1<<30 || st.Downloads[0].Total != 8<<30 || st.Downloads[0].Models[0] != "gemma" {
+		t.Fatalf("alpha downloads %+v", st.Downloads)
 	}
 	if len(st.Gpus) != 1 || st.Gpus[0].Name != "NVIDIA RTX 4080" || *st.Gpus[0].TotalMib != 16000 || *st.Gpus[0].UsedMib != 9000 || st.Gpus[0].Util != nil {
 		t.Fatalf("alpha GPUs %+v", st.Gpus)
@@ -175,11 +188,11 @@ func TestAdminInferenceHosts(t *testing.T) {
 	}
 }
 
-// A host with one engine has no loadable list: the admin view shows its
-// model as its one engine.
+// A host program from before more engines at once has no engine list:
+// the admin view shows its model as its one engine.
 func TestAdminInferenceStatusOneEngine(t *testing.T) {
 	st := adminInferenceStatus(inferenceapi.Status{State: "off", Model: "gemma"})
-	if strings.Join(st.Engines, ",") != "gemma" || st.Gpus == nil || st.Models == nil || st.ModelFiles == nil {
+	if len(st.Engines) != 1 || st.Engines[0].Model != "gemma" || st.Engines[0].State != "off" || st.Gpus == nil || st.Models == nil || st.ModelFiles == nil || st.Downloads == nil {
 		t.Fatalf("status %+v", st)
 	}
 }

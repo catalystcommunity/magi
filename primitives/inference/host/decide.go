@@ -188,13 +188,16 @@ func softmax(xs []float64, t float64) []float64 {
 	return out
 }
 
-func (h *Host) engine() *engineClient {
+// engineClient gives the client of engine i. It keeps the token ids of
+// the labels, which are those of the model of the engine.
+func (h *Host) engineClient(i int) *engineClient {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.ec == nil {
-		h.ec = &engineClient{base: fmt.Sprintf("http://127.0.0.1:%d", h.engines[h.running].Port), http: &http.Client{Timeout: 2 * time.Minute}}
+	sl := h.slots[i]
+	if sl.ec == nil {
+		sl.ec = &engineClient{base: fmt.Sprintf("http://127.0.0.1:%d", h.engines[i].Port), http: &http.Client{Timeout: 2 * time.Minute}}
 	}
-	return h.ec
+	return sl.ec
 }
 
 // Decide answers the questions about one state (contracts/inference.csil).
@@ -210,11 +213,9 @@ func (h *Host) Decide(ctx context.Context, req api.DecideRequest) (api.DecideRes
 	if len(req.State) > maxState {
 		return api.DecideResponse{}, rpc.Invalid("the state is more than %d bytes", maxState)
 	}
-	// The engine of the model answers. It must be the engine that the host
-	// runs: acquire refuses a model of a different engine.
-	h.mu.Lock()
+	// The engine of the model answers. acquire refuses a model of an
+	// engine that does not run and that no load holds.
 	i, ok := h.engineOf(deref(req.Model))
-	h.mu.Unlock()
 	if !ok {
 		return api.DecideResponse{}, rpc.Invalid("no model %s on this host", *req.Model)
 	}
@@ -225,7 +226,7 @@ func (h *Host) Decide(ctx context.Context, req api.DecideRequest) (api.DecideRes
 		name, lora = *req.Model, v.Lora
 	}
 	if e.Decide == "head" {
-		return h.decideHead(ctx, req, name)
+		return h.decideHead(ctx, req, i, name)
 	}
 	type prepared struct {
 		q   api.Question
@@ -240,8 +241,8 @@ func (h *Host) Decide(ctx context.Context, req api.DecideRequest) (api.DecideRes
 		}
 		return api.DecideResponse{}, err
 	}
-	defer h.release()
-	ec := h.engine()
+	defer h.release(i)
+	ec := h.engineClient(i)
 	var ps []prepared
 	for _, q := range req.Questions {
 		ls, ts, err := labels(q)
@@ -309,7 +310,7 @@ func (h *Host) Decide(ctx context.Context, req api.DecideRequest) (api.DecideRes
 // call (llama-server /v1/systemone). The question text is the instruction
 // that the head was trained with. A head has its calibration from its
 // training, so the temperature of a question is not used.
-func (h *Host) decideHead(ctx context.Context, req api.DecideRequest, name string) (api.DecideResponse, error) {
+func (h *Host) decideHead(ctx context.Context, req api.DecideRequest, i int, name string) (api.DecideResponse, error) {
 	qs := map[string]any{}
 	for _, q := range req.Questions {
 		if q.Type != "noul" {
@@ -327,14 +328,14 @@ func (h *Host) decideHead(ctx context.Context, req api.DecideRequest, name strin
 		}
 		return api.DecideResponse{}, err
 	}
-	defer h.release()
+	defer h.release(i)
 	start := time.Now()
 	var res struct {
 		Answers map[string]struct {
 			Noul *float64 `json:"noul"`
 		} `json:"answers"`
 	}
-	if err := h.engine().post(ctx, "/v1/systemone", map[string]any{"model": h.baseOf(name), "state": req.State, "questions": qs}, &res); err != nil {
+	if err := h.engineClient(i).post(ctx, "/v1/systemone", map[string]any{"model": h.engines[i].Model, "state": req.State, "questions": qs}, &res); err != nil {
 		return api.DecideResponse{}, err
 	}
 	ms := uint64(time.Since(start).Milliseconds())

@@ -23,22 +23,45 @@ type ModelFile struct {
 	Engines []string `json:"engines" yaml:"engines"`
 }
 
+// EngineStatus represents a structured data type
+type EngineStatus struct {
+	Model       string   `json:"model" yaml:"model"`
+	Models      []string `json:"models" yaml:"models"`
+	State       string   `json:"state" yaml:"state"`
+	Port        uint64   `json:"port" yaml:"port"`
+	InFlight    uint64   `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64  `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	StartedMs   *uint64  `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
+	UsedMib     *uint64  `json:"used_mib,omitempty" yaml:"used_mib,omitempty"`
+	NeedMib     *uint64  `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	HoldUntilMs *uint64  `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
+	Reason      *string  `json:"reason,omitempty" yaml:"reason,omitempty"`
+}
+
+// Download represents a structured data type
+type Download struct {
+	Artifact string   `json:"artifact" yaml:"artifact"`
+	Sha256   string   `json:"sha256" yaml:"sha256"`
+	Path     string   `json:"path" yaml:"path"`
+	Done     uint64   `json:"done" yaml:"done"`
+	Total    uint64   `json:"total" yaml:"total"`
+	Models   []string `json:"models" yaml:"models"`
+}
+
 // Status represents a structured data type
 type Status struct {
-	State       string      `json:"state" yaml:"state"`
-	Reason      *string     `json:"reason,omitempty" yaml:"reason,omitempty"`
-	Model       string      `json:"model" yaml:"model"`
-	InFlight    uint64      `json:"in_flight" yaml:"in_flight"`
-	LastUsedMs  *uint64     `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
-	StartedMs   *uint64     `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
-	Gpus        []Gpu       `json:"gpus,omitempty" yaml:"gpus,omitempty"`
-	EngineMib   *uint64     `json:"engine_mib,omitempty" yaml:"engine_mib,omitempty"`
-	Models      []string    `json:"models,omitempty" yaml:"models,omitempty"`
-	Loadable    []string    `json:"loadable,omitempty" yaml:"loadable,omitempty"`
-	HoldUntilMs *uint64     `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
-	ModelFiles  []ModelFile `json:"model_files,omitempty" yaml:"model_files,omitempty"`
-	Version     *string     `json:"version,omitempty" yaml:"version,omitempty"`
-	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	State       string         `json:"state" yaml:"state"`
+	Reason      *string        `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Model       string         `json:"model" yaml:"model"`
+	InFlight    uint64         `json:"in_flight" yaml:"in_flight"`
+	LastUsedMs  *uint64        `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
+	Engines     []EngineStatus `json:"engines" yaml:"engines"`
+	Downloads   []Download     `json:"downloads" yaml:"downloads"`
+	Gpus        []Gpu          `json:"gpus,omitempty" yaml:"gpus,omitempty"`
+	Models      []string       `json:"models,omitempty" yaml:"models,omitempty"`
+	ModelFiles  []ModelFile    `json:"model_files,omitempty" yaml:"model_files,omitempty"`
+	Version     *string        `json:"version,omitempty" yaml:"version,omitempty"`
+	UpdateError *string        `json:"update_error,omitempty" yaml:"update_error,omitempty"`
 }
 
 // StatusRequest represents a structured data type
@@ -51,10 +74,18 @@ type WarmRequest struct {
 	Detail *bool `json:"detail,omitempty" yaml:"detail,omitempty"`
 }
 
+// LoadFile represents a structured data type
+type LoadFile struct {
+	Artifact string `json:"artifact" yaml:"artifact"`
+	Sha256   string `json:"sha256" yaml:"sha256"`
+	Size     uint64 `json:"size" yaml:"size"`
+}
+
 // LoadRequest represents a structured data type
 type LoadRequest struct {
-	Model       string  `json:"model" yaml:"model"`
-	HoldSeconds *uint64 `json:"hold_seconds,omitempty" yaml:"hold_seconds,omitempty"`
+	Model       string    `json:"model" yaml:"model"`
+	HoldSeconds *uint64   `json:"hold_seconds,omitempty" yaml:"hold_seconds,omitempty"`
+	File        *LoadFile `json:"file,omitempty" yaml:"file,omitempty"`
 }
 
 // Question represents a structured data type
@@ -123,4 +154,17 @@ type HostPackageRequest struct {
 type HostPackageResponse struct {
 	Digest string `json:"digest" yaml:"digest"`
 	Body   []byte `json:"body" yaml:"body"`
+}
+
+// HostModelFileRequest represents a structured data type
+type HostModelFileRequest struct {
+	Artifact string  `json:"artifact" yaml:"artifact"`
+	Offset   uint64  `json:"offset" yaml:"offset"`
+	Length   *uint64 `json:"length,omitempty" yaml:"length,omitempty"`
+}
+
+// HostModelFileResponse represents a structured data type
+type HostModelFileResponse struct {
+	Size uint64 `json:"size" yaml:"size"`
+	Body []byte `json:"body" yaml:"body"`
 }

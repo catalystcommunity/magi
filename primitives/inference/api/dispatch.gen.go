@@ -29,6 +29,17 @@ func InferenceReleaseServiceOps(impl InferenceReleaseService) map[string]func(co
 			}
 			return EncodeHostPackageResponse(resp)
 		},
+		"get-model-file": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeHostModelFileRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.GetModelFile(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeHostModelFileResponse(resp)
+		},
 	}
 }
 

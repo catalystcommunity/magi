@@ -60,3 +60,7 @@ class InferenceReleaseAsyncClient:
         """get-package"""
         return HostPackageResponse.from_cbor(await self._transport.call("InferenceReleaseService", "get-package", req.to_cbor()))
 
+    async def get_model_file(self, req: HostModelFileRequest) -> HostModelFileResponse:
+        """get-model-file"""
+        return HostModelFileResponse.from_cbor(await self._transport.call("InferenceReleaseService", "get-model-file", req.to_cbor()))
+

@@ -61,7 +61,7 @@ type fakeSampler struct {
 	s  Sample
 }
 
-func (f *fakeSampler) Sample(context.Context, int) Sample {
+func (f *fakeSampler) Sample(context.Context, []int) Sample {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.s
@@ -287,7 +287,7 @@ func TestOwnGPUUseIsNotBusy(t *testing.T) {
 	e := setup(t, 20*time.Second)
 	e.s.set(Sample{GPUUtil: 90, GPUUsedMiB: 9000, GPUTotalMiB: 16000})
 	e.h.mu.Lock()
-	e.h.startLocked()
+	e.h.startLocked(0)
 	e.h.mu.Unlock()
 	e.h.check(context.Background()) // loading
 	if st := e.state(); st == "busy" || st == "off" {
@@ -359,7 +359,7 @@ func TestStatusDetail(t *testing.T) {
 	e := setup(t, 5*time.Second, func(c *Config) {
 		c.Engine.Models = map[string]Variant{"local-notes": {}, "local-decide": {}}
 	})
-	e.s.set(Sample{GPUUtil: 3, GPUUsedMiB: 9000, GPUTotalMiB: 16000, EngineMiB: 7000, GPUs: []GPU{
+	e.s.set(Sample{GPUUtil: 3, GPUUsedMiB: 9000, GPUTotalMiB: 16000, EngineMiB: map[int]int{4242: 7000}, GPUs: []GPU{
 		{Name: "NVIDIA RTX 4080", TotalMiB: 16000, UsedMiB: 9000, Util: 3},
 		{Name: "AMD 7480", TotalMiB: 8176, UsedMiB: 7069, Util: -1},
 	}})
@@ -389,8 +389,8 @@ func TestStatusDetail(t *testing.T) {
 		t.Fatalf("models = %v", st.Models)
 	}
 	// The engine does not run: its memory is not in the status.
-	if st.EngineMib != nil {
-		t.Fatalf("engine memory with no engine: %d", *st.EngineMib)
+	if st.Engines[0].UsedMib != nil {
+		t.Fatalf("engine memory with no engine: %d", *st.Engines[0].UsedMib)
 	}
 }
 
@@ -428,7 +428,7 @@ type gateSampler struct {
 	gate    chan struct{}
 }
 
-func (s *gateSampler) Sample(context.Context, int) Sample {
+func (s *gateSampler) Sample(context.Context, []int) Sample {
 	s.mu.Lock()
 	s.n++
 	k := s.n
