@@ -4,6 +4,7 @@
   tools/models.py --url URL --token-file F list
   tools/models.py --url URL --token-file F select [--task T] [--selector JSON] [--strict]
   tools/models.py --url URL --token-file F score NAME --scores JSON [--calibration JSON]
+  tools/models.py --url URL --token-file F reset-need NAME
   tools/models.py convert OLD.json [--pin NAME ...] > CATALOG.json
 
 CATALOG.json: {"models": [Model...], "tasks": [{"task": ..., "selector": {...}}],
@@ -11,6 +12,14 @@ CATALOG.json: {"models": [Model...], "tasks": [{"task": ..., "selector": {...}}]
 model and task, then removes each model of "remove"; it removes nothing else.
 Changes need a token with the scope models:admin. Keep the catalog file of
 an installation outside the repository: it has host names.
+
+reset-need removes the GPU memory need that the catalog learned from the
+measures of the inference hosts for model NAME. Use it when a wrong
+measure made the need too large: the catalog keeps a measure for 7 days.
+It needs the scope models:measure or models:admin. It refuses a need that
+an operator set by hand. Magi then does not send the gpu_used measure of
+an engine that was ready before the reset: an engine that starts after
+the reset, or a per-process measure, sets the need again.
 
 convert reads a catalog of the earlier form, with one entry for each model
 on each inference host (base_url http://<host>.revconn/v1, the host in the
@@ -92,6 +101,16 @@ def apply(c, cat, out=print):
     for name in cat.get("remove", []):
         deleted = c.delete_model(T.DeleteModelRequest(name=name)).deleted
         out("removed" if deleted else "not there", name)
+
+
+def reset_need(c, name, out=print):
+    """Removes the learned need of model name, and tells the measure that
+    the reset removed."""
+    was = c.reset_need(T.ResetNeedRequest(name=name)).was
+    if was is None:
+        out(f"{name} had no learned need")
+    else:
+        out(f"reset the learned need of {name} (the measure was {was.mib} MiB)")
 
 
 def host_of(m):
@@ -237,6 +256,8 @@ def main():
     sc.add_argument("name")
     sc.add_argument("--scores", default="{}")
     sc.add_argument("--calibration", default="{}")
+    rn = sub.add_parser("reset-need")
+    rn.add_argument("name")
     cv = sub.add_parser("convert")
     cv.add_argument("file")
     cv.add_argument("--pin", action="append", default=[], help="a model that keeps its host as a pin")
@@ -255,6 +276,8 @@ def main():
             print(f"{m.name:28} {'on ' if m.enabled else 'off'} {where(m)} {m.endpoint.model} tags={','.join(m.tags)} {cost(m.cost)}")
         for t in c.list_tasks(T.ListTasksRequest()).tasks:
             print(f"task {t.task:20} {t.selector}")
+    elif args.cmd == "reset-need":
+        reset_need(c, args.name)
     elif args.cmd == "select":
         req = T.SelectRequest(task=args.task or None, selector=selector(json.loads(args.selector)) if args.selector else None,
                               strict=args.strict or None)

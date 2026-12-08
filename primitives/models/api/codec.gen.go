@@ -1698,6 +1698,101 @@ func DecodeMeasureRequest(csilData []byte) (MeasureRequest, error) {
 	return csilDecMeasureRequest(csilRoot)
 }
 
+// csilEncResetNeedRequest builds the canonical CBOR value tree for a ResetNeedRequest.
+func csilEncResetNeedRequest(csilV ResetNeedRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	return csilEntries, nil
+}
+
+// csilDecResetNeedRequest reconstructs a ResetNeedRequest from a decoded CBOR value tree.
+func csilDecResetNeedRequest(csilRoot cborValue) (ResetNeedRequest, error) {
+	var csilOut ResetNeedRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeResetNeedRequest encodes a ResetNeedRequest to canonical CSIL CBOR bytes.
+func EncodeResetNeedRequest(csilV ResetNeedRequest) ([]byte, error) {
+	return cborEncodeE(csilEncResetNeedRequest(csilV, 0))
+}
+
+// DecodeResetNeedRequest decodes canonical CSIL CBOR bytes into a ResetNeedRequest.
+func DecodeResetNeedRequest(csilData []byte) (ResetNeedRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ResetNeedRequest
+		return csilZero, csilErr
+	}
+	return csilDecResetNeedRequest(csilRoot)
+}
+
+// csilEncResetNeedResponse builds the canonical CBOR value tree for a ResetNeedResponse.
+func csilEncResetNeedResponse(csilV ResetNeedResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 2)
+	if csilV.Was != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("was"), csilE.val(csilEncNeedMeasure((*csilV.Was), csilDepth+1))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), csilE.val(csilEncModel(csilV.Model, csilDepth+1))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecResetNeedResponse reconstructs a ResetNeedResponse from a decoded CBOR value tree.
+func csilDecResetNeedResponse(csilRoot cborValue) (ResetNeedResponse, error) {
+	var csilOut ResetNeedResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (csilDecModel)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "was"); csilOk {
+		csilVal, csilErr := (csilDecNeedMeasure)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Was = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeResetNeedResponse encodes a ResetNeedResponse to canonical CSIL CBOR bytes.
+func EncodeResetNeedResponse(csilV ResetNeedResponse) ([]byte, error) {
+	return cborEncodeE(csilEncResetNeedResponse(csilV, 0))
+}
+
+// DecodeResetNeedResponse decodes canonical CSIL CBOR bytes into a ResetNeedResponse.
+func DecodeResetNeedResponse(csilData []byte) (ResetNeedResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ResetNeedResponse
+		return csilZero, csilErr
+	}
+	return csilDecResetNeedResponse(csilRoot)
+}
+
 // csilEncPutTaskRequest builds the canonical CBOR value tree for a PutTaskRequest.
 func csilEncPutTaskRequest(csilV PutTaskRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

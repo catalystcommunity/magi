@@ -120,7 +120,8 @@ func TestMeasureByTheMemoryOfTheProcess(t *testing.T) {
 
 // nvidia-smi on Windows gives "[N/A]" for the memory of each process: the
 // engine uses the difference of the used memory of the GPUs from the
-// sample before its start. A later sample measures again.
+// sample before its start. The host takes that measure one time: other
+// work that takes GPU memory later does not change it.
 func TestMeasureWithNoMemoryOfEachProcess(t *testing.T) {
 	g := fakeGPUs(t, true)
 	e := setup(t, 20*time.Second, quiet)
@@ -135,7 +136,7 @@ func TestMeasureWithNoMemoryOfEachProcess(t *testing.T) {
 	measured(t, e, "local", 7000, "gpu_used")
 	g.nvidia("NVIDIA GeForce RTX 3080, 2, 8700, 10240\n", fmt.Sprintf("%d, [N/A]\n", pid))
 	g.check(e)
-	measured(t, e, "local", 7500, "gpu_used")
+	measured(t, e, "local", 7000, "gpu_used")
 }
 
 // A GPU of AMD has no nvidia-smi, and Linux tells the used

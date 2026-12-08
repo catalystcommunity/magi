@@ -940,6 +940,19 @@ func (c *MagiClient) PutModelFile(ctx context.Context, req PutModelFileRequest) 
 	return DecodeModelFileRef(csilResp)
 }
 
+func (c *MagiClient) AdminResetNeed(ctx context.Context, req AdminResetNeedRequest) (AdminResetNeedResponse, error) {
+	var csilZero AdminResetNeedResponse
+	csilReq, csilErr := EncodeAdminResetNeedRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "admin-reset-need", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeAdminResetNeedResponse(csilResp)
+}
+
 func (c *MagiClient) PutAppRelease(ctx context.Context, req PutAppReleaseRequest) (AppRelease, error) {
 	var csilZero AppRelease
 	csilReq, csilErr := EncodePutAppReleaseRequest(req)

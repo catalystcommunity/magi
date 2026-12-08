@@ -55,6 +55,10 @@ class ModelClient:
         """measure"""
         return Model.from_cbor(self._transport.call("ModelService", "measure", req.to_cbor()))
 
+    def reset_need(self, req: ResetNeedRequest) -> ResetNeedResponse:
+        """reset_need"""
+        return ResetNeedResponse.from_cbor(self._transport.call("ModelService", "reset_need", req.to_cbor()))
+
     def put_task(self, req: PutTaskRequest) -> TaskDefault:
         """put_task"""
         return TaskDefault.from_cbor(self._transport.call("ModelService", "put_task", req.to_cbor()))

@@ -34,6 +34,7 @@ type EngineStatus struct {
 	StartedMs   *uint64  `json:"started_ms,omitempty" yaml:"started_ms,omitempty"`
 	UsedMib     *uint64  `json:"used_mib,omitempty" yaml:"used_mib,omitempty"`
 	UsedMeasure *string  `json:"used_measure,omitempty" yaml:"used_measure,omitempty"`
+	MeasuredMs  *uint64  `json:"measured_ms,omitempty" yaml:"measured_ms,omitempty"`
 	NeedMib     *uint64  `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
 	HoldUntilMs *uint64  `json:"hold_until_ms,omitempty" yaml:"hold_until_ms,omitempty"`
 	Reason      *string  `json:"reason,omitempty" yaml:"reason,omitempty"`

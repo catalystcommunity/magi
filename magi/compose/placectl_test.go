@@ -126,6 +126,12 @@ func (c *roleCatalog) Measure(ctx context.Context, r modelsapi.MeasureRequest) (
 	return svc.Measure(ctx, r)
 }
 
+// ResetNeed is reset_need of the models server on the models of the fake.
+func (c *roleCatalog) ResetNeed(ctx context.Context, r modelsapi.ResetNeedRequest) (modelsapi.ResetNeedResponse, error) {
+	svc := &modelsserver.Service{DB: roleStore{c: c}, Now: c.now}
+	return svc.ResetNeed(ctx, r)
+}
+
 func (c *roleCatalog) seen() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,9 +146,11 @@ func (c *roleCatalog) seen() []string {
 // out through lib/revconn, a model catalog through HTTP, and a clock of
 // the reports that the test moves.
 type ctlTest struct {
-	sys     *System
-	mc      *magiapi.MagiClient
-	admin   context.Context
+	sys   *System
+	mc    *magiapi.MagiClient
+	admin context.Context
+	// user is a person who is not an operator.
+	user    context.Context
 	ih      *InferenceHosts
 	cat     *roleCatalog
 	hosts   map[string]*engineHost
@@ -177,7 +185,7 @@ func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTe
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
 		"ReleaseService": releaseapi.ReleaseServiceOps(rel)})
 	sys.InferenceHosts, sys.Router = c.ih, router
-	c.sys, c.mc, c.admin = sys, mc, as("user:admin@example.local")
+	c.sys, c.mc, c.admin, c.user = sys, mc, as("user:admin@example.local"), as("user:other@example.local")
 	return c
 }
 
@@ -579,6 +587,191 @@ func TestPlacementControllerMeasureRounds(t *testing.T) {
 	defer cat.mu.Unlock()
 	if in := cat.models["gemma"].Inference; deref(in.NeedMib) != 8512 || in.NeedMeasured.Mib != 8000 {
 		t.Fatalf("need of the catalog %d, measure %+v", deref(in.NeedMib), in.NeedMeasured)
+	}
+}
+
+// A gpu_used measure (the used memory of the GPU) can hold the memory of
+// other work: Magi sends it only when the need that the catalog makes of
+// it (the measure and 512 MiB) is at most 25% above the need of the
+// catalog, and the log tells a larger jump one time. A per-process
+// measure has no limit. An operator resets a wrong need through the
+// generated client (admin-reset-need), and then the measure of a new
+// engine start sets the need again, also a lower one in the window.
+func TestPlacementControllerGPUUsedJump(t *testing.T) {
+	a := newEngineHost(48000, eng("gemma", "ready", 8000))
+	gemma := ctlModel("gemma", 8000)
+	gemma.Inference.NeedMeasured = &modelsapi.NeedMeasure{Mib: 7488, AtMs: 1_800_000_000_000}
+	cat := newRoleCatalog(gemma, ctlModel("qwen", 23000)).role("persona-turn", "gemma")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	var log strings.Builder
+	var mu sync.Mutex
+	c.sys.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil))
+	// The host measures the engine after its start.
+	measure := func(mib uint64, by string) {
+		a.mu.Lock()
+		e := &a.engines[0]
+		e.UsedMib, e.UsedMeasure, e.MeasuredMs = ptr(mib), ptr(by), ptr(deref(e.StartedMs)+60_000)
+		a.mu.Unlock()
+	}
+	needOf := func() string {
+		cat.mu.Lock()
+		defer cat.mu.Unlock()
+		in := cat.models["gemma"].Inference
+		if in.NeedMeasured == nil {
+			return fmt.Sprintf("%d", deref(in.NeedMib))
+		}
+		return fmt.Sprintf("%d (measured %d)", deref(in.NeedMib), in.NeedMeasured.Mib)
+	}
+	jumps := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Count(log.String(), "a gpu_used measure is too far above the need")
+	}
+	// The need is 8000 MiB: the limit of the new need is 10000 MiB, a
+	// measure of 9488 MiB.
+	measure(9489, "gpu_used")
+	c.round(time.Minute)
+	c.round(time.Minute)
+	if got := c.cat.seen(); len(got) != 0 || needOf() != "8000 (measured 7488)" {
+		t.Fatalf("measures %q, need %s; want no measure above the limit", got, needOf())
+	}
+	if n := jumps(); n != 1 {
+		t.Fatalf("%d warnings about the jump, want 1:\n%s", n, log.String())
+	}
+	mu.Lock()
+	logged := strings.Contains(log.String(), "model=gemma mib=9489 need_mib=8000 limit_pct=25")
+	mu.Unlock()
+	if !logged {
+		t.Fatalf("the warning does not tell the measure and the need:\n%s", log.String())
+	}
+	measure(9488, "gpu_used")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 9488" || needOf() != "10000 (measured 9488)" {
+		t.Fatalf("measures %q, need %s; want the measure at the limit", got, needOf())
+	}
+	// A per-process measure is the memory of the engine: no limit.
+	measure(20000, "process")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 9488|gemma 20000" || needOf() != "20512 (measured 20000)" {
+		t.Fatalf("measures %q, need %s; want the per-process measure", got, needOf())
+	}
+	// A correct measure is lower: in the window, the wrong need stays.
+	measure(9000, "gpu_used")
+	c.round(time.Minute)
+	if got := len(c.cat.seen()); got != 2 || needOf() != "20512 (measured 20000)" {
+		t.Fatalf("%d measures, need %s; want no change in the window", got, needOf())
+	}
+	// Only an operator resets the need.
+	if _, err := c.mc.AdminResetNeed(c.user, magiapi.AdminResetNeedRequest{Name: "gemma"}); rpc.CodeOf(err) != 403 {
+		t.Fatalf("reset of a person who is not an operator: %v, want 403", err)
+	}
+	res, err := c.mc.AdminResetNeed(c.admin, magiapi.AdminResetNeedRequest{Name: "gemma"})
+	if err != nil || res.Name != "gemma" || deref(res.WasMib) != 20000 || needOf() != "0" {
+		t.Fatalf("reset = %+v, %v; need %s", res, err, needOf())
+	}
+	a.mu.Lock()
+	a.engines[0].StartedMs = ptr(uint64(1_800_000_600_000))
+	a.mu.Unlock()
+	measure(9000, "gpu_used")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 9488|gemma 20000|gemma 9000" || needOf() != "9512 (measured 9000)" {
+		t.Fatalf("measures %q, need %s; want the measure after the reset", got, needOf())
+	}
+	// A need that an operator set by hand: the error of the catalog.
+	if _, err := c.mc.AdminResetNeed(c.admin, magiapi.AdminResetNeedRequest{Name: "qwen"}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "an operator set the need of model qwen by hand (23000 MiB)") {
+		t.Fatalf("reset of a need set by hand: %v, want 400", err)
+	}
+	if _, err := c.mc.AdminResetNeed(c.admin, magiapi.AdminResetNeedRequest{}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "name is required") {
+		t.Fatalf("reset with no name: %v, want 400", err)
+	}
+}
+
+// A reset holds while the engine with the wrong gpu_used measure still
+// runs: Magi does not send the gpu_used measure of an engine that was
+// ready before the reset, through Magi (admin-reset-need) or through the
+// catalog (reset_need, as tools/models.py), and waits for a new engine
+// start. A new start that the host reports with the measure of the
+// earlier start (measured_ms before started_ms) does not send it. A
+// per-process measure of that engine goes as before.
+func TestPlacementControllerResetHoldsForRunningEngine(t *testing.T) {
+	a := newEngineHost(48000, eng("gemma", "ready", 0))
+	cat := newRoleCatalog(ctlModel("gemma", 0)).role("persona-turn", "gemma")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	// The host measures the engine one minute after its start.
+	engine := func(startedMs, mib uint64, by string) {
+		a.mu.Lock()
+		e := &a.engines[0]
+		e.StartedMs, e.UsedMib, e.UsedMeasure, e.MeasuredMs = ptr(startedMs), ptr(mib), ptr(by), ptr(startedMs+60_000)
+		a.mu.Unlock()
+	}
+	needOf := func() string {
+		cat.mu.Lock()
+		defer cat.mu.Unlock()
+		in := cat.models["gemma"].Inference
+		if in.NeedMeasured == nil {
+			return fmt.Sprintf("%d", deref(in.NeedMib))
+		}
+		return fmt.Sprintf("%d (measured %d)", deref(in.NeedMib), in.NeedMeasured.Mib)
+	}
+	// With no need in the catalog, a gpu_used measure has no limit. Other
+	// work was in it: it is too high.
+	engine(1_799_999_000_000, 20000, "gpu_used")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000" || needOf() != "20512 (measured 20000)" {
+		t.Fatalf("measures %q, need %s", got, needOf())
+	}
+	res, err := c.mc.AdminResetNeed(c.admin, magiapi.AdminResetNeedRequest{Name: "gemma"})
+	if err != nil || deref(res.WasMib) != 20000 || needOf() != "0" {
+		t.Fatalf("reset = %+v, %v; need %s", res, err, needOf())
+	}
+	// The engine still runs with its measure of 20000 MiB.
+	c.round(time.Minute)
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000" || needOf() != "0" {
+		t.Fatalf("measures %q, need %s; want no measure of the engine that was ready before the reset", got, needOf())
+	}
+	// The host leaves, and comes back with the same engine.
+	a.mu.Lock()
+	a.down = true
+	a.mu.Unlock()
+	c.round(3 * time.Minute)
+	a.mu.Lock()
+	a.down = false
+	a.mu.Unlock()
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000" || needOf() != "0" {
+		t.Fatalf("measures %q, need %s; want no measure of the engine after its host came back", got, needOf())
+	}
+	// An idle stop and a new start of the engine. Until the new start takes
+	// its own measure, the host reports the wrong measure of the earlier
+	// start: it does not go.
+	a.mu.Lock()
+	a.engines[0].StartedMs = ptr(uint64(1_800_000_200_000))
+	a.mu.Unlock()
+	c.round(time.Minute)
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000" || needOf() != "0" {
+		t.Fatalf("measures %q, need %s; want no measure of the earlier start after a restart", got, needOf())
+	}
+	// The new start takes its gpu_used measure: it sets the need.
+	engine(1_800_000_200_000, 9000, "gpu_used")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000|gemma 9000" || needOf() != "9512 (measured 9000)" {
+		t.Fatalf("measures %q, need %s; want the measure of the new start", got, needOf())
+	}
+	// A reset through the catalog, not through Magi, holds too.
+	if _, err := c.sys.Router.Catalog.ResetNeed(context.Background(), modelsapi.ResetNeedRequest{Name: "gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000|gemma 9000" || needOf() != "0" {
+		t.Fatalf("measures %q, need %s; want no measure after the reset of the catalog", got, needOf())
+	}
+	// A per-process measure is the memory of the engine: it goes.
+	engine(1_800_000_200_000, 8800, "process")
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 20000|gemma 9000|gemma 8800" || needOf() != "9312 (measured 8800)" {
+		t.Fatalf("measures %q, need %s; want the per-process measure", got, needOf())
 	}
 }
 

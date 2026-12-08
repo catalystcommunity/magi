@@ -944,6 +944,56 @@ def _measure_request_from_cbor(data: bytes) -> "MeasureRequest":
 MeasureRequest.to_cbor = _measure_request_to_cbor
 MeasureRequest.from_cbor = staticmethod(_measure_request_from_cbor)
 
+def _encode_reset_need_request_value(v: "ResetNeedRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    return csil_m
+
+def _decode_reset_need_request_value(tree: Any) -> "ResetNeedRequest":
+    tree = _csil_expect_map(tree)
+    return ResetNeedRequest(
+        name=_csil_expect_text(tree["name"]),
+    )
+
+
+def _reset_need_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reset_need_request_value(self))
+
+
+def _reset_need_request_from_cbor(data: bytes) -> "ResetNeedRequest":
+    return _decode_reset_need_request_value(cbor_decode(data))
+
+
+ResetNeedRequest.to_cbor = _reset_need_request_to_cbor
+ResetNeedRequest.from_cbor = staticmethod(_reset_need_request_from_cbor)
+
+def _encode_reset_need_response_value(v: "ResetNeedResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.was
+    if csil_x is not None:
+        csil_m["was"] = _encode_need_measure_value(csil_x)
+    csil_m["model"] = _encode_model_value(v.model)
+    return csil_m
+
+def _decode_reset_need_response_value(tree: Any) -> "ResetNeedResponse":
+    tree = _csil_expect_map(tree)
+    return ResetNeedResponse(
+        model=_decode_model_value(tree["model"]),
+        was=(None if tree.get("was") is None else _decode_need_measure_value(tree["was"])),
+    )
+
+
+def _reset_need_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reset_need_response_value(self))
+
+
+def _reset_need_response_from_cbor(data: bytes) -> "ResetNeedResponse":
+    return _decode_reset_need_response_value(cbor_decode(data))
+
+
+ResetNeedResponse.to_cbor = _reset_need_response_to_cbor
+ResetNeedResponse.from_cbor = staticmethod(_reset_need_response_from_cbor)
+
 def _encode_put_task_request_value(v: "PutTaskRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["task"] = _encode_task_default_value(v.task)

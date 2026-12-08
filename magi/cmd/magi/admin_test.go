@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,5 +237,37 @@ func TestAdminModelFileCommand(t *testing.T) {
 	capture(t, func() error { return c.run("admin", []string{"model-file", path}) })
 	if f.modelFile.Name != "weights.gguf" {
 		t.Fatalf("default name %q", f.modelFile.Name)
+	}
+}
+
+func (f *fakePages) AdminResetNeed(_ context.Context, r magiapi.AdminResetNeedRequest) (magiapi.AdminResetNeedResponse, error) {
+	f.resets = append(f.resets, r.Name)
+	return magiapi.AdminResetNeedResponse{Name: r.Name, WasMib: f.wasMib}, nil
+}
+
+// admin reset-need resets the learned need of one model, and tells the
+// measure that the reset removed.
+func TestAdminResetNeedCommand(t *testing.T) {
+	f := &fakePages{wasMib: ptr(uint64(15000))}
+	c := jsonCLI(t, f)
+	out := capture(t, func() error { return c.run("admin", []string{"reset-need", "gemma-4-12b"}) })
+	if want := "Reset the learned need of gemma-4-12b (the measure was 15000 MiB). A gpu_used measure sets it again only from an engine that starts after the reset; a per-process measure sets it at once.\n"; out != want {
+		t.Fatalf("output %q, want %q", out, want)
+	}
+	f.wasMib = nil
+	out = capture(t, func() error { return c.run("admin", []string{"reset-need", "qwen"}) })
+	if out != "qwen had no learned need.\n" {
+		t.Fatalf("output with no learned need %q", out)
+	}
+	if strings.Join(f.resets, ",") != "gemma-4-12b,qwen" {
+		t.Fatalf("resets %v", f.resets)
+	}
+	for _, args := range [][]string{{"reset-need"}, {"reset-need", "a", "b"}} {
+		if err := c.run("admin", args); err == nil || err.Error() != "admin reset-need MODEL" {
+			t.Fatalf("admin %v: %v, want the usage", args, err)
+		}
+	}
+	if len(f.resets) != 2 {
+		t.Fatalf("a call with a usage error: %v", f.resets)
 	}
 }

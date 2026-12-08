@@ -838,6 +838,17 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeModelFileRef(resp)
 		},
+		"admin-reset-need": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeAdminResetNeedRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.AdminResetNeed(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeAdminResetNeedResponse(resp)
+		},
 		"put-app-release": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutAppReleaseRequest(b)
 			if err != nil {

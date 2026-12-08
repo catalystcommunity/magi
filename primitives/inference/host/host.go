@@ -151,10 +151,14 @@ type slot struct {
 	held      bool
 	holdFor   time.Duration
 	holdUntil time.Time
-	usedMiB   int       // the measured GPU memory; 0 when not measured
-	reason    string    // the last reason the engine stopped or did not start
-	failed    time.Time // when the engine last failed to start or exited
-	ec        *engineClient
+	usedMiB   int // the measured GPU memory; 0 when not measured
+	// usedAt is when the host measured usedMiB. usedMiB stays after a stop
+	// (the need of the next start): Magi tells a measure of an earlier
+	// start by its time.
+	usedAt time.Time
+	reason string    // the last reason the engine stopped or did not start
+	failed time.Time // when the engine last failed to start or exited
+	ec     *engineClient
 
 	// usedMeasure tells how the host measured usedMiB: "process" (the GPU
 	// report has the memory of the process) or "gpu_used" (the used memory
@@ -165,6 +169,9 @@ type slot struct {
 	// is -1 when that sample did not hold all the
 	// memory of the other engines, or when the memory of an other engine
 	// changed after the start: then the difference is not of this engine.
+	// It is also -1 after the first sample after ready: later samples also
+	// hold the memory that other work takes after that (a game), so the
+	// host takes the gpu_used measure one time.
 	baseMiB int
 }
 
@@ -628,14 +635,17 @@ func (h *Host) check(ctx context.Context) {
 			continue
 		}
 		if n := s.EngineMiB[sl.pid]; n > 0 {
-			sl.usedMiB, sl.usedMeasure = n, "process"
+			sl.usedMiB, sl.usedMeasure, sl.usedAt = n, "process", now
 		} else if all := s.allUsedMiB(); sl.baseMiB >= 0 && all > sl.baseMiB {
 			// No memory of the process in the GPU report (nvidia-smi on
 			// Windows, a GPU of AMD). No other engine changed its memory
 			// since the start (changedLocked), so the GPUs use the
 			// difference for this engine.
-			sl.usedMiB, sl.usedMeasure = all-sl.baseMiB, "gpu_used"
+			sl.usedMiB, sl.usedMeasure, sl.usedAt = all-sl.baseMiB, "gpu_used", now
 		}
+		// Only the first sample after ready: later samples also hold the
+		// memory that other work takes after that (a game, a VR app).
+		sl.baseMiB = -1
 	}
 	switch {
 	case why != "":
@@ -941,7 +951,7 @@ func (h *Host) engineStatusLocked(i int) api.EngineStatus {
 		es.StartedMs = msOf(sl.started)
 	}
 	if sl.usedMiB > 0 {
-		es.UsedMib, es.UsedMeasure = ptr(uint64(sl.usedMiB)), ptr(sl.usedMeasure)
+		es.UsedMib, es.UsedMeasure, es.MeasuredMs = ptr(uint64(sl.usedMiB)), ptr(sl.usedMeasure), msOf(sl.usedAt)
 	}
 	if n := h.needLocked(i); n > 0 {
 		es.NeedMib = ptr(uint64(n))

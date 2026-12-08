@@ -893,6 +893,18 @@ PutModelFilePartResponse = { digest: text, size: uint }
 PutModelFileRequest = { name: text, sha256: text, parts: [* text] }
 ModelFileRef = { artifact: text, sha256: text, size: uint }
 
+;;; admin-reset-need removes the GPU memory need that the model catalog
+;;; learned for the model name from the measures of the hosts (reset_need
+;;; of contracts/models.csil). A per-process measure sets it again at
+;;; once. Magi does not send the gpu_used measure of an engine that was
+;;; ready before the reset (also a reset through the catalog): the measure
+;;; of an engine that starts after it sets the need again. A need that an
+;;; operator set by hand is an error. was_mib: the
+;;; measure that the reset removed; absent when the model had none.
+;;; "magi admin reset-need MODEL" calls it.
+AdminResetNeedRequest = { name: text }
+AdminResetNeedResponse = { name: text, ? was_mib: uint }
+
 ;;; The newest Android app. version_code increases with each build.
 AppRelease = { version_code: uint, version_name: text, digest: text, size: uint }
 ;;; task: the code-change task that made this build. Magi sends a notice
@@ -1140,6 +1152,7 @@ service MagiService {
   set-runner-release: SetRunnerReleaseRequest -> SetRunnerReleaseResponse,
   put-model-file-part: PutModelFilePartRequest -> PutModelFilePartResponse,
   put-model-file: PutModelFileRequest -> ModelFileRef,
+  admin-reset-need: AdminResetNeedRequest -> AdminResetNeedResponse,
   put-app-release: PutAppReleaseRequest -> AppRelease,
   get-app-release: GetAppReleaseRequest -> GetAppReleaseResponse,
   get-app-package: GetAppPackageRequest -> GetAppPackageResponse,

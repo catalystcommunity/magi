@@ -73,6 +73,17 @@ func ModelServiceOps(impl ModelService) map[string]func(context.Context, []byte)
 			}
 			return EncodeModel(resp)
 		},
+		"reset_need": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeResetNeedRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.ResetNeed(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeResetNeedResponse(resp)
+		},
 		"put_task": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutTaskRequest(b)
 			if err != nil {

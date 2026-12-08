@@ -15,6 +15,7 @@ Contract: `contracts/models.csil`, service `ModelService`. Design:
 | `put_model`, `delete_model` | `models:admin` | Adds, replaces, or removes a model |
 | `score` | `models:admin` | Adds or replaces scores and calibrations (an eval result) |
 | `measure` | `models:measure` or `models:admin` | Records the GPU memory that a host measured for the engine of a model ("Models of the inference hosts") |
+| `reset_need` | `models:measure` or `models:admin` | Removes the need that the catalog learned from the measures of a model |
 | `put_task` | `models:admin` | Sets the default selector of a task |
 | `get_model`, `list_models`, `get_task`, `list_tasks` | any valid token | Reads |
 | `select` | any valid token | The models for a task and a selector, in order, with a reason for each |
@@ -71,6 +72,19 @@ sends it when a host reports the memory of a ready engine:
   than 7 days.
 - `measure` refuses a model with no `inference` (400), and a model that
   is not there (404).
+
+`reset_need` removes a learned need (`need_mib` and `need_measured`) at
+once. Use it when a wrong measure made the need too large: otherwise the
+catalog keeps that measure for 7 days. The next measure sets the need
+again, also a lower one. The answer has the model and the measure that
+the reset removed (`was`).
+
+- `reset_need` refuses a need that an operator set by hand (400). Put
+  the model to change such a need.
+- `reset_need` refuses a model with no `inference` (400), and a model
+  that is not there (404).
+- An operator calls it with `tools/models.py reset-need NAME` or with
+  `magi admin reset-need NAME`.
 
 A task default can have `importance`: the order of the roles when Magi
 places the models on the hosts (`docs/models.md`, "Placement

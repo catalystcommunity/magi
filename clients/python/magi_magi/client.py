@@ -307,6 +307,10 @@ class MagiClient:
         """put-model-file"""
         return ModelFileRef.from_cbor(self._transport.call("MagiService", "put-model-file", req.to_cbor()))
 
+    def admin_reset_need(self, req: AdminResetNeedRequest) -> AdminResetNeedResponse:
+        """admin-reset-need"""
+        return AdminResetNeedResponse.from_cbor(self._transport.call("MagiService", "admin-reset-need", req.to_cbor()))
+
     def put_app_release(self, req: PutAppReleaseRequest) -> AppRelease:
         """put-app-release"""
         return AppRelease.from_cbor(self._transport.call("MagiService", "put-app-release", req.to_cbor()))

@@ -784,7 +784,7 @@ func csilEncEngineStatus(csilV EngineStatus, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 12)
+	csilEntries := make(cborMap, 0, 13)
 	csilEntries = append(csilEntries, cborEntry{cborText("port"), cborUint(csilV.Port)})
 	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
 	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
@@ -801,6 +801,9 @@ func csilEncEngineStatus(csilV EngineStatus, csilDepth int) (cborValue, error) {
 	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
 	if csilV.StartedMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("started_ms"), cborUint((*csilV.StartedMs))})
+	}
+	if csilV.MeasuredMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("measured_ms"), cborUint((*csilV.MeasuredMs))})
 	}
 	if csilV.LastUsedMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("last_used_ms"), cborUint((*csilV.LastUsedMs))})
@@ -899,6 +902,13 @@ func csilDecEngineStatus(csilRoot cborValue) (EngineStatus, error) {
 			return csilOut, csilErr
 		}
 		csilOut.UsedMeasure = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "measured_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MeasuredMs = &csilVal
 	}
 	if csilField, csilOk := cborMapGet(csilRoot, "need_mib"); csilOk {
 		csilVal, csilErr := (cborAsU64)(csilField)

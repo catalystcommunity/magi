@@ -41,15 +41,20 @@ ModelFile = {
 ;;; process starts, or the engine waits for a download, for room, or for
 ;;; the end of the engines that stop), "ready", or "stopping". port: its
 ;;; port on 127.0.0.1. used_mib: the GPU memory that the engine used when
-;;; the host measured it last, after the engine was ready. used_measure:
-;;; how the host measured used_mib: "process" (the GPU report has the
-;;; memory of the engine process) or "gpu_used" (the GPU report has no
-;;; memory of each process: the used memory of all GPUs after the engine
-;;; was ready, less that before the start, with no other engine that
-;;; started or stopped in that time). need_mib: the GPU memory that the
-;;; host counts for a start of the engine: used_mib, else need_mib of the
-;;; configuration; absent when the host knows neither (then the engine
-;;; runs alone). in_flight: its requests in flight.
+;;; the host measured it, after the engine was ready. used_measure: how
+;;; the host measured used_mib. "process": the GPU report has the memory
+;;; of the engine process, and the host measures it in each sample.
+;;; "gpu_used": the GPU report has no memory for each process. The host
+;;; takes the used memory of all GPUs in the first sample after the engine
+;;; was ready, less that before the start, one time for each start. The
+;;; host takes no gpu_used measure when a different engine started, became
+;;; ready, or stopped in that time. measured_ms: when the host measured
+;;; used_mib (the clock of the host). The host keeps used_mib after a stop:
+;;; a measured_ms before started_ms tells a measure of an earlier start of
+;;; the engine. need_mib: the GPU memory that the host counts for a start
+;;; of the engine: used_mib, else need_mib of the configuration; absent
+;;; when the host knows neither (then the engine runs alone). in_flight:
+;;; its requests in flight.
 ;;; hold_until_ms: an engine that a load started for a hold (not the first
 ;;; engine) stops at this time, unless a request moves it. reason: why the
 ;;; engine stopped or did not start, for example "no_room: ...".
@@ -63,6 +68,7 @@ EngineStatus = {
   ? started_ms: uint,
   ? used_mib: uint,
   ? used_measure: text,
+  ? measured_ms: uint,
   ? need_mib: uint,
   ? hold_until_ms: uint,
   ? reason: text,

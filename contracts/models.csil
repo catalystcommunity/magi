@@ -152,6 +152,15 @@ ScoreRequest = {
 ;;; lower measure replaces an older one. The answer is the model.
 MeasureRequest = { name: text, mib: uint }
 
+;;; Removes the need that the catalog learned from the measures of the
+;;; hosts (need_mib and need_measured) of the model name, so that a wrong
+;;; measure does not stay for 7 days. The next measure of a host sets the
+;;; need again. A need that an operator set by hand is an error: put the
+;;; model to change it. model: the model after the reset. was: the
+;;; measure that the reset removed; absent when the model had none.
+ResetNeedRequest = { name: text }
+ResetNeedResponse = { model: Model, ? was: NeedMeasure }
+
 PutTaskRequest = { task: TaskDefault }
 GetTaskRequest = { task: text }
 ListTasksRequest = { ? detail: bool }
@@ -172,8 +181,9 @@ SelectRequest = {
 Candidate = { model: Model, reason: text }
 SelectResponse = { candidates: [* Candidate], selector: Selector }
 
-;;; Changes need the scope "models:admin". measure needs "models:measure"
-;;; or "models:admin". Reads need a valid token.
+;;; Changes need the scope "models:admin". measure and reset_need need
+;;; "models:measure" or "models:admin": they change only a learned need.
+;;; Reads need a valid token.
 service ModelService {
   put_model: PutModelRequest -> Model,
   get_model: GetModelRequest -> Model,
@@ -181,6 +191,7 @@ service ModelService {
   list_models: ListModelsRequest -> ListModelsResponse,
   score: ScoreRequest -> Model,
   measure: MeasureRequest -> Model,
+  reset_need: ResetNeedRequest -> ResetNeedResponse,
   put_task: PutTaskRequest -> TaskDefault,
   get_task: GetTaskRequest -> TaskDefault,
   list_tasks: ListTasksRequest -> ListTasksResponse,

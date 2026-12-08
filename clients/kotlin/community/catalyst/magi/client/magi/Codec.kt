@@ -4289,6 +4289,46 @@ fun modelFileRefFromCborValue(cbor: CborValue): ModelFileRef {
 /** Decode CSIL CBOR bytes into a ModelFileRef. */
 fun modelFileRefFromCbor(bytes: ByteArray): ModelFileRef = modelFileRefFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a AdminResetNeedRequest (deep, canonical key order). */
+fun AdminResetNeedRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminResetNeedRequest to canonical CSIL CBOR bytes. */
+fun AdminResetNeedRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminResetNeedRequest from a decoded CBOR value tree. */
+fun adminResetNeedRequestFromCborValue(cbor: CborValue): AdminResetNeedRequest {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    return AdminResetNeedRequest(name = name)
+}
+
+/** Decode CSIL CBOR bytes into a AdminResetNeedRequest. */
+fun adminResetNeedRequestFromCbor(bytes: ByteArray): AdminResetNeedRequest = adminResetNeedRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminResetNeedResponse (deep, canonical key order). */
+fun AdminResetNeedResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    this.wasMib?.let { csilV -> csilEntries.add(CborValue.CText("was_mib") to CborValue.CUint(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminResetNeedResponse to canonical CSIL CBOR bytes. */
+fun AdminResetNeedResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminResetNeedResponse from a decoded CBOR value tree. */
+fun adminResetNeedResponseFromCborValue(cbor: CborValue): AdminResetNeedResponse {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val wasMib = CsilCbor.mapGet(cbor, "was_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminResetNeedResponse(name = name, wasMib = wasMib)
+}
+
+/** Decode CSIL CBOR bytes into a AdminResetNeedResponse. */
+fun adminResetNeedResponseFromCbor(bytes: ByteArray): AdminResetNeedResponse = adminResetNeedResponseFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a AppRelease (deep, canonical key order). */
 fun AppRelease.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -6261,6 +6301,8 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is PutModelFilePartResponse -> value.toCborValue()
     is PutModelFileRequest -> value.toCborValue()
     is ModelFileRef -> value.toCborValue()
+    is AdminResetNeedRequest -> value.toCborValue()
+    is AdminResetNeedResponse -> value.toCborValue()
     is AppRelease -> value.toCborValue()
     is PutAppReleaseRequest -> value.toCborValue()
     is GetAppReleaseRequest -> value.toCborValue()
@@ -6500,6 +6542,8 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     PutModelFilePartResponse::class -> putModelFilePartResponseFromCborValue(cbor)
     PutModelFileRequest::class -> putModelFileRequestFromCborValue(cbor)
     ModelFileRef::class -> modelFileRefFromCborValue(cbor)
+    AdminResetNeedRequest::class -> adminResetNeedRequestFromCborValue(cbor)
+    AdminResetNeedResponse::class -> adminResetNeedResponseFromCborValue(cbor)
     AppRelease::class -> appReleaseFromCborValue(cbor)
     PutAppReleaseRequest::class -> putAppReleaseRequestFromCborValue(cbor)
     GetAppReleaseRequest::class -> getAppReleaseRequestFromCborValue(cbor)

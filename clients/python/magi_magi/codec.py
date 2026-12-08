@@ -5284,6 +5284,56 @@ def _model_file_ref_from_cbor(data: bytes) -> "ModelFileRef":
 ModelFileRef.to_cbor = _model_file_ref_to_cbor
 ModelFileRef.from_cbor = staticmethod(_model_file_ref_from_cbor)
 
+def _encode_admin_reset_need_request_value(v: "AdminResetNeedRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    return csil_m
+
+def _decode_admin_reset_need_request_value(tree: Any) -> "AdminResetNeedRequest":
+    tree = _csil_expect_map(tree)
+    return AdminResetNeedRequest(
+        name=_csil_expect_text(tree["name"]),
+    )
+
+
+def _admin_reset_need_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_reset_need_request_value(self))
+
+
+def _admin_reset_need_request_from_cbor(data: bytes) -> "AdminResetNeedRequest":
+    return _decode_admin_reset_need_request_value(cbor_decode(data))
+
+
+AdminResetNeedRequest.to_cbor = _admin_reset_need_request_to_cbor
+AdminResetNeedRequest.from_cbor = staticmethod(_admin_reset_need_request_from_cbor)
+
+def _encode_admin_reset_need_response_value(v: "AdminResetNeedResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_x = v.was_mib
+    if csil_x is not None:
+        csil_m["was_mib"] = csil_x
+    return csil_m
+
+def _decode_admin_reset_need_response_value(tree: Any) -> "AdminResetNeedResponse":
+    tree = _csil_expect_map(tree)
+    return AdminResetNeedResponse(
+        name=_csil_expect_text(tree["name"]),
+        was_mib=(None if tree.get("was_mib") is None else _csil_expect_uint(tree["was_mib"])),
+    )
+
+
+def _admin_reset_need_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_reset_need_response_value(self))
+
+
+def _admin_reset_need_response_from_cbor(data: bytes) -> "AdminResetNeedResponse":
+    return _decode_admin_reset_need_response_value(cbor_decode(data))
+
+
+AdminResetNeedResponse.to_cbor = _admin_reset_need_response_to_cbor
+AdminResetNeedResponse.from_cbor = staticmethod(_admin_reset_need_response_from_cbor)
+
 def _encode_app_release_value(v: "AppRelease") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["size"] = v.size

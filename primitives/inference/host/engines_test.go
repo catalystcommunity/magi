@@ -691,6 +691,199 @@ func TestTwoEnginesWithoutMemoryOfEachProcess(t *testing.T) {
 	waitEngine(t, e, "fast", "ready")
 }
 
+// measureOf gives the measured memory of an engine and how the host
+// measured it, or "none".
+func measureOf(es api.EngineStatus) string {
+	if es.UsedMib == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%d %s", *es.UsedMib, deref(es.UsedMeasure))
+}
+
+func deref64(p *uint64) uint64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// gpuSample is a sample of one GPU with no memory for each process
+// (nvidia-smi on Windows).
+func gpuSample(used, total int) Sample {
+	return Sample{GPUUsedMiB: used, GPUTotalMiB: total, GPUs: []GPU{{TotalMiB: total, UsedMiB: used}}}
+}
+
+// waitFirstSample waits for the first sample of Run, so that the samples
+// of the test come after it.
+func waitFirstSample(t *testing.T, e *env) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		e.h.mu.Lock()
+		seq := e.h.sampleSeq
+		e.h.mu.Unlock()
+		if seq > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Run took no sample")
+}
+
+// Without memory for each process (Windows), the host measures an engine
+// one time: the used GPU memory of the first sample after the engine was
+// ready, less that of the last sample before its start. GPU memory that
+// other work takes later (a VR app while the engine runs) does not go
+// into the measure. The next start of the engine takes a new measure. A
+// per-process value replaces it, and stays live.
+func TestGPUUsedMeasureIsTakenOnce(t *testing.T) {
+	e := setup(t, 20*time.Second)
+	ctx := context.Background()
+	waitFirstSample(t, e)
+	e.s.set(gpuSample(1000, 16000)) // other work
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first request: %d %s", code, model)
+	}
+	if got := measureOf(e.engine("local")); got != "none" {
+		t.Fatalf("measure before a sample after ready: %s", got)
+	}
+	e.s.set(gpuSample(7000, 16000))
+	e.h.check(ctx)
+	if got := measureOf(e.engine("local")); got != "6000 gpu_used" {
+		t.Fatalf("measure of the first sample after ready: %s, want 6000 gpu_used", got)
+	}
+	// A VR app takes 5000 MiB, and the memory of other work goes down
+	// again: the measure stays.
+	for _, used := range []int{12000, 13000, 4000} {
+		e.s.set(gpuSample(used, 16000))
+		e.h.check(ctx)
+		if es := e.engine("local"); measureOf(es) != "6000 gpu_used" || es.NeedMib == nil || *es.NeedMib != 6000 || es.State != "ready" {
+			t.Fatalf("engine after a sample with %d MiB used: %s, need %d, %s; want the measure 6000 gpu_used", used, measureOf(es), deref64(es.NeedMib), es.State)
+		}
+	}
+	e.advance(11 * time.Minute)
+	e.h.check(ctx)
+	waitEngine(t, e, "local", "off")
+	// The engine kept its measure as its need.
+	if got := measureOf(e.engine("local")); got != "6000 gpu_used" {
+		t.Fatalf("measure after the stop: %s", got)
+	}
+	// The base of the next start is a sample after the end of the engine.
+	// Two samples: the end of the process can come just after the first.
+	e.s.set(gpuSample(2000, 16000))
+	e.h.check(ctx)
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("request after the stop: %d %s", code, model)
+	}
+	e.s.set(gpuSample(8500, 16000))
+	e.h.check(ctx)
+	if got := measureOf(e.engine("local")); got != "6500 gpu_used" {
+		t.Fatalf("measure after the second start: %s, want 6500 gpu_used", got)
+	}
+	// The GPU report has the memory of the process: each sample changes it.
+	e.h.mu.Lock()
+	pid := e.h.slots[0].pid
+	e.h.mu.Unlock()
+	for _, mib := range []int{6200, 6400} {
+		e.s.set(Sample{GPUUsedMiB: 9000, GPUTotalMiB: 16000, EngineMiB: map[int]int{pid: mib}})
+		e.h.check(ctx)
+		if got, want := measureOf(e.engine("local")), fmt.Sprintf("%d process", mib); got != want {
+			t.Fatalf("per-process measure: %s, want %s", got, want)
+		}
+	}
+}
+
+// The host keeps a gpu_used measure after a stop as the need of the next
+// start. Until the next start takes its own measure, measured_ms is before
+// started_ms: Magi tells the measure of the earlier start by it.
+func TestGPUUsedMeasureTimeAfterARestart(t *testing.T) {
+	e := setup(t, 20*time.Second)
+	ctx := context.Background()
+	waitFirstSample(t, e)
+	e.s.set(gpuSample(1000, 16000)) // other work
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first request: %d %s", code, model)
+	}
+	e.advance(time.Second)
+	measuredAt := uint64(e.h.now().UnixMilli())
+	e.s.set(gpuSample(21000, 24000))
+	e.h.check(ctx)
+	es := e.engine("local")
+	if measureOf(es) != "20000 gpu_used" || deref64(es.MeasuredMs) != measuredAt || deref64(es.MeasuredMs) <= deref64(es.StartedMs) {
+		t.Fatalf("first start: %s, measured_ms %d, started_ms %d; want 20000 gpu_used measured at %d", measureOf(es), deref64(es.MeasuredMs), deref64(es.StartedMs), measuredAt)
+	}
+	e.advance(11 * time.Minute)
+	e.h.check(ctx)
+	waitEngine(t, e, "local", "off")
+	e.s.set(gpuSample(1000, 24000))
+	e.h.check(ctx)
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("request after the stop: %d %s", code, model)
+	}
+	es = e.engine("local")
+	if es.State != "ready" || measureOf(es) != "20000 gpu_used" || deref64(es.MeasuredMs) != measuredAt || deref64(es.StartedMs) <= measuredAt {
+		t.Fatalf("second start before a sample: %s %s, measured_ms %d, started_ms %d; want the old measure with a measured_ms before started_ms", es.State, measureOf(es), deref64(es.MeasuredMs), deref64(es.StartedMs))
+	}
+	e.advance(time.Second)
+	e.s.set(gpuSample(9000, 24000))
+	e.h.check(ctx)
+	if es = e.engine("local"); measureOf(es) != "8000 gpu_used" || deref64(es.MeasuredMs) <= deref64(es.StartedMs) {
+		t.Fatalf("second start after a sample: %s, measured_ms %d, started_ms %d; want 8000 gpu_used after the start", measureOf(es), deref64(es.MeasuredMs), deref64(es.StartedMs))
+	}
+}
+
+// A second engine starts next to an engine with a gpu_used measure: the
+// change of the used GPU memory since its start is its measure.
+func TestGPUUsedMeasureNextToAnEngine(t *testing.T) {
+	e, c := twoEngines(t, fits)
+	ctx := context.Background()
+	waitFirstSample(t, e)
+	e.s.set(gpuSample(1000, 16000)) // other work
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine: %d %s", code, model)
+	}
+	e.s.set(gpuSample(6500, 16000))
+	e.h.check(ctx)
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful"}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	e.s.set(gpuSample(11800, 16000))
+	e.h.check(ctx)
+	if a, b := measureOf(e.engine("local")), measureOf(e.engine("careful")); a != "5500 gpu_used" || b != "5300 gpu_used" {
+		t.Fatalf("measures %s and %s, want 5500 gpu_used and 5300 gpu_used", a, b)
+	}
+}
+
+// When two engines start before the first sample after ready, the change
+// of the used GPU memory holds both: the host takes no gpu_used measure,
+// and the need of the configuration stays.
+func TestGPUUsedMeasureOfTwoStarts(t *testing.T) {
+	e, c := twoEngines(t, fits)
+	ctx := context.Background()
+	waitFirstSample(t, e)
+	e.s.set(gpuSample(1000, 16000)) // other work
+	e.h.check(ctx)
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine: %d %s", code, model)
+	}
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful"}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	e.s.set(gpuSample(11800, 16000))
+	e.h.check(ctx)
+	for _, m := range []string{"local", "careful"} {
+		if es := e.engine(m); measureOf(es) != "none" || es.NeedMib == nil || *es.NeedMib != 6000 {
+			t.Fatalf("%s after two starts before a sample: %s, need %d; want no measure and the need 6000", m, measureOf(es), deref64(es.NeedMib))
+		}
+	}
+}
+
 // A host with one engine starts it again after an idle stop, also when
 // the free memory less the margin is less than its need: the room check is
 // for an engine that starts next to running engines. The busy rules of the

@@ -295,6 +295,42 @@ day, and a lower measure after 7 days. When the catalog refuses a measure
 need that an operator set by hand keeps it. The service token of Magi
 needs the scope `models:measure`.
 
+A host tells how it measured an engine (`used_measure`,
+`primitives/inference/README.md`):
+
+- `process`: the GPU report has the memory of the engine process.
+  Magi sends this measure as above.
+- `gpu_used`: the GPU report has no memory for each process (Windows).
+  The host takes the change of the used GPU memory at the start of the
+  engine, one time. Other work can still be in that change. Magi sends a
+  `gpu_used` measure only when the need that it makes (the measure plus
+  512 MiB) is at most 25% above the `need_mib` of the catalog. For
+  example, with a `need_mib` of 8000 MiB, the highest measure that Magi
+  sends is 9488 MiB (a need of 10000 MiB). Magi logs a larger measure one
+  time, and does not send it. With no need in the catalog, there is no
+  limit.
+
+A wrong measure stays in the catalog for 7 days. To remove a learned need
+at once, use `magi admin reset-need MODEL` (scope `magi:operate`) or
+`tools/models.py reset-need MODEL` (scope `models:measure` or
+`models:admin`). A reset does these things:
+
+- The catalog removes `need_mib` and `need_measured` of the model.
+- Magi finds the reset in its next round, also a reset through
+  `tools/models.py`. Magi then does not send the `gpu_used` measure of an
+  engine that was ready before the reset: that measure can be the wrong
+  one. Magi waits for an engine that starts after the reset. Magi keeps
+  these engines in its memory: a restart of Magi forgets them.
+- After a stop, the host keeps the last measure of the engine until the
+  next start takes its own measure. Magi does not send a `gpu_used`
+  measure that the host took before the start of the engine
+  (`measured_ms` before `started_ms`).
+- A `process` measure sets the need again at once.
+- The next measure sets the need, also a lower one.
+
+A need that an operator set by hand cannot be reset: put the model to
+change it.
+
 ### A host that leaves
 
 A host leaves when its connection ends, or when Magi has no report of it

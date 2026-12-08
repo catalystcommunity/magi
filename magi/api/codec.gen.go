@@ -12008,6 +12008,100 @@ func DecodeModelFileRef(csilData []byte) (ModelFileRef, error) {
 	return csilDecModelFileRef(csilRoot)
 }
 
+// csilEncAdminResetNeedRequest builds the canonical CBOR value tree for a AdminResetNeedRequest.
+func csilEncAdminResetNeedRequest(csilV AdminResetNeedRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	return csilEntries, nil
+}
+
+// csilDecAdminResetNeedRequest reconstructs a AdminResetNeedRequest from a decoded CBOR value tree.
+func csilDecAdminResetNeedRequest(csilRoot cborValue) (AdminResetNeedRequest, error) {
+	var csilOut AdminResetNeedRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminResetNeedRequest encodes a AdminResetNeedRequest to canonical CSIL CBOR bytes.
+func EncodeAdminResetNeedRequest(csilV AdminResetNeedRequest) ([]byte, error) {
+	return cborEncodeE(csilEncAdminResetNeedRequest(csilV, 0))
+}
+
+// DecodeAdminResetNeedRequest decodes canonical CSIL CBOR bytes into a AdminResetNeedRequest.
+func DecodeAdminResetNeedRequest(csilData []byte) (AdminResetNeedRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminResetNeedRequest
+		return csilZero, csilErr
+	}
+	return csilDecAdminResetNeedRequest(csilRoot)
+}
+
+// csilEncAdminResetNeedResponse builds the canonical CBOR value tree for a AdminResetNeedResponse.
+func csilEncAdminResetNeedResponse(csilV AdminResetNeedResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	if csilV.WasMib != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("was_mib"), cborUint((*csilV.WasMib))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecAdminResetNeedResponse reconstructs a AdminResetNeedResponse from a decoded CBOR value tree.
+func csilDecAdminResetNeedResponse(csilRoot cborValue) (AdminResetNeedResponse, error) {
+	var csilOut AdminResetNeedResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "was_mib"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.WasMib = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminResetNeedResponse encodes a AdminResetNeedResponse to canonical CSIL CBOR bytes.
+func EncodeAdminResetNeedResponse(csilV AdminResetNeedResponse) ([]byte, error) {
+	return cborEncodeE(csilEncAdminResetNeedResponse(csilV, 0))
+}
+
+// DecodeAdminResetNeedResponse decodes canonical CSIL CBOR bytes into a AdminResetNeedResponse.
+func DecodeAdminResetNeedResponse(csilData []byte) (AdminResetNeedResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminResetNeedResponse
+		return csilZero, csilErr
+	}
+	return csilDecAdminResetNeedResponse(csilRoot)
+}
+
 // csilEncAppRelease builds the canonical CBOR value tree for a AppRelease.
 func csilEncAppRelease(csilV AppRelease, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { DeleteModelRequest, DeleteResponse, GetModelRequest, GetTaskRequest, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, MeasureRequest, Model, PutModelRequest, PutTaskRequest, ScoreRequest, SelectRequest, SelectResponse, TaskDefault } from "./types.gen.ts";
-import { fromDeleteResponseCbor, fromListModelsResponseCbor, fromListTasksResponseCbor, fromModelCbor, fromSelectResponseCbor, fromTaskDefaultCbor, toDeleteModelRequestCbor, toGetModelRequestCbor, toGetTaskRequestCbor, toListModelsRequestCbor, toListTasksRequestCbor, toMeasureRequestCbor, toPutModelRequestCbor, toPutTaskRequestCbor, toScoreRequestCbor, toSelectRequestCbor } from "./codec.gen.ts";
+import type { DeleteModelRequest, DeleteResponse, GetModelRequest, GetTaskRequest, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, MeasureRequest, Model, PutModelRequest, PutTaskRequest, ResetNeedRequest, ResetNeedResponse, ScoreRequest, SelectRequest, SelectResponse, TaskDefault } from "./types.gen.ts";
+import { fromDeleteResponseCbor, fromListModelsResponseCbor, fromListTasksResponseCbor, fromModelCbor, fromResetNeedResponseCbor, fromSelectResponseCbor, fromTaskDefaultCbor, toDeleteModelRequestCbor, toGetModelRequestCbor, toGetTaskRequestCbor, toListModelsRequestCbor, toListTasksRequestCbor, toMeasureRequestCbor, toPutModelRequestCbor, toPutTaskRequestCbor, toResetNeedRequestCbor, toScoreRequestCbor, toSelectRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
@@ -68,6 +68,15 @@ export class ModelClient {
   measure(req: MeasureRequest): Model {
     const csilResp = this.t.call("ModelService", "measure", toMeasureRequestCbor(req));
     return fromModelCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  resetNeed(req: ResetNeedRequest): ResetNeedResponse {
+    const csilResp = this.t.call("ModelService", "reset_need", toResetNeedRequestCbor(req));
+    return fromResetNeedResponseCbor(csilResp);
   }
 
   /**

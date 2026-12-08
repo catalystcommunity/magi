@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Candidate, Cost, DeleteModelRequest, DeleteResponse, Endpoint, FileRef, GetModelRequest, GetTaskRequest, Inference, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, MeasureRequest, Model, NeedMeasure, PutModelRequest, PutTaskRequest, ScoreRequest, SelectRequest, SelectResponse, Selector, TaskDefault } from "./types.gen.ts";
+import type { Candidate, Cost, DeleteModelRequest, DeleteResponse, Endpoint, FileRef, GetModelRequest, GetTaskRequest, Inference, ListModelsRequest, ListModelsResponse, ListTasksRequest, ListTasksResponse, MeasureRequest, Model, NeedMeasure, PutModelRequest, PutTaskRequest, ResetNeedRequest, ResetNeedResponse, ScoreRequest, SelectRequest, SelectResponse, Selector, TaskDefault } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -872,6 +872,48 @@ export function toMeasureRequestCbor(v: MeasureRequest): Uint8Array {
 
 export function fromMeasureRequestCbor(bytes: Uint8Array): MeasureRequest {
   return fromMeasureRequestCborValue(decode(bytes));
+}
+
+export function toResetNeedRequestCborValue(v: ResetNeedRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("name", v.name);
+  return csilMap;
+}
+
+export function fromResetNeedRequestCborValue(value: CborValue): ResetNeedRequest {
+  return {
+    name: asString(requireKey(value, "name")),
+  };
+}
+
+export function toResetNeedRequestCbor(v: ResetNeedRequest): Uint8Array {
+  return encodeValue(toResetNeedRequestCborValue(v));
+}
+
+export function fromResetNeedRequestCbor(bytes: Uint8Array): ResetNeedRequest {
+  return fromResetNeedRequestCborValue(decode(bytes));
+}
+
+export function toResetNeedResponseCborValue(v: ResetNeedResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.was !== undefined) csilMap.set("was", toNeedMeasureCborValue(v.was));
+  csilMap.set("model", toModelCborValue(v.model));
+  return csilMap;
+}
+
+export function fromResetNeedResponseCborValue(value: CborValue): ResetNeedResponse {
+  return {
+    model: fromModelCborValue(requireKey(value, "model")),
+    was: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromNeedMeasureCborValue(csilV))(mapGet(value, "was")),
+  };
+}
+
+export function toResetNeedResponseCbor(v: ResetNeedResponse): Uint8Array {
+  return encodeValue(toResetNeedResponseCborValue(v));
+}
+
+export function fromResetNeedResponseCbor(bytes: Uint8Array): ResetNeedResponse {
+  return fromResetNeedResponseCborValue(decode(bytes));
 }
 
 export function toPutTaskRequestCborValue(v: PutTaskRequest): CborValue {

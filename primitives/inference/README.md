@@ -47,8 +47,12 @@ Each `status` has `engines`: one entry for each engine of the host, with
 its base model, its model names, its state, its port, its requests in
 flight, its last use, and its GPU memory. `used_mib` is the GPU memory
 that the host measured after the engine was ready. `used_measure` tells
-how the host measured it ("Measure of the GPU memory"). `need_mib` is the
-GPU memory that the host counts for a start ("More than one engine"). While a
+how the host measured it ("Measure of the GPU memory"). `measured_ms`
+tells when. After a stop, the host keeps `used_mib` until the next start
+of the engine takes its own measure: then `measured_ms` is before
+`started_ms`. Magi limits the change of a learned need from a `gpu_used`
+measure (`docs/models.md`). `need_mib` is the GPU memory that the host
+counts for a start ("More than one engine"). While a
 load holds an engine, `hold_until_ms` tells when the engine stops.
 `reason` tells why an engine stopped or did not start, for example
 `no_room: ...`. Each `status` also has `downloads` ("Model downloads").
@@ -68,17 +72,20 @@ The status with detail also has `model_files` ("Model files").
 
 ### Measure of the GPU memory
 
-The host measures the GPU memory of an engine in each sample after the
-engine was ready. Magi learns the need of a model from it
+The host measures the GPU memory of an engine after the engine was
+ready. Magi learns the need of a model from it
 (`docs/models.md`, "Placement controller").
 
 - `process`: the GPU report has the memory of the engine process
-  (`nvidia-smi` on Linux). The host uses that value.
+  (`nvidia-smi` on Linux). The host uses that value of each sample.
 - `gpu_used`: the GPU report has no memory of each process (`nvidia-smi`
   on Windows gives `[N/A]`; an AMD GPU on Linux has no such value). The
-  measure is the used memory of all GPUs less that of the last sample
-  before the start. The sum of all GPUs holds an engine that uses more
-  than one GPU.
+  measure is the used memory of all GPUs in the first sample after the
+  engine was ready, less that of the last sample before the start. The
+  sum of all GPUs holds an engine that uses more than one GPU.
+- The host takes the `gpu_used` measure one time for each start, and
+  keeps it while the engine runs. GPU memory that other work takes later
+  (a game, a VR app) does not go into the measure.
 - When a start waits for an engine that stops, the host takes a new
   sample after the stopped engine ended and before the start. That
   sample is the base of the measure.
@@ -88,7 +95,10 @@ engine was ready. Magi learns the need of a model from it
   before the start began before such a change. Then the engine keeps the
   measure from before, or `need_mib` of its configuration.
 - The `gpu_used` measure also holds the GPU memory that other work of the
-  machine took in that time.
+  machine took between the last sample before the start and the first
+  sample after ready. Magi does not raise a learned need from a
+  `gpu_used` measure by more than a limit in one step, and an admin can
+  reset a wrong learned need (`docs/models.md`).
 
 An admin reads the reports of all hosts in Magi: `magi admin hosts`, or
 Admin, then Inference hosts, in the web app (`admin-inference-hosts`).
