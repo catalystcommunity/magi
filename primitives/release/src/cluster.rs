@@ -25,6 +25,8 @@ pub const REVISION: &str = "deployment.kubernetes.io/revision";
 const POLL: Duration = Duration::from_secs(2);
 /// Waiting reasons that do not recover without a change.
 const FATAL: &[&str] = &["ImagePullBackOff", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "ErrImageNeverPull"];
+/// The start waits this long for the image of this process.
+const START_IMAGE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct KubeCluster {
@@ -49,6 +51,22 @@ impl KubeCluster {
             None => kube::Config::infer().await?,
         };
         Ok(Self::new(kube::Client::try_from(cfg)?, via_proxy))
+    }
+
+    /// The image of this process for the start log and health-status,
+    /// read like `own_image` with the target `controller`. It is "unknown"
+    /// when the controller cannot read it: the controller also runs
+    /// outside a pod, and a slow API server must not stop the start.
+    pub async fn running_image(&self, controller: Option<&TargetConfig>) -> String {
+        let res = match controller {
+            Some(t) => tokio::time::timeout(START_IMAGE, self.own_image(t)).await
+                .unwrap_or_else(|_| Err(anyhow!("no answer in {}s", START_IMAGE.as_secs()))),
+            None => Err(anyhow!("no target is the controller")),
+        };
+        res.unwrap_or_else(|e| {
+            tracing::warn!(error = format!("{e:#}"), "read the image of this controller");
+            "unknown".into()
+        })
     }
 
     fn deployments(&self, ns: &str) -> Api<Deployment> {
@@ -606,5 +624,42 @@ mod tests {
         assert!(s.volumes.is_none() && c.volume_mounts.is_none() && c.readiness_probe.is_none());
         assert_eq!(s.service_account_name.as_deref(), Some("release"));
         assert_eq!(p.metadata.labels.unwrap()[LABEL_GUARD], "release");
+    }
+
+    /// The start reads the image of its own pod. With no pod name, no
+    /// controller target, or a pod that the API server does not know, the
+    /// image is "unknown".
+    #[tokio::test]
+    async fn the_start_reads_the_image_of_this_pod() {
+        let dep = Arc::new(Mutex::new(Dep { image: "release:2".into(), generation: 2, ..Default::default() }));
+        let mut c = serve(dep).await;
+        assert_eq!(c.running_image(Some(&me())).await, "unknown");
+        c.pod_name = Some("release-2".into());
+        assert_eq!(c.running_image(Some(&me())).await, "release:2");
+        assert_eq!(c.running_image(None).await, "unknown");
+        c.pod_name = Some("release-9".into());
+        assert_eq!(c.running_image(Some(&me())).await, "unknown");
+    }
+
+    /// An API server that does not answer delays the start by 5 seconds
+    /// at most.
+    #[tokio::test]
+    async fn the_start_does_not_wait_for_a_silent_api_server() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        // Accept the connections, and never answer.
+        let silent = tokio::spawn(async move {
+            let mut held = vec![];
+            while let Ok((s, _)) = l.accept().await {
+                held.push(s);
+            }
+        });
+        let mut c = KubeCluster::new(kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap(), false);
+        c.pod_name = Some("release-2".into());
+        let start = Instant::now();
+        assert_eq!(c.running_image(Some(&me())).await, "unknown");
+        let took = start.elapsed();
+        assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(6), "took {took:?}");
+        silent.abort();
     }
 }

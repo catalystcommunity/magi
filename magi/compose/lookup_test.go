@@ -175,7 +175,8 @@ func TestMagiSystem(t *testing.T) {
 	if out := get(person, "health", ""); out != "1 of 2 parts are not ready: service/web." {
 		t.Errorf("health for a person = %q", out)
 	}
-	if out := get(admin, "health", ""); !strings.Contains(out, "- service/web: NOT ready, 0 restarts") || !strings.Contains(out, "- database/db-1: ready, primary") {
+	if out := get(admin, "health", ""); !strings.Contains(out, "- service/web: NOT ready, 0 restarts") || !strings.Contains(out, "- database/db-1: ready, primary") ||
+		!strings.Contains(out, "\nRelease controller image: registry.example.local/magi/release:v7\n") {
 		t.Errorf("health for an admin = %q", out)
 	}
 	// Incidents: the last 7 days, read in pages (the fake gives 2 for each call).

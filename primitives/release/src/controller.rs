@@ -94,6 +94,8 @@ pub struct App {
     pub incidents: Arc<crate::watch::Incidents>,
     /// The calls that act on the cluster. `None` with no watch.
     pub operator: Option<Arc<dyn crate::watch::Operator>>,
+    /// The image of this process, or "unknown" (`KubeCluster::running_image`).
+    pub controller_image: String,
 }
 
 fn can_operate(p: &Principal) -> bool {
@@ -211,7 +213,7 @@ impl api::ReleaseService for App {
         }
         let st = self.incidents.status();
         let workloads = st.clone().unwrap_or_default().into_iter().filter(|w| input.kind.as_ref().is_none_or(|k| *k == w.kind)).collect();
-        Ok(api::HealthStatusResponse { watched: st.is_some(), workloads })
+        Ok(api::HealthStatusResponse { watched: st.is_some(), workloads, controller_image: Some(self.controller_image.clone()) })
     }
 
     fn list_incidents(&self, p: &Principal, input: api::ListIncidentsRequest) -> Result<api::ListIncidentsResponse, ServiceError> {

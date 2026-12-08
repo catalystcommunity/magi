@@ -531,8 +531,18 @@ func (s *System) describeHealth(ctx context.Context, admin bool) string {
 	if err != nil {
 		return "error: " + clip(err.Error(), 300)
 	}
+	// The version of the controller tells an admin if a rollout of the
+	// controller itself took effect.
+	image := ""
+	if admin && st.ControllerImage != nil {
+		image = "Release controller image: " + clip(*st.ControllerImage, 300) + "\n"
+	}
 	if !st.Watched {
-		return "The health watch is off: Magi does not know the state of its parts."
+		off := "The health watch is off: Magi does not know the state of its parts."
+		if image != "" {
+			off += "\n" + image
+		}
+		return off
 	}
 	var bad []string
 	for _, w := range st.Workloads {
@@ -548,7 +558,7 @@ func (s *System) describeHealth(ctx context.Context, admin bool) string {
 		return sum
 	}
 	var b strings.Builder
-	b.WriteString(sum + "\n")
+	b.WriteString(sum + "\n" + image)
 	for _, w := range st.Workloads {
 		state := "ready"
 		if !w.Ready {

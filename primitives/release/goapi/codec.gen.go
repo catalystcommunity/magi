@@ -1473,9 +1473,12 @@ func csilEncHealthStatusResponse(csilV HealthStatusResponse, csilDepth int) (cbo
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 2)
+	csilEntries := make(cborMap, 0, 3)
 	csilEntries = append(csilEntries, cborEntry{cborText("watched"), cborBool(csilV.Watched)})
 	csilEntries = append(csilEntries, cborEntry{cborText("workloads"), csilE.val(cborEncArray(csilV.Workloads, func(csilElem Workload) (cborValue, error) { return csilEncWorkload(csilElem, csilDepth+1) }))})
+	if csilV.ControllerImage != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("controller_image"), cborText((*csilV.ControllerImage))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -1503,6 +1506,13 @@ func csilDecHealthStatusResponse(csilRoot cborValue) (HealthStatusResponse, erro
 			return csilOut, csilErr
 		}
 		csilOut.Workloads = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "controller_image"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ControllerImage = &csilVal
 	}
 	return csilOut, nil
 }

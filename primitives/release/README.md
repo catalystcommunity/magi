@@ -18,7 +18,7 @@ non-2xx status with a JSON body `{"code": <status>, "message": "..."}`.
 | `list` | `release:read` (all), else the caller's own releases | Newest first. Default limit 50, maximum 500. |
 | `rollback` | `release:operate` | Starts a new release that restores the previous images of a `succeeded` release. When it succeeds, the old release becomes `rolled-back`. |
 | `list-targets` | `release:read` | The configured targets. |
-| `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. A service whose Deployment or StatefulSet has `spec.replicas` 0 is ready, with the state `scaled to 0`. A service with a missing pod is not ready, with a state such as `no pod, 1 wanted`. |
+| `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. A service whose Deployment or StatefulSet has `spec.replicas` 0 is ready, with the state `scaled to 0`. A service with a missing pod is not ready, with a state such as `no pod, 1 wanted`. `controller_image` is the image of the controller pod (see [The image of the controller](#the-image-of-the-controller)). |
 | `list-incidents` | `release:read` | The incidents of the watch after a sequence number, the oldest first. |
 | `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log of each container, the last 10 events. For a service also the facts of its Deployment or StatefulSet (`workload`): the replicas, the conditions, the conditions of the newest ReplicaSet, and the last 10 events of these objects. A service with no pod has only these facts. |
 | `restart-workload` | `release:operate` | Deletes the pods of one workload that are not ready, and records the incident `restarted`. Only a workload that the watch saw. |
@@ -70,6 +70,16 @@ Status values: `pending`, `rolling`, `verifying`, `succeeded`,
 If the process stops during a release, the next start restores the previous
 images of that release. The exception is the release of the controller
 itself.
+
+### The image of the controller
+
+At its start, the controller reads the image of its own pod. It uses
+the target with `controller: true` and the pod name (`MAGI_RELEASE_POD`,
+default `HOSTNAME`), as in a release of the controller itself. The log
+line `release controller started` has this image in the field `image`.
+`health-status` gives it in `controller_image`. When the controller
+cannot read the image (no pod name, no controller target, no access, no
+answer in 5 seconds), the value is `unknown`. The start continues.
 
 ### Release of the controller itself
 

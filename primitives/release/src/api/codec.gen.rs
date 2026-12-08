@@ -1149,12 +1149,15 @@ pub fn decode_health_status_request(
 fn csil_enc_health_status_response(
     csil_v: &HealthStatusResponse,
 ) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(2);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(3);
     csil_entries.push((cbor_text("watched"), cbor_bool(csil_v.watched)));
     csil_entries.push((
         cbor_text("workloads"),
         cbor_enc_array(&csil_v.workloads, csil_enc_workload)?,
     ));
+    if let Some(csil_inner) = &csil_v.controller_image {
+        csil_entries.push((cbor_text("controller_image"), cbor_text(csil_inner)));
+    }
     Ok(CsilCborValue::Map(csil_entries))
 }
 
@@ -1172,7 +1175,18 @@ fn csil_dec_health_status_response(
         let csil_decode = |csil_v| cbor_dec_array(csil_v, csil_dec_workload);
         csil_decode(csil_field)?
     };
-    Ok(HealthStatusResponse { watched, workloads })
+    let controller_image = match cbor_map_get(csil_root, "controller_image") {
+        Some(csil_field) => {
+            let csil_decode = cbor_as_text;
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
+    Ok(HealthStatusResponse {
+        watched,
+        workloads,
+        controller_image,
+    })
 }
 
 /// Encode a HealthStatusResponse to canonical CSIL CBOR bytes.

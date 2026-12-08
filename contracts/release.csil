@@ -66,8 +66,10 @@ Workload = { name: text, kind: text, ? role: text, ready: bool, restarts: uint, 
 Incident = { seq: uint, kind: text, subject: text, message: text, at_ms: uint }
 
 ;;; watched is false when the controller watches nothing.
+;;; controller_image is the image of the container of the controller
+;;; pod, or "unknown" when the controller could not read it at its start.
 HealthStatusRequest = { ? kind: text }
-HealthStatusResponse = { watched: bool, workloads: [* Workload] }
+HealthStatusResponse = { watched: bool, workloads: [* Workload], ? controller_image: text }
 
 ;;; The incidents with seq greater than after, the oldest first.
 ListIncidentsRequest = { ? after: uint, ? limit: uint }

@@ -836,6 +836,9 @@ def _encode_health_status_response_value(v: "HealthStatusResponse") -> Dict[Any,
     csil_m: Dict[Any, Any] = {}
     csil_m["watched"] = v.watched
     csil_m["workloads"] = [_encode_workload_value(csil_e) for csil_e in v.workloads]
+    csil_x = v.controller_image
+    if csil_x is not None:
+        csil_m["controller_image"] = csil_x
     return csil_m
 
 def _decode_health_status_response_value(tree: Any) -> "HealthStatusResponse":
@@ -843,6 +846,7 @@ def _decode_health_status_response_value(tree: Any) -> "HealthStatusResponse":
     return HealthStatusResponse(
         watched=_csil_expect_bool(tree["watched"]),
         workloads=[_decode_workload_value(csil_e) for csil_e in _csil_expect_array(tree["workloads"])],
+        controller_image=(None if tree.get("controller_image") is None else _csil_expect_text(tree["controller_image"])),
     )
 
 

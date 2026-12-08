@@ -33,6 +33,9 @@ async fn main() -> anyhow::Result<()> {
     let store = Arc::new(Store::open(&cfg.data)?);
     let mut cluster = KubeCluster::connect(cfg.kube_context.clone(), cfg.health_via_proxy).await?;
     cluster.pod_name = cfg.pod_name.clone();
+    // The log and health-status tell which version runs, also during a
+    // rollout of the controller itself.
+    let controller_image = cluster.running_image(targets.values().find(|t| t.controller)).await;
     let incidents = Arc::new(Incidents::open(Some(&cfg.data))?);
     let mut operator: Option<Arc<dyn Operator>> = None;
     let watch = cfg.watch_namespace.clone().map(|namespace| {
@@ -47,9 +50,9 @@ async fn main() -> anyhow::Result<()> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let worker = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: cfg.timeout, stabilize: cfg.stabilize };
     let worker = tokio::spawn(worker.run(rx));
-    let server = Arc::new(Server { app: App { store, targets, queue: tx, incidents, operator }, verifier });
+    let server = Arc::new(Server { app: App { store, targets, queue: tx, incidents, operator, controller_image: controller_image.clone() }, verifier });
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
-    tracing::info!(listen = %cfg.listen, "release controller started");
+    tracing::info!(listen = %cfg.listen, image = %controller_image, "release controller started");
     axum::serve(listener, router(server)).with_graceful_shutdown(shutdown()).await?;
     // An interrupted release is restored at the next start.
     worker.abort();

@@ -808,6 +808,7 @@ export function toHealthStatusResponseCborValue(v: HealthStatusResponse): CborVa
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("watched", v.watched);
   csilMap.set("workloads", v.workloads.map((csilE): CborValue => toWorkloadCborValue(csilE)));
+  if (v.controllerImage !== undefined) csilMap.set("controller_image", v.controllerImage);
   return csilMap;
 }
 
@@ -815,6 +816,7 @@ export function fromHealthStatusResponseCborValue(value: CborValue): HealthStatu
   return {
     watched: asBool(requireKey(value, "watched")),
     workloads: asArray(requireKey(value, "workloads")).map((csilE) => fromWorkloadCborValue(csilE)),
+    controllerImage: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "controller_image")),
   };
 }
 

@@ -449,7 +449,7 @@ impl magi_release::watch::Operator for FakeWorkloads {
 async fn watch_restarts_and_reports() {
     use magi_release::watch::{Watch, look_once};
     let cluster = FakeWorkloads::default();
-    let r = start_with(Fake::default(), vec![], 5, 0, Some(Arc::new(cluster.clone()))).await;
+    let r = start_with(Fake::default(), vec![], 5, 0, Some(Arc::new(cluster.clone())), "registry.example.local/magi/release:v7").await;
     let (read, op) = (token("reader"), token("operator"));
     let status = |b: Vec<u8>| api::decode_health_status_response(&b).unwrap();
     let list = |b: Vec<u8>| api::decode_list_incidents_response(&b).unwrap().incidents;
@@ -457,8 +457,10 @@ async fn watch_restarts_and_reports() {
     let list_req = |after: u64| api::encode_list_incidents_request(&api::ListIncidentsRequest { after: Some(after), limit: None }).unwrap();
     let restart_req = |s: &str| api::encode_restart_workload_request(&api::RestartWorkloadRequest { subject: s.into(), reason: Some("the log shows a lock that stays".into()) }).unwrap();
     let diagnose_req = |s: &str| api::encode_diagnose_request(&api::DiagnoseRequest { subject: s.into() }).unwrap();
-    // No watch looked yet.
-    assert!(!status(r.call(&read, "health-status", status_req(None)).await.unwrap()).watched);
+    // No watch looked yet. The controller tells its image.
+    let st = status(r.call(&read, "health-status", status_req(None)).await.unwrap());
+    assert!(!st.watched);
+    assert_eq!(st.controller_image.as_deref(), Some("registry.example.local/magi/release:v7"));
     assert_eq!(r.call(&token("noscope"), "list-incidents", list_req(0)).await.unwrap_err().0, 403);
     assert_eq!(r.call(&read, "diagnose", diagnose_req("service/web")).await.unwrap_err().0, 404);
 

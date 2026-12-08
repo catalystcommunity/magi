@@ -101,8 +101,9 @@ type HealthStatusRequest struct {
 
 // HealthStatusResponse represents a structured data type
 type HealthStatusResponse struct {
-	Watched   bool       `json:"watched" yaml:"watched"`
-	Workloads []Workload `json:"workloads" yaml:"workloads"`
+	Watched         bool       `json:"watched" yaml:"watched"`
+	Workloads       []Workload `json:"workloads" yaml:"workloads"`
+	ControllerImage *string    `json:"controller_image,omitempty" yaml:"controller_image,omitempty"`
 }
 
 // ListIncidentsRequest represents a structured data type

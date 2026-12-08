@@ -438,6 +438,7 @@ class HealthStatusRequest:
 class HealthStatusResponse:
     watched: bool
     workloads: List[Workload]
+    controller_image: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -445,12 +446,14 @@ class HealthStatusResponse:
             result['watched'] = self.watched
         if hasattr(self, 'workloads') and self.workloads is not None:
             result['workloads'] = [item0.to_dict() for item0 in self.workloads]
+        if hasattr(self, 'controller_image') and self.controller_image is not None:
+            result['controller_image'] = self.controller_image
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'HealthStatusResponse':
         """Create instance from dictionary."""
-        return cls(watched=data.get('watched'), workloads=(None if data.get('workloads') is None else [Workload.from_dict(item0) for item0 in data['workloads']]))
+        return cls(watched=data.get('watched'), workloads=(None if data.get('workloads') is None else [Workload.from_dict(item0) for item0 in data['workloads']]), controller_image=data.get('controller_image'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
