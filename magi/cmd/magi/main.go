@@ -695,9 +695,10 @@ func (c *cli) run(cmd string, args []string) error {
 		}
 	case "task":
 		asJSON := fs.Bool("json", false, "print JSON")
+		full := fs.Bool("full", false, "print all lines of the output of a failed step")
 		fs.Parse(args)
 		if fs.NArg() != 1 {
-			return errors.New("task [-json] ID")
+			return errors.New("task [-json] [-full] ID")
 		}
 		t, err := c.magi.GetTask(c.ctx, magiapi.GetTaskRequest{Id: fs.Arg(0)})
 		if err != nil {
@@ -706,7 +707,7 @@ func (c *cli) run(cmd string, args []string) error {
 		if *asJSON {
 			return json.NewEncoder(os.Stdout).Encode(t)
 		}
-		printTask(t)
+		printTaskOutput(t, *full)
 	case "terminal":
 		if len(args) != 1 {
 			return errors.New("terminal ID")
@@ -1339,7 +1340,25 @@ func firstOf(v ...string) string {
 	return ""
 }
 
-func printTask(t magiapi.Task) {
+func printTask(t magiapi.Task) { printTaskOutput(t, false) }
+
+// stepOutputLines is how many lines of the output of a failed step the
+// task view shows without -full: the end of a build output has the error.
+const stepOutputLines = 40
+
+// lastLines gives the last n lines of s, and the number of lines that it
+// leaves out.
+func lastLines(s string, n int) (string, int) {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n"), 0
+	}
+	return strings.Join(lines[len(lines)-n:], "\n"), len(lines) - n
+}
+
+// printTaskOutput prints the task. A failed step shows the end of its
+// output, or all of it with full.
+func printTaskOutput(t magiapi.Task, full bool) {
 	fmt.Printf("%s  %s\n  status %s, step %s, branch %s\n", t.Id, t.Title, t.Status, t.CurrentStep, deref(t.Branch))
 	if t.Status == "waiting" && (t.CurrentStep == "merge-wait" || t.CurrentStep == "rebuild-wait") && deref(t.MergeAfter) != "" {
 		fmt.Printf("  waits for task %s to reach the default branch\n", deref(t.MergeAfter))
@@ -1357,6 +1376,23 @@ func printTask(t magiapi.Task) {
 		fmt.Printf("  - %-8s %-9s %s\n", s.Step, s.Status, deref(s.Outcome))
 		for _, n := range s.Notes {
 			fmt.Printf("      %s\n", n)
+		}
+		if s.Output == nil {
+			continue
+		}
+		// Magi sends the output as plain text (compose.plainText): it has
+		// no escape sequences that could control the terminal.
+		out, cut := *s.Output, 0
+		if !full {
+			out, cut = lastLines(out, stepOutputLines)
+		}
+		if cut > 0 {
+			fmt.Printf("      output (the last %d lines; magi task -full %s shows %d more):\n", stepOutputLines, t.Id, cut)
+		} else {
+			fmt.Printf("      output:\n")
+		}
+		for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			fmt.Printf("      | %s\n", l)
 		}
 	}
 	for _, r := range t.Refs {

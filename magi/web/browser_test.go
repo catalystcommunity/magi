@@ -203,6 +203,46 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// stepsCases: the steps of a task show the output of a failed step as
+// text (markup in it stays text), its last 40 lines first, and all lines
+// after a click. A step with no output has no output block.
+const stepsCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { Steps } from "/s/@/js/magi/web/src/tasks.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const lines = ["<b>bold</b> <img src=x onerror=window.bad=1>"];
+for (let i = 2; i <= 45; i++) lines.push("line " + i);
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(Steps, { steps: () => [
+  { step: "merge", status: "done", outcome: "build-failed", notes: ["Building magi-server."], startedMs: 1, output: lines.join("\n") + "\n" },
+  { step: "cleanup", status: "done", outcome: "done", notes: [], startedMs: 2 },
+] }), el);
+const blocks = el.querySelectorAll(".step-output");
+check(blocks.length === 1 && el.querySelectorAll(".step")[0].contains(blocks[0]), "one output block, in the failed step: " + blocks.length);
+const pre = () => blocks[0].querySelector("pre").textContent.split("\n");
+const button = blocks[0].querySelector("button");
+check(pre().length === 40 && pre()[0] === "line 6" && pre()[39] === "line 45", "the last 40 lines: " + pre().length + " " + pre()[0]);
+check(button && button.textContent === "Show all 45 lines", "button: " + button?.textContent);
+button.click();
+await new Promise((r) => setTimeout(r, 0));
+check(pre().length === 45 && pre()[0] === lines[0], "all lines: " + pre().length + " " + pre()[0]);
+check(button.textContent === "Show the last 40 lines", "button after the click: " + button.textContent);
+check(!el.querySelector("b, img") && window.bad === undefined, "markup stays text");
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
+func TestTaskStepsInBrowser(t *testing.T) {
+	if got := runInBrowser(t, stepsCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("steps cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
 func TestPageInBrowser(t *testing.T) {
 	if got := runInBrowser(t, pageCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("page cases: %s", got)

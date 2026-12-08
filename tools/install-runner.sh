@@ -15,15 +15,17 @@
 # installs it as the first release, and installs the launcher in
 # ~/.local/bin/magi-runner. The launcher supervises the release: Magi
 # updates the release later, and the launcher rolls back a failed update.
-# It writes a configuration file only when there is none.
+# It writes a configuration file only when there is none
+# (magi-runner new-config).
 #
 # Toolchains for the sandbox: run tools/install-runner-tools.sh on the
-# target first. The configuration uses them when they are there. A
-# configuration that already exists keeps its PATH. Add
-# $tools/postgres/bin to sandbox.env.PATH in it by hand, for the database
-# tests of tools/test-db.sh.
+# target first. The configuration uses them when they are there. Each run
+# adds the Rust targets of the repository to the Rust toolchain of the
+# runner tools (magi-runner rust-targets). A configuration that already
+# exists keeps its settings: magi/README.md ("Runner tools") tells how to
+# add the settings of the runner tools to it.
 set -euo pipefail
-usage() { sed -n 2,24p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n 2,26p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 host=${1:-}; [[ -n $host && $host != -* ]] || usage; shift
 name="" ssh_target="" upstream="" publish=false token="" service=false
 while (( $# )); do
@@ -72,33 +74,13 @@ chmod 700 "$conf" "$state"
 install -m 755 "$RTMP/magi-runner" "$HOME/.local/bin/magi-runner.new"
 mv "$HOME/.local/bin/magi-runner.new" "$HOME/.local/bin/magi-runner"
 cfg=$conf/$HOST.json
-if [[ ! -f $cfg ]]; then
-  path=/usr/local/bin:/usr/bin:/bin python=python3 ro=""
-  [[ -x $tools/python/bin/python3 ]] && { path=$tools/python/bin:$path; python=$tools/python/bin/python3; }
-  [[ -d $tools/cargo ]] && path=$tools/cargo/bin:$path
-  [[ -d $tools/go ]] && path=$tools/go/bin:$path
-  [[ -d $tools/csilgen ]] && path=$tools/csilgen/bin:$path
-  [[ -d $tools/postgres ]] && path=$tools/postgres/bin:$path
-  [[ -d $tools ]] && ro="\"$tools\""
-  cat > "$cfg" <<JSON
-{
-  "server": "https://$HOST",
-  "name": "$NAME",
-  "token_file": "$conf/$HOST.token",
-  "state_dir": "$state",
-  "repos": {"magi": {"upstream": "$UPSTREAM", "default_branch": "main", "build": true, "publish": $PUBLISH}},
-  "author": {"name": "Magi", "email": "magi@$HOST"},
-  "apprentice": {"python": "$python"},
-  "sandbox": {
-    "read_only": [$ro],
-    "shared": ["$cache/gomod", "$cache/gobuild", "$cache/cargo", "$cache/cargo-target"],
-    "env": {"PATH": "$path", "GOMODCACHE": "$cache/gomod", "GOCACHE": "$cache/gobuild", "GOTOOLCHAIN": "local",
-            "RUSTUP_HOME": "$tools/rustup", "CARGO_HOME": "$cache/cargo", "CARGO_TARGET_DIR": "$cache/cargo-target"}
-  }
-}
-JSON
-  chmod 600 "$cfg"
-  echo "wrote $cfg"
+"$HOME/.local/bin/magi-runner" new-config -config "$cfg" -host "$HOST" -name "$NAME" -upstream "$UPSTREAM" -publish="$PUBLISH"
+# The sandbox builds for these targets (compose.RustTargets). rustup adds a
+# target only when the toolchain does not have it.
+if [[ -x $tools/cargo/bin/rustup ]]; then
+  CARGO_HOME=$tools/cargo RUSTUP_HOME=$tools/rustup "$tools/cargo/bin/rustup" target add $("$HOME/.local/bin/magi-runner" rust-targets)
+else
+  echo "missing: the Rust toolchain of the runner tools (run tools/install-runner-tools.sh, then this script again)"
 fi
 "$HOME/.local/bin/magi-runner" install -config "$cfg" -version "$VERSION" "$RTMP/pkg.tar.gz"
 rm -rf "$RTMP"

@@ -10,6 +10,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -281,6 +282,7 @@ func LoadConfig(path string) (Config, error) {
 		// PATH of a task, and its check skipped the database tests.
 		c.Sandbox.Env[k] = strings.ReplaceAll(":"+v, ":~/", ":"+home+"/")[1:]
 	}
+	shareRust(&c)
 	if c.Server == "" || c.Name == "" || c.TokenFile == "" || c.StateDir == "" {
 		return c, fmt.Errorf("%s: server, name, token_file, and state_dir are required", path)
 	}
@@ -320,6 +322,61 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// shareRust gives the checker and each outside worker the Rust toolchain
+// of the sandbox (the runner tools): the directory of rustup on the
+// sandbox PATH first on their PATH, RUSTUP_HOME, and CARGO_HOME, with these
+// paths in their view. A check of an agent then builds with the same
+// toolchain as the sandbox and the release build, and not with the rustc
+// of the host. An agent with its own RUSTUP_HOME keeps its settings.
+func shareRust(c *Config) {
+	rustup, bin := c.Sandbox.Env["RUSTUP_HOME"], ""
+	for _, d := range filepath.SplitList(c.Sandbox.Env["PATH"]) {
+		if fi, err := os.Stat(filepath.Join(d, "rustup")); err == nil && !fi.IsDir() {
+			bin = d
+			break
+		}
+	}
+	if rustup == "" || bin == "" || !dirExists(rustup) {
+		return
+	}
+	cargo := c.Sandbox.Env["CARGO_HOME"]
+	add := func(list []string, p string) []string {
+		if slices.Contains(list, p) {
+			return list
+		}
+		return append(list, p)
+	}
+	share := func(a *AgentCommand) {
+		if len(a.Command) == 0 {
+			return
+		}
+		if _, ok := a.Env["RUSTUP_HOME"]; ok {
+			return
+		}
+		env := map[string]string{}
+		for k, v := range a.Env {
+			env[k] = v
+		}
+		env["RUSTUP_HOME"] = rustup
+		env["PATH"] = bin + ":" + cmp.Or(env["PATH"], agentPath)
+		a.ReadOnly = add(add(a.ReadOnly, bin), rustup)
+		// CARGO_HOME is the cache of the sandbox (sandbox.shared): the
+		// runner makes it at the start, so the view can bind it.
+		if cargo != "" {
+			env["CARGO_HOME"] = cargo
+			if slices.Contains(c.Sandbox.Shared, cargo) {
+				a.Writable = add(a.Writable, cargo)
+			}
+		}
+		a.Env = env
+	}
+	share(&c.Checker)
+	for name, w := range c.Workers {
+		share(&w.AgentCommand)
+		c.Workers[name] = w
+	}
 }
 
 // Steps are the steps that a runner runs: those of a code change, and

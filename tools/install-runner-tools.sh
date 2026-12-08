@@ -2,9 +2,9 @@
 # Install the toolchains that runner sandboxes use, for the current user,
 # without root, into ~/.local/share/magi-runner-tools (TOOLS):
 #   go       Go GO_VERSION (go.dev, checked against its SHA-256)
-#   rust     Rust stable through rustup (CARGO_HOME and RUSTUP_HOME in TOOLS),
-#            with the target x86_64-unknown-linux-musl: the release step
-#            builds the release controller as a static binary for it
+#   rust     Rust stable through rustup (CARGO_HOME and RUSTUP_HOME in TOOLS).
+#            tools/install-runner.sh adds the Rust targets of the repository
+#            (magi-runner rust-targets): the list is in the runner.
 #   python   Python 3.13 (python-build-standalone) when python3 is older than 3.11
 #   csilgen  csilgen CSILGEN_VERSION with its generators (GitHub, checked
 #            against its SHA-256). A contract change needs it for
@@ -21,8 +21,8 @@
 #   ssh user@host 'bash -s' < tools/install-runner-tools.sh
 # Each tool is installed only when it is missing. The runner configuration
 # makes TOOLS read-only in the sandbox and puts its bin directories on PATH.
-# A runner configuration that already exists keeps its PATH. Add
-# $TOOLS/csilgen/bin and $TOOLS/postgres/bin to sandbox.env.PATH by hand.
+# A runner configuration that already exists keeps its settings. Add the
+# settings of the new tools to it by hand (magi/README.md, "Runner tools").
 set -euo pipefail
 GO_VERSION=${GO_VERSION:-1.27.0}
 PY_RELEASE=${PY_RELEASE:-20261026}
@@ -76,11 +76,6 @@ if ! "$CARGO_HOME/bin/cargo" --version >/dev/null 2>&1; then
   curl -fsSL -o "$tmp/rustup-init.sh" https://sh.rustup.rs
   sh "$tmp/rustup-init.sh" -y -q --no-modify-path --profile minimal --default-toolchain stable
   echo "installed $("$CARGO_HOME/bin/cargo" --version)"
-fi
-# The image of the release controller has no C library: its binary is
-# static, for musl (ServiceBuildScript in magi/compose/release.go).
-if ! "$CARGO_HOME/bin/rustup" target list --installed | grep -qx x86_64-unknown-linux-musl; then
-  "$CARGO_HOME/bin/rustup" target add x86_64-unknown-linux-musl
 fi
 
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && ! "$TOOLS/python/bin/python3" --version >/dev/null 2>&1; then

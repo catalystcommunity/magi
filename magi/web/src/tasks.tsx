@@ -12,7 +12,24 @@ const statusLabel = (s: string) => statusName[s] ?? s.charAt(0).toUpperCase() + 
 const decisionName: Record<string, string> = { approve: "Approve", revise: "Ask for changes", reject: "Reject" };
 export const Status = (props: { s: string }) => <span class={"status " + props.s}>{statusLabel(props.s)}</span>;
 
-// The steps of a task or a run, with the notes of each step.
+// stepOutputLines is how many lines of the output of a failed step show
+// first: the end of a build output has the error.
+const stepOutputLines = 40;
+
+// The output of a failed step (a build output) as text, never as markup:
+// its last lines, and a button that shows all of them.
+export function StepOutput(props: { text: string }) {
+  const lines = props.text.replace(/\n+$/, "").split("\n");
+  const cut = Math.max(0, lines.length - stepOutputLines);
+  const [all, setAll] = createSignal(false);
+  return <div class="step-output">
+    <pre>{() => (all() ? lines : lines.slice(cut)).join("\n")}</pre>
+    {cut ? <button onClick={() => setAll(!all())}>{() => all() ? `Show the last ${stepOutputLines} lines` : `Show all ${lines.length} lines`}</button> : ""}
+  </div>;
+}
+
+// The steps of a task or a run, with the notes of each step, and the output
+// of a failed step.
 export function Steps(props: { steps: () => TaskStep[] }) {
   return <ol class="steps">
     <For each={props.steps}>{(s) =>
@@ -22,6 +39,7 @@ export function Steps(props: { steps: () => TaskStep[] }) {
         {s.notes.length > 2 ? <details><summary>Progress ({s.notes.length - 1} notes)</summary>
           <For each={s.notes.slice(0, -1)}>{(n: string) => <p class="step-note">{n}</p>}</For></details> : ""}
         <For each={s.notes.length > 2 ? s.notes.slice(-1) : s.notes}>{(n: string) => <p class="step-note">{n}</p>}</For>
+        {s.output ? <StepOutput text={s.output} /> : ""}
       </li>}
     </For>
   </ol>;

@@ -14,6 +14,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 )
 
@@ -157,10 +158,11 @@ func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 }
 
 // SelfTest checks that this release works on this machine: the
-// configuration loads, a sandbox starts and runs a command, the
-// apprentice imports, and Magi accepts the runner token. The sandbox has a
-// proxy when this sandbox kind can have one, as tasks do (the proxy is not
-// used: the command needs no network).
+// configuration loads, a sandbox starts and runs a command, the Rust
+// toolchain of the sandbox has the targets of the magi repository
+// (rustTargets), the apprentice imports, and Magi accepts the runner
+// token. The sandbox has a proxy when this sandbox kind can have one, as
+// tasks do (the proxy is not used: the command needs no network).
 func SelfTest(ctx context.Context, r *Runner) error {
 	root, err := os.MkdirTemp(r.Cfg.StateDir, "selftest-")
 	if err != nil {
@@ -184,6 +186,17 @@ func SelfTest(ctx context.Context, r *Runner) error {
 	if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "ok") {
 		return fmt.Errorf("sandbox command: %v %s %s", err, res.Stdout, res.Stderr)
 	}
+	// A missing target showed only when a merged change did not build
+	// at its release. Here it stops the update, and the runner reports it.
+	if ts := rustTargets(r.Cfg.Repos); len(ts) > 0 {
+		res, err := r.exec(ctx, "selftest", boxes.Work("selftest"), compose.RustTargetCheck(ts...), 60000)
+		if err != nil {
+			return fmt.Errorf("rust targets: %w", err)
+		}
+		if res.ExitCode != 0 {
+			return fmt.Errorf("rust targets: %s", strings.TrimSpace(string(res.Stdout)+string(res.Stderr)))
+		}
+	}
 	py := exec.CommandContext(ctx, r.Cfg.Apprentice.Python, "-c", "import magi_apprentice.__main__")
 	py.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + r.Cfg.Apprentice.Path}
 	if out, err := py.CombinedOutput(); err != nil {
@@ -194,6 +207,29 @@ func SelfTest(ctx context.Context, r *Runner) error {
 		return fmt.Errorf("magi: %w", err)
 	}
 	return nil
+}
+
+// rustTargets are the Rust targets (compose.RustTargets) that the sandbox
+// of this runner must build for. Each runner that checks the magi
+// repository needs the targets of its check. Only a runner that builds its
+// releases (build and publish) needs the targets of a release. The magi
+// repository is the one named "magi", or one with build: the merge step
+// builds magi-server only from the magi repository.
+func rustTargets(repos map[string]Repo) []compose.RustTarget {
+	checks, releases := false, false
+	for name, repo := range repos {
+		if name == "magi" || repo.Build {
+			checks = true
+			releases = releases || (repo.Build && repo.Publish)
+		}
+	}
+	var out []compose.RustTarget
+	for _, t := range compose.RustTargets {
+		if checks && (!t.Release || releases) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // superviseStopWait is how long the supervisor waits for the runner to

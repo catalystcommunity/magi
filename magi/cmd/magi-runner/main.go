@@ -5,6 +5,9 @@
 //	magi-runner -config FILE             run the runner (the supervisor starts this)
 //	magi-runner selftest -config FILE    test this release on this machine
 //	magi-runner install -config FILE -version V PACKAGE   install a first release
+//	magi-runner new-config -config FILE -host H -name N -upstream URL [-publish]
+//	                                     write the configuration of a new runner
+//	magi-runner rust-targets             print the Rust targets that the runner tools need
 //
 // Run one runner for each installation (dev, production), each with its
 // own configuration, token, and state directory. Started as
@@ -29,6 +32,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 	"github.com/catalystcommunity/magi/magi/runner"
 	"github.com/catalystcommunity/magi/primitives/execution/envd"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
@@ -44,6 +48,14 @@ func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		mode, args = args[0], args[1:]
+	}
+	if mode == "new-config" || mode == "rust-targets" {
+		// tools/install-runner.sh runs these before a configuration exists.
+		if err := setup(mode, args); err != nil {
+			fmt.Fprintln(os.Stderr, "magi-runner:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	fs := flag.NewFlagSet(mode, flag.ExitOnError)
 	path := fs.String("config", "", "configuration file")
@@ -98,6 +110,40 @@ func main() {
 		log.Error("magi-runner", "mode", mode, "err", err)
 		os.Exit(1)
 	}
+}
+
+// setup runs a command of tools/install-runner.sh: new-config writes the
+// configuration of a new runner (runner.WriteNewConfig), and rust-targets
+// prints the Rust targets that the toolchain of the runner tools must have
+// (compose.RustTargets), one in each line.
+func setup(mode string, args []string) error {
+	if mode == "rust-targets" {
+		for _, t := range compose.RustTargets {
+			fmt.Println(t.Name)
+		}
+		return nil
+	}
+	fs := flag.NewFlagSet(mode, flag.ExitOnError)
+	path := fs.String("config", "", "configuration file to write")
+	var n runner.NewConfig
+	fs.StringVar(&n.Host, "host", "", "Magi host")
+	fs.StringVar(&n.Name, "name", "", "runner name")
+	fs.StringVar(&n.Upstream, "upstream", "", "upstream of the magi repository")
+	fs.BoolVar(&n.Publish, "publish", false, "the runner pushes merged changes")
+	fs.Parse(args)
+	if *path == "" || n.Host == "" || n.Name == "" {
+		return errors.New("new-config -config FILE -host H -name N -upstream URL [-publish]")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	n.Home = home
+	wrote, err := runner.WriteNewConfig(*path, n)
+	if wrote {
+		fmt.Println("wrote", *path)
+	}
+	return err
 }
 
 func build(path string, cfg runner.Config, log *slog.Logger) (*runner.Runner, error) {

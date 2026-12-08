@@ -266,7 +266,7 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 		t.Fatalf("dynamic build: %+v, %v, %+v", res, err, rel.created)
 	}
 	if msg := res.Outputs["release.output"]; !strings.Contains(msg, "the build of the release controller is not a static linux/amd64 binary (it has a program interpreter (PT_INTERP)") ||
-		!strings.Contains(msg, "x86_64-unknown-linux-musl") || !strings.Contains(msg, "tools/install-runner-tools.sh") {
+		!strings.Contains(msg, "x86_64-unknown-linux-musl") || !strings.Contains(msg, "tools/install-runner.sh") {
 		t.Fatalf("the message: %q", msg)
 	}
 	regName, _ := name.NewRegistry(host, name.Insecure)
@@ -468,18 +468,29 @@ func runBuild(t *testing.T, repo, out, path string, names ...string) (string, er
 	return strings.TrimSpace(string(b)), err
 }
 
-// With no Rust target for musl, the build of the controller fails with
-// the fix in its message, and it builds nothing.
+// fakeRustc writes a rustc into dir that prints libdir for
+// --print target-libdir and a version for --version.
+func fakeRustc(t *testing.T, dir, libdir string) {
+	t.Helper()
+	script := "#!/bin/sh\ncase \"$1\" in --version) echo 'rustc 1.99.0 (fake)' ;; *) echo " + libdir + " ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "rustc"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With a rustc that is not the one of rustup (the rustc of the host, which
+// has no standard library for musl), the build of the controller fails.
+// Its message names that rustc and the fix in the runner configuration.
+// It builds nothing.
 func TestServiceBuildScriptNeedsTheMuslTarget(t *testing.T) {
-	// A rustc that has no target libraries: its target-libdir is empty.
 	bin := t.TempDir()
 	cargo := filepath.Join(t.TempDir(), "cargo-ran")
-	os.WriteFile(filepath.Join(bin, "rustc"), []byte("#!/bin/sh\necho "+filepath.Join(bin, "no-such-dir")+"\n"), 0o755)
+	fakeRustc(t, bin, filepath.Join(bin, "no-such-dir"))
 	os.WriteFile(filepath.Join(bin, "cargo"), []byte("#!/bin/sh\ntouch "+cargo+"\n"), 0o755)
 	repo, out := fakeRepo(t), t.TempDir()
 	got, err := runBuild(t, repo, out, bin+":"+os.Getenv("PATH"), "release")
-	if err == nil || !strings.Contains(got, "The Rust target x86_64-unknown-linux-musl is not installed") ||
-		!strings.Contains(got, "Run tools/install-runner-tools.sh on the runner") || strings.Contains(got, "BUILT") {
+	want := "rustc is " + filepath.Join(bin, "rustc") + ", which has no x86_64-unknown-linux-musl; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME"
+	if err == nil || !strings.Contains(got, want) || !strings.Contains(got, "the release controller (primitives/release)") || strings.Contains(got, "BUILT") {
 		t.Fatalf("build: %v\n%s", err, got)
 	}
 	if _, err := os.Stat(cargo); err == nil {
@@ -487,6 +498,58 @@ func TestServiceBuildScriptNeedsTheMuslTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "out", "svc-release")); err == nil {
 		t.Fatal("a binary of the controller")
+	}
+}
+
+// RustTargetCheck tells the cause of each missing target: a rustc that is
+// not the one of rustup, or a toolchain of rustup without the target. A
+// target with a standard library passes.
+func TestRustTargetCheck(t *testing.T) {
+	run := func(path string, targets ...RustTarget) (string, error) {
+		c := exec.Command("sh", "-c", RustTargetCheck(targets...)+"echo CHECKED")
+		c.Env = append(os.Environ(), "PATH="+path)
+		b, err := c.CombinedOutput()
+		return string(b), err
+	}
+	musl, wasm := rustTarget("x86_64-unknown-linux-musl"), rustTarget("wasm32-wasip2")
+
+	// The toolchain of rustup: rustup is next to rustc.
+	tools := t.TempDir()
+	lib := filepath.Join(t.TempDir(), "lib")
+	fakeRustc(t, tools, lib)
+	os.WriteFile(filepath.Join(tools, "rustup"), []byte("#!/bin/sh\n"), 0o755)
+	path := tools + ":/usr/bin:/bin"
+	got, err := run(path, musl, wasm)
+	for _, target := range []string{musl.Name, wasm.Name} {
+		want := "The Rust toolchain of rustup (" + filepath.Join(tools, "rustc") + ") has no target " + target + ". Run tools/install-runner.sh again"
+		if err == nil || !strings.Contains(got, want) || strings.Contains(got, "CHECKED") {
+			t.Fatalf("no target %s: %v\n%s", target, err, got)
+		}
+	}
+	if !strings.Contains(got, "because the check (tools/check.sh) builds the egress plugins") {
+		t.Fatalf("the reason of %s: %s", wasm.Name, got)
+	}
+
+	// With a standard library for the target, the check passes.
+	os.MkdirAll(lib, 0o755)
+	os.WriteFile(filepath.Join(lib, "libstd-0123.rlib"), nil, 0o644)
+	if got, err := run(path, musl, wasm); err != nil || strings.TrimSpace(got) != "CHECKED" {
+		t.Fatalf("a target with its standard library: %v\n%s", err, got)
+	}
+
+	// The same rustc with no rustup next to it is not the one of rustup.
+	os.Remove(filepath.Join(tools, "rustup"))
+	os.Remove(filepath.Join(lib, "libstd-0123.rlib"))
+	got, err = run(path, wasm)
+	if want := "rustc is " + filepath.Join(tools, "rustc") + ", which has no wasm32-wasip2; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME"; err == nil || !strings.Contains(got, want) {
+		t.Fatalf("not the rustc of rustup: %v\n%s", err, got)
+	}
+
+	// Each target of the list has a reason.
+	for _, rt := range RustTargets {
+		if rt.Name == "" || rt.Why == "" {
+			t.Fatalf("target %+v", rt)
+		}
 	}
 }
 

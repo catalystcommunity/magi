@@ -2069,6 +2069,7 @@ fun TaskStep.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("step") to CborValue.CText(this.step))
     csilEntries.add(CborValue.CText("notes") to CborValue.CArray((this.notes).map { csilE -> CborValue.CText(csilE) }))
+    this.output?.let { csilV -> csilEntries.add(CborValue.CText("output") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
     this.outcome?.let { csilV -> csilEntries.add(CborValue.CText("outcome") to CborValue.CText(csilV)) }
     this.endedMs?.let { csilV -> csilEntries.add(CborValue.CText("ended_ms") to CborValue.CUint(csilV)) }
@@ -2087,7 +2088,8 @@ fun taskStepFromCborValue(cbor: CborValue): TaskStep {
     val notes = CsilCbor.asArray(CsilCbor.require(cbor, "notes")).map { csilE -> CsilCbor.asText(csilE) }
     val startedMs = CsilCbor.asULong(CsilCbor.require(cbor, "started_ms"))
     val endedMs = CsilCbor.mapGet(cbor, "ended_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
-    return TaskStep(step = step, status = status, outcome = outcome, notes = notes, startedMs = startedMs, endedMs = endedMs)
+    val output = CsilCbor.mapGet(cbor, "output")?.let { csilV -> CsilCbor.asText(csilV) }
+    return TaskStep(step = step, status = status, outcome = outcome, notes = notes, startedMs = startedMs, endedMs = endedMs, output = output)
 }
 
 /** Decode CSIL CBOR bytes into a TaskStep. */

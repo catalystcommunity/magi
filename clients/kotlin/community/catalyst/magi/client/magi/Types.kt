@@ -671,7 +671,8 @@ data class TaskStep(
     // wire key: started_ms
     val startedMs: ULong,
     // wire key: ended_ms
-    val endedMs: ULong? = null
+    val endedMs: ULong? = null,
+    val output: String? = null
 )
 
 /** Task record. */

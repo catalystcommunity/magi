@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -467,7 +468,8 @@ func task(r workflowapi.Run) magiapi.Task {
 }
 
 // taskSteps maps the history of a run to task steps: each progress note and
-// each human comment becomes a note.
+// each human comment becomes a note. A failed step gets its output
+// (failureOutput).
 func taskSteps(r workflowapi.Run) []magiapi.TaskStep {
 	steps := []magiapi.TaskStep{}
 	for _, st := range r.History {
@@ -480,7 +482,63 @@ func taskSteps(r workflowapi.Run) []magiapi.TaskStep {
 		}
 		steps = append(steps, ts)
 	}
+	// A run variable holds the output of the last step that wrote it. So
+	// only the last failed step of that variable gets it: an earlier
+	// attempt had a different output.
+	given := map[string]bool{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		k := failureOutput(steps[i].Step, steps[i].Status, deref(steps[i].Outcome))
+		if k == "" || given[k] {
+			continue
+		}
+		given[k] = true
+		if v := plainText(r.Vars[k]); strings.TrimSpace(v) != "" {
+			steps[i].Output = &v
+		}
+	}
 	return steps
+}
+
+// failureOutput names the run variable with the output of a step that
+// ended with outcome, or "" when the step did not fail or has no output.
+// Without it, a person saw only "merge done build-failed" and had to build
+// the change again by hand to find the cause. A step that fails ends
+// "done" with an outcome that tells the failure.
+func failureOutput(step, status, outcome string) string {
+	switch {
+	case status != "done":
+		return ""
+	case outcome == "build-failed":
+		// merge, rebuild, release, pr-release.
+		return "release.output"
+	case step == "check" && outcome != "pass" && outcome != "gated":
+		return "check_output"
+	}
+	return ""
+}
+
+// ansiEscape matches the escape sequences of a terminal: CSI (colors,
+// cursor moves) and OSC (titles, links).
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)?|\x1b[@-Z\\\\-_]")
+
+// plainText makes the output of a command safe to show: valid UTF-8, no
+// escape sequences, and no control characters except newline and tab. The
+// output comes from code of the change, so it must not control the
+// terminal of the person.
+func plainText(s string) string {
+	s = ansiEscape.ReplaceAllString(strings.ToValidUTF8(s, "�"), "")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case r == '\r':
+			return '\n'
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func firstLine(s string, n int) string {

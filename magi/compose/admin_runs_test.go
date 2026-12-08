@@ -366,3 +366,41 @@ func TestGetTaskDiffOfWorkThatStopped(t *testing.T) {
 		t.Fatalf("a checked change: %+v, %v", d, err)
 	}
 }
+
+// get-task gives a failed step its output: the build output of a failed
+// release build, as plain text with no escape sequences or control
+// characters. A step that did not fail, and an earlier attempt of a step
+// whose output a later attempt replaced, get none.
+func TestGetTaskGivesTheOutputOfAFailedStep(t *testing.T) {
+	run := adminRun()
+	run.Status, run.CurrentStep = "succeeded", "cleanup"
+	run.Vars["release.output"] = "\x1b[1;31merror[E0463]\x1b[0m: can't find crate for `core`\r\n\x1b]0;title\x07  = note: the `x86_64-unknown-linux-musl` target may not be installed\x00\x07\n"
+	run.Vars["check_output"] = "second failure"
+	run.History = []workflowapi.StepState{
+		{Step: "check", Status: "done", Outcome: ptr("fail-checks")},
+		{Step: "check", Status: "done", Outcome: ptr("fail-checks")},
+		{Step: "check", Status: "done", Outcome: ptr("pass")},
+		{Step: "merge", Status: "done", Outcome: ptr("build-failed"), Progress: []workflowapi.Progress{{Note: "Building magi-server."}}},
+		{Step: "cleanup", Status: "done", Outcome: ptr("done")},
+	}
+	_, mc, as := adminRunsEnv(t, &fakeArtifacts{body: map[string][]byte{}}, []workflowapi.Run{run})
+	task, err := mc.GetTask(as("user:a@example.local"), magiapi.GetTaskRequest{Id: "run_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.Steps) != 5 {
+		t.Fatalf("steps: %+v", task.Steps)
+	}
+	want := "error[E0463]: can't find crate for `core`\n  = note: the `x86_64-unknown-linux-musl` target may not be installed\n"
+	if got := deref(task.Steps[3].Output); got != want {
+		t.Fatalf("output of merge: %q, want %q", got, want)
+	}
+	if o := task.Steps[1].Output; deref(o) != "second failure" {
+		t.Fatalf("output of the last failed check: %v", o)
+	}
+	for _, i := range []int{0, 2, 4} {
+		if o := task.Steps[i].Output; o != nil {
+			t.Fatalf("step %d (%s %s) has output %q", i, task.Steps[i].Step, deref(task.Steps[i].Outcome), *o)
+		}
+	}
+}

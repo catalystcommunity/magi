@@ -10,9 +10,21 @@ const statusName = { waiting: "Waits for you", succeeded: "Done", cancelled: "St
 const statusLabel = (s) => statusName[s] ?? s.charAt(0).toUpperCase() + s.slice(1).replace(/-/g, " ");
 const decisionName = { approve: "Approve", revise: "Ask for changes", reject: "Reject" };
 export const Status = (props) => _jsx("span", { class: "status " + props.s, children: statusLabel(props.s) });
-// The steps of a task or a run, with the notes of each step.
+// stepOutputLines is how many lines of the output of a failed step show
+// first: the end of a build output has the error.
+const stepOutputLines = 40;
+// The output of a failed step (a build output) as text, never as markup:
+// its last lines, and a button that shows all of them.
+export function StepOutput(props) {
+    const lines = props.text.replace(/\n+$/, "").split("\n");
+    const cut = Math.max(0, lines.length - stepOutputLines);
+    const [all, setAll] = createSignal(false);
+    return _jsxs("div", { class: "step-output", children: [_jsx("pre", { children: () => (all() ? lines : lines.slice(cut)).join("\n") }), cut ? _jsx("button", { onClick: () => setAll(!all()), children: () => all() ? `Show the last ${stepOutputLines} lines` : `Show all ${lines.length} lines` }) : ""] });
+}
+// The steps of a task or a run, with the notes of each step, and the output
+// of a failed step.
 export function Steps(props) {
-    return _jsx("ol", { class: "steps", children: _jsx(For, { each: props.steps, children: (s) => _jsxs("li", { class: "step " + s.status, children: [_jsx("span", { class: "step-name", children: s.step }), " ", _jsxs("span", { class: "quiet", children: [s.status, s.outcome && s.outcome !== s.status ? `, ${s.outcome}` : ""] }), s.notes.length > 2 ? _jsxs("details", { children: [_jsxs("summary", { children: ["Progress (", s.notes.length - 1, " notes)"] }), _jsx(For, { each: s.notes.slice(0, -1), children: (n) => _jsx("p", { class: "step-note", children: n }) })] }) : "", _jsx(For, { each: s.notes.length > 2 ? s.notes.slice(-1) : s.notes, children: (n) => _jsx("p", { class: "step-note", children: n }) })] }) }) });
+    return _jsx("ol", { class: "steps", children: _jsx(For, { each: props.steps, children: (s) => _jsxs("li", { class: "step " + s.status, children: [_jsx("span", { class: "step-name", children: s.step }), " ", _jsxs("span", { class: "quiet", children: [s.status, s.outcome && s.outcome !== s.status ? `, ${s.outcome}` : ""] }), s.notes.length > 2 ? _jsxs("details", { children: [_jsxs("summary", { children: ["Progress (", s.notes.length - 1, " notes)"] }), _jsx(For, { each: s.notes.slice(0, -1), children: (n) => _jsx("p", { class: "step-note", children: n }) })] }) : "", _jsx(For, { each: s.notes.length > 2 ? s.notes.slice(-1) : s.notes, children: (n) => _jsx("p", { class: "step-note", children: n }) }), s.output ? _jsx(StepOutput, { text: s.output }) : ""] }) }) });
 }
 export function Tasks() {
     const [tasks, setTasks] = createSignal(null);

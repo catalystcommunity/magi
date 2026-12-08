@@ -86,12 +86,15 @@ func hostView(bwrap, home, dir string, argv, writable, readOnly []string, networ
 	return append(append(a, "--", bin), argv[1:]...), nil
 }
 
+// agentPath is the PATH of an agent command whose configuration sets none.
+const agentPath = "/usr/local/bin:/usr/bin:/bin"
+
 // checkerEnv is the environment of the checker command: a small fixed set,
 // the variables of the configuration, and the variables whose value is in
 // a file (a token). The variables of the runner (tokens, agent sockets)
 // are not in it.
 func checkerEnv(home string, more, files map[string]string) ([]string, error) {
-	env := map[string]string{"HOME": home, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "dumb"}
+	env := map[string]string{"HOME": home, "PATH": agentPath, "LANG": "C.UTF-8", "TERM": "dumb"}
 	if u := os.Getenv("USER"); u != "" {
 		env["USER"] = u
 	}

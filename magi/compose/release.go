@@ -233,6 +233,59 @@ func requiredServices(vars map[string]string) []string {
 // image name, and a release target.
 var serviceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
 
+// RustTarget is a Rust target that a build of the magi repository needs.
+type RustTarget struct {
+	Name string
+	// Why tells which build needs the target.
+	Why string
+	// Release: only a runner that builds the releases of the magi
+	// repository needs the target. Each runner that checks the magi
+	// repository needs the other targets.
+	Release bool
+}
+
+// muslTarget is the target of the release controller (ServiceBuildScript).
+const muslTarget = "x86_64-unknown-linux-musl"
+
+// RustTargets is the one list of the Rust targets that the magi repository
+// builds. The Rust toolchain of the runner tools must have each one:
+// tools/install-runner.sh adds them (magi-runner rust-targets), and the
+// self-test of a runner checks them (RustTargetCheck).
+var RustTargets = []RustTarget{
+	{Name: muslTarget, Release: true,
+		Why: "the release step builds the release controller (primitives/release) as a static binary for it: its image has no C library"},
+	{Name: "wasm32-wasip2",
+		Why: "the check (tools/check.sh) builds the egress plugins (primitives/egress/plugins) for it"},
+}
+
+// RustTargetCheck is a shell script that fails when rustc cannot build for
+// one of targets, with the cause and the fix for each. The guest root of a
+// task VM is a view of the host /usr. Without the PATH and RUSTUP_HOME of
+// the runner tools, rustc was the rustc of the host (a package of the
+// distribution, with no standard library for musl), and the build of a
+// merged change failed at its release.
+func RustTargetCheck(targets ...RustTarget) string {
+	var b strings.Builder
+	b.WriteString(`rust_target() {
+  rc=$(command -v rustc || echo "not on PATH")
+  ls "$(rustc --print target-libdir --target "$1" 2>/dev/null)"/libstd-*.rlib >/dev/null 2>&1 && return 0
+  ru=$(command -v rustup || true)
+  if [ -n "$ru" ] && [ "${rc%/*}" = "${ru%/*}" ] && rustc --version >/dev/null 2>&1; then
+    echo "The Rust toolchain of rustup ($rc) has no target $1. Run tools/install-runner.sh again: it adds the Rust targets of the repository. The target is necessary because $2." >&2
+  else
+    echo "rustc is $rc, which has no $1; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME (magi/README.md, \"Runner tools\"). The target is necessary because $2." >&2
+  fi
+  return 1
+}
+rust_ok=true
+`)
+	for _, t := range targets {
+		fmt.Fprintf(&b, "rust_target %s %s || rust_ok=false\n", shellQuote(t.Name), shellQuote(t.Why))
+	}
+	b.WriteString("$rust_ok || exit 1\n")
+	return b.String()
+}
+
 // ServiceBuildScript builds the Go services of names for the cluster
 // (linux/amd64), each into <work>/out/svc-<name>, from the repository in
 // the working directory, and prints the name of each one that it built. A
@@ -258,11 +311,8 @@ mkdir -p "$work/out"
 names="%[2]s"
 case " $names " in *" release "*)
   if [ -f primitives/release/Cargo.toml ]; then
-    musl=x86_64-unknown-linux-musl
-    if ! ls "$(rustc --print target-libdir --target $musl 2>/dev/null)"/libstd-*.rlib >/dev/null 2>&1; then
-      echo "The Rust target $musl is not installed. The release controller must build as a static binary for it. Run tools/install-runner-tools.sh on the runner: it adds the target." >&2
-      exit 1
-    fi
+    musl=%[3]s
+%[4]s
     # ring has C code. With no musl-gcc, the C compiler of the host builds it.
     command -v musl-gcc >/dev/null || export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-cc}"
     (cd primitives/release && cargo build -q --release --locked --target $musl \
@@ -277,7 +327,17 @@ for n in $names; do
   [ -f "primitives/$n/Dockerfile" ] && continue
   (cd "primitives/$n" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o "$work/out/svc-$n" ./cmd/$n)
   echo "BUILT $n"
-done`, shellQuote(work), strings.Join(list, " "))
+done`, shellQuote(work), strings.Join(list, " "), muslTarget, RustTargetCheck(rustTarget(muslTarget)))
+}
+
+// rustTarget is the target name of RustTargets.
+func rustTarget(name string) RustTarget {
+	for _, t := range RustTargets {
+		if t.Name == name {
+			return t
+		}
+	}
+	panic("no Rust target " + name)
 }
 
 // IsCommit reports whether s is a Git commit id: 7 to 40 hex characters,
@@ -350,7 +410,7 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 	// base, and then each rollout of the controller would roll back.
 	if b, ok := bodies[controllerService]; ok {
 		if err := staticBinary(b); err != nil {
-			return nil, fmt.Sprintf("the build of the release controller is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for x86_64-unknown-linux-musl: tools/install-runner-tools.sh adds that Rust target to a runner.", err), nil
+			return nil, fmt.Sprintf("the build of the release controller is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for %s: tools/install-runner.sh adds that Rust target to a runner.", err, muslTarget), nil
 		}
 	}
 	var out []releaseapi.TargetImage

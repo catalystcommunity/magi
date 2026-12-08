@@ -148,9 +148,9 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   `contracts/release.csil`) releases it too. The runner builds it with
   cargo as a static binary for `x86_64-unknown-linux-musl`. The binary
   does not use the C library of the runner host. Magi puts it on the
-  static base of the Go services (`MAGI_IMAGE_BASE`). When the runner has
-  no musl target, the build fails and its message tells the fix: run
-  `tools/install-runner-tools.sh`. Before the push, the release step
+  static base of the Go services (`MAGI_IMAGE_BASE`). When the rustc of
+  the sandbox has no musl target, the build fails, and its message names
+  that rustc and the fix ("Runner tools"). Before the push, the release step
   makes sure that the binary is static: it has no program interpreter and
   no needed shared library. When it is not static, no release starts, and
   the step tells the person. The controller rolls out
@@ -170,6 +170,13 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   `primitives/release/deploy/rbac.yaml`, the release step tells the
   person: "The Role of the release controller changed: apply
   primitives/release/deploy/rbac.yaml". The image still rolls out.
+- A failed step shows its output in the task: the build output of a
+  build that failed (`release.output`), or the reason of a failed check.
+  `get-task` gives it in the field `output` of the step, as plain text
+  with no escape sequences and no control characters. `magi task RUN`
+  shows the last 40 lines, and `magi task -full RUN` shows all lines. The
+  task page of the web app shows the last 40 lines, and a button shows
+  all lines. The page shows the text as text, never as markup.
 
 Environments never receive Git or registry credentials.
 
@@ -506,9 +513,7 @@ host, so dev and production runners on one machine do not share files.
 
 1. Install the sandbox toolchains (Go, Rust, and Python 3.11 or later when
    the system Python is older) on the runner machine, without root:
-   `ssh USER@HOST 'bash -s' < tools/install-runner-tools.sh`. The script
-   adds the Rust target `x86_64-unknown-linux-musl` for the build of the
-   release controller. On Linux,
+   `ssh USER@HOST 'bash -s' < tools/install-runner-tools.sh`. On Linux,
    bubblewrap must be installed (`apt install bubblewrap`). The script also
    installs PostgreSQL for the database tests of `tools/test-db.sh`, Cloud
    Hypervisor, and virtiofsd when the system has none, for task VMs.
@@ -553,6 +558,63 @@ host:
 To see the log of a runner, run `journalctl --user -u magi-runner@<magi
 host>` (Linux) or read `~/Library/Logs/magi-runner-<magi host>.log`
 (macOS).
+
+### Runner tools
+
+The sandbox must use the toolchains of the runner tools (TOOLS is
+`~/.local/share/magi-runner-tools`). The guest root of a task VM is a view
+of the host `/usr`. Without these settings, `rustc` and `cargo` are those
+of the host, which do not have the Rust targets of the repository.
+
+The Rust toolchain of the runner tools must have each Rust target that
+the repository builds. The list with the reason of each target is
+`compose.RustTargets` (`magi/compose/release.go`), and `magi-runner
+rust-targets` prints it:
+
+| Target | Build | Runners |
+| --- | --- | --- |
+| `x86_64-unknown-linux-musl` | the release controller, a static binary | runners that build and publish the releases of the magi repository |
+| `wasm32-wasip2` | the egress plugins, in the check | each runner that checks the magi repository |
+
+`tools/install-runner.sh` adds the targets with each run. The self-test
+of a runner release checks the targets in its sandbox. When a target is
+missing, the update stops, and `magi runners` shows the error with the
+cause.
+
+`tools/install-runner.sh` writes these settings into a new configuration.
+A configuration that exists keeps its settings. To add them to it, do
+these steps:
+
+1. Put `TOOLS/cargo/bin` first in `sandbox.env.PATH`.
+2. Set `sandbox.env.RUSTUP_HOME` to `TOOLS/rustup`.
+3. Set `sandbox.env.CARGO_HOME` to a cache that the sandbox can write,
+   for example `~/.cache/magi-runner/<magi host>/cargo`.
+4. Add that cache to `sandbox.shared`.
+5. Add `TOOLS/cargo` and `TOOLS/rustup` to `sandbox.read_only`.
+6. Add `TOOLS/postgres/bin` and `TOOLS/csilgen/bin` to
+   `sandbox.env.PATH`, and `TOOLS/postgres` and `TOOLS/csilgen` to
+   `sandbox.read_only`, for the database tests and `tools/gen.sh`.
+7. Run `tools/install-runner.sh` again. It adds the Rust targets.
+
+Use full paths: the runner changes only `~/` at the start of a path.
+
+```json
+"sandbox": {
+  "read_only": ["~/.local/share/magi-runner-tools/cargo", "~/.local/share/magi-runner-tools/rustup"],
+  "shared": ["~/.cache/magi-runner/magi.example.com/cargo"],
+  "env": {"PATH": "~/.local/share/magi-runner-tools/cargo/bin:/usr/local/bin:/usr/bin:/bin",
+          "RUSTUP_HOME": "~/.local/share/magi-runner-tools/rustup",
+          "CARGO_HOME": "~/.cache/magi-runner/magi.example.com/cargo"}
+}
+```
+
+The checker and each outside worker get the same Rust settings: the
+runner puts the directory of `rustup` from `sandbox.env.PATH` first on
+their `PATH`, and it sets `RUSTUP_HOME` and `CARGO_HOME`. Their view gets
+these directories, and the cache can be written when it is in
+`sandbox.shared`. Thus a check of an agent builds with the same toolchain
+as the sandbox and the release build. An agent with `RUSTUP_HOME` in its
+own `env` keeps its settings.
 
 ### App build
 
@@ -847,7 +909,8 @@ links to one release in `releases/`.
    ./cmd/runner-package -out DIR`, then `magi runner-release VERSION DIR`.
 2. The runner stops claiming, waits until no step runs, downloads the
    package for its platform, checks the SHA-256 digest, unpacks it, and runs
-   its self-test (a sandbox command, the apprentice import, and the token).
+   its self-test (a sandbox command, the Rust targets of the repository in
+   the sandbox, the apprentice import, and the token).
 3. It points `current` at the new release and restarts into it.
 4. The new release must say hello to Magi in 3 minutes, and must not exit
    twice before that. Otherwise the launcher points `current` back at the
@@ -1277,6 +1340,7 @@ magi reviews; magi answer REVIEW shared -m "a household fact"
 magi personas; magi persona persona:butler Butler public user:a@x user:b@x   # operator
 magi say -speak -audio question.wav
 magi tasks; magi task RUN; magi diff RUN; magi decide RUN approve
+magi task -full RUN            # all lines of the output of a failed step
 magi cancel RUN -m "not needed"   # stop a task; asks first at a risky step
 magi terminal RUN              # a shell in the sandbox of a running task
 magi know calendar; magi know -past dentist
