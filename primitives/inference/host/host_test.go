@@ -73,13 +73,20 @@ func TestMain(m *testing.M) {
 type fakeSampler struct {
 	mu sync.Mutex
 	s  Sample
+	// by gives the sample for the engine processes when it is set.
+	by func(pids []int) Sample
 }
 
-func (f *fakeSampler) Sample(context.Context, []int) Sample {
+func (f *fakeSampler) Sample(_ context.Context, pids []int) Sample {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.by != nil {
+		return f.by(pids)
+	}
 	return f.s
 }
+
+func (f *fakeSampler) setBy(by func(pids []int) Sample) { f.mu.Lock(); f.by = by; f.mu.Unlock() }
 
 func (f *fakeSampler) set(s Sample) { f.mu.Lock(); f.s = s; f.mu.Unlock() }
 

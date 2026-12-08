@@ -79,6 +79,9 @@ engine was ready. Magi learns the need of a model from it
   measure is the used memory of all GPUs less that of the last sample
   before the start. The sum of all GPUs holds an engine that uses more
   than one GPU.
+- When a start waits for an engine that stops, the host takes a new
+  sample after the stopped engine ended and before the start. That
+  sample is the base of the measure.
 - The host does not measure with `gpu_used` when the GPU memory of an
   other engine changes in that time: an other engine starts, becomes
   ready, stops, or ends. It also does not measure when the last sample
