@@ -118,6 +118,8 @@ export interface Incident {
 
 /**
  * watched is false when the controller watches nothing.
+ * controller_image is the image of the container of the controller
+ * pod, or "unknown" when the controller could not read it at its start.
  */
 export interface HealthStatusRequest {
   kind?: string;
@@ -126,6 +128,7 @@ export interface HealthStatusRequest {
 export interface HealthStatusResponse {
   watched: boolean;
   workloads: Workload[];
+  controllerImage?: string;
 }
 
 /**

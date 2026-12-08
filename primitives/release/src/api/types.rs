@@ -102,6 +102,7 @@ pub struct HealthStatusRequest {
 pub struct HealthStatusResponse {
     pub watched: bool,
     pub workloads: Vec<Workload>,
+    pub controller_image: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

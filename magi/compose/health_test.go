@@ -46,7 +46,8 @@ func (f *healthRelease) HealthStatus(context.Context, releaseapi.HealthStatusReq
 	if f.workloads != nil {
 		return releaseapi.HealthStatusResponse{Watched: true, Workloads: f.workloads}, nil
 	}
-	return releaseapi.HealthStatusResponse{Watched: true, Workloads: []releaseapi.Workload{{Name: "web", Kind: "service"}, {Name: "db-1", Kind: "database", Role: ptr("primary"), Ready: true}}}, nil
+	return releaseapi.HealthStatusResponse{Watched: true, Workloads: []releaseapi.Workload{{Name: "web", Kind: "service"}, {Name: "db-1", Kind: "database", Role: ptr("primary"), Ready: true}},
+		ControllerImage: ptr("registry.example.local/magi/release:v7")}, nil
 }
 
 func (f *healthRelease) List(context.Context, releaseapi.ListReleasesRequest) (releaseapi.ListReleasesResponse, error) {

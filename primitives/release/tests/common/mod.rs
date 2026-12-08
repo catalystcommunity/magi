@@ -29,11 +29,12 @@ pub struct Running {
 
 /// Starts the controller with `cluster`. Durations are in seconds.
 pub async fn start<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64) -> Running {
-    start_with(cluster, targets, timeout, stabilize, None).await
+    start_with(cluster, targets, timeout, stabilize, None, "unknown").await
 }
 
-/// `start` with the calls of the API that act on the cluster.
-pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>) -> Running {
+/// `start` with the calls of the API that act on the cluster, and the
+/// image of the controller.
+pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(dir.path()).unwrap());
     let targets: Arc<HashMap<_, _>> = Arc::new(targets.into_iter().map(|t| (t.name.clone(), t)).collect());
@@ -43,7 +44,7 @@ pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, time
     let incidents = Arc::new(magi_release::watch::Incidents::open(None).unwrap());
     let mut v = Verifier::default();
     v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
-    let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator }, verifier: Some(v) });
+    let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator, controller_image: image.into() }, verifier: Some(v) });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router(srv)).await.unwrap() });
