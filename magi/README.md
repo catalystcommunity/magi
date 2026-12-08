@@ -741,6 +741,13 @@ models is then free for evals.
 - The worker runs in the view of the checker, on a copy of the tree. It
   never runs in the sandbox of the task. The runner applies the diff of
   the copy in the work directory of the task.
+- The copy is in the state directory of the runner
+  (`workers/<run>.<step>`). When the runner stops during the step (an
+  update, a restart), it applies the diff of the copy so far, and then it
+  gives the step back. After a kill or a loss of power, the next runner
+  process applies the diff of the copy that is still there, and then it
+  gives the step back. The runner applies each diff one time. The step
+  gets a status line, and the next attempt goes on from the kept work.
 - The copy has the files that git does not ignore. Build outputs of an
   earlier check stay out.
 - The runner removes new empty files at the top of the copy before the

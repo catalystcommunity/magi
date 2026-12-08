@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/compose"
@@ -93,6 +94,15 @@ func fakeWorker(t *testing.T, body string, exit int) ([]string, string) {
 
 func workWithWorker(t *testing.T, body string, exit int, more map[string]string) (Result, error, *Runner, map[string]string, string, *fakeMagi) {
 	t.Helper()
+	r, vars, seen, fake := workerSetup(t, body, exit, more)
+	res, err := r.work(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars},
+		magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"})
+	return res, err, r, vars, seen, fake
+}
+
+// workerSetup prepares a task and a runner with a fake outside worker.
+func workerSetup(t *testing.T, body string, exit int, more map[string]string) (*Runner, map[string]string, string, *fakeMagi) {
+	t.Helper()
 	up, base, _ := evalUpstream(t)
 	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello", "base": base[:7]})
 	if err != nil {
@@ -109,9 +119,7 @@ func workWithWorker(t *testing.T, body string, exit int, more map[string]string)
 	for k, v := range more {
 		vars[k] = v
 	}
-	res, err := r.work(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars},
-		magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"})
-	return res, err, r, vars, seen, fake
+	return r, vars, seen, fake
 }
 
 // The worker changes a copy of the tree. The runner puts its diff in the
@@ -212,6 +220,182 @@ func TestOutsideWorkerFailure(t *testing.T) {
 	if b, _ := r.readFile(context.Background(), vars["environment"], vars["workdir"]+"/greeting.txt", 1<<20); string(b) != "hello there\n" {
 		t.Errorf("greeting.txt in the task: %q", b)
 	}
+}
+
+// keptNotes counts the status lines that tell of work that a stop kept.
+func keptNotes(f *fakeMagi) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, note := range f.notes {
+		if strings.HasPrefix(note, "The runner stopped; the work of the outside worker until then is kept") {
+			n++
+		}
+	}
+	return n
+}
+
+// The copy of a round that ends is in the state directory while the worker
+// works, and it goes at the end.
+func TestOutsideWorkerCopyGoesAtTheEnd(t *testing.T) {
+	res, err, r, _, seen, _ := workWithWorker(t, "pwd > \"$(dirname \"$0\")/seen.pwd\"\nprintf 'hi\\n' > greeting.txt", 0, nil)
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	base := r.workerCopy("run_1", "work")
+	if pwd, _ := os.ReadFile(seen + ".pwd"); strings.TrimSpace(string(pwd)) != filepath.Join(base, "view", "tree") {
+		t.Fatalf("the worker worked in %q, want the copy in %s", pwd, base)
+	}
+	if _, err := os.Stat(base); !os.IsNotExist(err) {
+		t.Fatalf("the copy stays after the round: %v", err)
+	}
+}
+
+// The runner stops while the outside worker works. The work of the copy
+// goes to the environment of the task before the step is given back, and
+// the next attempt goes on from it.
+func TestRunnerStopKeepsTheWorkOfTheOutsideWorker(t *testing.T) {
+	r, vars, seen, fake := workerSetup(t, "printf 'kept\\n' > kept.txt\nprintf 'hello from the worker\\n' > greeting.txt\n"+
+		": > \"$(dirname \"$0\")/ready\"\nsleep 600", 0, nil)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c1", Attempt: 1, Vars: vars}
+	ended := make(chan struct{})
+	go func() {
+		r.handle(ctx, a, r.work)
+		close(ended)
+	}()
+	ready := filepath.Join(filepath.Dir(seen), "ready")
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Since(start) > time.Minute {
+			t.Fatal("the worker did not start")
+		}
+	}
+	base := r.workerCopy("run_1", "work")
+	if _, err := os.Stat(filepath.Join(base, "step.json")); err != nil {
+		t.Fatalf("the copy of the step is not in the state directory: %v", err)
+	}
+	stop()
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the step did not stop")
+	}
+	fake.mu.Lock()
+	completes := append([]magiapi.RunnerCompleteRequest{}, fake.completes...)
+	fake.mu.Unlock()
+	if len(completes) != 1 || completes[0].Outcome != gaveBack || completes[0].Step.Claim != "c1" {
+		t.Fatalf("results of the step: %+v; want it given back", completes)
+	}
+	env, wd := vars["environment"], vars["workdir"]
+	for path, want := range map[string]string{"kept.txt": "kept\n", "greeting.txt": "hello from the worker\n"} {
+		if b, err := r.readFile(context.Background(), env, wd+"/"+path, 1<<20); err != nil || string(b) != want {
+			t.Errorf("%s in the task: %q, %v", path, b, err)
+		}
+	}
+	if n := keptNotes(fake); n != 1 {
+		t.Errorf("%d status lines of the kept work; notes %q", n, fake.notes)
+	}
+	if !hasNote(fake.notes, "is kept (2 files changed).") {
+		t.Errorf("notes = %q", fake.notes)
+	}
+	if _, err := os.Stat(base); !os.IsNotExist(err) {
+		t.Fatalf("the copy stays after its work was kept: %v", err)
+	}
+
+	// The next attempt starts from the kept work, and the worker gets the
+	// resume note. The kept diff is not applied again.
+	command, seen2 := fakeWorker(t, "printf 'more\\n' >> kept.txt", 0)
+	r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{Command: command, Writable: []string{filepath.Dir(seen2)}}}}
+	a.Claim, a.Attempt = "c2", 2
+	res, err := r.work(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c2"})
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("the next attempt: %+v, %v", res, err)
+	}
+	if tree, _ := os.ReadFile(seen2 + ".tree"); !strings.Contains(string(tree), "kept.txt") {
+		t.Errorf("the tree of the next attempt: %q", tree)
+	}
+	if task, _ := os.ReadFile(seen2 + ".task"); !strings.Contains(string(task), "THIS WORK STARTED BEFORE") {
+		t.Errorf("the task of the next attempt has no resume note:\n%s", task)
+	}
+	if b, err := r.readFile(context.Background(), env, wd+"/kept.txt", 1<<20); err != nil || string(b) != "kept\nmore\n" {
+		t.Errorf("kept.txt after the next attempt: %q, %v", b, err)
+	}
+	if n := keptNotes(fake); n != 1 {
+		t.Errorf("%d status lines of the kept work after the next attempt", n)
+	}
+}
+
+// A runner process that ends with no word leaves the copy of its outside
+// work step. The next process applies the diff of the copy before it gives
+// the step back, and removes the copy. The diff is applied one time, also
+// when the process ended after the apply and before it removed the copy.
+func TestNewProcessKeepsTheWorkOfAKilledOutsideWorker(t *testing.T) {
+	r, vars, _, fake := workerSetup(t, "true", 0, nil)
+	ctx := context.Background()
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c-old", Attempt: 1, Vars: vars}
+	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
+	// The old process: the worker changed its copy, and then the process
+	// was killed.
+	base, err := r.makeCopy(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(base, "view", "tree")
+	if err := os.WriteFile(filepath.Join(work, "kept.txt"), []byte("kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hello from the worker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.keepClaim(st)
+	saved := filepath.Join(t.TempDir(), "copy")
+	if err := os.CopyFS(saved, os.DirFS(base)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The start of the new process (Run).
+	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
+	if len(old) != 1 {
+		t.Fatalf("%d claim files of the old process", len(old))
+	}
+	r.keepOldCopies(ctx, old)
+	r.giveBackOld(ctx, old)
+	env, wd := vars["environment"], vars["workdir"]
+	check := func(when string) {
+		t.Helper()
+		for path, want := range map[string]string{"kept.txt": "kept\n", "greeting.txt": "hello from the worker\n"} {
+			if b, err := r.readFile(ctx, env, wd+"/"+path, 1<<20); err != nil || string(b) != want {
+				t.Errorf("%s: %s in the task: %q, %v", when, path, b, err)
+			}
+		}
+		if _, err := os.Stat(base); !os.IsNotExist(err) {
+			t.Errorf("%s: the copy stays: %v", when, err)
+		}
+		if n := keptNotes(fake); n != 1 {
+			t.Errorf("%s: %d status lines of the kept work", when, n)
+		}
+	}
+	check("after the start")
+	fake.mu.Lock()
+	completes := append([]magiapi.RunnerCompleteRequest{}, fake.completes...)
+	fake.mu.Unlock()
+	if len(completes) != 1 || completes[0].Outcome != gaveBack || completes[0].Step.Claim != "c-old" {
+		t.Fatalf("results: %+v; want the old step given back", completes)
+	}
+
+	// A process that was killed after the apply and before it removed the
+	// copy: the diff is in the tree already.
+	if err := os.CopyFS(base, os.DirFS(saved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.keepCopy(ctx, st); err != nil {
+		t.Fatalf("the kept work again: %v", err)
+	}
+	check("after a second try")
 }
 
 func TestLoadConfigWorkers(t *testing.T) {

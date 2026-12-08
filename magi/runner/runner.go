@@ -454,6 +454,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	// The list is made before a loop starts: the steps of this process get
 	// their files after it.
 	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
+	r.keepOldCopies(ctx, old)
 	go r.giveBackOld(ctx, old)
 	for _, step := range Steps {
 		for range r.loopsOf(step) {
@@ -647,6 +648,26 @@ func (r *Runner) keepClaim(st magiapi.RunnerStep) func() {
 	f.Write(b)
 	f.Close()
 	return func() { os.Remove(f.Name()) }
+}
+
+// keepOldCopies keeps the work of the outside workers (keepCopy) in the
+// steps that an earlier process of this runner had when it ended with no
+// word, before giveBackOld gives the steps back. It runs before the loops
+// start: a loop can get the same step again, and the new copy of the step
+// has the same directory.
+func (r *Runner) keepOldCopies(ctx context.Context, files []string) {
+	for _, f := range files {
+		var st magiapi.RunnerStep
+		b, err := os.ReadFile(f)
+		if err != nil || json.Unmarshal(b, &st) != nil || st.Run == "" {
+			continue
+		}
+		kctx, done := context.WithTimeout(ctx, 2*time.Minute)
+		if err := r.keepCopy(kctx, st); err != nil {
+			r.Log.Warn("could not keep the work of the outside worker of an earlier process", "run", st.Run, "step", st.Step, "err", err)
+		}
+		done()
+	}
 }
 
 // giveBackOld gives back the steps that an earlier process of this runner

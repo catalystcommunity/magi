@@ -48,6 +48,7 @@ type fakeMagi struct {
 	artifacts map[string][]byte
 	proxy     *magiapi.RunnerEgressProxy
 	hellos    int
+	completes []magiapi.RunnerCompleteRequest
 }
 
 func (f *fakeMagi) EgressAccess(context.Context, magiapi.RunnerStep) (magiapi.RunnerEgressAccessResponse, error) {
@@ -66,7 +67,10 @@ func (f *fakeMagi) Progress(_ context.Context, req magiapi.RunnerProgressRequest
 	f.notes = append(f.notes, req.Note)
 	return magiapi.RunnerAck{Ok: true}, nil
 }
-func (f *fakeMagi) Complete(context.Context, magiapi.RunnerCompleteRequest) (magiapi.RunnerAck, error) {
+func (f *fakeMagi) Complete(_ context.Context, req magiapi.RunnerCompleteRequest) (magiapi.RunnerAck, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.completes = append(f.completes, req)
 	return magiapi.RunnerAck{Ok: true}, nil
 }
 func (f *fakeMagi) PutArtifact(_ context.Context, req magiapi.RunnerPutArtifactRequest) (magiapi.RunnerPutArtifactResponse, error) {
