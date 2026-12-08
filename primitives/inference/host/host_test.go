@@ -25,6 +25,20 @@ import (
 
 // The test binary is also the fake engine.
 func TestMain(m *testing.M) {
+	if dir := os.Getenv("FAKE_NVIDIA_SMI"); dir != "" && len(os.Args) > 1 {
+		// The test binary is also nvidia-smi: it prints the file of the
+		// query (measure_test.go).
+		for flag, file := range map[string]string{"--query-gpu=": "gpus.csv", "--query-compute-apps=": "apps.csv"} {
+			if strings.HasPrefix(os.Args[1], flag) {
+				b, err := os.ReadFile(filepath.Join(dir, file))
+				if err != nil {
+					os.Exit(1)
+				}
+				os.Stdout.Write(b)
+				os.Exit(0)
+			}
+		}
+	}
 	port, name := os.Getenv("FAKE_ENGINE_PORT"), "local"
 	if len(os.Args) == 4 && os.Args[1] == "fake-engine" {
 		// A second engine of a host: its own port and model name.

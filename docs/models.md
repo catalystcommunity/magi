@@ -284,7 +284,9 @@ with a GPU.
 ### The memory that a model needs
 
 A host measures the GPU memory of each engine after the engine is ready.
-Magi sends the measure to the catalog (`measure`). The catalog keeps the
+A GPU report with no memory of each process (`nvidia-smi` on Windows, an
+AMD GPU) gives a measure too: the change of the used memory of the GPUs
+(`primitives/inference/README.md`, "Measure of the GPU memory"). Magi sends the measure to the catalog (`measure`). The catalog keeps the
 highest measure of the last 7 days in `inference.need_measured`, and it
 sets `need_mib` to it plus 512 MiB. Magi sends only a measure that
 changes the catalog: a higher measure at once, the same measure after one

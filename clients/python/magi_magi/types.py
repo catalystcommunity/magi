@@ -4347,6 +4347,7 @@ class AdminInferenceEngine:
     last_used_ms: Optional[int] = None
     started_ms: Optional[int] = None
     used_mib: Optional[int] = None
+    used_measure: Optional[str] = None
     need_mib: Optional[int] = None
     hold_until_ms: Optional[int] = None
     reason: Optional[str] = None
@@ -4369,6 +4370,8 @@ class AdminInferenceEngine:
             result['started_ms'] = self.started_ms
         if hasattr(self, 'used_mib') and self.used_mib is not None:
             result['used_mib'] = self.used_mib
+        if hasattr(self, 'used_measure') and self.used_measure is not None:
+            result['used_measure'] = self.used_measure
         if hasattr(self, 'need_mib') and self.need_mib is not None:
             result['need_mib'] = self.need_mib
         if hasattr(self, 'hold_until_ms') and self.hold_until_ms is not None:
@@ -4380,7 +4383,7 @@ class AdminInferenceEngine:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminInferenceEngine':
         """Create instance from dictionary."""
-        return cls(model=data.get('model'), models=data.get('models'), state=data.get('state'), port=data.get('port'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), used_mib=data.get('used_mib'), need_mib=data.get('need_mib'), hold_until_ms=data.get('hold_until_ms'), reason=data.get('reason'))
+        return cls(model=data.get('model'), models=data.get('models'), state=data.get('state'), port=data.get('port'), in_flight=data.get('in_flight'), last_used_ms=data.get('last_used_ms'), started_ms=data.get('started_ms'), used_mib=data.get('used_mib'), used_measure=data.get('used_measure'), need_mib=data.get('need_mib'), hold_until_ms=data.get('hold_until_ms'), reason=data.get('reason'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

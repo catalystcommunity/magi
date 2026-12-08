@@ -28,7 +28,7 @@ func adminHosts() []magiapi.AdminInferenceHost {
 			Gpus:   []magiapi.AdminInferenceGpu{{Name: "NVIDIA RTX 4080", TotalMib: ptr(uint64(16000)), UsedMib: ptr(uint64(9000)), Util: ptr(uint64(3))}, {Name: "AMD 7480"}},
 			Models: []string{"qwen", "gemma"},
 			Engines: []magiapi.AdminInferenceEngine{
-				{Model: "qwen", Models: []string{"qwen"}, State: "ready", InFlight: 1, UsedMib: ptr(uint64(7000)), NeedMib: ptr(uint64(7000))},
+				{Model: "qwen", Models: []string{"qwen"}, State: "ready", InFlight: 1, UsedMib: ptr(uint64(7000)), UsedMeasure: ptr("gpu_used"), NeedMib: ptr(uint64(7000))},
 				{Model: "gemma", Models: []string{"gemma"}, State: "starting", NeedMib: ptr(uint64(6000)), HoldUntilMs: ptr(uint64(1770000900000))},
 				{Model: "small", Models: []string{"small"}, State: "off", Reason: ptr("stopped to make room for gemma")},
 			},
@@ -62,7 +62,7 @@ func TestAdminHostsCommand(t *testing.T) {
 		"alpha  host      alpha               connected, report " + t1 + ", ready, 1 in flight, loaded qwen, gemma, version abc123, update error: update to def456 failed: not healthy after 3m0s; back on abc123\n" +
 		"alpha  gpu       NVIDIA RTX 4080     9000/16000 MiB used, use 3%\n" +
 		"alpha  gpu       AMD 7480            ?/? MiB used\n" +
-		"alpha  engine    qwen                loaded, ready, 7000 MiB, 1 in flight\n" +
+		"alpha  engine    qwen                loaded, ready, 7000 MiB (gpu_used), 1 in flight\n" +
 		"alpha  engine    gemma               loaded, starting, needs 6000 MiB, 0 in flight, hold until " + hold + "\n" +
 		"alpha  engine    small               not loaded: stopped to make room for gemma\n" +
 		"alpha  download  /models/gemma.gguf  1.0 GiB of 8.0 GiB, sha256 9876543210fe, for gemma\n" +

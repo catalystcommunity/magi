@@ -10354,7 +10354,7 @@ func csilEncAdminInferenceEngine(csilV AdminInferenceEngine, csilDepth int) (cbo
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 11)
+	csilEntries := make(cborMap, 0, 12)
 	csilEntries = append(csilEntries, cborEntry{cborText("port"), cborUint(csilV.Port)})
 	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
 	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
@@ -10374,6 +10374,9 @@ func csilEncAdminInferenceEngine(csilV AdminInferenceEngine, csilDepth int) (cbo
 	}
 	if csilV.LastUsedMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("last_used_ms"), cborUint((*csilV.LastUsedMs))})
+	}
+	if csilV.UsedMeasure != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("used_measure"), cborText((*csilV.UsedMeasure))})
 	}
 	if csilV.HoldUntilMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("hold_until_ms"), cborUint((*csilV.HoldUntilMs))})
@@ -10459,6 +10462,13 @@ func csilDecAdminInferenceEngine(csilRoot cborValue) (AdminInferenceEngine, erro
 			return csilOut, csilErr
 		}
 		csilOut.UsedMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "used_measure"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UsedMeasure = &csilVal
 	}
 	if csilField, csilOk := cborMapGet(csilRoot, "need_mib"); csilOk {
 		csilVal, csilErr := (cborAsU64)(csilField)

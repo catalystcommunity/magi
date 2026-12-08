@@ -56,10 +56,15 @@ export interface ModelFile {
  * process starts, or the engine waits for a download, for room, or for
  * the end of the engines that stop), "ready", or "stopping". port: its
  * port on 127.0.0.1. used_mib: the GPU memory that the engine used when
- * the host measured it last, after the engine was ready. need_mib: the
- * GPU memory that the host counts for a start of the engine: used_mib,
- * else need_mib of the configuration; absent when the host knows neither
- * (then the engine runs alone). in_flight: its requests in flight.
+ * the host measured it last, after the engine was ready. used_measure:
+ * how the host measured used_mib: "process" (the GPU report has the
+ * memory of the engine process) or "gpu_used" (the GPU report has no
+ * memory of each process: the used memory of all GPUs after the engine
+ * was ready, less that before the start, with no other engine that
+ * started or stopped in that time). need_mib: the GPU memory that the
+ * host counts for a start of the engine: used_mib, else need_mib of the
+ * configuration; absent when the host knows neither (then the engine
+ * runs alone). in_flight: its requests in flight.
  * hold_until_ms: an engine that a load started for a hold (not the first
  * engine) stops at this time, unless a request moves it. reason: why the
  * engine stopped or did not start, for example "no_room: ...".
@@ -73,6 +78,7 @@ export interface EngineStatus {
   lastUsedMs?: number;
   startedMs?: number;
   usedMib?: number;
+  usedMeasure?: string;
   needMib?: number;
   holdUntilMs?: number;
   reason?: string;

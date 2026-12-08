@@ -43,10 +43,14 @@ Make the issuer key and the service tokens with the identity command:
 ```sh
 identity keygen --issuer magi --out issuer.json --public issuer-public.json
 identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
-  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,identity:roles,models:measure
+  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,models:measure
 identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
   --scopes workflow:worker,execution:act-as,artifacts:act-as
 ```
+
+The scopes of `service:magi` are the list `serviceScopes` in
+`magi/compose/clients.go`, with the call of Magi that needs each scope. A
+test keeps the two lists equal: when Magi needs a new scope, change both.
 
 The scope `models:measure` lets Magi record the GPU memory of the models
 of the inference hosts in the model catalog (`docs/models.md`, "Placement
@@ -135,9 +139,10 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
    identity mint --key issuer.json --subject service:egress --ttl 2160h --out token-egress --scopes magi:egress
    ```
 
-2. Add `egress:read` to the scopes of the `service:magi` token (see
-   "Credentials"), and mint it again. Magi keeps egress reviews in the
-   artifacts service, so the token needs `artifacts:act-as` too.
+2. Make sure that the `service:magi` token has `egress:read` and
+   `egress:review` (see "Credentials"). Mint it again if it does not.
+   Magi keeps egress reviews in the artifacts service, so the token needs
+   `artifacts:act-as` too.
 3. Create these objects in namespace `magi`:
 
    | Object | Key | Content |
