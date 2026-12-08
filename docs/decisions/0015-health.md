@@ -57,6 +57,38 @@ before it did not repair the problem.
    - The facts are data in a fence. The answer of the model is one of
      three words, so text in a log cannot make another action.
 
+Magi also watches its own calls to the services that it uses
+(`magi/compose/depwatch.go`). A service can be ready and still fail each
+call. The watch of the release controller does not see this.
+
+- Each minute, Magi calls one read operation of each service
+  (`CheckDeps`, the same calls as `/healthz/deps`). A service that fails
+  3 checks in a row (about 3 minutes) is an incident.
+- The workers of Magi count their failed claims. The claims of a queue
+  fail without a break for 3 minutes: that is an incident.
+- Magi sends one notice to the admins, with the title "A part of Magi is
+  not healthy" and urgency high. The notice names each service or queue
+  and its last error. One notice holds all the new incidents of one
+  check, so many queues that fail give one notice.
+- When the workflow service fails, its notice also covers the queues.
+- Magi sends no second notice while the same outage continues. When the
+  calls pass again, Magi sends one notice "A part of Magi is healthy
+  again" with urgency low.
+- After a start, Magi sends no notice for 3 minutes. Thus an outage that
+  started before the start gets a notice only when it is still there 3
+  minutes after the start. A claim that fails because Magi stops (a
+  release of Magi) is not a failure.
+- The health status of the release controller shows the service (for a
+  queue: the workflow service or the queue) as not ready, or no instance
+  of the database is ready: Magi sends no notice, because the watch owns
+  that case. When the release controller does not answer, its failure is
+  a dependency failure like all others, and Magi tells about each outage.
+- Magi sends these notices to the conversation service directly, not
+  through a workflow step. Thus they work while the queue does not.
+- Magi keeps this state in its memory. The lookup of the system state
+  (`magi_system`, topic `health`) shows it. An admin also sees the last
+  errors.
+
 Level 3 is work of the Magi system. It is not a turn of a persona: a
 persona is for a person.
 
@@ -132,7 +164,7 @@ primary is gone. Thus the watch deletes a pod with 30 seconds to stop.
 - [x] For an `unhealthy` incident, a model names the cause and Magi does
       the action that the code rules permit.
 - [ ] An eval of health cases measures the action that the model selects.
-- [ ] Magi records an incident when one of its own calls to a service
+- [x] Magi records an incident when one of its own calls to a service
       fails for some minutes (`/healthz/deps`), and when a queue or a
       worker stops.
 - [x] A Deployment with no pod is an incident. The watch lists the

@@ -32,6 +32,9 @@ const lease = 2 * time.Minute
 // makes it short).
 var heartbeatEvery = lease / 3
 
+// claimRetry is the wait after a claim that failed (a test makes it short).
+var claimRetry = 3 * time.Second
+
 // Work claims steps from queue until ctx ends.
 func (s *System) Work(ctx context.Context, queue string, h Handler) {
 	host, _ := os.Hostname()
@@ -41,9 +44,12 @@ func (s *System) Work(ctx context.Context, queue string, h Handler) {
 		resp, err := s.Workflow.Claim(sctx, workflowapi.ClaimRequest{
 			Queue: queue, Worker: worker, WaitMs: ptr(uint64(20000)), LeaseMs: ptr(uint64(lease.Milliseconds())),
 		})
+		// The health of Magi's own calls (depwatch.go): claims that keep
+		// failing are an incident.
+		s.noteClaim(ctx, queue, err)
 		if err != nil {
 			s.Log.Warn("claim failed", "queue", queue, "err", err)
-			sleep(ctx, 3*time.Second)
+			sleep(ctx, claimRetry)
 			continue
 		}
 		if resp.Assignment == nil {

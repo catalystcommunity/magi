@@ -292,6 +292,9 @@ type System struct {
 	egressReviews *egressReviews
 	// healthLimit counts the actions of Magi on its own installation.
 	healthLimit healthLimiter
+	// calls keeps the failures of Magi's own calls to its services
+	// (depwatch.go).
+	calls callWatch
 	// Popularity replaces the list of the most visited domains of the
 	// binary (popularity.go) in a test.
 	Popularity *Popularity

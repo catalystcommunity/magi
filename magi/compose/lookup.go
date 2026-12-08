@@ -441,14 +441,23 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	}
 	if s.Release == nil {
 		if topic != "overview" {
-			return "This installation has no release controller: Magi does not know its health, its incidents, or its releases.", false
+			out := "This installation has no release controller: Magi does not know its health, its incidents, or its releases."
+			if c, sens := s.describeCalls(admin); topic == "health" && c != "" {
+				return out + "\n" + c, sens
+			}
+			return out, false
 		}
 		return "Health, incidents, and releases: not known (this installation has no release controller).\nRunners:\n" + describeRunners(s.fleet.connected(), s.started, now), false
 	}
 	sctx := s.AsService(ctx)
 	switch topic {
 	case "health":
-		return s.describeHealth(sctx, admin), false
+		out := s.describeHealth(sctx, admin)
+		// A part can be ready and still fail each call of Magi.
+		if c, sens := s.describeCalls(admin); c != "" {
+			return strings.TrimRight(out, "\n") + "\n" + c, sens
+		}
+		return out, false
 	case "incidents":
 		return s.describeIncidents(sctx, admin, now), false
 	case "releases":
@@ -492,6 +501,9 @@ func (s *System) describeSystem(ctx context.Context, owner, topic, subject strin
 	// overview
 	var b strings.Builder
 	b.WriteString("Health: " + s.describeHealth(sctx, false) + "\n")
+	if c, _ := s.describeCalls(false); c != "" {
+		b.WriteString(c + "\n")
+	}
 	b.WriteString("Incidents: " + s.describeIncidents(sctx, false, now) + "\n")
 	b.WriteString("Releases: " + s.describeReleases(sctx, false, now) + "\n")
 	rs := s.fleet.connected()
