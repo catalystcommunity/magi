@@ -15,6 +15,13 @@ After=network-online.target
 ExecStart=%h/.local/bin/magi-runner supervise -config %h/.config/magi-runner/%i.json
 Restart=always
 RestartSec=10
+# SIGTERM goes to the launcher only, and the launcher sends it to the
+# runner. The runner gives back its steps and applies the work of its
+# outside workers while the task VMs still run. Its VMs and outside workers
+# stop with it (they die with their parent). Then systemd kills each
+# process that is left. The launcher waits 60 seconds for the runner
+# (superviseStopWait), which is less than TimeoutStopSec.
+KillMode=mixed
 TimeoutStopSec=90
 
 [Install]
