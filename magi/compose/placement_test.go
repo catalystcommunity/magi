@@ -39,6 +39,51 @@ type fakeHost struct {
 	// gone: after a load, the engine stops with this reason (for example
 	// a later load stopped it to make room).
 	gone string
+	// earlier: the host runs the program from before more engines at
+	// once: its load and status answers have no engines, and have loadable.
+	// single: such a host with one engine (no loadable).
+	earlier, single bool
+	// later: a later load changes the engine of an earlier host to this
+	// model at the next status.
+	later string
+	// url and key: the root of the host and the key of Magi for it.
+	url, key string
+}
+
+// earlierStatus is the status of the earlier host program, encoded by
+// hand: one engine at a time, and model is the engine that it runs or
+// starts next.
+func (f *fakeHost) earlierStatus() []byte {
+	state := "ready"
+	if f.polls > 0 {
+		f.polls--
+		state = "starting"
+	}
+	st := []kv{{"state", state}, {"model", f.active}, {"in_flight", uint64(0)}, {"models", []any{f.active}}, {"version", "v41"}}
+	if !f.single {
+		st = append(st, kv{"loadable", []any{"usual", "careful"}}, kv{"hold_until_ms", uint64(1 << 41)})
+	}
+	return cborOf(st)
+}
+
+// serveEarlier answers load and status as the earlier host program.
+func (f *fakeHost) serveEarlier(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/load") {
+		req, err := inferenceapi.DecodeLoadRequest(b)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		f.loads = append(f.loads, req)
+		f.active = req.Model
+	} else if f.later != "" {
+		f.active, f.later = f.later, ""
+	}
+	w.Header().Set("Content-Type", "application/cbor")
+	w.Write(f.earlierStatus())
 }
 
 func (f *fakeHost) status() inferenceapi.Status {
@@ -123,8 +168,18 @@ func placementTest(t *testing.T, def string, chain ...string) (string, string, *
 	hs.Register("InferenceService", inferenceapi.InferenceServiceOps(f))
 	mux := rpc.Mux(hs, nil)
 	mux.HandleFunc("/v1/chat/completions", f.chat)
-	host := httptest.NewServer(mux)
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		earlier := f.earlier
+		f.mu.Unlock()
+		if earlier && (r.URL.Path == "/rpc/InferenceService/load" || r.URL.Path == "/rpc/InferenceService/status") {
+			f.serveEarlier(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(host.Close)
+	f.url, f.key = host.URL, hostKey
 
 	// A second host with one engine that is always busy.
 	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +298,76 @@ func TestModelProxyNoLoadForAFallback(t *testing.T) {
 	}
 	if len(f.loads) != 0 {
 		t.Fatalf("loads = %+v", f.loads)
+	}
+}
+
+// During the roll-out of a release (or after an update went back) a host
+// runs the earlier program: its load and status answers have no engines.
+// The proxy reads models, loadable, and state, waits until the engine is
+// ready, and the call gets its answer.
+func TestModelProxyLoadsOnAHostOfTheEarlierProgram(t *testing.T) {
+	url, runner, f, _ := placementTest(t, "usual", "usual")
+	f.earlier, f.polls = true, 3
+	code, body := callProxy(t, url+"/chat/completions", runner, `{"model":"careful","messages":[]}`)
+	if code != 200 || !strings.Contains(body, `"model":"careful"`) {
+		t.Fatalf("load on a host of the earlier program: %d %s", code, body)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.loads) != 1 || f.loads[0].Model != "careful" || f.loads[0].HoldSeconds == nil || *f.loads[0].HoldSeconds != 1200 {
+		t.Fatalf("loads = %+v", f.loads)
+	}
+	if f.polls != 0 || f.chats != 1 {
+		t.Fatalf("the call did not wait for the engine: %d polls left, %d chats", f.polls, f.chats)
+	}
+}
+
+// The placer reads the earlier status: a later load that changes the
+// engine ends the wait with its reason, and a host with one engine (no
+// loadable) serves each model name.
+func TestPlacerOnAHostOfTheEarlierProgram(t *testing.T) {
+	_, _, f, _ := placementTest(t, "usual", "usual")
+	f.earlier, f.polls, f.later = true, 2, "usual"
+	p := &placer{Hold: time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}
+	if err := p.load(context.Background(), &runnerModel{BaseURL: f.url + "/v1", Model: "careful", APIKey: f.key}); err == nil ||
+		err.Error() != "load careful: the host changed to usual: a later load" {
+		t.Fatalf("a later load: %v", err)
+	}
+	f.single = true
+	if err := p.load(context.Background(), &runnerModel{BaseURL: f.url + "/v1", Model: "careful", APIKey: f.key}); err != nil {
+		t.Fatalf("a host with one engine: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.loads) != 2 || f.loads[1].Model != "careful" || f.active != "careful" || f.polls != 0 {
+		t.Fatalf("loads = %+v, active %q, %d polls left", f.loads, f.active, f.polls)
+	}
+}
+
+// A model that no engine of an earlier host has, and an earlier host that
+// became busy, end the wait with their reasons.
+func TestPlacerReadsTheEarlierStatus(t *testing.T) {
+	st, err := hostStatusOf(cborOf([]kv{{"state", "busy"}, {"reason", "process vrserver"}, {"model", "usual"}, {"in_flight", uint64(0)},
+		{"gpus", []any{[]kv{{"name", "GPU"}, {"total_mib", uint64(8192)}}}}, {"models", []any{"careful"}}, {"loadable", []any{"usual", "careful"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.earlier || !st.hasLoad || fmt.Sprint(st.loadable) != "[usual careful]" {
+		t.Fatalf("status %+v", st)
+	}
+	if done, err := st.loaded("careful"); done || err == nil || err.Error() != "the host is busy: process vrserver" {
+		t.Fatalf("busy: %v %v", done, err)
+	}
+	st.State = "ready"
+	if done, err := st.loaded("other"); done || err == nil || err.Error() != "the host has no engine for it" {
+		t.Fatalf("no engine: %v %v", done, err)
+	}
+	if done, err := st.loaded("careful"); !done || err != nil {
+		t.Fatalf("ready: %v %v", done, err)
+	}
+	st.State = "starting"
+	if done, err := st.loaded("careful"); done || err != nil {
+		t.Fatalf("starting: %v %v", done, err)
 	}
 }
 
