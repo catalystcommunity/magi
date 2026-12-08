@@ -615,11 +615,15 @@ def _encode_status_value(v: "Status") -> Dict[Any, Any]:
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
-    csil_m["engines"] = [_encode_engine_status_value(csil_e) for csil_e in v.engines]
+    csil_x = v.engines
+    if csil_x is not None:
+        csil_m["engines"] = [_encode_engine_status_value(csil_e) for csil_e in csil_x]
     csil_x = v.version
     if csil_x is not None:
         csil_m["version"] = csil_x
-    csil_m["downloads"] = [_encode_download_value(csil_e) for csil_e in v.downloads]
+    csil_x = v.downloads
+    if csil_x is not None:
+        csil_m["downloads"] = [_encode_download_value(csil_e) for csil_e in csil_x]
     csil_m["in_flight"] = v.in_flight
     csil_x = v.model_files
     if csil_x is not None:
@@ -640,8 +644,8 @@ def _decode_status_value(tree: Any) -> "Status":
         model=_csil_expect_text(tree["model"]),
         in_flight=_csil_expect_uint(tree["in_flight"]),
         last_used_ms=(None if tree.get("last_used_ms") is None else _csil_expect_uint(tree["last_used_ms"])),
-        engines=[_decode_engine_status_value(csil_e) for csil_e in _csil_expect_array(tree["engines"])],
-        downloads=[_decode_download_value(csil_e) for csil_e in _csil_expect_array(tree["downloads"])],
+        engines=(None if tree.get("engines") is None else [_decode_engine_status_value(csil_e) for csil_e in _csil_expect_array(tree["engines"])]),
+        downloads=(None if tree.get("downloads") is None else [_decode_download_value(csil_e) for csil_e in _csil_expect_array(tree["downloads"])]),
         gpus=(None if tree.get("gpus") is None else [_decode_gpu_value(csil_e) for csil_e in _csil_expect_array(tree["gpus"])]),
         models=(None if tree.get("models") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["models"])]),
         model_files=(None if tree.get("model_files") is None else [_decode_model_file_value(csil_e) for csil_e in _csil_expect_array(tree["model_files"])]),

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -488,7 +489,9 @@ func TestRoomCountsTheMemoryOfAnEngineThatEnded(t *testing.T) {
 	cfg := Config{Engine: Engine{Port: 1, Model: "a", NeedMiB: 6000}, GPUMarginMiB: 1000,
 		Engines: []Engine{{Port: 2, Model: "b", NeedMiB: 6000}, {Port: 3, Model: "c", NeedMiB: 6000}}}
 	h := New(cfg, &fakeSampler{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	h.sample = Sample{GPUTotalMiB: 16000, GPUUsedMiB: 13000, EngineMiB: map[int]int{101: 6000}}
+	// Engine b runs next to the start of c: the room check applies.
+	runs(h, 1, 102, 1)
+	h.sample, h.sampleSeq = Sample{GPUTotalMiB: 16000, GPUUsedMiB: 13000, EngineMiB: map[int]int{101: 6000, 102: 6000}}, 2
 	if _, err := h.roomLocked(2, false); err == nil || !strings.Contains(err.Error(), "c needs 6000 MiB of GPU memory, and 2000 MiB are free") {
 		t.Fatalf("room with the memory of a different process: %v", err)
 	}
@@ -496,5 +499,184 @@ func TestRoomCountsTheMemoryOfAnEngineThatEnded(t *testing.T) {
 	h.slots[0].stopPid = 101
 	if stops, err := h.roomLocked(2, false); err != nil || len(stops) != 0 {
 		t.Fatalf("room after the end of an engine: %v %v", stops, err)
+	}
+}
+
+// runs gives engine i of h a ready process with pid that became ready at
+// the sample number seq. The process is not started: roomLocked only reads
+// the slot.
+func runs(h *Host, i, pid int, seq uint64) {
+	sl := h.slots[i]
+	sl.cmd, sl.pid, sl.ready, sl.readySeq = &exec.Cmd{}, pid, true, seq
+}
+
+// nvidia-smi on Windows WDDM (ht0-vr1, ht0-gamelt1) reports no memory for
+// each process: the sample has GPUUsedMiB only. GPUUsedMiB holds the memory
+// of an engine that was ready when the sample began: the room check does
+// not count its need again. It still counts the need of an engine that was
+// not ready then.
+func TestRoomWithoutMemoryOfEachProcess(t *testing.T) {
+	cfg := Config{Engine: Engine{Port: 1, Model: "a", NeedMiB: 6000}, GPUMarginMiB: 1000,
+		Engines: []Engine{{Port: 2, Model: "b", NeedMiB: 6000}, {Port: 3, Model: "c", NeedMiB: 6000}}}
+	h := New(cfg, &fakeSampler{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Engine a (6000 MiB) and 1000 MiB of other work are in the sample: 14000
+	// less 7000 less the margin leaves 6000 MiB for b.
+	runs(h, 0, 101, 1)
+	h.sample, h.sampleSeq = Sample{GPUTotalMiB: 14000, GPUUsedMiB: 7000}, 2
+	if stops, err := h.roomLocked(1, false); err != nil || len(stops) != 0 {
+		t.Fatalf("room next to an engine in the sample: %v %v", stops, err)
+	}
+	// The sample began before a was ready: it has only a part of a.
+	h.sampleSeq = 1
+	if _, err := h.roomLocked(1, false); err == nil || !strings.Contains(err.Error(), "no_room: b needs 6000 MiB of GPU memory, and 0 MiB are free (margin 1000 MiB); a runs") {
+		t.Fatalf("room next to an engine that was not ready in the sample: %v", err)
+	}
+	// Engine b starts after the sample: c has no room next to a and b, and a
+	// load stops a (the least recently used) for c.
+	h.sampleSeq = 2
+	h.slots[1].pending = true
+	h.slots[1].lastUsed = time.Now()
+	if _, err := h.roomLocked(2, false); err == nil || !strings.Contains(err.Error(), "no_room: c needs 6000 MiB of GPU memory, and 0 MiB are free") {
+		t.Fatalf("room next to an engine that starts: %v", err)
+	}
+	if stops, err := h.roomLocked(2, true); err != nil || len(stops) != 1 || stops[0] != 0 {
+		t.Fatalf("stops for c: %v %v", stops, err)
+	}
+}
+
+// Without memory for each process, a stopped process gives back its memory
+// when the sample counts it: the process was ready when the sample began,
+// and it ended after that.
+func TestRoomWithoutMemoryOfEachProcessAfterAStop(t *testing.T) {
+	cfg := Config{Engine: Engine{Port: 1, Model: "a", NeedMiB: 6000}, GPUMarginMiB: 1000,
+		Engines: []Engine{{Port: 2, Model: "b", NeedMiB: 6000}, {Port: 3, Model: "c", NeedMiB: 6000}}}
+	h := New(cfg, &fakeSampler{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	runs(h, 0, 101, 1)
+	runs(h, 1, 102, 1)
+	h.sample, h.sampleSeq = Sample{GPUTotalMiB: 14000, GPUUsedMiB: 13000}, 2
+	if _, err := h.roomLocked(2, false); err == nil || !strings.Contains(err.Error(), "no_room: c needs 6000 MiB of GPU memory, and 0 MiB are free") {
+		t.Fatalf("room next to two engines: %v", err)
+	}
+	// The stop of a, as stopLocked does it for a real process.
+	h.markStopLocked(0)
+	h.slots[0].cmd, h.slots[0].ready = nil, false
+	if got := h.stoppedMiBLocked(h.slots[0]); got != 6000 {
+		t.Fatalf("memory of a process that stops = %d, want 6000", got)
+	}
+	if stops, err := h.roomLocked(2, false); err != nil || len(stops) != 0 {
+		t.Fatalf("room after the stop of a: %v %v", stops, err)
+	}
+	// a ended while sample 2 ran: sample 2 holds it, sample 3 does not.
+	h.slots[0].stopEnded, h.slots[0].stopEndSeq = true, 2
+	if got := h.stoppedMiBLocked(h.slots[0]); got != 6000 {
+		t.Fatalf("memory of a process that ended during the sample = %d, want 6000", got)
+	}
+	h.sample, h.sampleSeq = Sample{GPUTotalMiB: 14000, GPUUsedMiB: 7000}, 3
+	if got := h.stoppedMiBLocked(h.slots[0]); got != 0 {
+		t.Fatalf("memory of a process that ended before the sample = %d, want 0", got)
+	}
+}
+
+// Two engines at once on a host whose GPU report has no memory for each
+// process (Windows): the first engine is in GPUUsedMiB, and the load does
+// not count it twice.
+func TestTwoEnginesWithoutMemoryOfEachProcess(t *testing.T) {
+	e, c := twoEngines(t, thirdEngine(t), fits)
+	ctx := context.Background()
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine: %d %s", code, model)
+	}
+	// local (6000 MiB) and 1000 MiB of other work: 14000 less 7000 less the
+	// margin leaves 6000 MiB.
+	e.s.set(Sample{GPUUsedMiB: 7000, GPUTotalMiB: 14000})
+	e.h.check(ctx)
+	e.advance(time.Minute)
+	st, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	if err != nil || engineList(st) != "local:ready,careful:starting,fast:off" {
+		t.Fatalf("load next to the first engine = %+v, %v", st, err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	// careful started after the sample: fast has no room next to both, and
+	// local is the least recently used.
+	st, err = c.Load(ctx, api.LoadRequest{Model: "fast"})
+	if err != nil || st.Engines[0].State == "ready" || st.Engines[1].State != "ready" || st.Engines[2].State != "starting" {
+		t.Fatalf("load of a third engine = %+v, %v", engineList(st), err)
+	}
+	if r := deref(st.Engines[0].Reason); r != "stopped to make room for fast" {
+		t.Fatalf("reason of the first engine = %q", r)
+	}
+	waitEngine(t, e, "fast", "ready")
+}
+
+// A host with one engine starts it again after an idle stop, also when
+// the free memory less the margin is less than its need: the room check is
+// for an engine that starts next to running engines. The busy rules of the
+// owner decide on the memory of an engine alone.
+func TestOneEngineStartsAgainAfterAnIdleStop(t *testing.T) {
+	e := setup(t, 20*time.Second, func(c *Config) {
+		c.GPUMarginMiB = 1000
+		c.Engine.NeedMiB = 7500
+	})
+	ctx := context.Background()
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first request: %d %s", code, model)
+	}
+	e.s.set(Sample{GPUUsedMiB: 9000, GPUTotalMiB: 16000})
+	e.h.check(ctx)
+	e.advance(11 * time.Minute)
+	e.h.check(ctx)
+	if es := e.engine("local"); es.State == "ready" || deref(es.Reason) != "idle" {
+		t.Fatalf("engine after the idle time: %+v", es)
+	}
+	waitEngine(t, e, "local", "off")
+	// Other work uses 9000 MiB after the end of the engine: the owner rule
+	// has 7000 MiB, but 16000 less 9000 less the margin is 6000 MiB, less
+	// than the need.
+	e.h.check(ctx)
+	if st := e.state(); st != "off" {
+		t.Fatalf("state before the request: %s", st)
+	}
+	if code, kind, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("request after the idle stop: %d %s", code, kind)
+	}
+	if es := e.engine("local"); es.State != "ready" || es.Reason != nil {
+		t.Fatalf("engine after the request: %+v", es)
+	}
+}
+
+// keep_warm starts the one engine of a host again after a busy stop, also
+// when its measured use is more than the free memory less the margin. The
+// busy rules of the owner decide on the memory then.
+func TestKeepWarmStartsAgainAfterABusyStop(t *testing.T) {
+	e := setup(t, 0, func(c *Config) {
+		c.KeepWarm = true
+		c.GPUMarginMiB = 1000
+	})
+	ctx := context.Background()
+	waitState(t, e, "ready")
+	e.h.mu.Lock()
+	pid := e.h.slots[0].pid
+	e.h.mu.Unlock()
+	e.s.set(Sample{GPUUsedMiB: 9000, GPUTotalMiB: 16000, EngineMiB: map[int]int{pid: 7500}})
+	e.h.check(ctx)
+	if es := e.engine("local"); es.UsedMib == nil || *es.UsedMib != 7500 {
+		t.Fatalf("measured use of the engine: %+v", es)
+	}
+	e.s.set(Sample{GPUUsedMiB: 9000, GPUTotalMiB: 16000, Processes: []string{"rustc"}})
+	e.h.check(ctx)
+	waitState(t, e, "busy")
+	if es := e.engine("local"); deref(es.Reason) != "machine busy: process rustc is running" {
+		t.Fatalf("engine on a busy machine: %+v", es)
+	}
+	waitEngine(t, e, "local", "off")
+	// Quiet for the owner rule (8000 MiB free, 7000 needed), but 16000 less
+	// 8000 less the margin is 7000 MiB, less than the 7500 MiB of the engine.
+	e.s.set(Sample{GPUUsedMiB: 8000, GPUTotalMiB: 16000})
+	e.h.check(ctx)
+	e.advance(31 * time.Second)
+	e.h.check(ctx)
+	waitState(t, e, "ready")
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("request after the busy time: %d %s", code, model)
 	}
 }

@@ -1050,11 +1050,15 @@ func csilEncStatus(csilV Status, csilDepth int) (cborValue, error) {
 	if csilV.Reason != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
 	}
-	csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem EngineStatus) (cborValue, error) { return csilEncEngineStatus(csilElem, csilDepth+1) }))})
+	if csilV.Engines != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("engines"), csilE.val(cborEncArray(csilV.Engines, func(csilElem EngineStatus) (cborValue, error) { return csilEncEngineStatus(csilElem, csilDepth+1) }))})
+	}
 	if csilV.Version != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("version"), cborText((*csilV.Version))})
 	}
-	csilEntries = append(csilEntries, cborEntry{cborText("downloads"), csilE.val(cborEncArray(csilV.Downloads, func(csilElem Download) (cborValue, error) { return csilEncDownload(csilElem, csilDepth+1) }))})
+	if csilV.Downloads != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("downloads"), csilE.val(cborEncArray(csilV.Downloads, func(csilElem Download) (cborValue, error) { return csilEncDownload(csilElem, csilDepth+1) }))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("in_flight"), cborUint(csilV.InFlight)})
 	if csilV.ModelFiles != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("model_files"), csilE.val(cborEncArray(csilV.ModelFiles, func(csilElem ModelFile) (cborValue, error) { return csilEncModelFile(csilElem, csilDepth+1) }))})
@@ -1118,22 +1122,14 @@ func csilDecStatus(csilRoot cborValue) (Status, error) {
 		}
 		csilOut.LastUsedMs = &csilVal
 	}
-	{
-		csilField, csilErr := cborRequire(csilRoot, "engines")
-		if csilErr != nil {
-			return csilOut, csilErr
-		}
+	if csilField, csilOk := cborMapGet(csilRoot, "engines"); csilOk {
 		csilVal, csilErr := (func(csilV cborValue) ([]EngineStatus, error) { return cborDecArray(csilV, csilDecEngineStatus) })(csilField)
 		if csilErr != nil {
 			return csilOut, csilErr
 		}
 		csilOut.Engines = csilVal
 	}
-	{
-		csilField, csilErr := cborRequire(csilRoot, "downloads")
-		if csilErr != nil {
-			return csilOut, csilErr
-		}
+	if csilField, csilOk := cborMapGet(csilRoot, "downloads"); csilOk {
 		csilVal, csilErr := (func(csilV cborValue) ([]Download, error) { return cborDecArray(csilV, csilDecDownload) })(csilField)
 		if csilErr != nil {
 			return csilOut, csilErr

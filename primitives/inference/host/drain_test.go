@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,5 +145,88 @@ func TestStatusVersion(t *testing.T) {
 	}
 	if deref(st.Version) != "abc123" || !strings.Contains(deref(st.UpdateError), "update to def456 failed") {
 		t.Fatalf("status %+v", st)
+	}
+}
+
+// kv is an entry of a CBOR map of cborOf.
+type kv struct {
+	k string
+	v any
+}
+
+// cborOf encodes text, uint64, lists, and maps ([]kv) by hand: a status of
+// an earlier host program must not come from the encoder of this contract.
+func cborOf(v any) []byte {
+	head := func(major byte, n uint64) []byte {
+		switch {
+		case n < 24:
+			return []byte{major<<5 | byte(n)}
+		case n < 1<<8:
+			return []byte{major<<5 | 24, byte(n)}
+		case n < 1<<16:
+			return []byte{major<<5 | 25, byte(n >> 8), byte(n)}
+		default:
+			return binary.BigEndian.AppendUint64([]byte{major<<5 | 27}, n)
+		}
+	}
+	switch x := v.(type) {
+	case uint64:
+		return head(0, x)
+	case string:
+		return append(head(3, uint64(len(x))), x...)
+	case []any:
+		out := head(4, uint64(len(x)))
+		for _, e := range x {
+			out = append(out, cborOf(e)...)
+		}
+		return out
+	case []kv:
+		out := head(5, uint64(len(x)))
+		for _, e := range x {
+			out = append(out, cborOf(e.k)...)
+			out = append(out, cborOf(e.v)...)
+		}
+		return out
+	}
+	panic(fmt.Sprintf("cborOf: %T", v))
+}
+
+// earlierStatus is the status of a host program from before more engines
+// at once: it has no engines and no downloads. A host whose update went
+// back runs such a program for good.
+var earlierStatus = []kv{
+	{"state", "off"},
+	{"reason", "idle"},
+	{"model", "gemma"},
+	{"in_flight", uint64(0)},
+	{"last_used_ms", uint64(1770000000000)},
+	{"gpus", []any{[]kv{{"name", "NVIDIA RTX 4080"}, {"total_mib", uint64(16376)}, {"used_mib", uint64(1200)}}}},
+	{"models", []any{"gemma", "gemma-notes"}},
+	{"model_files", []any{[]kv{{"dir", "C:/models"}, {"path", "gemma.gguf"}, {"size", uint64(8 << 30)}, {"format", "gguf"},
+		{"state", "hashed"}, {"sha256", "ab12"}, {"engines", []any{"gemma"}}}}},
+	{"version", "v41"},
+	{"update_error", "update to v42 failed: exited with code 3 before its first hello; back on v41"},
+}
+
+// The new Magi reads the status of a host that runs the earlier program,
+// so that the admin report shows its version and its update error.
+func TestDecodeStatusOfTheEarlierForm(t *testing.T) {
+	st, err := api.DecodeStatus(cborOf(earlierStatus))
+	if err != nil {
+		t.Fatalf("decode the status of an earlier host: %v", err)
+	}
+	if deref(st.Version) != "v41" || !strings.HasPrefix(deref(st.UpdateError), "update to v42 failed: ") || st.State != "off" || st.Model != "gemma" || deref(st.Reason) != "idle" {
+		t.Fatalf("status %+v", st)
+	}
+	if st.Engines != nil || st.Downloads != nil || strings.Join(st.Models, ",") != "gemma,gemma-notes" || len(st.Gpus) != 1 || *st.Gpus[0].TotalMib != 16376 {
+		t.Fatalf("lists of the status %+v", st)
+	}
+	if len(st.ModelFiles) != 1 || st.ModelFiles[0].Path != "gemma.gguf" || deref(st.ModelFiles[0].Sha256) != "ab12" || st.ModelFiles[0].Engines[0] != "gemma" {
+		t.Fatalf("model files %+v", st.ModelFiles)
+	}
+	// A required field is still required: the decode fails for the field
+	// that is not there, not for the form.
+	if _, err := api.DecodeStatus(cborOf(earlierStatus[1:])); err == nil || !strings.Contains(err.Error(), `missing field "state"`) {
+		t.Fatalf("a status without state: %v", err)
 	}
 }

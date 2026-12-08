@@ -55,8 +55,8 @@ type Status struct {
 	Model       string         `json:"model" yaml:"model"`
 	InFlight    uint64         `json:"in_flight" yaml:"in_flight"`
 	LastUsedMs  *uint64        `json:"last_used_ms,omitempty" yaml:"last_used_ms,omitempty"`
-	Engines     []EngineStatus `json:"engines" yaml:"engines"`
-	Downloads   []Download     `json:"downloads" yaml:"downloads"`
+	Engines     []EngineStatus `json:"engines,omitempty" yaml:"engines,omitempty"`
+	Downloads   []Download     `json:"downloads,omitempty" yaml:"downloads,omitempty"`
 	Gpus        []Gpu          `json:"gpus,omitempty" yaml:"gpus,omitempty"`
 	Models      []string       `json:"models,omitempty" yaml:"models,omitempty"`
 	ModelFiles  []ModelFile    `json:"model_files,omitempty" yaml:"model_files,omitempty"`
