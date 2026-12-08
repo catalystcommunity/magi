@@ -283,6 +283,7 @@ func LoadConfig(path string) (Config, error) {
 		c.Sandbox.Env[k] = strings.ReplaceAll(":"+v, ":~/", ":"+home+"/")[1:]
 	}
 	shareRust(&c)
+	testBrowser(&c)
 	if c.Server == "" || c.Name == "" || c.TokenFile == "" || c.StateDir == "" {
 		return c, fmt.Errorf("%s: server, name, token_file, and state_dir are required", path)
 	}
@@ -376,6 +377,33 @@ func shareRust(c *Config) {
 	for name, w := range c.Workers {
 		share(&w.AgentCommand)
 		c.Workers[name] = w
+	}
+}
+
+// testBrowser sets MAGI_TEST_BROWSER of the sandbox to the browser of the
+// runner tools (TOOLS/browser/chrome, tools/install-runner-tools.sh), so
+// that the browser tests of the web client run in a task. The browser must
+// be in a read-only directory of the sandbox: the guest root of a task VM
+// has only /usr of the host, with no /opt. A configuration that sets
+// MAGI_TEST_BROWSER keeps it.
+func testBrowser(c *Config) {
+	if _, ok := c.Sandbox.Env["MAGI_TEST_BROWSER"]; ok {
+		return
+	}
+	for _, d := range c.Sandbox.ReadOnly {
+		candidates := []string{filepath.Join(d, "browser", "chrome")}
+		if filepath.Base(d) == "browser" {
+			candidates = append(candidates, filepath.Join(d, "chrome"))
+		}
+		for _, p := range candidates {
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				if c.Sandbox.Env == nil {
+					c.Sandbox.Env = map[string]string{}
+				}
+				c.Sandbox.Env["MAGI_TEST_BROWSER"] = p
+				return
+			}
+		}
 	}
 }
 

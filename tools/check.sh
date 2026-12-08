@@ -13,6 +13,9 @@ step "architecture rules"
 python3 tools/arch-check.py || fail "architecture rules (tools/arch-check.py)"
 python3 tools/arch_check_test.py -q || fail "tools/arch_check_test.py"
 
+step "python: tools/install-runner-tools.sh"
+python3 tools/install_runner_tools_test.py -q || fail "tools/install_runner_tools_test.py"
+
 step "python: evals/turn"
 python3 evals/turn/test_verdict.py -q || fail "evals/turn/test_verdict.py"
 
@@ -29,6 +32,35 @@ tools/gen-check.sh || fail "generated code (tools/gen-check.sh)"
 step "gofmt"
 unformatted=$(gofmt -l lib primitives magi tools 2>/dev/null | grep -v '\.gen\.go$' || true)
 [[ -z $unformatted ]] || fail "gofmt needed: $unformatted"
+
+# The browser tests of the web client (magi/web/*browser_test.go) skip
+# without a browser, and a skip looks like a pass. So the check says
+# whether they run. The runner sets MAGI_REQUIRE_BROWSER=1 for a change of
+# magi/web/: then a skip fails the test.
+browser_tests() {
+  local b=${MAGI_TEST_BROWSER:-} c t=()
+  command -v timeout >/dev/null && t=(timeout 10)
+  if [[ -z $b ]]; then
+    # The same search as the tests: a wrapper script without its browser
+    # (a Chrome in /opt in a task VM) does not count.
+    for c in chromium chromium-browser google-chrome-stable google-chrome; do
+      if command -v "$c" >/dev/null && ${t[@]+"${t[@]}"} "$c" --version 2>/dev/null | grep -qi chrom; then
+        b=$(command -v "$c")
+        break
+      fi
+    done
+  fi
+  if [[ -n $b && ${MAGI_REQUIRE_BROWSER:-} == 1 ]]; then
+    echo "browser tests: run and required ($b; MAGI_REQUIRE_BROWSER=1: a skip fails)"
+  elif [[ -n $b ]]; then
+    echo "browser tests: run ($b)"
+  elif [[ ${MAGI_REQUIRE_BROWSER:-} == 1 ]]; then
+    echo "browser tests: required, but there is no browser: they fail (MAGI_REQUIRE_BROWSER=1; set MAGI_TEST_BROWSER)"
+  else
+    echo "browser tests: skipped, they did not run (no Chromium or Chrome; set MAGI_TEST_BROWSER, or run tools/install-runner-tools.sh on the runner)"
+  fi
+}
+browser_tests
 
 # The database tests skip without a database, so a change to database code
 # can pass its check with its own tests not run. Run them on a throwaway

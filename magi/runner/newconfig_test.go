@@ -165,3 +165,80 @@ func TestCheckerAndWorkersGetTheRustOfTheSandbox(t *testing.T) {
 		t.Fatalf("no planner, but env %v", c.Planner.Env)
 	}
 }
+
+// fakeBrowser puts the browser of the runner tools in tools:
+// TOOLS/browser/chrome, a link to chrome-headless-shell.
+func fakeBrowser(t *testing.T, tools string) string {
+	t.Helper()
+	shell := filepath.Join(tools, "browser", "chrome-headless-shell-linux64", "chrome-headless-shell")
+	if err := os.MkdirAll(filepath.Dir(shell), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(shell, []byte("#!/bin/sh\n"), 0o755)
+	link := filepath.Join(tools, "browser", "chrome")
+	if err := os.Symlink("chrome-headless-shell-linux64/chrome-headless-shell", link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// The sandbox of a new runner gets the browser of the runner tools:
+// MAGI_TEST_BROWSER is TOOLS/browser/chrome, and TOOLS/browser is read-only
+// (a task VM has no /opt). Without the browser, there is no such setting.
+func TestNewConfigGivesTheSandboxTheBrowserOfTheRunnerTools(t *testing.T) {
+	home := t.TempDir()
+	tools := fakeTools(t, home, true, "go")
+	link := fakeBrowser(t, tools)
+	path, c := newRunnerConfig(t, home)
+	if c.Sandbox.Env["MAGI_TEST_BROWSER"] != link || !slices.Contains(c.Sandbox.ReadOnly, filepath.Join(tools, "browser")) {
+		t.Fatalf("sandbox %+v", c.Sandbox)
+	}
+	if c, err := LoadConfig(path); err != nil || c.Sandbox.Env["MAGI_TEST_BROWSER"] != link {
+		t.Fatalf("load: %v %v", c.Sandbox.Env, err)
+	}
+
+	_, c = newRunnerConfig(t, t.TempDir())
+	if b, ok := c.Sandbox.Env["MAGI_TEST_BROWSER"]; ok {
+		t.Fatalf("no runner tools, but MAGI_TEST_BROWSER %q", b)
+	}
+}
+
+// A configuration that exists gets MAGI_TEST_BROWSER when the browser of the
+// runner tools is in one of its read-only directories: TOOLS/browser or
+// TOOLS. A browser that the sandbox cannot see, a link to no file, and a
+// MAGI_TEST_BROWSER of the configuration do not change it.
+func TestLoadConfigGivesTheSandboxTheBrowserOfTheRunnerTools(t *testing.T) {
+	tools := filepath.Join(t.TempDir(), "magi-runner-tools")
+	link := fakeBrowser(t, tools)
+	load := func(sandbox string) map[string]string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.json")
+		data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","sandbox":` + sandbox + `}`
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Sandbox.Env
+	}
+	q := func(p string) string { b, _ := json.Marshal(p); return string(b) }
+
+	if env := load(`{"read_only":[` + q(filepath.Join(tools, "browser")) + `],"env":{"GOTOOLCHAIN":"local"}}`); env["MAGI_TEST_BROWSER"] != link || env["GOTOOLCHAIN"] != "local" {
+		t.Fatalf("TOOLS/browser read-only: %v", env)
+	}
+	if env := load(`{"read_only":[` + q(tools) + `]}`); env["MAGI_TEST_BROWSER"] != link {
+		t.Fatalf("TOOLS read-only: %v", env)
+	}
+	if env := load(`{"read_only":[` + q(filepath.Join(tools, "go")) + `]}`); env["MAGI_TEST_BROWSER"] != "" {
+		t.Fatalf("the browser is not in a read-only directory: %v", env)
+	}
+	if env := load(`{"read_only":[` + q(filepath.Join(tools, "browser")) + `],"env":{"MAGI_TEST_BROWSER":"/usr/bin/chromium"}}`); env["MAGI_TEST_BROWSER"] != "/usr/bin/chromium" {
+		t.Fatalf("a MAGI_TEST_BROWSER of the configuration: %v", env)
+	}
+	os.RemoveAll(filepath.Join(tools, "browser", "chrome-headless-shell-linux64"))
+	if env := load(`{"read_only":[` + q(filepath.Join(tools, "browser")) + `]}`); env["MAGI_TEST_BROWSER"] != "" {
+		t.Fatalf("a link to no file: %v", env)
+	}
+}

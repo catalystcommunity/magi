@@ -638,3 +638,139 @@ func TestLoadConfigExpandsEachHomePathOfTheSandbox(t *testing.T) {
 		t.Errorf("GOTOOLCHAIN = %q", c.Sandbox.Env["GOTOOLCHAIN"])
 	}
 }
+
+// bashOut runs script with bash in dir, with no MAGI_REQUIRE_BROWSER of
+// this process, and gives its output.
+func bashOut(t *testing.T, dir, script string) string {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = dir
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "MAGI_REQUIRE_BROWSER=") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash %q: %v\n%s", script, err, out)
+	}
+	return string(out)
+}
+
+// The check command of a change of magi/web/ gets MAGI_REQUIRE_BROWSER=1
+// when the runner has the browser of its tools. Without the browser, the
+// task gets a note that the browser tests can skip. An other change gets
+// the command as it is.
+func TestCheckScriptRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {
+	const command = `echo "require=${MAGI_REQUIRE_BROWSER:-unset}"`
+	for _, c := range []struct {
+		web           bool
+		browser, want string
+		note          string
+	}{
+		{true, "/tools/browser/chrome", "require=1", "the browser tests must run (MAGI_REQUIRE_BROWSER=1)"},
+		{true, "", "require=unset", "this runner has no browser in its tools: the browser tests can skip"},
+		{false, "/tools/browser/chrome", "require=unset", ""},
+		{false, "", "require=unset", ""},
+	} {
+		script, note := checkScript(command, c.web, c.browser)
+		if got := strings.TrimSpace(bashOut(t, t.TempDir(), script+" 2>&1")); got != c.want {
+			t.Errorf("web %v, browser %q: output %q, want %q", c.web, c.browser, got, c.want)
+		}
+		if c.note == "" && note != "" || !strings.Contains(note, c.note) {
+			t.Errorf("web %v, browser %q: note %q, want %q", c.web, c.browser, note, c.note)
+		}
+	}
+}
+
+// touchesScript finds a commit, a changed file, or a new file under the
+// directory, against the base. An ignored file, a file of an other
+// directory, and a directory with the same prefix are no change.
+func TestTouchesScript(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "--initial-branch=main")
+	os.MkdirAll(filepath.Join(dir, "magi", "web"), 0o755)
+	os.WriteFile(filepath.Join(dir, "magi", "web", "a.ts"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "greeting.txt"), []byte("hi\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("magi/web/dist/\n"), 0o644)
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "base")
+	base := git(t, dir, "rev-parse", "HEAD")
+	touches := func() string { return strings.TrimSpace(bashOut(t, dir, touchesScript(base, "magi/web/"))) }
+
+	if got := touches(); got != "" {
+		t.Fatalf("no change: %q", got)
+	}
+	os.WriteFile(filepath.Join(dir, "greeting.txt"), []byte("hello\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "magi", "web", "dist"), 0o755)
+	os.WriteFile(filepath.Join(dir, "magi", "web", "dist", "app.js"), []byte("x\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "magi", "website"), 0o755)
+	os.WriteFile(filepath.Join(dir, "magi", "website", "x.ts"), []byte("x\n"), 0o644)
+	if got := touches(); got != "" {
+		t.Fatalf("a change of other files: %q", got)
+	}
+	os.WriteFile(filepath.Join(dir, "magi", "web", "new.ts"), []byte("n\n"), 0o644)
+	if got := touches(); got != "magi/web/new.ts" {
+		t.Fatalf("a new file: %q", got)
+	}
+	os.Remove(filepath.Join(dir, "magi", "web", "new.ts"))
+	os.WriteFile(filepath.Join(dir, "magi", "web", "a.ts"), []byte("b\n"), 0o644)
+	if got := touches(); got != "magi/web/a.ts" {
+		t.Fatalf("a changed file: %q", got)
+	}
+	git(t, dir, "commit", "-q", "-am", "change")
+	if got := touches(); got != "magi/web/a.ts" {
+		t.Fatalf("a commit: %q", got)
+	}
+}
+
+// The check step gives MAGI_REQUIRE_BROWSER=1 to the check command of a
+// change of magi/web/ when the runner has the browser of its tools.
+func TestCheckRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {
+	up, _, _ := evalUpstream(t)
+	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(browser string) string {
+		t.Helper()
+		r.Cfg.Sandbox.Env = map[string]string{}
+		if browser != "" {
+			r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"] = browser
+		}
+		vars := map[string]string{"repo": "r", "title": "Say hello", "check.attempts": "0",
+			"check_command": `echo "require=${MAGI_REQUIRE_BROWSER:-unset}"; false`}
+		for k, v := range out {
+			if _, ok := vars[k]; !ok {
+				vars[k] = v
+			}
+		}
+		res, err := r.check(context.Background(),
+			magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Outputs["check_output"]
+	}
+	edit := func(script string) {
+		t.Helper()
+		if res, err := r.exec(context.Background(), "run_1", out["workdir"], script, 60000); err != nil || res.ExitCode != 0 {
+			t.Fatalf("%s: %v %s%s", script, err, res.Stdout, res.Stderr)
+		}
+	}
+
+	edit("echo hello there > greeting.txt")
+	if got := check("/tools/browser/chrome"); !strings.Contains(got, "require=unset") || hasNote(fake.notes, "magi/web/") {
+		t.Fatalf("a change of other files: output %q, notes %q", got, fake.notes)
+	}
+	edit("mkdir -p magi/web && echo x > magi/web/app.ts")
+	if got := check("/tools/browser/chrome"); !strings.Contains(got, "require=1") ||
+		!hasNote(fake.notes, "The change touches magi/web/: the browser tests must run (MAGI_REQUIRE_BROWSER=1). A skip fails.") {
+		t.Fatalf("a change of magi/web/ with the browser: output %q, notes %q", got, fake.notes)
+	}
+	if got := check(""); !strings.Contains(got, "require=unset") ||
+		!hasNote(fake.notes, "The change touches magi/web/, but this runner has no browser in its tools") {
+		t.Fatalf("a change of magi/web/ with no browser: output %q, notes %q", got, fake.notes)
+	}
+}
