@@ -125,9 +125,21 @@ type slot struct {
 	// counts its memory as used.
 	stopped chan struct{}
 	stopPid int
-	exited  chan struct{}
-	ready   bool
-	readyCh chan struct{} // closed when ready or when the start failed
+	// The process of stopPid: if it was ready, the sample number (Host.seq)
+	// when it became ready and when it ended, and the memory that the host
+	// counted for it. Without a per-process value in a sample (nvidia-smi
+	// on Windows WDDM), these tell if GPUUsedMiB of the sample holds it.
+	stopReady    bool
+	stopReadySeq uint64
+	stopEnded    bool
+	stopEndSeq   uint64
+	stopMiB      int
+	exited       chan struct{}
+	ready        bool
+	// readySeq is Host.seq when the process became ready: a sample with a
+	// greater number began after that, and holds all its memory.
+	readySeq uint64
+	readyCh  chan struct{} // closed when ready or when the start failed
 	// pending: the engine starts as soon as the engines that stop ended.
 	pending  bool
 	inFlight int
@@ -169,9 +181,12 @@ type Host struct {
 	// sample is the last look at the machine, for the detail of the status
 	// and for the room of a start.
 	sample Sample
-	ver    *authn.Verifier
-	log    *slog.Logger
-	now    func() time.Time
+	// seq counts the samples that began; sampleSeq is the number of sample.
+	// h.mu protects both.
+	seq, sampleSeq uint64
+	ver            *authn.Verifier
+	log            *slog.Logger
+	now            func() time.Time
 	// diskFree gives the free bytes of a directory; a test replaces it.
 	diskFree func(dir string) (uint64, error)
 
@@ -314,38 +329,65 @@ func (h *Host) needLocked(i int) int {
 	return -1
 }
 
+// stoppedMiBLocked gives the memory of the stopped process of sl that the
+// last sample counts in GPUUsedMiB. h.mu is held.
+func (h *Host) stoppedMiBLocked(sl *slot) int {
+	if got := h.sample.EngineMiB[sl.stopPid]; got > 0 {
+		return got
+	}
+	// No per-process value: the sample holds all the memory of a process
+	// that was ready when the sample began and that ended after that.
+	if sl.stopReady && h.sampleSeq > sl.stopReadySeq && (!sl.stopEnded || h.sampleSeq <= sl.stopEndSeq) {
+		return sl.stopMiB
+	}
+	return 0
+}
+
 // roomLocked tells which engines must stop so that engine i fits on the
-// GPU. With evict false, a start that needs a stop is an error. The free
-// memory is that of the last sample, less the margin, less the memory
-// that engines which started after the sample will take. A process that
-// stops gives its memory back before the start (startLocked waits for it).
-// An engine whose need is unknown runs alone. h.mu is held.
+// GPU next to the engines that run. With evict false, a start that needs a
+// stop is an error. An engine with no engine next to it always starts: the
+// busy rules of the owner decide then, as on a host with one engine, and
+// its own earlier process gives the memory back before the start
+// (startLocked waits for it). The free memory is that of the last sample,
+// less the margin, less the memory that engines will take which were not
+// ready when the sample began. The GPU report has the memory of each
+// engine process, else GPUUsedMiB holds an engine that was ready. A
+// process that stops gives its memory back before the start. An engine
+// whose need is unknown runs alone. h.mu is held.
 func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
+	var others []int
+	for j, sl := range h.slots {
+		if j != i && sl.live() {
+			others = append(others, j)
+		}
+	}
+	if len(others) == 0 {
+		return nil, nil
+	}
 	s := h.sample
 	need := h.needLocked(i)
 	known := s.GPUTotalMiB > 0 && s.GPUUsedMiB >= 0 && need > 0
 	free := s.GPUTotalMiB - s.GPUUsedMiB - h.cfg.GPUMarginMiB
 	charge := map[int]int{}   // the memory of each other engine in free
 	unknown := map[int]bool{} // the other engines with a use that the host cannot count
-	var others []int
-	for j, sl := range h.slots {
-		// A process that stops or ended gives its memory back; the start
-		// waits for the processes that stop.
+	for _, sl := range h.slots {
 		if sl.stopPid != 0 && (sl.cmd == nil || sl.stopPid != sl.pid) {
-			free += s.EngineMiB[sl.stopPid]
+			free += h.stoppedMiBLocked(sl)
 		}
-		if j == i || !sl.live() {
-			continue
-		}
-		others = append(others, j)
-		got := 0
+	}
+	for _, j := range others {
+		sl := h.slots[j]
+		got, inSample := 0, false
 		if sl.cmd != nil {
 			got = s.EngineMiB[sl.pid]
+			inSample = got == 0 && sl.ready && h.sampleSeq > sl.readySeq
 		}
 		// got is in GPUUsedMiB; an engine that starts takes up to its need.
 		switch n := h.needLocked(j); {
 		case n > 0:
-			free -= max(n-got, 0)
+			if !inSample {
+				free -= max(n-got, 0)
+			}
 			charge[j] = max(n, got)
 		case got > 0 && sl.ready:
 			charge[j] = got
@@ -541,6 +583,8 @@ func (h *Host) check(ctx context.Context) {
 	h.checkMu.Lock()
 	defer h.checkMu.Unlock()
 	h.mu.Lock()
+	h.seq++
+	seq := h.seq
 	var pids []int
 	running, active := false, h.inFlight > 0
 	for _, sl := range h.slots {
@@ -563,10 +607,12 @@ func (h *Host) check(ctx context.Context) {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.sample = s
+	h.sample, h.sampleSeq = s, seq
 	now := h.now()
 	for _, sl := range h.slots {
-		if sl.cmd != nil && sl.ready && s.EngineMiB[sl.pid] > 0 {
+		// A sample that began before the engine was ready has a part of
+		// its memory only.
+		if sl.cmd != nil && sl.ready && seq > sl.readySeq && s.EngineMiB[sl.pid] > 0 {
 			sl.usedMiB = s.EngineMiB[sl.pid]
 		}
 	}
@@ -655,6 +701,7 @@ func (h *Host) startLocked(i int) {
 	sl.started, sl.lastUsed = h.now(), h.now()
 	h.log.Info("engine starting", "pid", cmd.Process.Pid, "model", e.Model)
 	exited, readyCh := sl.exited, sl.readyCh
+	pid := cmd.Process.Pid
 	go func() {
 		err := cmd.Wait()
 		close(exited)
@@ -663,8 +710,12 @@ func (h *Host) startLocked(i int) {
 		if sl.cmd == cmd {
 			sl.reason, sl.failed = fmt.Sprintf("engine exited: %v", err), h.now()
 			h.log.Warn("engine exited", "model", e.Model, "err", err)
-			sl.cmd, sl.ready, sl.stopPid = nil, false, sl.pid
+			h.markStopLocked(i)
+			sl.cmd, sl.ready = nil, false
 			closeOnce(readyCh)
+		}
+		if sl.stopPid == pid {
+			sl.stopEnded, sl.stopEndSeq = true, h.seq
 		}
 	}()
 	go h.waitReady(i, cmd, e.Port, readyCh, exited)
@@ -702,7 +753,7 @@ func (h *Host) waitReady(i int, cmd *exec.Cmd, port int, readyCh, exited chan st
 			if resp.StatusCode == 200 {
 				h.mu.Lock()
 				if sl.cmd == cmd {
-					sl.ready = true
+					sl.ready, sl.readySeq = true, h.seq
 					h.log.Info("engine ready", "model", h.engines[i].Model, "after_ms", time.Since(sl.started).Milliseconds())
 				}
 				h.mu.Unlock()
@@ -730,7 +781,8 @@ func (h *Host) stopLocked(i int, why string) {
 		return
 	}
 	cmd, exited := sl.cmd, sl.exited
-	sl.cmd, sl.ready, sl.reason, sl.stopped, sl.stopPid = nil, false, why, exited, sl.pid
+	h.markStopLocked(i)
+	sl.cmd, sl.ready, sl.reason, sl.stopped = nil, false, why, exited
 	closeOnce(sl.readyCh)
 	h.log.Info("engine stopping", "model", h.engines[i].Model, "reason", why)
 	pid := cmd.Process.Pid
@@ -742,6 +794,13 @@ func (h *Host) stopLocked(i int, why string) {
 			stopGroup(pid, true)
 		}
 	}()
+}
+
+// markStopLocked records the process of engine i as the process that
+// stopped last, before the slot forgets it. h.mu is held.
+func (h *Host) markStopLocked(i int) {
+	sl := h.slots[i]
+	sl.stopPid, sl.stopReady, sl.stopReadySeq, sl.stopEnded, sl.stopMiB = sl.pid, sl.ready, sl.readySeq, false, max(h.needLocked(i), 0)
 }
 
 func closeOnce(c chan struct{}) {

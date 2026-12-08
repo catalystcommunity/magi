@@ -100,7 +100,9 @@ export interface Download {
  * model: the base model of the first engine (the engine that the host
  * starts for a request with no model name). in_flight: the requests in
  * flight of all engines. engines: each engine of the host. downloads:
- * the model files that the host gets now.
+ * the model files that the host gets now. A host program from before more
+ * engines at once sends neither, and Magi must still read its status
+ * (its version and its update error).
  * 
  * With detail in the request, the status also has the GPUs of the
  * machine, the model names that a request can use (models: those of the
@@ -119,8 +121,8 @@ export interface Status {
   model: string;
   inFlight: number;
   lastUsedMs?: number;
-  engines: EngineStatus[];
-  downloads: Download[];
+  engines?: EngineStatus[];
+  downloads?: Download[];
   gpus?: Gpu[];
   models?: string[];
   modelFiles?: ModelFile[];

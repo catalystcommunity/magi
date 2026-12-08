@@ -609,9 +609,9 @@ export function toStatusCborValue(v: Status): CborValue {
   csilMap.set("state", v.state);
   if (v.models !== undefined) csilMap.set("models", v.models);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
-  csilMap.set("engines", v.engines.map((csilE): CborValue => toEngineStatusCborValue(csilE)));
+  if (v.engines !== undefined) csilMap.set("engines", v.engines.map((csilE): CborValue => toEngineStatusCborValue(csilE)));
   if (v.version !== undefined) csilMap.set("version", v.version);
-  csilMap.set("downloads", v.downloads.map((csilE): CborValue => toDownloadCborValue(csilE)));
+  if (v.downloads !== undefined) csilMap.set("downloads", v.downloads.map((csilE): CborValue => toDownloadCborValue(csilE)));
   csilMap.set("in_flight", v.inFlight);
   if (v.modelFiles !== undefined) csilMap.set("model_files", v.modelFiles.map((csilE): CborValue => toModelFileCborValue(csilE)));
   if (v.lastUsedMs !== undefined) csilMap.set("last_used_ms", v.lastUsedMs);
@@ -626,8 +626,8 @@ export function fromStatusCborValue(value: CborValue): Status {
     model: asString(requireKey(value, "model")),
     inFlight: asNumber(requireKey(value, "in_flight")),
     lastUsedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "last_used_ms")),
-    engines: asArray(requireKey(value, "engines")).map((csilE) => fromEngineStatusCborValue(csilE)),
-    downloads: asArray(requireKey(value, "downloads")).map((csilE) => fromDownloadCborValue(csilE)),
+    engines: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromEngineStatusCborValue(csilE)))(mapGet(value, "engines")),
+    downloads: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromDownloadCborValue(csilE)))(mapGet(value, "downloads")),
     gpus: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromGpuCborValue(csilE)))(mapGet(value, "gpus")),
     models: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "models")),
     modelFiles: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromModelFileCborValue(csilE)))(mapGet(value, "model_files")),

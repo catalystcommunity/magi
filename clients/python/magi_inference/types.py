@@ -200,10 +200,10 @@ class Status:
     state: str
     model: str
     in_flight: int
-    engines: List[EngineStatus]
-    downloads: List[Download]
     reason: Optional[str] = None
     last_used_ms: Optional[int] = None
+    engines: Optional[List[EngineStatus]] = None
+    downloads: Optional[List[Download]] = None
     gpus: Optional[List[Gpu]] = None
     models: Optional[List[str]] = None
     model_files: Optional[List[ModelFile]] = None

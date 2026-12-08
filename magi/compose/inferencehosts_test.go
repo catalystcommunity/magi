@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,6 +29,9 @@ type reportHost struct {
 	inferenceapi.InferenceService
 	status inferenceapi.Status
 	silent chan struct{}
+	// raw is the CBOR answer of a status of a host that runs an earlier
+	// program; nil answers status with the encoder of this contract.
+	raw []byte
 
 	mu     sync.Mutex
 	calls  int
@@ -83,9 +88,25 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 		rs := &rpc.Server{Verifier: ver, Log: log}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(h))
 		a := &revconn.Agent{URL: srv.URL + "/connect", Token: func() string { return "host:" + name }, Idle: 2, HTTP: srv.Client()}
+		var serve http.Handler = rpc.Mux(rs, nil)
+		if h.raw != nil {
+			mux := serve
+			serve = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/rpc/InferenceService/status" {
+					mux.ServeHTTP(w, r)
+					return
+				}
+				h.mu.Lock()
+				h.calls++
+				h.tokens = append(h.tokens, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+				h.mu.Unlock()
+				w.Header().Set("Content-Type", "application/cbor")
+				w.Write(h.raw)
+			})
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
-		go func() { a.Serve(ctx, rpc.Mux(rs, nil)); close(done) }()
+		go func() { a.Serve(ctx, serve); close(done) }()
 		t.Cleanup(func() {
 			if h.silent != nil {
 				close(h.silent)
@@ -194,6 +215,91 @@ func TestAdminInferenceStatusOneEngine(t *testing.T) {
 	st := adminInferenceStatus(inferenceapi.Status{State: "off", Model: "gemma"})
 	if len(st.Engines) != 1 || st.Engines[0].Model != "gemma" || st.Engines[0].State != "off" || st.Gpus == nil || st.Models == nil || st.ModelFiles == nil || st.Downloads == nil {
 		t.Fatalf("status %+v", st)
+	}
+}
+
+// kv is an entry of a CBOR map of cborOf.
+type kv struct {
+	k string
+	v any
+}
+
+// cborOf encodes text, uint64, lists, and maps ([]kv) by hand: the status
+// of an earlier host program must not come from the encoder of this
+// contract.
+func cborOf(v any) []byte {
+	head := func(major byte, n uint64) []byte {
+		switch {
+		case n < 24:
+			return []byte{major<<5 | byte(n)}
+		case n < 1<<8:
+			return []byte{major<<5 | 24, byte(n)}
+		case n < 1<<16:
+			return []byte{major<<5 | 25, byte(n >> 8), byte(n)}
+		default:
+			return binary.BigEndian.AppendUint64([]byte{major<<5 | 27}, n)
+		}
+	}
+	switch x := v.(type) {
+	case uint64:
+		return head(0, x)
+	case string:
+		return append(head(3, uint64(len(x))), x...)
+	case []any:
+		out := head(4, uint64(len(x)))
+		for _, e := range x {
+			out = append(out, cborOf(e)...)
+		}
+		return out
+	case []kv:
+		out := head(5, uint64(len(x)))
+		for _, e := range x {
+			out = append(out, cborOf(e.k)...)
+			out = append(out, cborOf(e.v)...)
+		}
+		return out
+	}
+	panic(fmt.Sprintf("cborOf: %T", v))
+}
+
+// A host whose update went back runs the earlier program for good. Its
+// status has no engines and no downloads; the admin report still shows its
+// version and its update error, and its model as its one engine.
+func TestAdminInferenceHostOfAnEarlierProgram(t *testing.T) {
+	old := &reportHost{raw: cborOf([]kv{
+		{"state", "ready"},
+		{"model", "gemma"},
+		{"in_flight", uint64(1)},
+		{"gpus", []any{[]kv{{"name", "NVIDIA RTX 3070 Laptop GPU"}, {"total_mib", uint64(8192)}}}},
+		{"models", []any{"gemma"}},
+		{"model_files", []any{[]kv{{"dir", "C:/models"}, {"path", "gemma.gguf"}, {"size", uint64(8 << 30)}, {"format", "gguf"},
+			{"state", "hashed"}, {"sha256", "ab12"}, {"engines", []any{"gemma"}}}}},
+		{"version", "v41"},
+		{"update_error", "update to v42 failed: exited with code 3 before its first hello; back on v41"},
+	})}
+	pool, key := hostsEnv(t, map[string]*reportHost{"old": old})
+	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
+	sys.InferenceHosts = &InferenceHosts{Pool: pool, Key: key}
+	r, err := mc.AdminInferenceHosts(as("user:admin@example.local"), magiapi.AdminInferenceHostsRequest{})
+	if err != nil || len(r.Hosts) != 1 {
+		t.Fatalf("report %+v, %v", r, err)
+	}
+	h := r.Hosts[0]
+	if h.Name != "old" || h.Error != nil || h.Status == nil {
+		t.Fatalf("host of the earlier program %+v (error %q)", h, deref(h.Error))
+	}
+	st := *h.Status
+	if deref(st.Version) != "v41" || deref(st.UpdateError) != "update to v42 failed: exited with code 3 before its first hello; back on v41" {
+		t.Fatalf("version and update error %+v", st)
+	}
+	if len(st.Engines) != 1 || st.Engines[0].Model != "gemma" || st.Engines[0].State != "ready" || st.Engines[0].InFlight != 1 || st.Downloads == nil || len(st.Downloads) != 0 {
+		t.Fatalf("engines and downloads %+v", st)
+	}
+	if len(st.ModelFiles) != 1 || st.ModelFiles[0].Path != "gemma.gguf" || len(st.Gpus) != 1 || *st.Gpus[0].TotalMib != 8192 {
+		t.Fatalf("model files and GPUs %+v", st)
+	}
+	if n, toks := old.seen(); n != 1 || toks[0] != key {
+		t.Fatalf("the host saw %d calls with %v", n, toks)
 	}
 }
 

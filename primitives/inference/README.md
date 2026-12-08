@@ -51,6 +51,9 @@ memory that the host counts for a start ("More than one engine"). While a
 load holds an engine, `hold_until_ms` tells when the engine stops.
 `reason` tells why an engine stopped or did not start, for example
 `no_room: ...`. Each `status` also has `downloads` ("Model downloads").
+A host program from before more engines at once sends no `engines` and no
+`downloads`. Magi still reads its status: the admin report shows its
+model as its one engine, its version, and its update error.
 
 `status` with `detail` adds the facts that Magi needs to place models
 (`docs/decisions/0016-placement.md`): each GPU of the machine with its
@@ -122,13 +125,20 @@ fields. Each engine needs its own port.
 - `InferenceService/load` with `model` starts the engine of that model
   next to the engines that run. `load` does not wait: the engine has the
   state `starting` until it is ready.
-- The host starts an engine only when the free GPU memory, less
-  `gpu_margin_mib` (default 1024), is at least the need of the engine. The
-  need is the GPU memory that the host measured the last time that the
-  engine was ready. Before the first measurement, the need is `need_mib`
-  of the engine. An engine with neither runs alone.
+- The host starts an engine next to engines that run only when the free
+  GPU memory, less `gpu_margin_mib` (default 1024), is at least the need
+  of the engine. The need is the GPU memory that the host measured the
+  last time that the engine was ready. Before the first measurement, the
+  need is `need_mib` of the engine. An engine with neither runs alone.
+- An engine with no engine next to it always starts, for example the one
+  engine of a host after an idle stop or a busy stop, and with
+  `keep_warm`. The busy rules decide then ("Busy rules").
 - The free GPU memory is that of the last sample, less the need of the
-  engines that started after the sample.
+  engines that were not ready when the sample began. The memory of an
+  engine that stopped after the sample is free.
+- On Windows, `nvidia-smi` gives no GPU memory for each process (WDDM).
+  Then the host does not measure the use of an engine, and the used GPU
+  memory of the sample holds the engines that were ready.
 - When the memory is not enough, `load` stops engines until there is room:
   the least recently used engine first. It does not stop an engine with a
   request in flight. It does not stop the first engine while `keep_warm`
