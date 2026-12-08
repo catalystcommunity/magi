@@ -250,7 +250,12 @@ Build the image from the repository root:
 docker build -f primitives/release/Dockerfile -t localhost:30500/magi/release:<tag> .
 ```
 
-The runtime image is `distroless/cc` and runs as user 65532.
+The binary is static: cargo builds it for `x86_64-unknown-linux-musl`.
+The runtime image is `distroless/static`, as for the Go services, and
+runs as user 65532. The release step of Magi builds the same kind of
+image (`magi/README.md`). A binary for the C library of the build host
+does not start on this base: do not build it for
+`x86_64-unknown-linux-gnu`.
 `Dockerfile.dockerignore` limits the context when BuildKit is used.
 
 ## Tests

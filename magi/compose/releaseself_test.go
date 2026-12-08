@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log"
@@ -214,8 +216,10 @@ func TestReleaseStepDoesNotWaitForAMissingRelease(t *testing.T) {
 	}
 }
 
-// A change of the release controller builds its image on the base with
-// the C library, and the release has the controller as an item.
+// A change of the release controller builds its image on the static base
+// of the Go services, and the release has the controller as an item. A
+// build of the controller that is not static starts no release and
+// pushes no image.
 func TestReleaseRollsOutTheController(t *testing.T) {
 	reg := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	defer reg.Close()
@@ -228,7 +232,7 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 		}
 		return tag
 	}
-	static, cc := push("static:1"), push("cc:1")
+	static := push("static:1")
 
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
@@ -243,24 +247,34 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: static.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
-	put := func(body string) string {
-		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte(body)})
+	put := func(body []byte) string {
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return a.Digest
 	}
 	a := workflowapi.Assignment{Run: "run_ctl", Step: "release", Vars: map[string]string{
-		"runner": "r", "gate": "task", "build.binary": put("magi-server"),
+		"runner": "r", "gate": "task", "build.binary": put([]byte("magi-server")),
 		"patch.files":    `[{"path":"primitives/release/src/controller.rs"},{"path":"magi/compose/x.go"}]`,
-		"build.services": "release", "build.service.release": put("magi-release"),
+		"build.services": "release", "build.service.release": put(tinyELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2", "libc.so.6")),
 	}}
-	// With no base for the controller, nothing is released.
-	if _, err := sys.release(ctx, a, func(string) {}); err == nil || !strings.Contains(err.Error(), "MAGI_IMAGE_BASE_CC") || rel.created != nil {
-		t.Fatalf("no base: %v, %+v", err, rel.created)
-	}
-	sys.ReleaseCfg.CBaseImage = cc.String()
+	// A build against the C library of the host: nothing is pushed or
+	// released.
 	res, err := sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || rel.created != nil {
+		t.Fatalf("dynamic build: %+v, %v, %+v", res, err, rel.created)
+	}
+	if msg := res.Outputs["release.output"]; !strings.Contains(msg, "the build of the release controller is not a static linux/amd64 binary (it has a program interpreter (PT_INTERP)") ||
+		!strings.Contains(msg, "x86_64-unknown-linux-musl") || !strings.Contains(msg, "tools/install-runner-tools.sh") {
+		t.Fatalf("the message: %q", msg)
+	}
+	regName, _ := name.NewRegistry(host, name.Insecure)
+	if repos, err := remote.Catalog(ctx, regName); err != nil || len(repos) != 1 || repos[0] != "static" {
+		t.Fatalf("the registry has %v, %v", repos, err)
+	}
+	a.Vars["build.service.release"] = put(tinyELF(elf.EM_X86_64, ""))
+	res, err = sys.release(ctx, a, func(string) {})
 	if err != nil || res.Outcome != "done" {
 		t.Fatalf("release: %+v, %v", res, err)
 	}
@@ -274,16 +288,15 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	if !strings.HasPrefix(img, "pull.example.local/magi/release:run-ctl-") || !strings.Contains(img, "@sha256:") {
 		t.Fatalf("the image of the controller: %s", img)
 	}
-	// The image has the layer of the base with the C library, and the
-	// binary on it.
+	// The image has the layer of the static base, and the binary on it.
 	ref, _ := name.NewTag(host+"/magi/release:"+strings.SplitN(strings.SplitN(img, ":", 2)[1], "@", 2)[0], name.Insecure)
 	got, err := remote.Image(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ccImg, _ := remote.Image(cc)
+	baseImg, _ := remote.Image(static)
 	gl, _ := got.Layers()
-	bl, _ := ccImg.Layers()
+	bl, _ := baseImg.Layers()
 	gd, _ := gl[0].Digest()
 	bd, _ := bl[0].Digest()
 	if len(gl) != 2 || gd != bd {
@@ -291,8 +304,195 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	}
 }
 
+// tinyELF gives a small ELF64 executable for machine. interp gives it a
+// PT_INTERP segment, and needed gives it a dynamic section with DT_NEEDED
+// entries: the two marks of a dynamically linked binary. With neither, it
+// is a static binary.
+func tinyELF(machine elf.Machine, interp string, needed ...string) []byte {
+	le := binary.LittleEndian
+	type prog struct {
+		typ       elf.ProgType
+		off, size uint64
+	}
+	type sect struct {
+		name, link         uint32
+		typ                elf.SectionType
+		off, size, entsize uint64
+	}
+	nprog := 1
+	if interp != "" {
+		nprog++
+	}
+	if len(needed) > 0 {
+		nprog++
+	}
+	data := make([]byte, 64+56*nprog)
+	add := func(b []byte) (uint64, uint64) {
+		off := uint64(len(data))
+		data = append(data, b...)
+		return off, uint64(len(b))
+	}
+	var progs []prog
+	sects := []sect{{}}
+	if interp != "" {
+		off, n := add(append([]byte(interp), 0))
+		progs = append(progs, prog{elf.PT_INTERP, off, n})
+	}
+	// The names of the sections: .dynstr at 1, .dynamic at 9, .shstrtab at 18.
+	if len(needed) > 0 {
+		str, dyn := []byte{0}, []byte{}
+		for _, l := range needed {
+			dyn = le.AppendUint64(dyn, uint64(elf.DT_NEEDED))
+			dyn = le.AppendUint64(dyn, uint64(len(str)))
+			str = append(append(str, l...), 0)
+		}
+		dyn = append(dyn, make([]byte, 16)...)
+		off, n := add(str)
+		sects = append(sects, sect{name: 1, typ: elf.SHT_STRTAB, off: off, size: n})
+		off, n = add(dyn)
+		sects = append(sects, sect{name: 9, link: uint32(len(sects) - 1), typ: elf.SHT_DYNAMIC, off: off, size: n, entsize: 16})
+		progs = append(progs, prog{elf.PT_DYNAMIC, off, n})
+	}
+	off, n := add([]byte("\x00.dynstr\x00.dynamic\x00.shstrtab\x00"))
+	sects = append(sects, sect{name: 18, typ: elf.SHT_STRTAB, off: off, size: n})
+	progs = append(progs, prog{elf.PT_LOAD, 0, uint64(len(data))})
+	shoff := uint64(len(data))
+	for _, sh := range sects {
+		data = le.AppendUint32(data, sh.name)
+		data = le.AppendUint32(data, uint32(sh.typ))
+		data = le.AppendUint64(data, 0) // flags
+		data = le.AppendUint64(data, 0) // addr
+		data = le.AppendUint64(data, sh.off)
+		data = le.AppendUint64(data, sh.size)
+		data = le.AppendUint32(data, sh.link)
+		data = le.AppendUint32(data, 0) // info
+		data = le.AppendUint64(data, 1) // addralign
+		data = le.AppendUint64(data, sh.entsize)
+	}
+	h := append([]byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT)}, make([]byte, 9)...)
+	h = le.AppendUint16(h, uint16(elf.ET_EXEC))
+	h = le.AppendUint16(h, uint16(machine))
+	h = le.AppendUint32(h, uint32(elf.EV_CURRENT))
+	h = le.AppendUint64(h, 0x401000) // entry
+	h = le.AppendUint64(h, 64)       // phoff
+	h = le.AppendUint64(h, shoff)
+	h = le.AppendUint32(h, 0) // flags
+	h = le.AppendUint16(h, 64)
+	h = le.AppendUint16(h, 56)
+	h = le.AppendUint16(h, uint16(len(progs)))
+	h = le.AppendUint16(h, 64)
+	h = le.AppendUint16(h, uint16(len(sects)))
+	h = le.AppendUint16(h, uint16(len(sects)-1))
+	for _, p := range progs {
+		h = le.AppendUint32(h, uint32(p.typ))
+		h = le.AppendUint32(h, uint32(elf.PF_R))
+		h = le.AppendUint64(h, p.off)
+		h = le.AppendUint64(h, 0x400000+p.off) // vaddr
+		h = le.AppendUint64(h, 0x400000+p.off) // paddr
+		h = le.AppendUint64(h, p.size)
+		h = le.AppendUint64(h, p.size)
+		h = le.AppendUint64(h, 0x1000)
+	}
+	copy(data, h)
+	return data
+}
+
+// The release step accepts only a static x86-64 binary of the release
+// controller: the image base has no C library.
+func TestStaticBinary(t *testing.T) {
+	if err := staticBinary(tinyELF(elf.EM_X86_64, "")); err != nil {
+		t.Fatalf("static: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		bin  []byte
+		want string
+	}{
+		{"interpreter", tinyELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2"), "it has a program interpreter (PT_INTERP): it is dynamically linked"},
+		{"needed", tinyELF(elf.EM_X86_64, "", "libc.so.6", "libgcc_s.so.1"), "it needs the shared libraries libc.so.6, libgcc_s.so.1 (DT_NEEDED)"},
+		{"arm64", tinyELF(elf.EM_AARCH64, ""), "an ELF file for ELFCLASS64 EM_AARCH64, not for x86-64"},
+		{"not ELF", []byte("#!/bin/sh\nexit 0\n"), "not an ELF file"},
+	} {
+		if err := staticBinary(c.bin); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Real binaries of the host tools: a Go program with no cgo is static,
+	// and a C program of the C compiler is dynamic.
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module tiny\n\ngo 1.21\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)
+	gobuild := exec.Command("go", "build", "-o", "static", ".")
+	gobuild.Dir = dir
+	gobuild.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	if b, err := gobuild.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "static")); staticBinary(b) != nil {
+		t.Fatalf("a Go binary: %v", staticBinary(b))
+	}
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		return
+	}
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Log("no C compiler: no test of a real dynamic binary")
+		return
+	}
+	os.WriteFile(filepath.Join(dir, "main.c"), []byte("#include <stdio.h>\nint main(void) { puts(\"x\"); return 0; }\n"), 0o644)
+	if b, err := exec.Command("cc", "-o", filepath.Join(dir, "dynamic"), filepath.Join(dir, "main.c")).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", err, b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "dynamic")); staticBinary(b) == nil || !strings.Contains(staticBinary(b).Error(), "PT_INTERP") {
+		t.Fatalf("a C binary: %v", staticBinary(b))
+	}
+}
+
+// fakeRepo writes a release controller that builds with no dependencies.
+func fakeRepo(t *testing.T) string {
+	repo := t.TempDir()
+	d := filepath.Join(repo, "primitives", "release")
+	os.MkdirAll(filepath.Join(d, "src"), 0o755)
+	os.WriteFile(filepath.Join(d, "Cargo.toml"), []byte("[package]\nname = \"magi-release\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"magi-release\"\nversion = \"0.1.0\"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "src", "main.rs"), []byte("fn main() {}\n"), 0o644)
+	return repo
+}
+
+// runBuild runs ServiceBuildScript for names in repo with the PATH, and
+// gives its output and error.
+func runBuild(t *testing.T, repo, out, path string, names ...string) (string, error) {
+	c := exec.Command("sh", "-c", ServiceBuildScript(out, names))
+	c.Dir = repo
+	c.Env = append(os.Environ(), "PATH="+path, "CARGO_TARGET_DIR="+filepath.Join(t.TempDir(), "target"), "CARGO_NET_OFFLINE=true")
+	b, err := c.CombinedOutput()
+	return strings.TrimSpace(string(b)), err
+}
+
+// With no Rust target for musl, the build of the controller fails with
+// the fix in its message, and it builds nothing.
+func TestServiceBuildScriptNeedsTheMuslTarget(t *testing.T) {
+	// A rustc that has no target libraries: its target-libdir is empty.
+	bin := t.TempDir()
+	cargo := filepath.Join(t.TempDir(), "cargo-ran")
+	os.WriteFile(filepath.Join(bin, "rustc"), []byte("#!/bin/sh\necho "+filepath.Join(bin, "no-such-dir")+"\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "cargo"), []byte("#!/bin/sh\ntouch "+cargo+"\n"), 0o755)
+	repo, out := fakeRepo(t), t.TempDir()
+	got, err := runBuild(t, repo, out, bin+":"+os.Getenv("PATH"), "release")
+	if err == nil || !strings.Contains(got, "The Rust target x86_64-unknown-linux-musl is not installed") ||
+		!strings.Contains(got, "Run tools/install-runner-tools.sh on the runner") || strings.Contains(got, "BUILT") {
+		t.Fatalf("build: %v\n%s", err, got)
+	}
+	if _, err := os.Stat(cargo); err == nil {
+		t.Fatal("cargo ran")
+	}
+	if _, err := os.Stat(filepath.Join(out, "out", "svc-release")); err == nil {
+		t.Fatal("a binary of the controller")
+	}
+}
+
 // The build script builds the release controller with cargo only when the
-// change names it: "all services" (a change of lib/) does not.
+// change names it: "all services" (a change of lib/) does not. The binary
+// is static.
 func TestServiceBuildScriptBuildsTheReleaseController(t *testing.T) {
 	if _, err := exec.LookPath("cargo"); err != nil {
 		t.Skip("no cargo")
@@ -300,21 +500,18 @@ func TestServiceBuildScriptBuildsTheReleaseController(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("the build of the controller is for linux/amd64")
 	}
-	repo, out := t.TempDir(), filepath.Join(t.TempDir(), "a work dir")
-	d := filepath.Join(repo, "primitives", "release")
-	os.MkdirAll(filepath.Join(d, "src"), 0o755)
-	os.WriteFile(filepath.Join(d, "Cargo.toml"), []byte("[package]\nname = \"magi-release\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
-	os.WriteFile(filepath.Join(d, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"magi-release\"\nversion = \"0.1.0\"\n"), 0o644)
-	os.WriteFile(filepath.Join(d, "src", "main.rs"), []byte("fn main() {}\n"), 0o644)
+	if lib, err := exec.Command("rustc", "--print", "target-libdir", "--target", "x86_64-unknown-linux-musl").Output(); err != nil {
+		t.Skip("no rustc")
+	} else if m, _ := filepath.Glob(filepath.Join(strings.TrimSpace(string(lib)), "libstd-*.rlib")); len(m) == 0 {
+		t.Skip("no Rust target x86_64-unknown-linux-musl (TestServiceBuildScriptNeedsTheMuslTarget tests that case)")
+	}
+	repo, out := fakeRepo(t), filepath.Join(t.TempDir(), "a work dir")
 	run := func(names ...string) string {
-		c := exec.Command("sh", "-c", ServiceBuildScript(out, names))
-		c.Dir = repo
-		c.Env = append(os.Environ(), "CARGO_TARGET_DIR="+filepath.Join(t.TempDir(), "target"), "CARGO_NET_OFFLINE=true")
-		b, err := c.CombinedOutput()
+		got, err := runBuild(t, repo, out, os.Getenv("PATH"), names...)
 		if err != nil {
-			t.Fatalf("script: %v\n%s", err, b)
+			t.Fatalf("script: %v\n%s", err, got)
 		}
-		return strings.TrimSpace(string(b))
+		return got
 	}
 	if got := run("all services"); got != "" {
 		t.Fatalf("all services: %q", got)
@@ -322,7 +519,11 @@ func TestServiceBuildScriptBuildsTheReleaseController(t *testing.T) {
 	if got := run("release"); got != "BUILT release" {
 		t.Fatalf("release: %q", got)
 	}
-	if b, err := os.ReadFile(filepath.Join(out, "out", "svc-release")); err != nil || !strings.HasPrefix(string(b), "\x7fELF") {
+	b, err := os.ReadFile(filepath.Join(out, "out", "svc-release"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staticBinary(b); err != nil {
 		t.Fatalf("the binary: %v", err)
 	}
 }

@@ -121,9 +121,14 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   of the change too.
 - A change of the release controller (`primitives/release`,
   `contracts/release.csil`) releases it too. The runner builds it with
-  cargo for linux/amd64. Magi puts the binary on the base image with the C
-  library (`MAGI_IMAGE_BASE_CC`, default
-  `gcr.io/distroless/cc-debian12:nonroot`). The controller rolls out
+  cargo as a static binary for `x86_64-unknown-linux-musl`. The binary
+  does not use the C library of the runner host. Magi puts it on the
+  static base of the Go services (`MAGI_IMAGE_BASE`). When the runner has
+  no musl target, the build fails and its message tells the fix: run
+  `tools/install-runner-tools.sh`. Before the push, the release step
+  makes sure that the binary is static: it has no program interpreter and
+  no needed shared library. When it is not static, no release starts, and
+  the step tells the person. The controller rolls out
   itself last, after each other item passed (`primitives/release/README.md`,
   "Release of the controller itself"). When its new version does not get
   ready, the old version comes back, restores the other items, and the
@@ -476,7 +481,9 @@ host, so dev and production runners on one machine do not share files.
 
 1. Install the sandbox toolchains (Go, Rust, and Python 3.11 or later when
    the system Python is older) on the runner machine, without root:
-   `ssh USER@HOST 'bash -s' < tools/install-runner-tools.sh`. On Linux,
+   `ssh USER@HOST 'bash -s' < tools/install-runner-tools.sh`. The script
+   adds the Rust target `x86_64-unknown-linux-musl` for the build of the
+   release controller. On Linux,
    bubblewrap must be installed (`apt install bubblewrap`). The script also
    installs PostgreSQL for the database tests of `tools/test-db.sh`, Cloud
    Hypervisor, and virtiofsd when the system has none, for task VMs.
@@ -1420,8 +1427,9 @@ claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
 `MAGI_RELEASE_URL`, `MAGI_IMAGE_REGISTRY`, `MAGI_IMAGE_PULL_REGISTRY`,
-`MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE`, `MAGI_IMAGE_BASE_CC` (the
-base of the image of the release controller), `MAGI_RELEASE_TARGET`,
+`MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE` (the base of each image
+that the release step builds, the release controller too; it must accept
+a static binary), `MAGI_RELEASE_TARGET`,
 `MAGI_WATCHES` (the file of the sites that Magi looks at; see
 `docs/attention.md`, "Watches"),
 `MAGI_EGRESS_URL` (the egress proxy API; set it when the installation has
