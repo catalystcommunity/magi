@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -89,5 +95,61 @@ func TestAdminHostsNone(t *testing.T) {
 	c := jsonCLI(t, &fakePages{})
 	if out := capture(t, func() error { return c.run("admin", []string{"hosts"}) }); out != "No inference host connected to this Magi since it started.\n" {
 		t.Fatalf("got %q", out)
+	}
+}
+
+func (f *fakePages) PutModelFilePart(_ context.Context, r magiapi.PutModelFilePartRequest) (magiapi.PutModelFilePartResponse, error) {
+	sum := sha256.Sum256(r.Body)
+	d := "sha256:" + hex.EncodeToString(sum[:])
+	f.parts[d] = r.Body
+	return magiapi.PutModelFilePartResponse{Digest: d, Size: uint64(len(r.Body))}, nil
+}
+
+func (f *fakePages) PutModelFile(_ context.Context, r magiapi.PutModelFileRequest) (magiapi.ModelFileRef, error) {
+	f.modelFile = r
+	var n uint64
+	for _, d := range r.Parts {
+		n += uint64(len(f.parts[d]))
+	}
+	return magiapi.ModelFileRef{Artifact: "sha256:list", Sha256: r.Sha256, Size: n}, nil
+}
+
+// admin model-file puts a file in parts of 8 MiB in the order of the
+// file, and prints the file of a load.
+func TestAdminModelFileCommand(t *testing.T) {
+	f := &fakePages{parts: map[string][]byte{}}
+	c := jsonCLI(t, f)
+	body := make([]byte, 2*modelFilePart+3)
+	rand.Read(body)
+	path := filepath.Join(t.TempDir(), "weights.gguf")
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := capture(t, func() error { return c.run("admin", []string{"model-file", path, "-name", "qwen.gguf"}) })
+	sum := sha256.Sum256(body)
+	var ref magiapi.ModelFileRef
+	if err := json.Unmarshal([]byte(out), &ref); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	if ref.Artifact != "sha256:list" || ref.Sha256 != hex.EncodeToString(sum[:]) || ref.Size != uint64(len(body)) {
+		t.Fatalf("printed %+v", ref)
+	}
+	if f.modelFile.Name != "qwen.gguf" || f.modelFile.Sha256 != ref.Sha256 || len(f.modelFile.Parts) != 3 {
+		t.Fatalf("put-model-file %+v", f.modelFile)
+	}
+	var got []byte
+	for k, d := range f.modelFile.Parts {
+		if want := min(modelFilePart, len(body)-k*modelFilePart); len(f.parts[d]) != want {
+			t.Fatalf("part %d has %d bytes, want %d", k, len(f.parts[d]), want)
+		}
+		got = append(got, f.parts[d]...)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatal("the parts are not the file")
+	}
+	// The name defaults to the base name of the file.
+	capture(t, func() error { return c.run("admin", []string{"model-file", path}) })
+	if f.modelFile.Name != "weights.gguf" {
+		t.Fatalf("default name %q", f.modelFile.Name)
 	}
 }

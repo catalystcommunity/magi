@@ -817,6 +817,21 @@ PutRunnerPackageResponse = { digest: text }
 SetRunnerReleaseRequest = { version: text }
 SetRunnerReleaseResponse = { version: text, packages: [* text] }
 
+;;; Model files for the inference hosts (InferenceService load with file
+;;; in contracts/inference.csil). A model file is larger than one artifact
+;;; (the artifacts primitive keeps bodies up to 64 MiB), so an operator
+;;; puts it in parts. put-model-file-part puts one part and gives its
+;;; digest. put-model-file puts the list of the parts in the order of the
+;;; file, with the sha256 of the whole file. Each part must be from
+;;; put-model-file-part. The answer is the file of a load: artifact, sha256,
+;;; and size (the sum of the parts). Magi does not read the parts again
+;;; for the sha256; the host checks it after the download. "magi admin
+;;; model-file" uses parts of 8 MiB, the part of get-model-file.
+PutModelFilePartRequest = { body: bytes }
+PutModelFilePartResponse = { digest: text, size: uint }
+PutModelFileRequest = { name: text, sha256: text, parts: [* text] }
+ModelFileRef = { artifact: text, sha256: text, size: uint }
+
 ;;; The newest Android app. version_code increases with each build.
 AppRelease = { version_code: uint, version_name: text, digest: text, size: uint }
 ;;; task: the code-change task that made this build. Magi sends a notice
@@ -1062,6 +1077,8 @@ service MagiService {
   admin-inference-hosts: AdminInferenceHostsRequest -> AdminInferenceHostsResponse,
   put-runner-package: PutRunnerPackageRequest -> PutRunnerPackageResponse,
   set-runner-release: SetRunnerReleaseRequest -> SetRunnerReleaseResponse,
+  put-model-file-part: PutModelFilePartRequest -> PutModelFilePartResponse,
+  put-model-file: PutModelFileRequest -> ModelFileRef,
   put-app-release: PutAppReleaseRequest -> AppRelease,
   get-app-release: GetAppReleaseRequest -> GetAppReleaseResponse,
   get-app-package: GetAppPackageRequest -> GetAppPackageResponse,

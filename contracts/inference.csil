@@ -205,9 +205,12 @@ HostPackageResponse = { digest: text, body: bytes }
 ;;; get-model-file: a part of a model file for a load (InferenceService
 ;;; load with file). artifact: the digest of the artifact. The host reads
 ;;; the file in parts: offset is the first byte, length the number of bytes
-;;; (default and maximum 8 MiB). size: the size of the whole file. A host
+;;; (default and maximum 8 MiB). An answer has fewer bytes at the end of
+;;; the file or of a part of it. size: the size of the whole file. A host
 ;;; can read only an artifact with the label "kind" "model-file"; for any
-;;; other artifact the answer is 404.
+;;; other artifact the answer is 404. A model file in parts (MagiService
+;;; put-model-file) is such an artifact too: Magi reads the bytes from its
+;;; parts.
 HostModelFileRequest = { artifact: text, offset: uint, ? length: uint }
 HostModelFileResponse = { size: uint, body: bytes }
 

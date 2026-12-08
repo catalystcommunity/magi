@@ -217,6 +217,12 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun setRunnerRelease(request: SetRunnerReleaseRequest): SetRunnerReleaseResponse {
         return decode<SetRunnerReleaseResponse>(transport.call("MagiService", "set-runner-release", encode(request)))
     }
+    suspend fun putModelFilePart(request: PutModelFilePartRequest): PutModelFilePartResponse {
+        return decode<PutModelFilePartResponse>(transport.call("MagiService", "put-model-file-part", encode(request)))
+    }
+    suspend fun putModelFile(request: PutModelFileRequest): ModelFileRef {
+        return decode<ModelFileRef>(transport.call("MagiService", "put-model-file", encode(request)))
+    }
     suspend fun putAppRelease(request: PutAppReleaseRequest): AppRelease {
         return decode<AppRelease>(transport.call("MagiService", "put-app-release", encode(request)))
     }

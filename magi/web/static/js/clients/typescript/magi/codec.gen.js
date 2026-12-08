@@ -3791,6 +3791,80 @@ export function toSetRunnerReleaseResponseCbor(v) {
 export function fromSetRunnerReleaseResponseCbor(bytes) {
     return fromSetRunnerReleaseResponseCborValue(decode(bytes));
 }
+export function toPutModelFilePartRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("body", v.body);
+    return csilMap;
+}
+export function fromPutModelFilePartRequestCborValue(value) {
+    return {
+        body: asBytes(requireKey(value, "body")),
+    };
+}
+export function toPutModelFilePartRequestCbor(v) {
+    return encodeValue(toPutModelFilePartRequestCborValue(v));
+}
+export function fromPutModelFilePartRequestCbor(bytes) {
+    return fromPutModelFilePartRequestCborValue(decode(bytes));
+}
+export function toPutModelFilePartResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("size", v.size);
+    csilMap.set("digest", v.digest);
+    return csilMap;
+}
+export function fromPutModelFilePartResponseCborValue(value) {
+    return {
+        digest: asString(requireKey(value, "digest")),
+        size: asNumber(requireKey(value, "size")),
+    };
+}
+export function toPutModelFilePartResponseCbor(v) {
+    return encodeValue(toPutModelFilePartResponseCborValue(v));
+}
+export function fromPutModelFilePartResponseCbor(bytes) {
+    return fromPutModelFilePartResponseCborValue(decode(bytes));
+}
+export function toPutModelFileRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    csilMap.set("parts", v.parts);
+    csilMap.set("sha256", v.sha256);
+    return csilMap;
+}
+export function fromPutModelFileRequestCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        sha256: asString(requireKey(value, "sha256")),
+        parts: asArray(requireKey(value, "parts")).map((csilE) => asString(csilE)),
+    };
+}
+export function toPutModelFileRequestCbor(v) {
+    return encodeValue(toPutModelFileRequestCborValue(v));
+}
+export function fromPutModelFileRequestCbor(bytes) {
+    return fromPutModelFileRequestCborValue(decode(bytes));
+}
+export function toModelFileRefCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("size", v.size);
+    csilMap.set("sha256", v.sha256);
+    csilMap.set("artifact", v.artifact);
+    return csilMap;
+}
+export function fromModelFileRefCborValue(value) {
+    return {
+        artifact: asString(requireKey(value, "artifact")),
+        sha256: asString(requireKey(value, "sha256")),
+        size: asNumber(requireKey(value, "size")),
+    };
+}
+export function toModelFileRefCbor(v) {
+    return encodeValue(toModelFileRefCborValue(v));
+}
+export function fromModelFileRefCbor(bytes) {
+    return fromModelFileRefCborValue(decode(bytes));
+}
 export function toAppReleaseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("size", v.size);

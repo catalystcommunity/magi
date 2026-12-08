@@ -914,6 +914,32 @@ func (c *MagiClient) SetRunnerRelease(ctx context.Context, req SetRunnerReleaseR
 	return DecodeSetRunnerReleaseResponse(csilResp)
 }
 
+func (c *MagiClient) PutModelFilePart(ctx context.Context, req PutModelFilePartRequest) (PutModelFilePartResponse, error) {
+	var csilZero PutModelFilePartResponse
+	csilReq, csilErr := EncodePutModelFilePartRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "put-model-file-part", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePutModelFilePartResponse(csilResp)
+}
+
+func (c *MagiClient) PutModelFile(ctx context.Context, req PutModelFileRequest) (ModelFileRef, error) {
+	var csilZero ModelFileRef
+	csilReq, csilErr := EncodePutModelFileRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "put-model-file", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeModelFileRef(csilResp)
+}
+
 func (c *MagiClient) PutAppRelease(ctx context.Context, req PutAppReleaseRequest) (AppRelease, error) {
 	var csilZero AppRelease
 	csilReq, csilErr := EncodePutAppReleaseRequest(req)

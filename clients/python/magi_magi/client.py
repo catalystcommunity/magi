@@ -299,6 +299,14 @@ class MagiClient:
         """set-runner-release"""
         return SetRunnerReleaseResponse.from_cbor(self._transport.call("MagiService", "set-runner-release", req.to_cbor()))
 
+    def put_model_file_part(self, req: PutModelFilePartRequest) -> PutModelFilePartResponse:
+        """put-model-file-part"""
+        return PutModelFilePartResponse.from_cbor(self._transport.call("MagiService", "put-model-file-part", req.to_cbor()))
+
+    def put_model_file(self, req: PutModelFileRequest) -> ModelFileRef:
+        """put-model-file"""
+        return ModelFileRef.from_cbor(self._transport.call("MagiService", "put-model-file", req.to_cbor()))
+
     def put_app_release(self, req: PutAppReleaseRequest) -> AppRelease:
         """put-app-release"""
         return AppRelease.from_cbor(self._transport.call("MagiService", "put-app-release", req.to_cbor()))

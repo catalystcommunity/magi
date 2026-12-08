@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -16,8 +19,11 @@ import (
 
 // admin runs the commands "admin <command>".
 func (c *cli) admin(args []string) error {
+	if len(args) > 0 && args[0] == "model-file" {
+		return c.adminModelFile(args[1:])
+	}
 	if len(args) == 0 || args[0] != "hosts" {
-		return errors.New("admin hosts [-json]")
+		return errors.New("admin hosts [-json] | admin model-file FILE [-name NAME]")
 	}
 	fs := flag.NewFlagSet("admin hosts", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -188,4 +194,68 @@ func sizeText(n uint64) string {
 		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 	}
 	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+}
+
+// modelFilePart is the size of a part of "admin model-file": the part of
+// get-model-file, so that each part of a host download reads one artifact.
+const modelFilePart = 8 << 20
+
+// adminModelFile puts a model file in the artifacts in parts
+// (put-model-file-part, put-model-file), and prints the file of a load as
+// JSON. A model file is larger than one artifact.
+func (c *cli) adminModelFile(args []string) error {
+	fs := flag.NewFlagSet("admin model-file", flag.ContinueOnError)
+	name := fs.String("name", "", "the name of the file (default: the base name of FILE)")
+	// The flags can come after FILE.
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return errors.New("admin model-file FILE [-name NAME]")
+	}
+	path := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *name == "" {
+		*name = filepath.Base(path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	sum := sha256.New()
+	buf := make([]byte, modelFilePart)
+	var parts []string
+	var done int64
+	for {
+		n, err := io.ReadFull(f, buf)
+		if n > 0 {
+			sum.Write(buf[:n])
+			res, perr := c.magi.PutModelFilePart(c.ctx, magiapi.PutModelFilePartRequest{Body: buf[:n]})
+			if perr != nil {
+				return fmt.Errorf("part %d: %w", len(parts), perr)
+			}
+			parts = append(parts, res.Digest)
+			done += int64(n)
+			fmt.Fprintf(os.Stderr, "\r%d of %d MiB", done>>20, fi.Size()>>20)
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(os.Stderr)
+	if len(parts) == 0 {
+		return fmt.Errorf("%s is empty", path)
+	}
+	ref, err := c.magi.PutModelFile(c.ctx, magiapi.PutModelFileRequest{Name: *name, Sha256: hex.EncodeToString(sum.Sum(nil)), Parts: parts})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(ref)
 }

@@ -177,9 +177,17 @@ engine.
   (`InferenceReleaseService/get-model-file`), in parts of 8 MiB. Magi
   gives only an artifact with the label `kind` `model-file`. The host
   needs `connect` for this.
-- A model file must be in the artifacts first. The artifacts primitive
-  keeps bodies up to its maximum body size (`primitives/artifacts`). A
-  larger file cannot be an artifact now.
+- A model file must be in the artifacts first. One artifact keeps at most
+  64 MiB (`primitives/artifacts`), and a model file is larger. Put the
+  file in parts with `magi admin model-file FILE` (scope `magi:operate`).
+  The command puts each 8 MiB of the file as one part
+  (`put-model-file-part`). Then it puts the list of the parts with the
+  sha256 of the file (`put-model-file`). The command prints the `file` of
+  a load: `artifact`, `sha256`, and `size`.
+- Magi reads the bytes of a file in parts from the part that has them.
+  An answer of `get-model-file` ends at the end of a part, and the host
+  asks again from there. A host cannot read a part alone: a part has no
+  `kind` `model-file`.
 - The host writes the parts to a temporary file in the directory of the
   file (`.<name>.part-*`). Then it checks the size and the sha256, and
   renames the file into place. Only then does it start the engine.

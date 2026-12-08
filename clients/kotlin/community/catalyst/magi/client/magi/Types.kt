@@ -1383,6 +1383,43 @@ data class SetRunnerReleaseResponse(
     val packages: List<String>
 )
 
+/** PutModelFilePartRequest record. */
+data class PutModelFilePartRequest(
+    val body: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PutModelFilePartRequest) return false
+        if (!body.contentEquals(other.body)) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = body.contentHashCode()
+        return result
+    }
+}
+
+/** PutModelFilePartResponse record. */
+data class PutModelFilePartResponse(
+    val digest: String,
+    val size: ULong
+)
+
+/** PutModelFileRequest record. */
+data class PutModelFileRequest(
+    val name: String,
+    val sha256: String,
+    val parts: List<String>
+)
+
+/** ModelFileRef record. */
+data class ModelFileRef(
+    val artifact: String,
+    val sha256: String,
+    val size: ULong
+)
+
 /** AppRelease record. */
 data class AppRelease(
     // wire key: version_code
