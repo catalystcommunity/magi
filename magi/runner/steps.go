@@ -680,6 +680,36 @@ func (r *Runner) changed(ctx context.Context, a magiapi.RunnerAssignment) bool {
 	return err == nil && res.ExitCode == 0 && strings.TrimSpace(string(res.Stdout)) != ""
 }
 
+// checkScript is the script of the check step for command, and a note
+// for the task. The browser tests of the web client skip without a
+// browser, and a skip looks like a pass: on 2026-12-08 a broken browser
+// test passed its check in this way. So a change of the web client (web)
+// on a runner with the browser of its tools (browser) gets
+// MAGI_REQUIRE_BROWSER=1, which makes a skip fail (magi/web/browser_test.go).
+func checkScript(command string, web bool, browser string) (script, note string) {
+	switch {
+	case !web:
+		return command, ""
+	case browser == "":
+		return command, "The change touches magi/web/, but this runner has no browser in its tools: the browser tests can skip. Run tools/install-runner-tools.sh on the runner."
+	}
+	return "export MAGI_REQUIRE_BROWSER=1\n" + command, "The change touches magi/web/: the browser tests must run (MAGI_REQUIRE_BROWSER=1). A skip fails."
+}
+
+// touches reports whether the work tree of the task has a change under dir
+// against the base commit: a commit, a changed file, or a new file that git
+// does not ignore. An error is "no change".
+func (r *Runner) touches(ctx context.Context, env, workdir, base, dir string) bool {
+	res, err := r.exec(ctx, env, workdir, touchesScript(base, dir), 60000)
+	return err == nil && res.ExitCode == 0 && strings.TrimSpace(string(res.Stdout)) != ""
+}
+
+// touchesScript prints a path under dir that differs from base, or nothing.
+func touchesScript(base, dir string) string {
+	return fmt.Sprintf("git diff --name-only %[1]s -- %[2]s | head -n 1; git ls-files --others --exclude-standard -- %[2]s | head -n 1",
+		shellQuote(firstNonEmpty(base, "HEAD")), shellQuote(dir))
+}
+
 // keepWork stores the change of the work directory as a patch when the task
 // stops before its checks pass. The branch of the task gets only a checked
 // change, so without this patch a person who decides on the task cannot see
@@ -778,8 +808,12 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 		output = done.Output
 	} else {
 		r.note(ctx, st, "Running "+command)
+		script, note := checkScript(command, r.touches(ctx, env, workdir, a.Vars["base_commit"], "magi/web/"), r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"])
+		if note != "" {
+			r.note(ctx, st, note)
+		}
 		var err error
-		if res, err = r.exec(ctx, env, workdir, command+" 2>&1", 30*60000); err != nil {
+		if res, err = r.exec(ctx, env, workdir, script+" 2>&1", 30*60000); err != nil {
 			return Result{}, err
 		}
 		output = string(res.Stdout) + string(res.Stderr)

@@ -616,6 +616,57 @@ these directories, and the cache can be written when it is in
 as the sandbox and the release build. An agent with `RUSTUP_HOME` in its
 own `env` keeps its settings.
 
+#### Browser of the browser tests
+
+The browser tests of the web client (`magi/web/*browser_test.go`) need
+Chromium. The guest root of a task VM is a view of the host `/usr`. A
+Chrome in `/opt` (for example `/usr/bin/google-chrome-stable`, a wrapper
+of `/opt/google/chrome`) does not start in a task VM. Thus
+`tools/install-runner-tools.sh` puts a browser in `TOOLS/browser`, and
+`TOOLS/browser/chrome` is the browser:
+
+- On linux/amd64, the script installs `chrome-headless-shell` of Chrome
+  for Testing (`CHS_VERSION`). It downloads the zip with curl, checks its
+  SHA-256 (`CHS_SHA`), and extracts it. It needs no Node.js.
+- On linux/arm64 and macOS, there is no such build. The script links a
+  Chromium of the system, for example `/usr/bin/chromium` on Debian. When
+  the system has no Chromium, the script installs no browser and tells
+  you. Then the browser tests skip on this runner.
+
+The browser needs shared libraries of the system (nss, atk, cups, drm,
+gbm, xkbcommon, pango, cairo, asound, and others). The script checks with
+`ldd` that each library is in `/usr`. When a library is missing, the
+script names it, and it gives the packages for Arch and Debian. Install
+these packages. Then run the script again.
+
+The runner sets `sandbox.env.MAGI_TEST_BROWSER` to `TOOLS/browser/chrome`
+when that file is in a directory of `sandbox.read_only`. The browser runs
+in the task VM through that directory, and the VM needs no `/opt`. A new
+configuration has `TOOLS/browser` in `sandbox.read_only`. To add it to a
+configuration that exists, add
+`~/.local/share/magi-runner-tools/browser` to `sandbox.read_only`. A
+`MAGI_TEST_BROWSER` in `sandbox.env` stays as it is.
+
+The check step of a change in `magi/web/` sets `MAGI_REQUIRE_BROWSER=1`
+when the runner has the browser. Then a browser test with no browser
+fails. It does not skip. On a runner with no browser, the step tells it in
+a note. `tools/check.sh` writes one line about the browser tests: run,
+run and required, or skipped.
+
+The work round of a task cannot install the browser: the sandbox of the
+task has no network to the downloads, and it cannot write TOOLS. After
+the merge of this change, do these steps on each runner:
+
+1. Run `tools/install-runner-tools.sh` on the runner.
+2. When the script names missing libraries, install their packages, and
+   run the script again.
+3. In a configuration that exists, add the browser directory to
+   `sandbox.read_only`.
+4. Restart the runner. It reads its configuration when it starts.
+
+The next check of a change in `magi/web/` then shows
+`browser tests: run and required` in its output.
+
 ### App build
 
 A runner with the Android toolchains can build the Android app of a

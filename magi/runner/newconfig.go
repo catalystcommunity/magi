@@ -53,6 +53,7 @@ func WriteNewConfig(path string, n NewConfig) (bool, error) {
 // with no standard library for the targets of the repository
 // (compose.RustTargets). TOOLS/cargo/bin is first on PATH, RUSTUP_HOME is
 // TOOLS/rustup, and CARGO_HOME is a cache that the sandbox can write.
+// TOOLS/browser is read-only, and MAGI_TEST_BROWSER is TOOLS/browser/chrome.
 func newConfigJSON(n NewConfig) ([]byte, error) {
 	conf := filepath.Join(n.Home, ".config", "magi-runner")
 	state := filepath.Join(n.Home, ".local", "share", "magi-runner", n.Host)
@@ -105,6 +106,12 @@ func newConfigJSON(n NewConfig) ([]byte, error) {
 			path = append(path, in(d, "bin"))
 			ro = append(ro, in(d))
 		}
+	}
+	// The browser of the browser tests of the web client: the guest root of a
+	// task VM has no /opt, so the Chrome of the host does not run there.
+	if has(in("browser", "chrome")) {
+		ro = append(ro, in("browser"))
+		env["MAGI_TEST_BROWSER"] = in("browser", "chrome")
 	}
 	if has(in("python", "bin", "python3")) {
 		path = append(path, in("python", "bin"))

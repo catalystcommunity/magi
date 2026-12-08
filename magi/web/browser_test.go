@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -157,8 +159,11 @@ func toneWAV() []byte {
 }
 
 // browser is a Chromium or Chrome that runs: a wrapper script without the
-// browser (as in some task environments) does not count.
-func browser() string {
+// browser (as in some task environments) does not count. With no browser
+// the test skips. With MAGI_REQUIRE_BROWSER=1 it fails: the runner sets it
+// in the check of a change of magi/web/, where a skip would look like a pass.
+func browser(t testing.TB) string {
+	t.Helper()
 	if b := os.Getenv("MAGI_TEST_BROWSER"); b != "" {
 		return b
 	}
@@ -174,7 +179,23 @@ func browser() string {
 			return p
 		}
 	}
+	const none = "no Chromium or Chrome (set MAGI_TEST_BROWSER; tools/install-runner-tools.sh installs one on a runner)"
+	if os.Getenv("MAGI_REQUIRE_BROWSER") == "1" {
+		t.Fatal(none + ", but MAGI_REQUIRE_BROWSER=1: the browser tests must run")
+	}
+	t.Skip(none)
 	return ""
+}
+
+// headlessFlag is the headless flag for the browser b. Chrome before 132
+// takes --headless as the old mode, so the tests ask for the new mode.
+// chrome-headless-shell of Chrome for Testing (the runner tools) is always
+// headless: it gets the plain flag, as Puppeteer gives it.
+func headlessFlag(b string) string {
+	if p, err := filepath.EvalSymlinks(b); err == nil && strings.Contains(filepath.Base(p), "headless-shell") {
+		return "--headless"
+	}
+	return "--headless=new"
 }
 
 // pageCases: the page renderer makes elements, not HTML: a script in the
@@ -294,10 +315,7 @@ func runInBrowser(t *testing.T, script string, flags ...string) string {
 // runInBrowserWith is runInBrowser with more handlers on the test server.
 func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Handler, flags ...string) string {
 	t.Helper()
-	b := browser()
-	if b == "" {
-		t.Skip("no Chromium or Chrome (set MAGI_TEST_BROWSER)")
-	}
+	b := browser(t)
 	h := Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
@@ -336,8 +354,12 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 		t.Fatal(err)
 	}
 	defer func() { time.Sleep(200 * time.Millisecond); os.RemoveAll(profile) }()
-	args := append([]string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-		"--user-data-dir=" + profile}, flags...)
+	// A task VM has no GPU, and its /dev/shm can be small or missing. The
+	// sandbox of Chromium needs user namespaces, which a task VM or a
+	// sandbox can lack. The browser loads only the pages of this test
+	// server, so --no-sandbox is safe here. Use it only in this harness.
+	args := append([]string{headlessFlag(b), "--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--no-first-run",
+		"--no-default-browser-check", "--user-data-dir=" + profile}, flags...)
 	cmd := exec.CommandContext(ctx, b, append(args, srv.URL+"/test")...)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("%s: %v", b, err)
@@ -348,5 +370,82 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 		return got
 	case <-time.After(30 * time.Second):
 		return "no result in 30 s"
+	}
+}
+
+// endTB records how browser ends a test, and does not end this test.
+type endTB struct {
+	testing.TB
+	fatal, skip string
+}
+
+func (e *endTB) Helper() {}
+func (e *endTB) Fatal(args ...any) {
+	e.fatal = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+func (e *endTB) Skip(args ...any) {
+	e.skip = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+// browserOf calls browser with an endTB in a goroutine of its own: Fatal
+// and Skip end that goroutine, as they end a test.
+func browserOf(t *testing.T) (string, *endTB) {
+	e := &endTB{TB: t}
+	done := make(chan string)
+	go func() {
+		b := ""
+		defer func() { done <- b }()
+		b = browser(e)
+	}()
+	return <-done, e
+}
+
+// With no browser, a browser test skips. With MAGI_REQUIRE_BROWSER=1 it
+// fails with the reason: the check of a change of magi/web/ must not show
+// a skip as a pass. A wrapper without its browser is no browser.
+func TestBrowserRequired(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "google-chrome-stable"), []byte("#!/bin/sh\nexec /opt/no-such-dir/chrome \"$@\"\n"), 0o755)
+	t.Setenv("PATH", bin)
+	t.Setenv("MAGI_TEST_BROWSER", "")
+
+	t.Setenv("MAGI_REQUIRE_BROWSER", "1")
+	b, e := browserOf(t)
+	if b != "" || e.skip != "" || !strings.Contains(e.fatal, "no Chromium or Chrome") || !strings.Contains(e.fatal, "MAGI_REQUIRE_BROWSER=1: the browser tests must run") {
+		t.Fatalf("required, no browser: browser %q, fatal %q, skip %q", b, e.fatal, e.skip)
+	}
+
+	t.Setenv("MAGI_REQUIRE_BROWSER", "")
+	b, e = browserOf(t)
+	if b != "" || e.fatal != "" || !strings.HasPrefix(e.skip, "no Chromium or Chrome (set MAGI_TEST_BROWSER") {
+		t.Fatalf("not required, no browser: browser %q, fatal %q, skip %q", b, e.fatal, e.skip)
+	}
+
+	t.Setenv("MAGI_REQUIRE_BROWSER", "1")
+	t.Setenv("MAGI_TEST_BROWSER", "/tools/browser/chrome")
+	if b, e = browserOf(t); b != "/tools/browser/chrome" || e.fatal != "" || e.skip != "" {
+		t.Fatalf("MAGI_TEST_BROWSER: browser %q, fatal %q, skip %q", b, e.fatal, e.skip)
+	}
+}
+
+// chrome-headless-shell (through the link of the runner tools) gets the
+// plain headless flag; other browsers get the new headless mode.
+func TestHeadlessFlag(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "chrome-headless-shell-linux64", "chrome-headless-shell")
+	os.MkdirAll(filepath.Dir(shell), 0o755)
+	os.WriteFile(shell, nil, 0o755)
+	link := filepath.Join(dir, "chrome")
+	if err := os.Symlink("chrome-headless-shell-linux64/chrome-headless-shell", link); err != nil {
+		t.Fatal(err)
+	}
+	chromium := filepath.Join(dir, "chromium")
+	os.WriteFile(chromium, nil, 0o755)
+	for b, want := range map[string]string{link: "--headless", shell: "--headless", chromium: "--headless=new", "/no/such/chrome": "--headless=new"} {
+		if got := headlessFlag(b); got != want {
+			t.Errorf("headlessFlag(%s) = %s, want %s", b, got, want)
+		}
 	}
 }

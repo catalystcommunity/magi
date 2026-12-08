@@ -80,6 +80,17 @@ Run `tools/gen.sh` after a contract change. It regenerates Go code,
   starts a throwaway PostgreSQL and sets the variable.
 - Test through the real HTTP transport with a generated client at least once
   per operation. A direct handler test does not find a missing dispatch entry.
+- A test that needs a browser uses `runInBrowser` of
+  `magi/web/browser_test.go`. The test gets the browser from
+  `MAGI_TEST_BROWSER`, or it finds Chromium or Chrome on the PATH. With no
+  browser, the test skips. With `MAGI_REQUIRE_BROWSER=1`, the test fails
+  with the reason. The runner sets `MAGI_TEST_BROWSER` to the browser of
+  the runner tools. It sets `MAGI_REQUIRE_BROWSER=1` in the check of a
+  change in `magi/web/` (`magi/README.md`, "Browser of the browser
+  tests"). The harness starts the browser with `--disable-gpu`,
+  `--disable-dev-shm-usage`, and `--no-sandbox`: a task VM can have no
+  user namespaces for the sandbox of Chromium. Use `--no-sandbox` only in
+  the test harness.
 
 ## Images
 
