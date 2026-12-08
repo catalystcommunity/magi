@@ -76,7 +76,12 @@ person can make such a list with no Magi.
       to its next model (`inference` in `contracts/models.csil`,
       `magi/compose/placement.go`; `docs/models.md`, "Placement";
       `tools/models.py convert`; `magi admin models`).
-- [ ] Magi makes the placement from the roles and the reports of the
-      hosts, and makes a new one when a host leaves.
+- [x] Magi makes the placement from the roles and the reports of the
+      hosts, and makes a new one when a host leaves. The placement
+      controller places the model of each role in the order of
+      importance, learns the memory of each model from the hosts
+      (`measure`), and repairs a host that leaves; the admin view shows
+      the placement (`magi/compose/placectl.go`; `docs/models.md`,
+      "Placement controller").
 - [ ] The scoring head for the host question runs on a GPU that Magi
       selected, with the adapter as the fallback.

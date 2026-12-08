@@ -14,6 +14,7 @@ Contract: `contracts/models.csil`, service `ModelService`. Design:
 | --- | --- | --- |
 | `put_model`, `delete_model` | `models:admin` | Adds, replaces, or removes a model |
 | `score` | `models:admin` | Adds or replaces scores and calibrations (an eval result) |
+| `measure` | `models:measure` or `models:admin` | Records the GPU memory that a host measured for the engine of a model ("Models of the inference hosts") |
 | `put_task` | `models:admin` | Sets the default selector of a task |
 | `get_model`, `list_models`, `get_task`, `list_tasks` | any valid token | Reads |
 | `select` | any valid token | The models for a task and a selector, in order, with a reason for each |
@@ -58,6 +59,22 @@ A model that an inference host runs has `inference` and no
 
 `inference.host` names the one host of a model that can run only there
 (a pin).
+
+`measure` records a GPU memory measure of the engine of a model. Magi
+sends it when a host reports the memory of a ready engine:
+
+- When the model has `need_mib` and no `need_measured`, an operator set
+  the need by hand. `measure` does not change it.
+- Else the catalog keeps the highest measure of the last 7 days in
+  `need_measured` (`mib`, `at_ms`), and it sets `need_mib` to that
+  measure plus 512 MiB. A lower measure replaces a measure that is older
+  than 7 days.
+- `measure` refuses a model with no `inference` (400), and a model that
+  is not there (404).
+
+A task default can have `importance`: the order of the roles when Magi
+places the models on the hosts (`docs/models.md`, "Placement
+controller").
 
 ## Keys
 

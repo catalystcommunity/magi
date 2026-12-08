@@ -1,0 +1,957 @@
+package compose
+
+import (
+	"context"
+	"fmt"
+	"hash/fnv"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
+	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
+)
+
+// The placement controller (decision record 0016). Code, not a model,
+// decides which host runs which model. A role is a task of the model
+// catalog; its route is the models of the task in order. In each round,
+// for each role in the order of importance, the controller keeps the
+// first model of the route that a host has loaded, or it loads one on a
+// host with room:
+//
+//   - It keeps each engine that serves a role. It makes a host stop an
+//     engine only for a more important role (the host stops idle engines,
+//     the least recently used first, so a load that needs a stop must
+//     find only engines of less important roles).
+//   - It sends one load at a time to each host. The memory of a load that
+//     waits for a host is not free for a less important role.
+//   - A host that is busy with the work of its owner gets no load, and its
+//     models do not serve a role.
+//   - A model of a decision role runs on a GPU: no provider, no agent, no
+//     host without a GPU.
+//
+// A host that leaves while it served a role that then has no loaded model
+// is an incident (decision record 0015); so is a decision role with no GPU
+// model. The loads of the controller are the repair. The controller does
+// not move a model back when the host returns: a loaded model that serves
+// stays.
+
+const (
+	// placeEvery is the time between two rounds when no host changes.
+	placeEvery = time.Minute
+	// hostGone: a host with no report for this long left.
+	hostGone = 2 * time.Minute
+	// placeHold is the hold of a load of the controller. The controller
+	// loads the engine again when less than placeRefresh of its hold is
+	// left, so that a role with no requests keeps its model.
+	placeHold    = time.Hour
+	placeRefresh = 30 * time.Minute
+	// A model with no need in the catalog gets its first placement only on
+	// a GPU that uses at most emptyGPUMib (a screen uses some memory), with
+	// room for its file and fileMarginMib.
+	emptyGPUMib   = 1024
+	fileMarginMib = 2048
+	// measureAgain: Magi sends a measure that is not higher than the one of
+	// the catalog again after this time, so that the catalog keeps a
+	// recent one.
+	measureAgain = 24 * time.Hour
+	// placeKeep is the number of moves and incidents that the admin view
+	// shows.
+	placeKeep = 20
+)
+
+// The default importance of the roles (TaskDefault importance).
+const (
+	importanceDecide     = 100
+	importancePersona    = 80
+	importanceNotes      = 60
+	importanceBackground = 20
+)
+
+// roleImportance gives the importance of a task: its own, or the default
+// for its name. The backup model of a code change runs for one round
+// after a failure: a request loads it, and it holds no GPU before.
+func roleImportance(t modelsapi.TaskDefault) uint64 {
+	switch {
+	case t.Importance != nil:
+		return *t.Importance
+	case decisionRole(t.Task):
+		return importanceDecide
+	case t.Task == "persona-turn" || strings.HasPrefix(t.Task, "persona."):
+		return importancePersona
+	case t.Task == "note-taker":
+		return importanceNotes
+	case t.Task == "step."+CodeChange+".backup":
+		return 0
+	}
+	return importanceBackground
+}
+
+// decisionRole tells if task is a decision task ("decide",
+// "decide.host"): its model must run on a GPU.
+func decisionRole(task string) bool {
+	return task == DecisionTask || strings.HasPrefix(task, DecisionTask+".")
+}
+
+// placeRole is a role with its route.
+type placeRole struct {
+	task       string
+	importance uint64
+	route      []modelsapi.Model
+}
+
+// routeItem is a model of a route that the controller can use: a model of
+// the inference hosts (pm), or a provider (pm nil).
+type routeItem struct {
+	name  string
+	pm    *placedModel
+	agent bool
+}
+
+// items gives the models of the route of r that the controller considers.
+// A decision role uses only the models of the inference hosts that are not
+// agents, and only on a GPU. Another role ends its list at its first
+// provider: the models after it get no request while it answers.
+func (r placeRole) items() []routeItem {
+	var out []routeItem
+	for _, m := range r.route {
+		pm := placedOf(m)
+		agent := slices.Contains(m.Tags, "agent")
+		if decisionRole(r.task) {
+			if pm == nil || agent {
+				continue
+			}
+			pm.GPU = true
+		}
+		out = append(out, routeItem{name: m.Name, pm: pm, agent: agent})
+		if pm == nil {
+			break
+		}
+	}
+	return out
+}
+
+// placeAt is where a role was served.
+type placeAt struct{ model, host string }
+
+// placeIncident is a health incident of the placement.
+type placeIncident struct {
+	subject, message string
+	since, ended     time.Time
+	// roles had no loaded model at the start of the incident.
+	roles  []string
+	repair []string
+	// told: the admins got the notice; toldEnd: the notice of its end.
+	told, toldEnd bool
+}
+
+// placeState is the state of the placement controller. Its zero value is
+// ready for use.
+type placeState struct {
+	mu sync.Mutex
+	// first and at are the times of the first and of the last round.
+	first, at time.Time
+	roles     []magiapi.AdminRolePlacement
+	// served is the model and the host of each role that had a model
+	// loaded or loading in the last round.
+	served map[string]placeAt
+	// hosts are the hosts that reported, and did not leave since.
+	hosts     map[string]bool
+	moves     []magiapi.AdminPlacementMove
+	incidents []*placeIncident
+	// measureDenied: the catalog refused a measure (the token of Magi has
+	// no models:measure); the log told it one time.
+	measureDenied bool
+}
+
+// placeHost is a host in the plan of one round.
+type placeHost struct {
+	name string
+	st   hostStatus
+	// free is the free GPU memory, less the memory of the engines that
+	// start and of the loads of this round or that wait for the host.
+	free  uint64
+	known bool
+	// loading: a load runs on the host, or the round sends one.
+	loading bool
+	// uses is the importance of the most important role of each engine,
+	// by its base model.
+	uses map[string]uint64
+	// planned are the engines of the loads of this round ("loading") and
+	// of the loads that wait for the host ("waiting"), by base model. A
+	// second role of the same engine needs no more memory.
+	planned map[string]string
+}
+
+// placeLoad is a load that the round sends.
+type placeLoad struct {
+	role, host, reason string
+	pm                 placedModel
+	// refresh: the engine is ready; the load renews its hold.
+	refresh bool
+}
+
+// placePlan is the result of the plan of one round.
+type placePlan struct {
+	roles []magiapi.AdminRolePlacement
+	loads []placeLoad
+}
+
+// planner makes the plan of one round.
+type planner struct {
+	hosts map[string]*placeHost
+	names []string
+	// last is where each role was served in the last round, and left the
+	// hosts that left with the reason.
+	last map[string]placeAt
+	left map[string]string
+	now  time.Time
+}
+
+func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map[string]string, loadRuns func(string) bool, now time.Time) *planner {
+	p := &planner{hosts: map[string]*placeHost{}, last: last, left: left, now: now}
+	for name, st := range reports {
+		h := &placeHost{name: name, st: st, uses: map[string]uint64{}, planned: map[string]string{}}
+		h.free, h.known = freeMib(st.Status)
+		for _, e := range st.Engines {
+			if e.State == "starting" {
+				h.loading = true
+				h.free -= min(h.free, deref(e.NeedMib))
+			}
+		}
+		h.loading = h.loading || len(st.Downloads) > 0 || loadRuns(name)
+		p.hosts[name] = h
+	}
+	p.names = slices.Sorted(maps.Keys(p.hosts))
+	return p
+}
+
+// loaded tells the state of pm on h: "ready", "loading", or "" when the
+// host does not serve it. A host of the earlier program (one engine at a
+// time) gets no placement. A busy host serves no role.
+func (h *placeHost) loaded(pm placedModel) string {
+	if h.st.earlier || hostBusy(h.st.Status) || (pm.Pin != "" && pm.Pin != h.name) || (pm.GPU && !hasGPU(h.st.Status)) {
+		return ""
+	}
+	e, ok := engineFor(h.st.Status, pm.Model)
+	if !ok {
+		// An agent: a model name of the host with no engine.
+		if slices.Contains(h.st.Models, pm.Model) {
+			return "ready"
+		}
+		return ""
+	}
+	switch e.State {
+	case "ready":
+		return "ready"
+	case "starting":
+		return "loading"
+	}
+	return ""
+}
+
+// live tells if an engine of the host runs, starts, or stops.
+func (h *placeHost) live() bool {
+	return slices.ContainsFunc(h.st.Engines, func(e inferenceapi.EngineStatus) bool { return e.State != "off" })
+}
+
+// room tells if h can start the engine e of pm for a role of importance,
+// and if the host must stop idle engines for it; else why not.
+func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance uint64) (stops, ok bool, why string) {
+	if pm.NeedMib == 0 {
+		return false, h.empty(pm, e), "the need of the model is not known, and no GPU is empty with room for its file"
+	}
+	if !h.known {
+		return false, false, "the host reports no GPU memory"
+	}
+	if h.free >= pm.NeedMib {
+		return false, true, ""
+	}
+	// The host stops idle engines, the least recently used first, and
+	// never one with a request in flight. Each engine that it can stop
+	// must serve only less important roles. The first engine can be held
+	// by the host (keep_warm): its memory does not count.
+	var spare uint64
+	for i, o := range h.st.Engines {
+		if o.Model == e.Model || o.State != "ready" || o.InFlight > 0 {
+			continue
+		}
+		if h.uses[o.Model] >= importance {
+			return false, false, fmt.Sprintf("%d MiB free of %d MiB, and %s serves a role of the same or more importance", h.free, pm.NeedMib, o.Model)
+		}
+		if i > 0 {
+			spare += engineMib(o)
+		}
+	}
+	if h.free+spare >= pm.NeedMib {
+		return true, true, ""
+	}
+	return false, false, fmt.Sprintf("%d MiB free of %d MiB", h.free+spare, pm.NeedMib)
+}
+
+// empty tells if the host can start e of a model with no known need: the
+// host runs no engine (the host runs an engine of unknown need alone),
+// and one GPU is empty with room for the model file and a margin.
+func (h *placeHost) empty(pm placedModel, e inferenceapi.EngineStatus) bool {
+	if h.live() {
+		return false
+	}
+	var size uint64
+	if pm.File != nil {
+		size = pm.File.Size
+	}
+	for _, f := range h.st.ModelFiles {
+		if size == 0 && slices.Contains(f.Engines, e.Model) {
+			size = f.Size
+		}
+	}
+	if size == 0 {
+		return false
+	}
+	fileMib := (size + 1<<20 - 1) >> 20
+	return slices.ContainsFunc(h.st.Gpus, func(g inferenceapi.Gpu) bool {
+		return g.UsedMib != nil && *g.UsedMib <= emptyGPUMib && deref(g.TotalMib) >= fileMib+fileMarginMib
+	})
+}
+
+// reason tells why role needs a load.
+func (p *planner) reason(role string) string {
+	was, ok := p.last[role]
+	if !ok {
+		return "first placement"
+	}
+	if why := p.left[was.host]; why != "" {
+		return fmt.Sprintf("host %s left: %s", was.host, why)
+	}
+	if h, ok := p.hosts[was.host]; ok && hostBusy(h.st.Status) {
+		return fmt.Sprintf("host %s is busy with the work of its owner", was.host)
+	}
+	return fmt.Sprintf("%s stopped on %s", was.model, was.host)
+}
+
+// plan places the roles, the most important first.
+func (p *planner) plan(roles []placeRole) placePlan {
+	var out placePlan
+	views := make([]magiapi.AdminRolePlacement, len(roles))
+	served := make([]bool, len(roles))
+	// First the roles that a loaded model serves: they keep it.
+	for i, r := range roles {
+		views[i] = magiapi.AdminRolePlacement{Role: r.task, Importance: r.importance, State: "none"}
+		if r.importance == 0 {
+			views[i].State = "on_demand"
+			served[i] = true
+			continue
+		}
+		for _, it := range r.items() {
+			if it.pm == nil {
+				break
+			}
+			host, state := p.loadedOn(r.task, *it.pm)
+			if state == "" {
+				continue
+			}
+			views[i].State, views[i].Model, views[i].Host = state, ptr(it.name), ptr(host)
+			h := p.hosts[host]
+			if e, ok := engineFor(h.st.Status, it.pm.Model); ok {
+				h.uses[e.Model] = max(h.uses[e.Model], r.importance)
+			}
+			served[i] = true
+			break
+		}
+	}
+	// Then a load for each other role, in the order of importance.
+	for i, r := range roles {
+		if served[i] {
+			continue
+		}
+		var whys []string
+		for _, it := range r.items() {
+			if it.pm == nil {
+				views[i].State, views[i].Model = "provider", ptr(it.name)
+				break
+			}
+			if it.agent {
+				whys = append(whys, it.name+": its host does not serve it")
+				continue
+			}
+			host, state, l, why := p.place(r, *it.pm)
+			if why != "" {
+				whys = append(whys, it.name+": "+why)
+				continue
+			}
+			views[i].State, views[i].Model, views[i].Host = state, ptr(it.name), ptr(host)
+			if state == "waiting" {
+				views[i].Reason = ptr("the host loads a different model now")
+			}
+			if l != nil {
+				views[i].Reason = ptr(l.reason)
+				out.loads = append(out.loads, *l)
+			}
+			break
+		}
+		if views[i].State == "none" {
+			if len(whys) == 0 {
+				whys = []string{"the route has no model of the inference hosts"}
+				if decisionRole(r.task) {
+					whys = []string{"the route has no GPU model"}
+				}
+			}
+			views[i].Reason = ptr(strings.Join(whys, "; "))
+		}
+	}
+	// A ready engine of a role keeps its hold.
+	for _, v := range views {
+		if v.State != "ready" || v.Host == nil {
+			continue
+		}
+		h := p.hosts[*v.Host]
+		pm := p.routeModel(roles, v)
+		if pm == nil || h.loading || h.st.earlier {
+			continue
+		}
+		e, ok := engineFor(h.st.Status, pm.Model)
+		if !ok || e.HoldUntilMs == nil || time.UnixMilli(int64(*e.HoldUntilMs)).Sub(p.now) >= placeRefresh {
+			continue
+		}
+		h.loading = true
+		out.loads = append(out.loads, placeLoad{role: v.Role, host: h.name, pm: *pm, reason: "hold", refresh: true})
+	}
+	out.roles = views
+	return out
+}
+
+// routeModel gives the placed model of the view of a role.
+func (p *planner) routeModel(roles []placeRole, v magiapi.AdminRolePlacement) *placedModel {
+	for _, r := range roles {
+		if r.task != v.Role {
+			continue
+		}
+		for _, it := range r.items() {
+			if it.pm != nil && it.name == deref(v.Model) {
+				return it.pm
+			}
+		}
+	}
+	return nil
+}
+
+// loadedOn gives the host that serves pm for role, and the state there:
+// the host of the last round when it is still ready there, so that the
+// role does not move back to a host that returns; else a ready host
+// first.
+func (p *planner) loadedOn(role string, pm placedModel) (string, string) {
+	if was, ok := p.last[role]; ok {
+		if h := p.hosts[was.host]; h != nil && h.loaded(pm) == "ready" {
+			return was.host, "ready"
+		}
+	}
+	host, state := "", ""
+	for _, name := range p.names {
+		switch p.hosts[name].loaded(pm) {
+		case "ready":
+			return name, "ready"
+		case "loading":
+			if host == "" {
+				host, state = name, "loading"
+			}
+		}
+	}
+	return host, state
+}
+
+// place finds a host for a load of pm for role r, and the state of the
+// role: "loading" (l is the load, or nil when the load of a more
+// important role starts the same engine) or "waiting" (the best host
+// loads a different model now; the memory stays for this role). why: no
+// host can load it.
+func (p *planner) place(r placeRole, pm placedModel) (host, state string, l *placeLoad, why string) {
+	type cand struct {
+		h     *placeHost
+		stops bool
+	}
+	var cands []cand
+	var whys []string
+	for _, name := range p.names {
+		h := p.hosts[name]
+		if pm.Pin != "" && name != pm.Pin {
+			continue
+		}
+		e, ok := engineFor(h.st.Status, pm.Model)
+		if ok && h.planned[e.Model] != "" && (!pm.GPU || hasGPU(h.st.Status)) {
+			return name, h.planned[e.Model], nil, ""
+		}
+	}
+	for _, name := range p.names {
+		h := p.hosts[name]
+		if pm.Pin != "" && name != pm.Pin {
+			continue
+		}
+		e, ok := engineFor(h.st.Status, pm.Model)
+		switch {
+		case h.st.earlier || !ok:
+			continue
+		case hostBusy(h.st.Status):
+			whys = append(whys, name+" is busy")
+			continue
+		case pm.GPU && !hasGPU(h.st.Status):
+			whys = append(whys, name+" has no GPU")
+			continue
+		case e.State != "off":
+			whys = append(whys, fmt.Sprintf("the engine on %s is %s", name, e.State))
+			continue
+		}
+		stops, ok, why := h.room(pm, e, r.importance)
+		if !ok {
+			whys = append(whys, name+": "+why)
+			continue
+		}
+		cands = append(cands, cand{h, stops})
+	}
+	if len(cands) == 0 {
+		if len(whys) == 0 {
+			return "", "", nil, "no host has an engine for it"
+		}
+		return "", "", nil, strings.Join(whys, ", ")
+	}
+	sort.SliceStable(cands, func(a, b int) bool {
+		ca, cb := cands[a], cands[b]
+		if ca.h.loading != cb.h.loading {
+			return !ca.h.loading
+		}
+		if ca.stops != cb.stops {
+			return !ca.stops
+		}
+		return ca.h.free > cb.h.free
+	})
+	c := cands[0]
+	// The memory of the load, or of the load that waits, is not free for
+	// a less important role. A model with no known need runs alone.
+	if pm.NeedMib == 0 {
+		c.h.free = 0
+	} else {
+		c.h.free -= min(c.h.free, pm.NeedMib)
+	}
+	e, _ := engineFor(c.h.st.Status, pm.Model)
+	c.h.uses[e.Model] = max(c.h.uses[e.Model], r.importance)
+	if c.h.loading {
+		c.h.planned[e.Model] = "waiting"
+		return c.h.name, "waiting", nil, ""
+	}
+	c.h.loading, c.h.planned[e.Model] = true, "loading"
+	load := &placeLoad{role: r.task, host: c.h.name, pm: pm, reason: p.reason(r.task)}
+	if c.stops {
+		load.reason += "; the host stops idle engines of less important roles"
+	}
+	return c.h.name, "loading", load, ""
+}
+
+// placeReports gives the reports of the hosts for the placement, and the
+// hosts that left with the reason. A host that did not answer the last
+// call keeps its last report for hostGone: a short break moves nothing.
+func (ih *InferenceHosts) placeReports(ctx context.Context) (map[string]hostStatus, map[string]string) {
+	cur := ih.current(ctx)
+	now := ih.clock()
+	connected := map[string]bool{}
+	for _, a := range ih.Pool.Agents() {
+		connected[a.Name] = a.Connected
+	}
+	ih.mu.Lock()
+	defer ih.mu.Unlock()
+	left := map[string]string{}
+	for h, r := range ih.last {
+		_, ok := cur[h]
+		switch {
+		case !connected[h]:
+			left[h] = "the connection ended"
+			delete(cur, h)
+		case !ok && now.Sub(r.at) >= hostGone:
+			left[h] = "no report for 2 minutes"
+		case !ok:
+			cur[h] = r.st
+		}
+	}
+	return cur, left
+}
+
+// PlaceWatch runs the placement controller each minute, and when a host
+// connects, leaves, or reports a change, until ctx ends.
+func (s *System) PlaceWatch(ctx context.Context) {
+	ih := s.InferenceHosts
+	if ih == nil || ih.Pool == nil || s.Router == nil || s.Router.Catalog == nil {
+		return
+	}
+	t := time.NewTicker(placeEvery)
+	defer t.Stop()
+	for {
+		s.placeRound(ctx, s.callNotice)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-ih.changes():
+		}
+	}
+}
+
+// placeRound is one round of the placement controller: it learns the
+// memory needs, places the roles, sends the loads, and tells the admins
+// the incidents and their ends.
+func (s *System) placeRound(ctx context.Context, tell func(context.Context, string, callNotice) error) {
+	ih, r := s.InferenceHosts, s.Router
+	reports, left := ih.placeReports(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	now := ih.clock()
+	cctx, cancel := r.ctx(ctx)
+	ml, err := r.Catalog.ListModels(cctx, modelsapi.ListModelsRequest{IncludeDisabled: ptr(true)})
+	cancel()
+	if err != nil {
+		s.Log.Warn("placement: model catalog", "err", err)
+		return
+	}
+	s.learnNeeds(ctx, reports, ml.Models, now)
+	roles, err := s.placeRoles(ctx)
+	if err != nil {
+		s.Log.Warn("placement: model catalog", "err", err)
+		return
+	}
+	pc := &s.placing
+	pc.mu.Lock()
+	last := maps.Clone(pc.served)
+	pc.mu.Unlock()
+	p := ih.placer()
+	plan := newPlanner(reports, last, left, func(host string) bool {
+		l := p.hostLock(host)
+		if !l.TryLock() {
+			return true
+		}
+		l.Unlock()
+		return false
+	}, now).plan(roles)
+	var moves []magiapi.AdminPlacementMove
+	for _, l := range plan.loads {
+		err := ih.placeLoad(ctx, l)
+		if l.refresh {
+			if err != nil {
+				s.Log.Warn("placement: hold", "host", l.host, "model", l.pm.Name, "err", err)
+			}
+			continue
+		}
+		mv := magiapi.AdminPlacementMove{AtMs: uint64(now.UnixMilli()), Role: l.role, Model: l.pm.Name, Host: l.host, Reason: l.reason}
+		if err != nil {
+			mv.Error = ptr(err.Error())
+			s.Log.Warn("placement: load", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason, "err", err)
+		} else {
+			s.Log.Info("placement: load", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason)
+		}
+		moves = append(moves, mv)
+	}
+	s.notePlacement(now, reports, left, plan.roles, moves)
+	s.placeNotices(ctx, tell)
+}
+
+// placeLoad sends one load of the controller. It does not wait for the
+// engine: the next rounds see it. A load of a request on the same host
+// at this moment makes it skip this one.
+func (ih *InferenceHosts) placeLoad(ctx context.Context, l placeLoad) error {
+	lock := ih.placer().hostLock(l.host)
+	if !lock.TryLock() {
+		return fmt.Errorf("a different load runs on %s", l.host)
+	}
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, ih.wait())
+	defer cancel()
+	req, err := inferenceapi.EncodeLoadRequest(inferenceapi.LoadRequest{Model: l.pm.Model, HoldSeconds: ptr(uint64(placeHold.Seconds())), File: l.pm.File})
+	if err != nil {
+		return err
+	}
+	// The key of the hosts, never a token of the context.
+	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(l.host), "load", req)
+	if err != nil {
+		return err
+	}
+	ih.note(l.host, st)
+	return nil
+}
+
+// placeRoles gives the roles with their routes: the tasks of the catalog,
+// the most important first, then by name.
+func (s *System) placeRoles(ctx context.Context) ([]placeRole, error) {
+	r := s.Router
+	cctx, cancel := r.ctx(ctx)
+	ts, err := r.Catalog.ListTasks(cctx, modelsapi.ListTasksRequest{})
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	var roles []placeRole
+	for _, t := range ts.Tasks {
+		role := placeRole{task: t.Task, importance: roleImportance(t)}
+		if role.importance > 0 {
+			cctx, cancel := r.ctx(ctx)
+			res, err := r.Catalog.Select(cctx, modelsapi.SelectRequest{Task: ptr(t.Task)})
+			cancel()
+			if err != nil {
+				return nil, err
+			}
+			for _, c := range res.Candidates {
+				role.route = append(role.route, c.Model)
+			}
+		}
+		roles = append(roles, role)
+	}
+	sort.SliceStable(roles, func(a, b int) bool {
+		if roles[a].importance != roles[b].importance {
+			return roles[a].importance > roles[b].importance
+		}
+		return roles[a].task < roles[b].task
+	})
+	return roles, nil
+}
+
+// learnNeeds records the GPU memory of each ready engine for the models
+// of the catalog that the engine serves (measure). The catalog keeps the
+// highest recent measure, and it does not change a need that an operator
+// set by hand: Magi does not send a measure for such a model.
+func (s *System) learnNeeds(ctx context.Context, reports map[string]hostStatus, models []modelsapi.Model, now time.Time) {
+	high := map[string]uint64{}
+	for _, st := range reports {
+		for _, e := range st.Engines {
+			if e.State != "ready" || deref(e.UsedMib) == 0 {
+				continue
+			}
+			for _, n := range e.Models {
+				high[n] = max(high[n], *e.UsedMib)
+			}
+		}
+	}
+	r := s.Router
+	for _, m := range models {
+		in, mib := m.Inference, high[m.Endpoint.Model]
+		if in == nil || mib == 0 || (in.NeedMib != nil && in.NeedMeasured == nil) {
+			continue
+		}
+		if mm := in.NeedMeasured; mm != nil && mib <= mm.Mib && now.Sub(time.UnixMilli(int64(mm.AtMs))) < measureAgain {
+			continue
+		}
+		cctx, cancel := r.ctx(ctx)
+		got, err := r.Catalog.Measure(cctx, modelsapi.MeasureRequest{Name: m.Name, Mib: mib})
+		cancel()
+		if rpc.CodeOf(err) == 403 {
+			// The same refusal for each model: one line in the log.
+			pc := &s.placing
+			pc.mu.Lock()
+			told := pc.measureDenied
+			pc.measureDenied = true
+			pc.mu.Unlock()
+			if !told {
+				s.Log.Warn("placement: the catalog refuses the measures; the service token of Magi needs models:measure", "err", err)
+			}
+			return
+		}
+		if err != nil {
+			s.Log.Warn("placement: measure", "model", m.Name, "err", err)
+			continue
+		}
+		if got.Inference != nil {
+			s.Log.Info("placement: measure", "model", m.Name, "mib", mib, "need_mib", deref(got.Inference.NeedMib))
+		}
+	}
+}
+
+// notePlacement keeps the result of a round, and opens and ends the
+// incidents.
+func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, left map[string]string, roles []magiapi.AdminRolePlacement, moves []magiapi.AdminPlacementMove) {
+	pc := &s.placing
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	state := map[string]magiapi.AdminRolePlacement{}
+	for _, v := range roles {
+		state[v.Role] = v
+	}
+	if pc.hosts == nil {
+		pc.hosts = map[string]bool{}
+	}
+	// A host that left while it served a role that has no loaded model now.
+	for _, h := range slices.Sorted(maps.Keys(left)) {
+		if !pc.hosts[h] {
+			continue
+		}
+		delete(pc.hosts, h)
+		var lost []string
+		for role, at := range pc.served {
+			if at.host == h && state[role].State != "ready" {
+				lost = append(lost, role)
+			}
+		}
+		if len(lost) == 0 {
+			s.Log.Info("placement: inference host left; each of its roles has a loaded model", "host", h, "why", left[h])
+			continue
+		}
+		slices.Sort(lost)
+		pc.open(&placeIncident{subject: "inference/" + h, since: now, roles: lost,
+			message: fmt.Sprintf("Inference host %s left (%s). Roles with no loaded model: %s.", h, left[h], strings.Join(lost, ", "))})
+	}
+	for h := range reports {
+		pc.hosts[h] = true
+	}
+	// A decision role with no GPU model. After a start, the hosts connect
+	// in the first minutes.
+	if pc.first.IsZero() {
+		pc.first = now
+	}
+	if now.Sub(pc.first) >= claimOutage {
+		for _, v := range roles {
+			if !decisionRole(v.Role) || v.State != "none" || pc.openIncident("role/"+v.Role) != nil {
+				continue
+			}
+			pc.open(&placeIncident{subject: "role/" + v.Role, since: now, roles: []string{v.Role},
+				message: fmt.Sprintf("No GPU model of the decision role %s can be placed: %s.", v.Role, deref(v.Reason))})
+		}
+	}
+	// The loads of this round repair the open incidents; an incident ends
+	// when each of its roles has a loaded model.
+	for _, inc := range pc.incidents {
+		if !inc.ended.IsZero() {
+			continue
+		}
+		for _, mv := range moves {
+			if !slices.Contains(inc.roles, mv.Role) {
+				continue
+			}
+			line := fmt.Sprintf("load %s on %s for %s", mv.Model, mv.Host, mv.Role)
+			if mv.Error != nil {
+				line += " failed: " + *mv.Error
+			}
+			inc.repair = append(inc.repair, line)
+		}
+		if !slices.ContainsFunc(inc.roles, func(r string) bool { return state[r].State != "ready" }) {
+			inc.ended = now
+		}
+	}
+	// A role with no model now keeps the place where it was served last:
+	// the reason of its next load names it.
+	pc.at, pc.roles = now, roles
+	served := map[string]placeAt{}
+	for _, v := range roles {
+		if (v.State == "ready" || v.State == "loading") && v.Host != nil {
+			served[v.Role] = placeAt{model: deref(v.Model), host: *v.Host}
+		} else if at, ok := pc.served[v.Role]; ok {
+			served[v.Role] = at
+		}
+	}
+	pc.served = served
+	pc.moves = append(slices.Clone(moves), pc.moves...)
+	pc.moves = pc.moves[:min(len(pc.moves), placeKeep)]
+}
+
+// open adds an incident. pc.mu is held.
+func (pc *placeState) open(inc *placeIncident) {
+	pc.incidents = append([]*placeIncident{inc}, pc.incidents...)
+	// After the newest placeKeep, only the incidents that ended and that
+	// the admins heard about go.
+	keep := pc.incidents[:0]
+	for k, o := range pc.incidents {
+		if k < placeKeep || o.ended.IsZero() || !o.toldEnd {
+			keep = append(keep, o)
+		}
+	}
+	pc.incidents = keep
+}
+
+// openIncident gives the incident of subject that did not end, or nil.
+// pc.mu is held.
+func (pc *placeState) openIncident(subject string) *placeIncident {
+	for _, inc := range pc.incidents {
+		if inc.subject == subject && inc.ended.IsZero() {
+			return inc
+		}
+	}
+	return nil
+}
+
+// placeNotices tells the admins each new incident and each end, one
+// notice for each. A notice that an admin did not get goes again in the
+// next round; its key stops a second notice for the admins that got it.
+func (s *System) placeNotices(ctx context.Context, tell func(context.Context, string, callNotice) error) {
+	if ctx.Err() != nil || len(s.Cfg.Admins) == 0 {
+		return
+	}
+	type notice struct {
+		inc            *placeIncident
+		end            bool
+		title, urgency string
+		text           string
+	}
+	pc := &s.placing
+	pc.mu.Lock()
+	var ns []notice
+	for _, inc := range slices.Backward(pc.incidents) {
+		repair := "Repair: none yet. The placement controller tries again each minute."
+		if len(inc.repair) > 0 {
+			repair = "Repair: " + strings.Join(inc.repair, "; ") + "."
+		}
+		switch {
+		case !inc.told:
+			ns = append(ns, notice{inc: inc, title: incidentNotices["unhealthy"].title, urgency: "high", text: inc.message + "\n" + repair})
+		case !inc.ended.IsZero() && !inc.toldEnd:
+			ns = append(ns, notice{inc: inc, end: true, title: incidentNotices["recovered"].title, urgency: "low",
+				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair})
+		}
+	}
+	pc.mu.Unlock()
+	for _, n := range ns {
+		what := "health-placement"
+		if n.end {
+			what = "health-placement-back"
+		}
+		h := fnv.New64a()
+		fmt.Fprintf(h, "%s@%d", n.inc.subject, n.inc.since.UnixMilli())
+		sent := true
+		for _, admin := range s.Cfg.Admins {
+			if err := tell(ctx, admin, callNotice{title: n.title, urgency: n.urgency, text: n.text, key: fmt.Sprintf("%s:%x/%s", what, h.Sum64(), admin)}); err != nil {
+				s.Log.Warn("placement: notice", "err", err)
+				sent = false
+				break
+			}
+		}
+		if !sent {
+			continue
+		}
+		pc.mu.Lock()
+		if n.end {
+			n.inc.toldEnd = true
+		} else {
+			n.inc.told = true
+			// An incident that ended before its first notice needs no second
+			// one: the first has the repair.
+			n.inc.toldEnd = !n.inc.ended.IsZero()
+		}
+		pc.mu.Unlock()
+	}
+}
+
+// view gives the placement for the admin view.
+func (pc *placeState) view() magiapi.AdminPlacement {
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	out := magiapi.AdminPlacement{Roles: append([]magiapi.AdminRolePlacement{}, pc.roles...), Moves: append([]magiapi.AdminPlacementMove{}, pc.moves...),
+		Incidents: []magiapi.AdminPlacementIncident{}}
+	if !pc.at.IsZero() {
+		out.AtMs = ptr(uint64(pc.at.UnixMilli()))
+	}
+	for _, inc := range pc.incidents {
+		v := magiapi.AdminPlacementIncident{Subject: inc.subject, Message: inc.message, SinceMs: uint64(inc.since.UnixMilli()), Repair: append([]string{}, inc.repair...)}
+		if !inc.ended.IsZero() {
+			v.EndedMs = ptr(uint64(inc.ended.UnixMilli()))
+		}
+		out.Incidents = append(out.Incidents, v)
+	}
+	return out
+}

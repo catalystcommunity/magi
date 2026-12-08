@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminEntity, AdminFact, AdminGetRunOutputRequest, AdminGetRunRequest, AdminInferenceDownload, AdminInferenceEngine, AdminInferenceGpu, AdminInferenceHost, AdminInferenceHostsRequest, AdminInferenceHostsResponse, AdminInferenceStatus, AdminKnowledgeEntityRequest, AdminKnowledgeEntityResponse, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminModelFile, AdminModelHost, AdminPlacedModel, AdminReadChatRequest, AdminReadChatResponse, AdminRun, AdminRunSummary, AdminSearchKnowledgeRequest, AdminSearchKnowledgeResponse, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, DismissInjectionDetectionRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, InjectionDetection, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListInjectionDetectionsRequest, ListInjectionDetectionsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelFileRef, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutModelFilePartRequest, PutModelFilePartResponse, PutModelFileRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
+import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminEntity, AdminFact, AdminGetRunOutputRequest, AdminGetRunRequest, AdminInferenceDownload, AdminInferenceEngine, AdminInferenceGpu, AdminInferenceHost, AdminInferenceHostsRequest, AdminInferenceHostsResponse, AdminInferenceStatus, AdminKnowledgeEntityRequest, AdminKnowledgeEntityResponse, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminModelFile, AdminModelHost, AdminPlacedModel, AdminPlacement, AdminPlacementIncident, AdminPlacementMove, AdminReadChatRequest, AdminReadChatResponse, AdminRolePlacement, AdminRun, AdminRunSummary, AdminSearchKnowledgeRequest, AdminSearchKnowledgeResponse, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, DismissInjectionDetectionRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, InjectionDetection, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListInjectionDetectionsRequest, ListInjectionDetectionsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelFileRef, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutModelFilePartRequest, PutModelFilePartResponse, PutModelFileRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -4068,6 +4068,7 @@ export function toAdminPlacedModelCborValue(v: AdminPlacedModel): CborValue {
   csilMap.set("model", v.model);
   csilMap.set("enabled", v.enabled);
   if (v.needMib !== undefined) csilMap.set("need_mib", v.needMib);
+  if (v.needMeasured !== undefined) csilMap.set("need_measured", v.needMeasured);
   return csilMap;
 }
 
@@ -4078,6 +4079,7 @@ export function fromAdminPlacedModelCborValue(value: CborValue): AdminPlacedMode
     enabled: asBool(requireKey(value, "enabled")),
     pin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pin")),
     needMib: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "need_mib")),
+    needMeasured: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "need_measured")),
     hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminModelHostCborValue(csilE)),
   };
 }
@@ -4090,11 +4092,126 @@ export function fromAdminPlacedModelCbor(bytes: Uint8Array): AdminPlacedModel {
   return fromAdminPlacedModelCborValue(decode(bytes));
 }
 
+export function toAdminRolePlacementCborValue(v: AdminRolePlacement): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.host !== undefined) csilMap.set("host", v.host);
+  csilMap.set("role", v.role);
+  if (v.model !== undefined) csilMap.set("model", v.model);
+  csilMap.set("state", v.state);
+  if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  csilMap.set("importance", v.importance);
+  return csilMap;
+}
+
+export function fromAdminRolePlacementCborValue(value: CborValue): AdminRolePlacement {
+  return {
+    role: asString(requireKey(value, "role")),
+    importance: asNumber(requireKey(value, "importance")),
+    state: asString(requireKey(value, "state")),
+    model: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "model")),
+    host: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "host")),
+    reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+  };
+}
+
+export function toAdminRolePlacementCbor(v: AdminRolePlacement): Uint8Array {
+  return encodeValue(toAdminRolePlacementCborValue(v));
+}
+
+export function fromAdminRolePlacementCbor(bytes: Uint8Array): AdminRolePlacement {
+  return fromAdminRolePlacementCborValue(decode(bytes));
+}
+
+export function toAdminPlacementMoveCborValue(v: AdminPlacementMove): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("host", v.host);
+  csilMap.set("role", v.role);
+  csilMap.set("at_ms", v.atMs);
+  if (v.error !== undefined) csilMap.set("error", v.error);
+  csilMap.set("model", v.model);
+  csilMap.set("reason", v.reason);
+  return csilMap;
+}
+
+export function fromAdminPlacementMoveCborValue(value: CborValue): AdminPlacementMove {
+  return {
+    atMs: asNumber(requireKey(value, "at_ms")),
+    role: asString(requireKey(value, "role")),
+    model: asString(requireKey(value, "model")),
+    host: asString(requireKey(value, "host")),
+    reason: asString(requireKey(value, "reason")),
+    error: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+  };
+}
+
+export function toAdminPlacementMoveCbor(v: AdminPlacementMove): Uint8Array {
+  return encodeValue(toAdminPlacementMoveCborValue(v));
+}
+
+export function fromAdminPlacementMoveCbor(bytes: Uint8Array): AdminPlacementMove {
+  return fromAdminPlacementMoveCborValue(decode(bytes));
+}
+
+export function toAdminPlacementIncidentCborValue(v: AdminPlacementIncident): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("repair", v.repair);
+  csilMap.set("message", v.message);
+  csilMap.set("subject", v.subject);
+  if (v.endedMs !== undefined) csilMap.set("ended_ms", v.endedMs);
+  csilMap.set("since_ms", v.sinceMs);
+  return csilMap;
+}
+
+export function fromAdminPlacementIncidentCborValue(value: CborValue): AdminPlacementIncident {
+  return {
+    subject: asString(requireKey(value, "subject")),
+    message: asString(requireKey(value, "message")),
+    sinceMs: asNumber(requireKey(value, "since_ms")),
+    repair: asArray(requireKey(value, "repair")).map((csilE) => asString(csilE)),
+    endedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
+  };
+}
+
+export function toAdminPlacementIncidentCbor(v: AdminPlacementIncident): Uint8Array {
+  return encodeValue(toAdminPlacementIncidentCborValue(v));
+}
+
+export function fromAdminPlacementIncidentCbor(bytes: Uint8Array): AdminPlacementIncident {
+  return fromAdminPlacementIncidentCborValue(decode(bytes));
+}
+
+export function toAdminPlacementCborValue(v: AdminPlacement): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.atMs !== undefined) csilMap.set("at_ms", v.atMs);
+  csilMap.set("moves", v.moves.map((csilE): CborValue => toAdminPlacementMoveCborValue(csilE)));
+  csilMap.set("roles", v.roles.map((csilE): CborValue => toAdminRolePlacementCborValue(csilE)));
+  csilMap.set("incidents", v.incidents.map((csilE): CborValue => toAdminPlacementIncidentCborValue(csilE)));
+  return csilMap;
+}
+
+export function fromAdminPlacementCborValue(value: CborValue): AdminPlacement {
+  return {
+    atMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "at_ms")),
+    roles: asArray(requireKey(value, "roles")).map((csilE) => fromAdminRolePlacementCborValue(csilE)),
+    moves: asArray(requireKey(value, "moves")).map((csilE) => fromAdminPlacementMoveCborValue(csilE)),
+    incidents: asArray(requireKey(value, "incidents")).map((csilE) => fromAdminPlacementIncidentCborValue(csilE)),
+  };
+}
+
+export function toAdminPlacementCbor(v: AdminPlacement): Uint8Array {
+  return encodeValue(toAdminPlacementCborValue(v));
+}
+
+export function fromAdminPlacementCbor(bytes: Uint8Array): AdminPlacement {
+  return fromAdminPlacementCborValue(decode(bytes));
+}
+
 export function toAdminInferenceHostsResponseCborValue(v: AdminInferenceHostsResponse): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("hosts", v.hosts.map((csilE): CborValue => toAdminInferenceHostCborValue(csilE)));
   csilMap.set("models", v.models.map((csilE): CborValue => toAdminPlacedModelCborValue(csilE)));
   if (v.release !== undefined) csilMap.set("release", v.release);
+  csilMap.set("placement", toAdminPlacementCborValue(v.placement));
   return csilMap;
 }
 
@@ -4103,6 +4220,7 @@ export function fromAdminInferenceHostsResponseCborValue(value: CborValue): Admi
     hosts: asArray(requireKey(value, "hosts")).map((csilE) => fromAdminInferenceHostCborValue(csilE)),
     release: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "release")),
     models: asArray(requireKey(value, "models")).map((csilE) => fromAdminPlacedModelCborValue(csilE)),
+    placement: fromAdminPlacementCborValue(requireKey(value, "placement")),
   };
 }
 

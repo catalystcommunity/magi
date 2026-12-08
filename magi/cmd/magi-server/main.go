@@ -176,6 +176,9 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	defer stop()
 	if inferenceKey != "" {
 		go sys.InferenceHosts.Watch(ctx)
+		// The placement controller places the models of the roles on the
+		// hosts (decision record 0016); it needs the catalog.
+		go sys.PlaceWatch(ctx)
 	}
 	// The lessons of code reviews are base knowledge: the repository is the
 	// source of truth, and each installation gets a copy in its knowledge

@@ -55,12 +55,16 @@ type engineHost struct {
 	// later: the next status changes the engine to this model.
 	earlier, single bool
 	active, later   string
+	// down: the host does not answer status and load. noGPU: the host
+	// reports no GPU (an engine on the CPU).
+	down, noGPU bool
 
 	loads    []inferenceapi.LoadRequest
 	statuses int
 	chats    map[string]int
 	keys     []string
 	loaded   bool
+	decides  int
 }
 
 // eng is an engine of a configuration.
@@ -94,6 +98,9 @@ func (f *engineHost) set(model, state string) {
 func (f *engineHost) statusLocked() inferenceapi.Status {
 	st := inferenceapi.Status{Model: f.engines[0].Model, InFlight: f.inFlight, Models: []string{}, Engines: []inferenceapi.EngineStatus{},
 		Gpus: []inferenceapi.Gpu{{Name: "GPU", TotalMib: ptr(f.total), UsedMib: ptr(f.used)}}}
+	if f.noGPU {
+		st.Gpus = nil
+	}
 	ready, starting := false, false
 	for _, e := range f.engines {
 		if f.busy != "" && e.State == "off" {
@@ -131,6 +138,9 @@ func (f *engineHost) Status(context.Context, inferenceapi.StatusRequest) (infere
 	time.Sleep(slow)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.down {
+		return inferenceapi.Status{}, rpc.Unavailable("the host does not answer")
+	}
 	f.statuses++
 	if f.loaded && f.polls > 0 {
 		if f.polls--; f.polls == 0 {
@@ -152,6 +162,9 @@ func (f *engineHost) Status(context.Context, inferenceapi.StatusRequest) (infere
 func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (inferenceapi.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.down {
+		return inferenceapi.Status{}, rpc.Unavailable("the host does not answer")
+	}
 	f.loads = append(f.loads, r)
 	f.loaded = true
 	if f.busy != "" {
@@ -180,6 +193,18 @@ func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (infere
 		}
 	}
 	return f.statusLocked(), nil
+}
+
+// Decide answers yes for the first question when the engine of the model
+// is ready.
+func (f *engineHost) Decide(_ context.Context, r inferenceapi.DecideRequest) (inferenceapi.DecideResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i := f.engine(deref(r.Model)); i < 0 || f.engines[i].State != "ready" {
+		return inferenceapi.DecideResponse{}, rpc.Unavailable("not_loaded: %s", deref(r.Model))
+	}
+	f.decides++
+	return inferenceapi.DecideResponse{Model: deref(r.Model), Answers: []inferenceapi.Answer{{Id: r.Questions[0].Id, Probs: []float64{0.9, 0.1}, Answer: "yes", Confidence: 0.9}}}, nil
 }
 
 // earlierStatus is the status of the earlier host program, encoded by

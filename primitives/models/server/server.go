@@ -18,6 +18,20 @@ import (
 // ScopeAdmin permits the changes of the catalog.
 const ScopeAdmin = "models:admin"
 
+// ScopeMeasure permits measure only: Magi records the GPU memory that the
+// inference hosts measure, and it changes nothing else.
+const ScopeMeasure = "models:measure"
+
+// The GPU memory need of a model from the measures of the hosts (measure).
+const (
+	// needWindow: a measure of this age gives way to a lower one, so that
+	// the need follows a smaller context or a new engine version.
+	needWindow = 7 * 24 * time.Hour
+	// needMarginMib is added to the highest measure: an engine takes more
+	// memory under load than at the measure.
+	needMarginMib = 512
+)
+
 // Catalog is the storage of the service (store.DB, or a memory store in
 // tests).
 type Catalog interface {
@@ -249,6 +263,43 @@ func (s *Service) Score(ctx context.Context, req api.ScoreRequest) (api.Model, e
 		m.Calibration[k] = v
 	}
 	m.UpdatedMs = s.now()
+	return m, s.DB.PutModel(ctx, m)
+}
+
+// Measure records a GPU memory measure of the engine of a model. It does
+// not change a need that an operator set by hand. The read and the write
+// are not one transaction: Magi sends the measures of one model from one
+// loop, and a put of an operator at the same moment wins or loses as a
+// whole.
+func (s *Service) Measure(ctx context.Context, req api.MeasureRequest) (api.Model, error) {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return api.Model{}, err
+	}
+	if !p.Has(ScopeMeasure) && !p.Has(ScopeAdmin) {
+		return api.Model{}, rpc.Denied("measure needs %s", ScopeMeasure)
+	}
+	if req.Mib == 0 {
+		return api.Model{}, rpc.Invalid("mib must be more than 0")
+	}
+	m, err := s.DB.GetModel(ctx, req.Name)
+	if err != nil {
+		return m, notFound(err, "model", req.Name)
+	}
+	in := m.Inference
+	if in == nil {
+		return api.Model{}, rpc.Invalid("model %s is not a model of the inference hosts", req.Name)
+	}
+	if in.NeedMib != nil && in.NeedMeasured == nil {
+		return m, nil
+	}
+	now := s.now()
+	if old := in.NeedMeasured; old != nil && req.Mib < old.Mib && now-min(now, old.AtMs) < uint64(needWindow.Milliseconds()) {
+		return m, nil
+	}
+	need := req.Mib + needMarginMib
+	in.NeedMeasured, in.NeedMib = &api.NeedMeasure{Mib: req.Mib, AtMs: now}, &need
+	m.UpdatedMs = now
 	return m, s.DB.PutModel(ctx, m)
 }
 

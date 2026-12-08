@@ -4880,6 +4880,9 @@ def _encode_admin_placed_model_value(v: "AdminPlacedModel") -> Dict[Any, Any]:
     csil_x = v.need_mib
     if csil_x is not None:
         csil_m["need_mib"] = csil_x
+    csil_x = v.need_measured
+    if csil_x is not None:
+        csil_m["need_measured"] = csil_x
     return csil_m
 
 def _decode_admin_placed_model_value(tree: Any) -> "AdminPlacedModel":
@@ -4890,6 +4893,7 @@ def _decode_admin_placed_model_value(tree: Any) -> "AdminPlacedModel":
         enabled=_csil_expect_bool(tree["enabled"]),
         pin=(None if tree.get("pin") is None else _csil_expect_text(tree["pin"])),
         need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        need_measured=(None if tree.get("need_measured") is None else _csil_expect_bool(tree["need_measured"])),
         hosts=[_decode_admin_model_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
     )
 
@@ -4905,6 +4909,144 @@ def _admin_placed_model_from_cbor(data: bytes) -> "AdminPlacedModel":
 AdminPlacedModel.to_cbor = _admin_placed_model_to_cbor
 AdminPlacedModel.from_cbor = staticmethod(_admin_placed_model_from_cbor)
 
+def _encode_admin_role_placement_value(v: "AdminRolePlacement") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.host
+    if csil_x is not None:
+        csil_m["host"] = csil_x
+    csil_m["role"] = v.role
+    csil_x = v.model
+    if csil_x is not None:
+        csil_m["model"] = csil_x
+    csil_m["state"] = v.state
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_m["importance"] = v.importance
+    return csil_m
+
+def _decode_admin_role_placement_value(tree: Any) -> "AdminRolePlacement":
+    tree = _csil_expect_map(tree)
+    return AdminRolePlacement(
+        role=_csil_expect_text(tree["role"]),
+        importance=_csil_expect_uint(tree["importance"]),
+        state=_csil_expect_text(tree["state"]),
+        model=(None if tree.get("model") is None else _csil_expect_text(tree["model"])),
+        host=(None if tree.get("host") is None else _csil_expect_text(tree["host"])),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+    )
+
+
+def _admin_role_placement_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_role_placement_value(self))
+
+
+def _admin_role_placement_from_cbor(data: bytes) -> "AdminRolePlacement":
+    return _decode_admin_role_placement_value(cbor_decode(data))
+
+
+AdminRolePlacement.to_cbor = _admin_role_placement_to_cbor
+AdminRolePlacement.from_cbor = staticmethod(_admin_role_placement_from_cbor)
+
+def _encode_admin_placement_move_value(v: "AdminPlacementMove") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["host"] = v.host
+    csil_m["role"] = v.role
+    csil_m["at_ms"] = v.at_ms
+    csil_x = v.error
+    if csil_x is not None:
+        csil_m["error"] = csil_x
+    csil_m["model"] = v.model
+    csil_m["reason"] = v.reason
+    return csil_m
+
+def _decode_admin_placement_move_value(tree: Any) -> "AdminPlacementMove":
+    tree = _csil_expect_map(tree)
+    return AdminPlacementMove(
+        at_ms=_csil_expect_uint(tree["at_ms"]),
+        role=_csil_expect_text(tree["role"]),
+        model=_csil_expect_text(tree["model"]),
+        host=_csil_expect_text(tree["host"]),
+        reason=_csil_expect_text(tree["reason"]),
+        error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+    )
+
+
+def _admin_placement_move_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_placement_move_value(self))
+
+
+def _admin_placement_move_from_cbor(data: bytes) -> "AdminPlacementMove":
+    return _decode_admin_placement_move_value(cbor_decode(data))
+
+
+AdminPlacementMove.to_cbor = _admin_placement_move_to_cbor
+AdminPlacementMove.from_cbor = staticmethod(_admin_placement_move_from_cbor)
+
+def _encode_admin_placement_incident_value(v: "AdminPlacementIncident") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["repair"] = v.repair
+    csil_m["message"] = v.message
+    csil_m["subject"] = v.subject
+    csil_x = v.ended_ms
+    if csil_x is not None:
+        csil_m["ended_ms"] = csil_x
+    csil_m["since_ms"] = v.since_ms
+    return csil_m
+
+def _decode_admin_placement_incident_value(tree: Any) -> "AdminPlacementIncident":
+    tree = _csil_expect_map(tree)
+    return AdminPlacementIncident(
+        subject=_csil_expect_text(tree["subject"]),
+        message=_csil_expect_text(tree["message"]),
+        since_ms=_csil_expect_uint(tree["since_ms"]),
+        repair=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["repair"])],
+        ended_ms=(None if tree.get("ended_ms") is None else _csil_expect_uint(tree["ended_ms"])),
+    )
+
+
+def _admin_placement_incident_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_placement_incident_value(self))
+
+
+def _admin_placement_incident_from_cbor(data: bytes) -> "AdminPlacementIncident":
+    return _decode_admin_placement_incident_value(cbor_decode(data))
+
+
+AdminPlacementIncident.to_cbor = _admin_placement_incident_to_cbor
+AdminPlacementIncident.from_cbor = staticmethod(_admin_placement_incident_from_cbor)
+
+def _encode_admin_placement_value(v: "AdminPlacement") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.at_ms
+    if csil_x is not None:
+        csil_m["at_ms"] = csil_x
+    csil_m["moves"] = [_encode_admin_placement_move_value(csil_e) for csil_e in v.moves]
+    csil_m["roles"] = [_encode_admin_role_placement_value(csil_e) for csil_e in v.roles]
+    csil_m["incidents"] = [_encode_admin_placement_incident_value(csil_e) for csil_e in v.incidents]
+    return csil_m
+
+def _decode_admin_placement_value(tree: Any) -> "AdminPlacement":
+    tree = _csil_expect_map(tree)
+    return AdminPlacement(
+        at_ms=(None if tree.get("at_ms") is None else _csil_expect_uint(tree["at_ms"])),
+        roles=[_decode_admin_role_placement_value(csil_e) for csil_e in _csil_expect_array(tree["roles"])],
+        moves=[_decode_admin_placement_move_value(csil_e) for csil_e in _csil_expect_array(tree["moves"])],
+        incidents=[_decode_admin_placement_incident_value(csil_e) for csil_e in _csil_expect_array(tree["incidents"])],
+    )
+
+
+def _admin_placement_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_admin_placement_value(self))
+
+
+def _admin_placement_from_cbor(data: bytes) -> "AdminPlacement":
+    return _decode_admin_placement_value(cbor_decode(data))
+
+
+AdminPlacement.to_cbor = _admin_placement_to_cbor
+AdminPlacement.from_cbor = staticmethod(_admin_placement_from_cbor)
+
 def _encode_admin_inference_hosts_response_value(v: "AdminInferenceHostsResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["hosts"] = [_encode_admin_inference_host_value(csil_e) for csil_e in v.hosts]
@@ -4912,6 +5054,7 @@ def _encode_admin_inference_hosts_response_value(v: "AdminInferenceHostsResponse
     csil_x = v.release
     if csil_x is not None:
         csil_m["release"] = csil_x
+    csil_m["placement"] = _encode_admin_placement_value(v.placement)
     return csil_m
 
 def _decode_admin_inference_hosts_response_value(tree: Any) -> "AdminInferenceHostsResponse":
@@ -4920,6 +5063,7 @@ def _decode_admin_inference_hosts_response_value(tree: Any) -> "AdminInferenceHo
         hosts=[_decode_admin_inference_host_value(csil_e) for csil_e in _csil_expect_array(tree["hosts"])],
         release=(None if tree.get("release") is None else _csil_expect_text(tree["release"])),
         models=[_decode_admin_placed_model_value(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+        placement=_decode_admin_placement_value(tree["placement"]),
     )
 
 

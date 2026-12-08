@@ -34,9 +34,10 @@ type fakePages struct {
 	know    magiapi.QueryKnowledgeResponse
 	hosts   []magiapi.AdminInferenceHost
 	// hostRelease is the inference host release of admin-inference-hosts,
-	// and placed are its models.
+	// placed are its models, and placement its placement.
 	hostRelease *string
 	placed      []magiapi.AdminPlacedModel
+	placement   magiapi.AdminPlacement
 	// parts are the bodies of put-model-file-part by digest, and
 	// modelFile is the last put-model-file.
 	parts     map[string][]byte

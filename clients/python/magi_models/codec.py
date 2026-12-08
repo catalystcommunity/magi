@@ -555,6 +555,9 @@ def _encode_inference_value(v: "Inference") -> Dict[Any, Any]:
     csil_x = v.need_mib
     if csil_x is not None:
         csil_m["need_mib"] = csil_x
+    csil_x = v.need_measured
+    if csil_x is not None:
+        csil_m["need_measured"] = _encode_need_measure_value(csil_x)
     return csil_m
 
 def _decode_inference_value(tree: Any) -> "Inference":
@@ -562,6 +565,7 @@ def _decode_inference_value(tree: Any) -> "Inference":
     return Inference(
         host=(None if tree.get("host") is None else _csil_expect_text(tree["host"])),
         need_mib=(None if tree.get("need_mib") is None else _csil_expect_uint(tree["need_mib"])),
+        need_measured=(None if tree.get("need_measured") is None else _decode_need_measure_value(tree["need_measured"])),
         file=(None if tree.get("file") is None else _decode_file_ref_value(tree["file"])),
         adapters=(None if tree.get("adapters") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["adapters"])]),
     )
@@ -577,6 +581,31 @@ def _inference_from_cbor(data: bytes) -> "Inference":
 
 Inference.to_cbor = _inference_to_cbor
 Inference.from_cbor = staticmethod(_inference_from_cbor)
+
+def _encode_need_measure_value(v: "NeedMeasure") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["mib"] = v.mib
+    csil_m["at_ms"] = v.at_ms
+    return csil_m
+
+def _decode_need_measure_value(tree: Any) -> "NeedMeasure":
+    tree = _csil_expect_map(tree)
+    return NeedMeasure(
+        mib=_csil_expect_uint(tree["mib"]),
+        at_ms=_csil_expect_uint(tree["at_ms"]),
+    )
+
+
+def _need_measure_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_need_measure_value(self))
+
+
+def _need_measure_from_cbor(data: bytes) -> "NeedMeasure":
+    return _decode_need_measure_value(cbor_decode(data))
+
+
+NeedMeasure.to_cbor = _need_measure_to_cbor
+NeedMeasure.from_cbor = staticmethod(_need_measure_from_cbor)
 
 def _encode_model_value(v: "Model") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
@@ -684,6 +713,9 @@ def _encode_task_default_value(v: "TaskDefault") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["task"] = v.task
     csil_m["selector"] = _encode_selector_value(v.selector)
+    csil_x = v.importance
+    if csil_x is not None:
+        csil_m["importance"] = csil_x
     csil_m["updated_ms"] = v.updated_ms
     csil_x = v.description
     if csil_x is not None:
@@ -696,6 +728,7 @@ def _decode_task_default_value(tree: Any) -> "TaskDefault":
         task=_csil_expect_text(tree["task"]),
         selector=_decode_selector_value(tree["selector"]),
         description=(None if tree.get("description") is None else _csil_expect_text(tree["description"])),
+        importance=(None if tree.get("importance") is None else _csil_expect_uint(tree["importance"])),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
     )
 
@@ -885,6 +918,31 @@ def _score_request_from_cbor(data: bytes) -> "ScoreRequest":
 
 ScoreRequest.to_cbor = _score_request_to_cbor
 ScoreRequest.from_cbor = staticmethod(_score_request_from_cbor)
+
+def _encode_measure_request_value(v: "MeasureRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["mib"] = v.mib
+    csil_m["name"] = v.name
+    return csil_m
+
+def _decode_measure_request_value(tree: Any) -> "MeasureRequest":
+    tree = _csil_expect_map(tree)
+    return MeasureRequest(
+        name=_csil_expect_text(tree["name"]),
+        mib=_csil_expect_uint(tree["mib"]),
+    )
+
+
+def _measure_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_measure_request_value(self))
+
+
+def _measure_request_from_cbor(data: bytes) -> "MeasureRequest":
+    return _decode_measure_request_value(cbor_decode(data))
+
+
+MeasureRequest.to_cbor = _measure_request_to_cbor
+MeasureRequest.from_cbor = staticmethod(_measure_request_from_cbor)
 
 def _encode_put_task_request_value(v: "PutTaskRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}

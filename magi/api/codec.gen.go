@@ -10992,7 +10992,7 @@ func csilEncAdminPlacedModel(csilV AdminPlacedModel, csilDepth int) (cborValue, 
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	if csilV.Pin != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("pin"), cborText((*csilV.Pin))})
 	}
@@ -11002,6 +11002,9 @@ func csilEncAdminPlacedModel(csilV AdminPlacedModel, csilDepth int) (cborValue, 
 	csilEntries = append(csilEntries, cborEntry{cborText("enabled"), cborBool(csilV.Enabled)})
 	if csilV.NeedMib != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("need_mib"), cborUint((*csilV.NeedMib))})
+	}
+	if csilV.NeedMeasured != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("need_measured"), cborBool((*csilV.NeedMeasured))})
 	}
 	return csilE.result(csilEntries)
 }
@@ -11056,6 +11059,13 @@ func csilDecAdminPlacedModel(csilRoot cborValue) (AdminPlacedModel, error) {
 		}
 		csilOut.NeedMib = &csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "need_measured"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.NeedMeasured = &csilVal
+	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "hosts")
 		if csilErr != nil {
@@ -11085,13 +11095,387 @@ func DecodeAdminPlacedModel(csilData []byte) (AdminPlacedModel, error) {
 	return csilDecAdminPlacedModel(csilRoot)
 }
 
+// csilEncAdminRolePlacement builds the canonical CBOR value tree for a AdminRolePlacement.
+func csilEncAdminRolePlacement(csilV AdminRolePlacement, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 6)
+	if csilV.Host != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("host"), cborText((*csilV.Host))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("role"), cborText(csilV.Role)})
+	if csilV.Model != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText((*csilV.Model))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("importance"), cborUint(csilV.Importance)})
+	return csilEntries, nil
+}
+
+// csilDecAdminRolePlacement reconstructs a AdminRolePlacement from a decoded CBOR value tree.
+func csilDecAdminRolePlacement(csilRoot cborValue) (AdminRolePlacement, error) {
+	var csilOut AdminRolePlacement
+	{
+		csilField, csilErr := cborRequire(csilRoot, "role")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Role = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "importance")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Importance = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "state")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "model"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "host"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Host = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminRolePlacement encodes a AdminRolePlacement to canonical CSIL CBOR bytes.
+func EncodeAdminRolePlacement(csilV AdminRolePlacement) ([]byte, error) {
+	return cborEncodeE(csilEncAdminRolePlacement(csilV, 0))
+}
+
+// DecodeAdminRolePlacement decodes canonical CSIL CBOR bytes into a AdminRolePlacement.
+func DecodeAdminRolePlacement(csilData []byte) (AdminRolePlacement, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminRolePlacement
+		return csilZero, csilErr
+	}
+	return csilDecAdminRolePlacement(csilRoot)
+}
+
+// csilEncAdminPlacementMove builds the canonical CBOR value tree for a AdminPlacementMove.
+func csilEncAdminPlacementMove(csilV AdminPlacementMove, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 6)
+	csilEntries = append(csilEntries, cborEntry{cborText("host"), cborText(csilV.Host)})
+	csilEntries = append(csilEntries, cborEntry{cborText("role"), cborText(csilV.Role)})
+	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
+	if csilV.Error != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("error"), cborText((*csilV.Error))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText(csilV.Reason)})
+	return csilEntries, nil
+}
+
+// csilDecAdminPlacementMove reconstructs a AdminPlacementMove from a decoded CBOR value tree.
+func csilDecAdminPlacementMove(csilRoot cborValue) (AdminPlacementMove, error) {
+	var csilOut AdminPlacementMove
+	{
+		csilField, csilErr := cborRequire(csilRoot, "at_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AtMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "role")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Role = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "host")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Host = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "reason")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "error"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Error = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminPlacementMove encodes a AdminPlacementMove to canonical CSIL CBOR bytes.
+func EncodeAdminPlacementMove(csilV AdminPlacementMove) ([]byte, error) {
+	return cborEncodeE(csilEncAdminPlacementMove(csilV, 0))
+}
+
+// DecodeAdminPlacementMove decodes canonical CSIL CBOR bytes into a AdminPlacementMove.
+func DecodeAdminPlacementMove(csilData []byte) (AdminPlacementMove, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminPlacementMove
+		return csilZero, csilErr
+	}
+	return csilDecAdminPlacementMove(csilRoot)
+}
+
+// csilEncAdminPlacementIncident builds the canonical CBOR value tree for a AdminPlacementIncident.
+func csilEncAdminPlacementIncident(csilV AdminPlacementIncident, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 5)
+	csilEntries = append(csilEntries, cborEntry{cborText("repair"), csilE.val(cborEncArray(csilV.Repair, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("message"), cborText(csilV.Message)})
+	csilEntries = append(csilEntries, cborEntry{cborText("subject"), cborText(csilV.Subject)})
+	if csilV.EndedMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("ended_ms"), cborUint((*csilV.EndedMs))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("since_ms"), cborUint(csilV.SinceMs)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminPlacementIncident reconstructs a AdminPlacementIncident from a decoded CBOR value tree.
+func csilDecAdminPlacementIncident(csilRoot cborValue) (AdminPlacementIncident, error) {
+	var csilOut AdminPlacementIncident
+	{
+		csilField, csilErr := cborRequire(csilRoot, "subject")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Subject = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "message")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Message = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "since_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.SinceMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "repair")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Repair = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "ended_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.EndedMs = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminPlacementIncident encodes a AdminPlacementIncident to canonical CSIL CBOR bytes.
+func EncodeAdminPlacementIncident(csilV AdminPlacementIncident) ([]byte, error) {
+	return cborEncodeE(csilEncAdminPlacementIncident(csilV, 0))
+}
+
+// DecodeAdminPlacementIncident decodes canonical CSIL CBOR bytes into a AdminPlacementIncident.
+func DecodeAdminPlacementIncident(csilData []byte) (AdminPlacementIncident, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminPlacementIncident
+		return csilZero, csilErr
+	}
+	return csilDecAdminPlacementIncident(csilRoot)
+}
+
+// csilEncAdminPlacement builds the canonical CBOR value tree for a AdminPlacement.
+func csilEncAdminPlacement(csilV AdminPlacement, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 4)
+	if csilV.AtMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint((*csilV.AtMs))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("moves"), csilE.val(cborEncArray(csilV.Moves, func(csilElem AdminPlacementMove) (cborValue, error) {
+		return csilEncAdminPlacementMove(csilElem, csilDepth+1)
+	}))})
+	csilEntries = append(csilEntries, cborEntry{cborText("roles"), csilE.val(cborEncArray(csilV.Roles, func(csilElem AdminRolePlacement) (cborValue, error) {
+		return csilEncAdminRolePlacement(csilElem, csilDepth+1)
+	}))})
+	csilEntries = append(csilEntries, cborEntry{cborText("incidents"), csilE.val(cborEncArray(csilV.Incidents, func(csilElem AdminPlacementIncident) (cborValue, error) {
+		return csilEncAdminPlacementIncident(csilElem, csilDepth+1)
+	}))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecAdminPlacement reconstructs a AdminPlacement from a decoded CBOR value tree.
+func csilDecAdminPlacement(csilRoot cborValue) (AdminPlacement, error) {
+	var csilOut AdminPlacement
+	if csilField, csilOk := cborMapGet(csilRoot, "at_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AtMs = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "roles")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminRolePlacement, error) {
+			return cborDecArray(csilV, csilDecAdminRolePlacement)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Roles = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "moves")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminPlacementMove, error) {
+			return cborDecArray(csilV, csilDecAdminPlacementMove)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Moves = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "incidents")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]AdminPlacementIncident, error) {
+			return cborDecArray(csilV, csilDecAdminPlacementIncident)
+		})(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Incidents = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeAdminPlacement encodes a AdminPlacement to canonical CSIL CBOR bytes.
+func EncodeAdminPlacement(csilV AdminPlacement) ([]byte, error) {
+	return cborEncodeE(csilEncAdminPlacement(csilV, 0))
+}
+
+// DecodeAdminPlacement decodes canonical CSIL CBOR bytes into a AdminPlacement.
+func DecodeAdminPlacement(csilData []byte) (AdminPlacement, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero AdminPlacement
+		return csilZero, csilErr
+	}
+	return csilDecAdminPlacement(csilRoot)
+}
+
 // csilEncAdminInferenceHostsResponse builds the canonical CBOR value tree for a AdminInferenceHostsResponse.
 func csilEncAdminInferenceHostsResponse(csilV AdminInferenceHostsResponse, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 3)
+	csilEntries := make(cborMap, 0, 4)
 	csilEntries = append(csilEntries, cborEntry{cborText("hosts"), csilE.val(cborEncArray(csilV.Hosts, func(csilElem AdminInferenceHost) (cborValue, error) {
 		return csilEncAdminInferenceHost(csilElem, csilDepth+1)
 	}))})
@@ -11101,6 +11485,7 @@ func csilEncAdminInferenceHostsResponse(csilV AdminInferenceHostsResponse, csilD
 	if csilV.Release != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("release"), cborText((*csilV.Release))})
 	}
+	csilEntries = append(csilEntries, cborEntry{cborText("placement"), csilE.val(csilEncAdminPlacement(csilV.Placement, csilDepth+1))})
 	return csilE.result(csilEntries)
 }
 
@@ -11137,6 +11522,17 @@ func csilDecAdminInferenceHostsResponse(csilRoot cborValue) (AdminInferenceHosts
 			return csilOut, csilErr
 		}
 		csilOut.Models = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "placement")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (csilDecAdminPlacement)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Placement = csilVal
 	}
 	return csilOut, nil
 }

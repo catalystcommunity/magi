@@ -54,7 +54,7 @@ content. A person decides what cannot be undone.
 | Is a code change merged? | A person | the decision step |
 | Is a prompt or harness change kept? | Code: the comparison verdict. A person for a change that fails it | record 0006 |
 | Which model serves a role? | Code, from measured results | `docs/models.md` |
-| Which host runs a model? | Code, from the roles, the memory that a model needs, and the reports of the hosts. The rules of the owner of a machine come first | record 0016 |
+| Which host runs a model? | Code, from the roles in the order of their importance, the memory that a model needs, and the reports of the hosts. The rules of the owner of a machine come first | record 0016, `magi/compose/placectl.go` |
 | Does a persona start work with no message from a person? | Code: the event rules and the loop limit | record 0009 |
 | Is a task stopped because it makes no progress? | Code | record 0012 |
 | Does an apprentice look into the code for a question, with no confirmation of a person? | The model of the engineering persona starts it. Code sets the limits: that persona only, no change is kept, no secret, three for a person at one time, and the loop limit of events | `magi/compose/investigation.go` |

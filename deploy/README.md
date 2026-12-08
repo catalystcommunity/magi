@@ -43,10 +43,16 @@ Make the issuer key and the service tokens with the identity command:
 ```sh
 identity keygen --issuer magi --out issuer.json --public issuer-public.json
 identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
-  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,identity:roles
+  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,identity:roles,models:measure
 identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
   --scopes workflow:worker,execution:act-as,artifacts:act-as
 ```
+
+The scope `models:measure` lets Magi record the GPU memory of the models
+of the inference hosts in the model catalog (`docs/models.md`, "Placement
+controller"). A token with no such scope makes each measure fail with a
+warning in the log, and the catalog learns no need. Mint the token again
+with the scope.
 
 Create these Secrets in namespace `magi`:
 

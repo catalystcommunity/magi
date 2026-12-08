@@ -1,0 +1,636 @@
+package compose
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
+	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
+)
+
+// roleCatalog is a model catalog with tasks: a select for a task gives the
+// models of its route in order. measure keeps the measure as the catalog
+// does (primitives/models): not for a need that an operator set.
+type roleCatalog struct {
+	modelsapi.ModelService
+	mu       sync.Mutex
+	models   map[string]modelsapi.Model
+	tasks    []modelsapi.TaskDefault
+	routes   map[string][]string
+	measures []modelsapi.MeasureRequest
+	// now is the clock of the measures. deny: measure refuses the token.
+	now  func() time.Time
+	deny bool
+}
+
+func newRoleCatalog(models ...modelsapi.Model) *roleCatalog {
+	c := &roleCatalog{models: map[string]modelsapi.Model{}, routes: map[string][]string{}}
+	for _, m := range models {
+		c.models[m.Name] = m
+	}
+	return c
+}
+
+// role adds a task with its route.
+func (c *roleCatalog) role(task string, route ...string) *roleCatalog {
+	c.tasks = append(c.tasks, modelsapi.TaskDefault{Task: task})
+	c.routes[task] = route
+	return c
+}
+
+func (c *roleCatalog) ListModels(context.Context, modelsapi.ListModelsRequest) (modelsapi.ListModelsResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := modelsapi.ListModelsResponse{Models: []modelsapi.Model{}}
+	for _, n := range slices.Sorted(maps.Keys(c.models)) {
+		out.Models = append(out.Models, c.models[n])
+	}
+	return out, nil
+}
+
+func (c *roleCatalog) ListTasks(context.Context, modelsapi.ListTasksRequest) (modelsapi.ListTasksResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return modelsapi.ListTasksResponse{Tasks: append([]modelsapi.TaskDefault{}, c.tasks...)}, nil
+}
+
+func (c *roleCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (modelsapi.SelectResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := modelsapi.SelectResponse{Candidates: []modelsapi.Candidate{}}
+	for _, n := range c.routes[deref(r.Task)] {
+		out.Candidates = append(out.Candidates, modelsapi.Candidate{Model: c.models[n], Reason: "test"})
+	}
+	return out, nil
+}
+
+func (c *roleCatalog) Measure(_ context.Context, r modelsapi.MeasureRequest) (modelsapi.Model, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.measures = append(c.measures, r)
+	if c.deny {
+		return modelsapi.Model{}, rpc.Denied("measure needs models:measure")
+	}
+	m := c.models[r.Name]
+	in := *m.Inference
+	if in.NeedMib == nil || in.NeedMeasured != nil {
+		in.NeedMeasured, in.NeedMib = &modelsapi.NeedMeasure{Mib: r.Mib, AtMs: uint64(c.now().UnixMilli())}, ptr(r.Mib+512)
+	}
+	m.Inference = &in
+	c.models[r.Name] = m
+	return m, nil
+}
+
+func (c *roleCatalog) seen() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, m := range c.measures {
+		out = append(out, fmt.Sprintf("%s %d", m.Name, m.Mib))
+	}
+	return out
+}
+
+// ctlTest is a Magi with a placement controller: fake hosts that connect
+// out through lib/revconn, a model catalog through HTTP, and a clock of
+// the reports that the test moves.
+type ctlTest struct {
+	sys     *System
+	mc      *magiapi.MagiClient
+	admin   context.Context
+	ih      *InferenceHosts
+	cat     *roleCatalog
+	hosts   map[string]*engineHost
+	mu      sync.Mutex
+	now     time.Time
+	notices []callNotice
+}
+
+func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTest {
+	t.Helper()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	c := &ctlTest{cat: cat, hosts: hosts, now: time.UnixMilli(1_800_000_000_000)}
+	cat.now = c.clock
+	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+		rs := &rpc.Server{Verifier: ver, Log: quiet}
+		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(hosts[name]))
+		return rpc.Mux(rs, nil)
+	})
+	c.ih = &InferenceHosts{Pool: pool, Key: key, Now: c.clock, place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"models:measure"}}, time.Hour)
+	cs := &rpc.Server{Verifier: ver, Log: quiet}
+	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
+	srv := httptest.NewServer(rpc.Mux(cs, nil))
+	t.Cleanup(srv.Close)
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(tok))), Token: tok,
+		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: c.ih, Log: quiet}
+	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
+	sys.InferenceHosts, sys.Router = c.ih, router
+	c.sys, c.mc, c.admin = sys, mc, as("user:admin@example.local")
+	return c
+}
+
+func (c *ctlTest) clock() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// round moves the clock by d and runs one round of the controller.
+func (c *ctlTest) round(d time.Duration) magiapi.AdminPlacement {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+	c.sys.placeRound(context.Background(), func(_ context.Context, admin string, n callNotice) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.notices = append(c.notices, n)
+		return nil
+	})
+	return c.sys.placing.view()
+}
+
+// loads gives the models of the loads of each host, by host name.
+func (c *ctlTest) loads() string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(c.hosts)) {
+		ls, _, _ := c.hosts[name].seen()
+		var ms []string
+		for _, l := range ls {
+			ms = append(ms, l.Model)
+		}
+		out = append(out, name+": "+strings.Join(ms, ","))
+	}
+	return strings.Join(out, "; ")
+}
+
+// rolesText gives the state, the model, and the host of each role, in the
+// order of the view.
+func rolesText(p magiapi.AdminPlacement) string {
+	var out []string
+	for _, r := range p.Roles {
+		out = append(out, fmt.Sprintf("%s(%d) %s %s@%s", r.Role, r.Importance, r.State, deref(r.Model), deref(r.Host)))
+	}
+	return strings.Join(out, "; ")
+}
+
+// ctlModel is a model of the inference hosts with no host; need 0: the
+// catalog has no need.
+func ctlModel(name string, need uint64) modelsapi.Model {
+	m := modelsapi.Model{Name: name, Endpoint: modelsapi.Endpoint{Model: name, KeyRef: ptr("inference")}, Inference: &modelsapi.Inference{}, Enabled: true}
+	if need > 0 {
+		m.Inference.NeedMib = ptr(need)
+	}
+	return m
+}
+
+// The first placement loads the model of each role in the order of
+// importance: decide, then the persona turn, then the note taker. A
+// background role that the persona model serves gets no load of its own.
+// A host gets one load at a time: no second load while an engine starts,
+// or while a load of a request runs.
+func TestPlacementControllerFirstPlacement(t *testing.T) {
+	a := newEngineHost(24000, eng("gemma", "off", 9000), eng("dec", "off", 4000), eng("notes", "off", 6000))
+	a.polls = 1000
+	cat := newRoleCatalog(ctlModel("gemma", 9000), ctlModel("dec", 4000), ctlModel("notes", 6000)).
+		role("librarian", "gemma").role("note-taker", "notes").role("persona-turn", "gemma").role("decide", "dec")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	p := c.round(0)
+	if got := c.loads(); got != "a: dec" {
+		t.Fatalf("first round: loads %s, want only the decision model", got)
+	}
+	if got := rolesText(p); got != "decide(100) loading dec@a; persona-turn(80) waiting gemma@a; note-taker(60) waiting notes@a; librarian(20) waiting gemma@a" {
+		t.Fatalf("roles after the first round: %s", got)
+	}
+	if ls, _, _ := a.seen(); deref(ls[0].HoldSeconds) != 3600 {
+		t.Fatalf("hold of the load: %d", deref(ls[0].HoldSeconds))
+	}
+	if len(p.Moves) != 1 || p.Moves[0].Role != "decide" || p.Moves[0].Reason != "first placement" || p.Moves[0].Error != nil || p.AtMs == nil {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	// The engine starts: one load at a time.
+	if c.round(time.Minute); c.loads() != "a: dec" {
+		t.Fatalf("a second load while an engine starts: %s", c.loads())
+	}
+	a.set("dec", "ready")
+	// A load of a request runs on the host: the controller waits.
+	lock := c.ih.placer().hostLock("a")
+	lock.Lock()
+	p = c.round(time.Minute)
+	lock.Unlock()
+	if c.loads() != "a: dec" || !strings.Contains(rolesText(p), "persona-turn(80) waiting gemma@a") {
+		t.Fatalf("a load while a load of a request runs: %s; %s", c.loads(), rolesText(p))
+	}
+	c.round(time.Minute)
+	a.set("gemma", "ready")
+	c.round(time.Minute)
+	a.set("notes", "ready")
+	p = c.round(time.Minute)
+	if got := c.loads(); got != "a: dec,gemma,notes" {
+		t.Fatalf("loads %s, want decide, then the persona turn, then the note taker", got)
+	}
+	if got := rolesText(p); got != "decide(100) ready dec@a; persona-turn(80) ready gemma@a; note-taker(60) ready notes@a; librarian(20) ready gemma@a" {
+		t.Fatalf("roles at the end: %s", got)
+	}
+	if len(p.Moves) != 3 || p.Moves[0].Role != "note-taker" || p.Moves[2].Role != "decide" {
+		t.Fatalf("moves, the newest first: %+v", p.Moves)
+	}
+	if len(p.Incidents) != 0 || len(c.notices) != 0 {
+		t.Fatalf("incidents %+v, notices %+v", p.Incidents, c.notices)
+	}
+}
+
+// A host leaves (no report for 2 minutes): its roles have no loaded model,
+// which is an incident. The controller loads the models on the other host
+// at once, one load at a time, and the incident records the repair. When
+// each role has a loaded model, the incident ends. The host comes back
+// with the models loaded: nothing moves back.
+func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
+	a := newEngineHost(48000, eng("dec", "ready", 4000), eng("gemma", "ready", 9000))
+	b := newEngineHost(24000, eng("dec", "off", 4000), eng("gemma", "off", 9000))
+	b.polls = 1000
+	cat := newRoleCatalog(ctlModel("dec", 4000), ctlModel("gemma", 9000)).role("decide", "dec").role("persona-turn", "gemma")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	if p := c.round(0); rolesText(p) != "decide(100) ready dec@a; persona-turn(80) ready gemma@a" {
+		t.Fatalf("roles: %s", rolesText(p))
+	}
+	a.mu.Lock()
+	a.down = true
+	a.mu.Unlock()
+	// A short break moves nothing.
+	if p := c.round(time.Minute); c.loads() != "a: ; b: " || rolesText(p) != "decide(100) ready dec@a; persona-turn(80) ready gemma@a" {
+		t.Fatalf("after one minute: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	p := c.round(61 * time.Second)
+	if c.loads() != "a: ; b: dec" {
+		t.Fatalf("loads %s, want the decision model on b first", c.loads())
+	}
+	if rolesText(p) != "decide(100) loading dec@b; persona-turn(80) waiting gemma@b" {
+		t.Fatalf("roles: %s", rolesText(p))
+	}
+	if len(p.Moves) != 1 || p.Moves[0].Reason != "host a left: no report for 2 minutes" {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	if len(p.Incidents) != 1 {
+		t.Fatalf("incidents %+v", p.Incidents)
+	}
+	inc := p.Incidents[0]
+	if inc.Subject != "inference/a" || inc.EndedMs != nil || !strings.Contains(inc.Message, "Roles with no loaded model: decide, persona-turn") ||
+		strings.Join(inc.Repair, "|") != "load dec on b for decide" {
+		t.Fatalf("incident %+v", inc)
+	}
+	if len(c.notices) != 1 || c.notices[0].urgency != "high" || c.notices[0].title != "A part of Magi is not healthy" ||
+		!strings.Contains(c.notices[0].text, "Inference host a left (no report for 2 minutes)") || !strings.Contains(c.notices[0].text, "Repair: load dec on b for decide.") ||
+		!strings.HasSuffix(c.notices[0].key, "/user:admin@example.local") {
+		t.Fatalf("notices %+v", c.notices)
+	}
+	b.set("dec", "ready")
+	p = c.round(time.Minute)
+	if c.loads() != "a: ; b: dec,gemma" || p.Moves[0].Reason != "host a left: no report for 2 minutes" {
+		t.Fatalf("loads %s, moves %+v", c.loads(), p.Moves)
+	}
+	b.set("gemma", "ready")
+	p = c.round(time.Minute)
+	inc = p.Incidents[0]
+	if inc.EndedMs == nil || strings.Join(inc.Repair, "|") != "load dec on b for decide|load gemma on b for persona-turn" {
+		t.Fatalf("incident after the repair %+v", inc)
+	}
+	if len(c.notices) != 2 || c.notices[1].urgency != "low" || c.notices[1].title != "A part of Magi is healthy again" ||
+		!strings.Contains(c.notices[1].text, "load gemma on b for persona-turn") {
+		t.Fatalf("notices %+v", c.notices)
+	}
+	// The host comes back with its models loaded.
+	a.mu.Lock()
+	a.down = false
+	a.mu.Unlock()
+	for range 3 {
+		p = c.round(time.Minute)
+	}
+	if c.loads() != "a: ; b: dec,gemma" || rolesText(p) != "decide(100) ready dec@b; persona-turn(80) ready gemma@b" || len(p.Moves) != 2 {
+		t.Fatalf("after the return of a: loads %s, roles %s, moves %d", c.loads(), rolesText(p), len(p.Moves))
+	}
+	if len(p.Incidents) != 1 || len(c.notices) != 2 {
+		t.Fatalf("incidents %+v, notices %d", p.Incidents, len(c.notices))
+	}
+}
+
+// A host that is busy with the work of its owner gets no load, and its
+// loaded models do not serve a role: the controller loads the model on a
+// different host, and the move tells why.
+func TestPlacementControllerSkipsABusyHost(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "off", 4000))
+	b := newEngineHost(24000, eng("dec", "off", 4000))
+	a.busy = "process vrserver"
+	cat := newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	if p := c.round(0); c.loads() != "a: ; b: dec" || rolesText(p) != "decide(100) loading dec@b" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	// Now b is busy with dec ready, and a is free.
+	a.mu.Lock()
+	a.busy = ""
+	a.mu.Unlock()
+	b.mu.Lock()
+	b.busy = "CPU load is 0.95 per CPU"
+	b.mu.Unlock()
+	p := c.round(time.Minute)
+	if c.loads() != "a: dec; b: dec" || rolesText(p) != "decide(100) loading dec@a" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if p.Moves[0].Reason != "host b is busy with the work of its owner" {
+		t.Fatalf("move %+v", p.Moves[0])
+	}
+}
+
+// The memory that a more important role needs is not room for a less
+// important one: a load that waits for the host keeps its memory, and an
+// idle engine of a role of the same or more importance never stops for
+// a load. A more important role makes the host stop the idle engine of a
+// less important one.
+func TestPlacementControllerImportanceOfTheMemory(t *testing.T) {
+	// A load runs on a: decide waits for it, and its memory is not room
+	// for the note taker.
+	a := newEngineHost(24000, eng("chat", "starting", 0), eng("dec", "off", 14000), eng("notes", "off", 12000))
+	cat := newRoleCatalog(ctlModel("chat", 1000), ctlModel("dec", 14000), ctlModel("notes", 12000)).
+		role("persona-turn", "chat").role("decide", "dec").role("note-taker", "notes")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	p := c.round(0)
+	if c.loads() != "a: " {
+		t.Fatalf("loads %s while a load runs", c.loads())
+	}
+	if got := rolesText(p); got != "decide(100) waiting dec@a; persona-turn(80) loading chat@a; note-taker(60) none @" {
+		t.Fatalf("roles: %s", got)
+	}
+	if r := p.Roles[2]; !strings.Contains(deref(r.Reason), "notes: a: 10000 MiB free of 12000 MiB") {
+		t.Fatalf("reason of the note taker: %q", deref(r.Reason))
+	}
+	a.set("chat", "ready")
+	if p = c.round(time.Minute); c.loads() != "a: dec" || rolesText(p) != "decide(100) loading dec@a; persona-turn(80) ready chat@a; note-taker(60) none @" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+
+	// The idle engine of decide does not stop for the note taker.
+	h := newEngineHost(24000, eng("big", "ready", 4000), eng("dec", "ready", 12000), eng("notes", "off", 12000))
+	cat = newRoleCatalog(ctlModel("big", 4000), ctlModel("dec", 12000), ctlModel("notes", 12000)).
+		role("decide", "dec").role("note-taker", "notes")
+	c = ctlEnv(t, map[string]*engineHost{"h": h}, cat)
+	p = c.round(0)
+	if c.loads() != "h: " || !strings.Contains(deref(p.Roles[1].Reason), "dec serves a role of the same or more importance") {
+		t.Fatalf("loads %s, roles %s, reason %q", c.loads(), rolesText(p), deref(p.Roles[1].Reason))
+	}
+
+	// The idle engine of the note taker stops for decide.
+	h = newEngineHost(24000, eng("big", "ready", 4000), eng("notes", "ready", 12000), eng("dec", "off", 12000))
+	cat = newRoleCatalog(ctlModel("big", 4000), ctlModel("dec", 12000), ctlModel("notes", 12000)).
+		role("decide", "dec").role("note-taker", "notes")
+	c = ctlEnv(t, map[string]*engineHost{"h": h}, cat)
+	p = c.round(0)
+	if c.loads() != "h: dec" || p.Moves[0].Reason != "first placement; the host stops idle engines of less important roles" {
+		t.Fatalf("loads %s, moves %+v", c.loads(), p.Moves)
+	}
+	if p = c.round(time.Minute); rolesText(p) != "decide(100) ready dec@h; note-taker(60) none @" || c.loads() != "h: dec" {
+		t.Fatalf("after the stop: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+}
+
+// Magi learns the GPU memory need of a model from the measure of a ready
+// engine (measure), and it sends none for a need that an operator set by
+// hand. A model with no need yet gets its first placement only on an
+// empty GPU with room for its model file and a margin. The admin view
+// shows the placement and the needs, through the generated client.
+func TestPlacementControllerNeeds(t *testing.T) {
+	a := newEngineHost(48000, eng("gemma", "ready", 9000), eng("qwen", "ready", 22000))
+	a.engines[0].UsedMib, a.engines[1].UsedMib = ptr(uint64(8800)), ptr(uint64(21000))
+	// fresh has no need: b runs an engine, c has an empty GPU that is too
+	// small, d has an empty GPU with room.
+	b := newEngineHost(24000, eng("other", "ready", 3000), eng("fresh", "off", 0))
+	cc := newEngineHost(8000, eng("fresh", "off", 0))
+	d := newEngineHost(16000, eng("fresh", "off", 0))
+	fresh := ctlModel("fresh", 0)
+	sha := strings.Repeat("ab", 32)
+	fresh.Inference.File = &modelsapi.FileRef{Artifact: "sha256:" + sha, Sha256: sha, Size: 7 << 30}
+	cat := newRoleCatalog(ctlModel("gemma", 0), ctlModel("qwen", 23000), fresh, ctlModel("other", 3000)).
+		role("persona-turn", "gemma").role("step.code-change.work", "qwen").role("thing-notes", "fresh")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b, "c": cc, "d": d}, cat)
+	p := c.round(0)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 8800" {
+		t.Fatalf("measures %q, want only the model with no need set by hand", got)
+	}
+	if c.loads() != "a: ; b: ; c: ; d: fresh" {
+		t.Fatalf("loads %s, want fresh on the empty GPU with room", c.loads())
+	}
+	if ls, _, _ := d.seen(); ls[0].File == nil || ls[0].File.Sha256 != sha {
+		t.Fatalf("the load has no model file: %+v", ls)
+	}
+	// The same measure again is not news; a higher one is.
+	c.round(time.Minute)
+	a.mu.Lock()
+	a.engines[0].UsedMib = ptr(uint64(9100))
+	a.mu.Unlock()
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 8800|gemma 9100" {
+		t.Fatalf("measures %q", got)
+	}
+	r, err := c.mc.AdminInferenceHosts(c.admin, magiapi.AdminInferenceHostsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs := map[string]string{}
+	for _, m := range r.Models {
+		needs[m.Name] = fmt.Sprintf("%d %v", deref(m.NeedMib), deref(m.NeedMeasured))
+	}
+	if needs["gemma"] != "9612 true" || needs["qwen"] != "23000 false" || needs["fresh"] != "0 false" {
+		t.Fatalf("needs %v", needs)
+	}
+	p = r.Placement
+	if p.AtMs == nil || rolesText(p) != "persona-turn(80) ready gemma@a; step.code-change.work(20) ready qwen@a; thing-notes(20) ready fresh@d" {
+		t.Fatalf("placement of the admin view: %s", rolesText(p))
+	}
+	if len(p.Moves) != 1 || p.Moves[0].Host != "d" || p.Moves[0].Model != "fresh" || p.Moves[0].Role != "thing-notes" {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+}
+
+// A token with no models:measure: the catalog refuses each measure. The
+// log tells it one time, not one time for each model in each round.
+func TestPlacementControllerMeasureDenied(t *testing.T) {
+	a := newEngineHost(48000, eng("gemma", "ready", 9000), eng("qwen", "ready", 22000))
+	a.engines[0].UsedMib, a.engines[1].UsedMib = ptr(uint64(8800)), ptr(uint64(21000))
+	cat := newRoleCatalog(ctlModel("gemma", 0), ctlModel("qwen", 0)).role("persona-turn", "gemma")
+	cat.deny = true
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	var log strings.Builder
+	var mu sync.Mutex
+	c.sys.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil))
+	c.round(0)
+	c.round(time.Minute)
+	if got := strings.Join(c.cat.seen(), "|"); got != "gemma 8800|gemma 8800" {
+		t.Fatalf("measures %q, want one for each round", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n := strings.Count(log.String(), "the catalog refuses the measures"); n != 1 {
+		t.Fatalf("%d warnings about the scope in the log:\n%s", n, log.String())
+	}
+}
+
+// lockedWriter writes to w under mu.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
+}
+
+// A decision role never ends on a CPU, on a provider, or on an agent. A
+// decision role with no GPU model that a host can load is an incident. A
+// decision request also loads its model only on a host with a GPU.
+func TestPlacementControllerDecisionsOnAGPU(t *testing.T) {
+	cpu := newEngineHost(0, eng("dec", "ready", 4000))
+	cpu.noGPU = true
+	gpu := newEngineHost(16000, eng("dec", "off", 4000))
+	provider := modelsapi.Model{Name: "glm-5.3", Endpoint: modelsapi.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3"}, Enabled: true}
+	agent := ctlModel("claude-cli", 0)
+	agent.Tags = []string{"agent"}
+	agent.Inference.Host = ptr("cpu")
+	cpu.agents = []string{"claude-cli"}
+	cat := newRoleCatalog(ctlModel("dec", 4000), provider, agent).role("decide", "glm-5.3", "claude-cli", "dec").role("decide.host", "glm-5.3", "claude-cli")
+	c := ctlEnv(t, map[string]*engineHost{"cpu": cpu, "gpu": gpu}, cat)
+	p := c.round(0)
+	if c.loads() != "cpu: ; gpu: dec" || rolesText(p) != "decide(100) loading dec@gpu; decide.host(100) none @" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if r := deref(p.Roles[1].Reason); r != "the route has no GPU model" {
+		t.Fatalf("reason %q", r)
+	}
+	// After a start, the hosts connect in the first minutes: no incident.
+	if len(p.Incidents) != 0 {
+		t.Fatalf("an incident in the first round: %+v", p.Incidents)
+	}
+	p = c.round(3 * time.Minute)
+	if len(p.Incidents) != 1 || p.Incidents[0].Subject != "role/decide.host" || !strings.Contains(p.Incidents[0].Message, "No GPU model of the decision role decide.host can be placed") {
+		t.Fatalf("incidents %+v", p.Incidents)
+	}
+	if len(c.notices) != 1 || c.notices[0].urgency != "high" || !strings.Contains(c.notices[0].text, "Repair: none yet") {
+		t.Fatalf("notices %+v", c.notices)
+	}
+	// One incident while the role stays without a model.
+	if p = c.round(time.Minute); len(p.Incidents) != 1 || len(c.notices) != 1 {
+		t.Fatalf("incidents %+v, notices %d", p.Incidents, len(c.notices))
+	}
+
+	// A decision request loads its model on the GPU host, not on the CPU
+	// host that has it ready.
+	cpu2 := newEngineHost(0, eng("dec", "ready", 4000))
+	cpu2.noGPU = true
+	gpu2 := newEngineHost(16000, eng("dec", "off", 4000))
+	c = ctlEnv(t, map[string]*engineHost{"cpu": cpu2, "gpu": gpu2}, newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec"))
+	res, err := c.sys.decideWith(context.Background(), ctlModel("dec", 4000), "a state", []magiapi.DecisionQuestion{{Id: "q", Type: "noul", Question: "Yes?"}})
+	if err != nil || len(res.Answers) != 1 || res.Answers[0].Answer != "yes" {
+		t.Fatalf("decision %+v, %v", res, err)
+	}
+	cpu2.mu.Lock()
+	gpu2.mu.Lock()
+	defer cpu2.mu.Unlock()
+	defer gpu2.mu.Unlock()
+	if cpu2.decides != 0 || gpu2.decides != 1 || len(gpu2.loads) != 1 {
+		t.Fatalf("decisions: cpu %d, gpu %d; loads on gpu %d", cpu2.decides, gpu2.decides, len(gpu2.loads))
+	}
+}
+
+// A ready engine of a role gets a load again before its hold ends, so that
+// a role with no requests keeps its model. A role with importance 0 gets
+// no placement.
+func TestPlacementControllerHold(t *testing.T) {
+	a := newEngineHost(24000, eng("first", "ready", 1000), eng("dec", "ready", 4000), eng("backup", "off", 9000))
+	cat := newRoleCatalog(ctlModel("first", 1000), ctlModel("dec", 4000), ctlModel("backup", 9000)).
+		role("decide", "dec").role("step.code-change.backup", "backup")
+	c := ctlEnv(t, map[string]*engineHost{"a": a}, cat)
+	a.mu.Lock()
+	a.engines[1].HoldUntilMs = ptr(uint64(c.clock().Add(40 * time.Minute).UnixMilli()))
+	a.mu.Unlock()
+	p := c.round(0)
+	if c.loads() != "a: " || rolesText(p) != "decide(100) ready dec@a; step.code-change.backup(0) on_demand @" {
+		t.Fatalf("loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	p = c.round(15 * time.Minute)
+	if c.loads() != "a: dec" || len(p.Moves) != 0 {
+		t.Fatalf("loads %s, moves %+v: want one load for the hold, and no move", c.loads(), p.Moves)
+	}
+	if ls, _, _ := a.seen(); deref(ls[0].HoldSeconds) != 3600 {
+		t.Fatalf("hold %d", deref(ls[0].HoldSeconds))
+	}
+}
+
+// The importance of a role: its own, else the default for its name.
+func TestRoleImportance(t *testing.T) {
+	for task, want := range map[string]uint64{"decide": 100, "decide.host": 100, "persona-turn": 80, "persona.engineering": 80,
+		"note-taker": 60, "librarian": 20, "step.code-change.work": 20, "step.code-change.backup": 0} {
+		if got := roleImportance(modelsapi.TaskDefault{Task: task}); got != want {
+			t.Errorf("%s: %d, want %d", task, got, want)
+		}
+	}
+	if got := roleImportance(modelsapi.TaskDefault{Task: "librarian", Importance: ptr(uint64(90))}); got != 90 {
+		t.Errorf("own importance: %d", got)
+	}
+}
+
+// A new host and a change of the state of a host or of an engine start
+// the placement controller; the same report again does not.
+func TestPlacementControllerStartsOnAChange(t *testing.T) {
+	ih := &InferenceHosts{}
+	poked := func() bool {
+		select {
+		case <-ih.changes():
+			return true
+		default:
+			return false
+		}
+	}
+	// Each report is a new value, as a decoded answer of a host is.
+	report := func(host, engine string) hostStatus {
+		return hostStatus{Status: inferenceapi.Status{State: host, Engines: []inferenceapi.EngineStatus{eng("dec", engine, 4000)}}}
+	}
+	steps := []struct {
+		what  string
+		state string
+		want  bool
+	}{
+		{"a new host", "ready", true},
+		{"the same report", "ready", false},
+		{"an engine stops", "off", true},
+		{"the same report again", "off", false},
+	}
+	for _, s := range steps {
+		ih.note("a", report("ready", s.state))
+		if got := poked(); got != s.want {
+			t.Fatalf("%s: started %v, want %v", s.what, got, s.want)
+		}
+	}
+	ih.note("a", report("busy", "off"))
+	if !poked() {
+		t.Fatal("a host that became busy did not start the controller")
+	}
+}

@@ -36,7 +36,8 @@ the host of each request ("Placement"). The entry has `inference`:
 | --- | --- |
 | `endpoint.model` | The model name of the engine on the hosts, for example `gemma-4-12b` |
 | `endpoint.key_ref` | `inference`: the token of Magi for the hosts |
-| `inference.need_mib` | The GPU memory that the engine needs. Without it, Magi uses the memory that a host reports for the engine |
+| `inference.need_mib` | The GPU memory that the engine needs. Magi learns it from the hosts ("Placement controller"). An operator can set it by hand: then Magi does not change it. Without it, a request uses the memory that a host reports for the engine |
+| `inference.need_measured` | Magi sets it: the highest recent measure of the GPU memory of the engine (`mib`), and when (`at_ms`). Do not put it in a catalog file: a model with `need_mib` and no `need_measured` has a need that an operator set |
 | `inference.file` | Optional. The model file: `artifact`, `sha256`, and `size` from `magi admin model-file`. A host that does not have the file gets it with the load |
 | `inference.adapters` | The model names of the adapters of the engine. Give each adapter that a task selects its own entry, with the attribute `base` |
 | `inference.host` | Optional. The one host that can run the model (a pin), for example an agent with the sign-in of that machine |
@@ -110,6 +111,9 @@ A task is a name for one kind of model call. Magi uses these tasks:
 | `decide` | A decision (`MagiService/decision`) |
 | `step.code-change.work` | The apprentice of a code change (the model proxy of Magi) |
 | `step.code-change.backup` | The backup model of a code change ("Backup model") |
+
+A task default can have `importance`, the order of the roles in the
+placement of the models ("Placement controller").
 
 Magi uses the default of the first task in the list that has one. With no
 default, a call uses the static chain of the environment
@@ -205,8 +209,119 @@ A host refuses a model that it stopped after the last report
 more time. An agent needs no GPU, and its host answers also while its
 owner uses the machine.
 
-`magi admin models` and the page "Inference hosts" show each model with
-the hosts that have it loaded or that can load it.
+A decision goes only to a host with a GPU: a decision on a CPU takes
+seconds.
+
+`magi admin models` and the page "Inference hosts" show the placement of
+each role ("Placement controller"), and each model with its need and the
+hosts that have it loaded or that can load it.
+
+## Placement controller
+
+The placement controller of Magi decides which host runs which model
+(decision record 0016, `magi/compose/placectl.go`). Code decides, not a
+model. The controller runs each minute, and when a host connects, leaves,
+or reports a change.
+
+The controller places roles. A role is a task of the catalog ("Tasks").
+Its route is the models that `select` gives for the task, in order. The
+controller does these steps for each role, the most important role first:
+
+1. When a model of the route is loaded on a host, the role keeps it: the
+   first such model in the route. A role does not move to a better model
+   or to a different host while its model serves.
+2. Else the controller loads the first model of the route that a host can
+   load. A host can load a model when its configuration has an engine for
+   it and it has room. Of two hosts, the host that loads nothing now comes
+   first, then the host that must stop no engine, then the host with more
+   free GPU memory.
+3. A model with a base URL (a provider) needs no host. A role whose route
+   gets to a provider before a model that a host can load uses the
+   provider.
+
+These rules apply to each load:
+
+- A host gets one load at a time. While an engine of the host starts, or
+  while a load of a request runs on it, the role waits ("waiting"). The
+  memory of that load is not room for a less important role.
+- "Room" is free GPU memory for `need_mib`. A host stops idle engines for
+  a load, the least recently used first. Thus the controller makes a host
+  stop engines only for a more important role: each idle engine of the
+  host must serve only less important roles, or no role.
+- A model with no `need_mib` yet gets its first placement only on a host
+  that runs no engine and that has an empty GPU (1 GiB used or less). The
+  GPU must have room for the model file and 2 GiB. The file size comes
+  from `inference.file`, else from the model files of the host.
+- A host that is busy with the work of its owner gets no load, and its
+  models serve no role.
+- A load of the controller has a hold of 1 hour. When less than 30
+  minutes of the hold of a ready engine of a role are left, the
+  controller loads it again. Thus a role with no requests keeps its
+  model. The host stops the engines that serve no role when their hold
+  ends.
+
+The importance of a role is `importance` of its task. Without it, these
+defaults apply:
+
+| Task | Importance |
+| --- | --- |
+| `decide`, `decide.<question>` (for example `decide.host`) | 100 |
+| `persona-turn`, `persona.<id>` | 80 |
+| `note-taker` | 60 |
+| `step.code-change.backup` | 0 |
+| Each other task (background work) | 20 |
+
+A role with the importance 0 gets no placement: a request loads its model,
+as in "Placement". The backup model of a code change runs for one round
+after a failure, so it does not hold a GPU before.
+
+A decision must be fast. The models of a decision role are only the
+models of the inference hosts that are not agents, and only on a host
+with a GPU.
+
+### The memory that a model needs
+
+A host measures the GPU memory of each engine after the engine is ready.
+Magi sends the measure to the catalog (`measure`). The catalog keeps the
+highest measure of the last 7 days in `inference.need_measured`, and it
+sets `need_mib` to it plus 512 MiB. Magi sends a measure again when it is
+higher, or after one day. A model with a need that an operator set by
+hand keeps it. The service token of Magi needs the scope `models:measure`.
+
+### A host that leaves
+
+A host leaves when its connection ends, or when Magi has no report of it
+for 2 minutes. A shorter break moves nothing.
+
+- When a role of the host then has no loaded model, that is an incident
+  (decision record 0015) with the subject `inference/<host>`. The
+  controller places the models of the role on the other hosts at once.
+  The incident records each load as its repair. It ends when each of its
+  roles has a loaded model.
+- A decision role with no GPU model that a host can load is an incident
+  with the subject `role/<task>`. The controller does not record it in
+  the first 3 minutes after the start of Magi: the hosts connect in that
+  time.
+- Magi sends a notice to the admins for each incident ("A part of Magi
+  is not healthy", urgency high), with the repair. It sends one more
+  notice when the incident ends ("A part of Magi is healthy again",
+  urgency low).
+- When the host comes back, the controller does not move the models back
+  while they serve. The host stops its engines that serve no role when
+  their hold ends.
+
+### Admin view
+
+`magi admin models` (and `-json`) and the page "Inference hosts" show:
+
+- each role with its importance, its state, its model and host, and the
+  reason. The states are `ready`, `loading`, `waiting`, `provider`,
+  `on_demand`, and `none`;
+- the last 20 loads with their reason, and the error of a load that the
+  host refused;
+- the incidents of the placement, with their repair;
+- the need of each model, and if the hosts measured it or an operator set
+  it.
 
 ## Backup model
 
@@ -327,7 +442,8 @@ A decision model reads a prompt once and gives probabilities of a few
 labels; it writes no text (`evals/decide/README.md`). A small model on a
 small GPU can do this work, so the large GPUs stay free for the large
 models. Give such a model the tags `decide` and `small`, and give the task
-`decide` a default that prefers them.
+`decide` a default that prefers them. A decision role gets its model
+first in the placement, and only on a GPU ("Placement controller").
 
 The note gate (`docs/knowledge.md`, "Note gate") uses the task `decide`
 to stop the note taker for messages with no fact.

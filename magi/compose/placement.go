@@ -41,6 +41,9 @@ type placedModel struct {
 	File *inferenceapi.LoadFile
 	// Wait is the timeout of the route: a load waits at most this long.
 	Wait time.Duration
+	// GPU: only a host with a GPU takes the model. A decision must be
+	// fast, and a model on a CPU takes seconds (decision record 0016).
+	GPU bool
 }
 
 // placedOf gives the placement facts of m, or nil for a model with a
@@ -93,6 +96,11 @@ func freeMib(st inferenceapi.Status) (uint64, bool) {
 		}
 	}
 	return free, known
+}
+
+// hasGPU tells if the host reports a GPU with its memory.
+func hasGPU(st inferenceapi.Status) bool {
+	return slices.ContainsFunc(st.Gpus, func(g inferenceapi.Gpu) bool { return deref(g.TotalMib) > 0 })
 }
 
 // hostBusy tells if the owner of the machine uses it. A busy host has the
@@ -252,7 +260,7 @@ func (ih *InferenceHosts) fits(ctx context.Context, pm placedModel, evict bool) 
 	defer ih.mu.Unlock()
 	var out []hostFit
 	for _, name := range slices.Sorted(maps.Keys(reports)) {
-		if pm.Pin != "" && name != pm.Pin {
+		if (pm.Pin != "" && name != pm.Pin) || (pm.GPU && !hasGPU(reports[name].Status)) {
 			continue
 		}
 		f := fitOf(name, reports[name], pm, evict)
@@ -347,12 +355,11 @@ func engineFor(st inferenceapi.Status, model string) (inferenceapi.EngineStatus,
 	return inferenceapi.EngineStatus{}, false
 }
 
-// load makes host run the engine of pm, and waits until the engine is
-// ready, at most until deadline. Each call to the host has only the time
-// that is left. One load runs at a time for each host: a second call for
-// the same model finds it ready. Each answer of the host is its report.
-func (p *placer) load(ctx context.Context, ih *InferenceHosts, host string, pm placedModel, deadline time.Time) error {
+// hostLock gives the lock of the loads on host: one load at a time on
+// each host, from a request or from the placement controller.
+func (p *placer) hostLock(host string) *sync.Mutex {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.hosts == nil {
 		p.hosts = map[string]*sync.Mutex{}
 	}
@@ -361,7 +368,15 @@ func (p *placer) load(ctx context.Context, ih *InferenceHosts, host string, pm p
 		l = &sync.Mutex{}
 		p.hosts[host] = l
 	}
-	p.mu.Unlock()
+	return l
+}
+
+// load makes host run the engine of pm, and waits until the engine is
+// ready, at most until deadline. Each call to the host has only the time
+// that is left. One load runs at a time for each host: a second call for
+// the same model finds it ready. Each answer of the host is its report.
+func (p *placer) load(ctx context.Context, ih *InferenceHosts, host string, pm placedModel, deadline time.Time) error {
+	l := p.hostLock(host)
 	l.Lock()
 	defer l.Unlock()
 

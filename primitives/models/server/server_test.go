@@ -2,10 +2,13 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/models/api"
@@ -115,7 +118,11 @@ func (c *memCatalog) GetModel(_ context.Context, name string) (api.Model, error)
 	if !ok {
 		return api.Model{}, store.ErrNotFound
 	}
-	return m, nil
+	// A copy, as from the database: a change of the answer is not stored
+	// until a put.
+	b, _ := json.Marshal(m)
+	var out api.Model
+	return out, json.Unmarshal(b, &out)
 }
 
 // A model of the inference hosts has no host in its endpoint: put_model
@@ -176,4 +183,80 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// measure keeps the highest measure of the last 7 days and sets need_mib
+// to it plus a margin. It does not change a need that an operator set by
+// hand. A caller with no measure scope gets 403.
+func TestMeasure(t *testing.T) {
+	ctx := context.Background()
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	now := time.UnixMilli(1_800_000_000_000)
+	db := &memCatalog{models: map[string]api.Model{}}
+	server.Register(s, &server.Service{DB: db, Now: func() time.Time { return now }})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	client := func(scopes ...string) *api.ModelClient {
+		return api.NewModelClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:magi", scopes...))))
+	}
+	adm, magi, user := client(server.ScopeAdmin), client(server.ScopeMeasure), client()
+	learn := api.Model{Name: "gemma-4-12b", Endpoint: api.Endpoint{Model: "gemma-4-12b", KeyRef: ptr("inference")}, Inference: &api.Inference{}, Enabled: true}
+	hand := api.Model{Name: "qwen3.6-35b-a3b", Endpoint: api.Endpoint{Model: "qwen3.6-35b-a3b", KeyRef: ptr("inference")},
+		Inference: &api.Inference{NeedMib: ptr(uint64(23000))}, Enabled: true}
+	provider := api.Model{Name: "glm-5.3", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3"}, Enabled: true}
+	for _, m := range []api.Model{learn, hand, provider} {
+		if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := user.Measure(ctx, api.MeasureRequest{Name: "gemma-4-12b", Mib: 9000}); rpc.CodeOf(err) != 403 || !strings.Contains(err.Error(), server.ScopeMeasure) {
+		t.Fatalf("measure with no scope: %v, want 403", err)
+	}
+	need := func(m api.Model) string {
+		if m.Inference == nil || m.Inference.NeedMib == nil {
+			return "none"
+		}
+		if mm := m.Inference.NeedMeasured; mm != nil {
+			return fmt.Sprintf("%d (measured %d at %d)", *m.Inference.NeedMib, mm.Mib, mm.AtMs)
+		}
+		return fmt.Sprintf("%d (by hand)", *m.Inference.NeedMib)
+	}
+	steps := []struct {
+		after time.Duration
+		mib   uint64
+		want  string
+	}{
+		{0, 9000, "9512 (measured 9000 at 1800000000000)"},
+		// A lower measure in the window does not lower the need.
+		{time.Hour, 8000, "9512 (measured 9000 at 1800000000000)"},
+		// A higher one raises it.
+		{time.Hour, 9600, "10112 (measured 9600 at 1800007200000)"},
+		// After 7 days, a lower measure replaces the old one.
+		{7 * 24 * time.Hour, 8000, "8512 (measured 8000 at 1800612000000)"},
+	}
+	for i, st := range steps {
+		now = now.Add(st.after)
+		got, err := magi.Measure(ctx, api.MeasureRequest{Name: "gemma-4-12b", Mib: st.mib})
+		if err != nil || need(got) != st.want {
+			t.Fatalf("step %d: %s, %v; want %s", i, need(got), err, st.want)
+		}
+		if stored := db.models["gemma-4-12b"]; need(stored) != st.want {
+			t.Fatalf("step %d: stored %s, want %s", i, need(stored), st.want)
+		}
+	}
+	got, err := magi.Measure(ctx, api.MeasureRequest{Name: "qwen3.6-35b-a3b", Mib: 22800})
+	if err != nil || need(got) != "23000 (by hand)" || need(db.models["qwen3.6-35b-a3b"]) != "23000 (by hand)" {
+		t.Fatalf("a need set by hand: %s, %v", need(got), err)
+	}
+	if _, err := magi.Measure(ctx, api.MeasureRequest{Name: "glm-5.3", Mib: 9000}); rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "not a model of the inference hosts") {
+		t.Fatalf("measure of a provider model: %v, want 400", err)
+	}
+	if _, err := magi.Measure(ctx, api.MeasureRequest{Name: "nope", Mib: 9000}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("measure of a missing model: %v, want 404", err)
+	}
+	// The scope of measure does not permit a put.
+	if _, err := magi.PutModel(ctx, api.PutModelRequest{Model: learn}); rpc.CodeOf(err) != 403 {
+		t.Fatalf("put with the measure scope: %v, want 403", err)
+	}
 }

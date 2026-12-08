@@ -160,6 +160,7 @@ class FakeClient:
 
     def put_task(self, req):
         self.calls.append(("task", req.task.task))
+        self.tasks = getattr(self, "tasks", []) + [req.task]
 
     def delete_model(self, req):
         self.calls.append(("delete", req.name))
@@ -177,6 +178,21 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual([n for k, n in c.calls if k == "delete"], new["remove"])
         self.assertIn("not there gone", out.getvalue())
         self.assertIn("removed gemma-4-12b-lab", out.getvalue())
+
+    def test_apply_puts_the_importance_of_a_task(self):
+        cat = {"tasks": [{"task": "librarian", "selector": {"all": ["chat"]}, "importance": 90},
+                         {"task": "note-taker", "selector": {"all": ["notetaker"]}}]}
+        c = FakeClient()
+        tool.apply(c, cat, out=lambda *a: None)
+        self.assertEqual([(t.task, t.importance) for t in c.tasks], [("librarian", 90), ("note-taker", None)])
+        self.assertEqual(c.tasks[0].to_dict()["importance"], 90)
+        self.assertNotIn("importance", c.tasks[1].to_dict())
+
+    def test_a_model_with_a_measured_need(self):
+        m = tool.model({"name": "gemma-4-12b", "endpoint": {"model": "gemma-4-12b", "key_ref": "inference"},
+                        "inference": {"need_mib": 9512, "need_measured": {"mib": 9000, "at_ms": 1800000000000}}})
+        self.assertEqual(m.inference.need_measured.mib, 9000)
+        self.assertEqual(m.to_dict()["inference"]["need_measured"], {"mib": 9000, "at_ms": 1800000000000})
 
 
 if __name__ == "__main__":

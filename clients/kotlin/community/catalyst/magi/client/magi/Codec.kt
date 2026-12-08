@@ -3960,6 +3960,7 @@ fun AdminPlacedModel.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
     csilEntries.add(CborValue.CText("enabled") to CborValue.CBool(this.enabled))
     this.needMib?.let { csilV -> csilEntries.add(CborValue.CText("need_mib") to CborValue.CUint(csilV)) }
+    this.needMeasured?.let { csilV -> csilEntries.add(CborValue.CText("need_measured") to CborValue.CBool(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -3973,12 +3974,123 @@ fun adminPlacedModelFromCborValue(cbor: CborValue): AdminPlacedModel {
     val enabled = CsilCbor.asBoolean(CsilCbor.require(cbor, "enabled"))
     val pin = CsilCbor.mapGet(cbor, "pin")?.let { csilV -> CsilCbor.asText(csilV) }
     val needMib = CsilCbor.mapGet(cbor, "need_mib")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val needMeasured = CsilCbor.mapGet(cbor, "need_measured")?.let { csilV -> CsilCbor.asBoolean(csilV) }
     val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminModelHostFromCborValue(csilE) }
-    return AdminPlacedModel(name = name, model = model, enabled = enabled, pin = pin, needMib = needMib, hosts = hosts)
+    return AdminPlacedModel(name = name, model = model, enabled = enabled, pin = pin, needMib = needMib, needMeasured = needMeasured, hosts = hosts)
 }
 
 /** Decode CSIL CBOR bytes into a AdminPlacedModel. */
 fun adminPlacedModelFromCbor(bytes: ByteArray): AdminPlacedModel = adminPlacedModelFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminRolePlacement (deep, canonical key order). */
+fun AdminRolePlacement.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.host?.let { csilV -> csilEntries.add(CborValue.CText("host") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("role") to CborValue.CText(this.role))
+    this.model?.let { csilV -> csilEntries.add(CborValue.CText("model") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("state") to CborValue.CText(this.state))
+    this.reason?.let { csilV -> csilEntries.add(CborValue.CText("reason") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("importance") to CborValue.CUint(this.importance))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminRolePlacement to canonical CSIL CBOR bytes. */
+fun AdminRolePlacement.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminRolePlacement from a decoded CBOR value tree. */
+fun adminRolePlacementFromCborValue(cbor: CborValue): AdminRolePlacement {
+    val role = CsilCbor.asText(CsilCbor.require(cbor, "role"))
+    val importance = CsilCbor.asULong(CsilCbor.require(cbor, "importance"))
+    val state = CsilCbor.asText(CsilCbor.require(cbor, "state"))
+    val model = CsilCbor.mapGet(cbor, "model")?.let { csilV -> CsilCbor.asText(csilV) }
+    val host = CsilCbor.mapGet(cbor, "host")?.let { csilV -> CsilCbor.asText(csilV) }
+    val reason = CsilCbor.mapGet(cbor, "reason")?.let { csilV -> CsilCbor.asText(csilV) }
+    return AdminRolePlacement(role = role, importance = importance, state = state, model = model, host = host, reason = reason)
+}
+
+/** Decode CSIL CBOR bytes into a AdminRolePlacement. */
+fun adminRolePlacementFromCbor(bytes: ByteArray): AdminRolePlacement = adminRolePlacementFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminPlacementMove (deep, canonical key order). */
+fun AdminPlacementMove.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("host") to CborValue.CText(this.host))
+    csilEntries.add(CborValue.CText("role") to CborValue.CText(this.role))
+    csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
+    this.error?.let { csilV -> csilEntries.add(CborValue.CText("error") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
+    csilEntries.add(CborValue.CText("reason") to CborValue.CText(this.reason))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminPlacementMove to canonical CSIL CBOR bytes. */
+fun AdminPlacementMove.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminPlacementMove from a decoded CBOR value tree. */
+fun adminPlacementMoveFromCborValue(cbor: CborValue): AdminPlacementMove {
+    val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
+    val role = CsilCbor.asText(CsilCbor.require(cbor, "role"))
+    val model = CsilCbor.asText(CsilCbor.require(cbor, "model"))
+    val host = CsilCbor.asText(CsilCbor.require(cbor, "host"))
+    val reason = CsilCbor.asText(CsilCbor.require(cbor, "reason"))
+    val error = CsilCbor.mapGet(cbor, "error")?.let { csilV -> CsilCbor.asText(csilV) }
+    return AdminPlacementMove(atMs = atMs, role = role, model = model, host = host, reason = reason, error = error)
+}
+
+/** Decode CSIL CBOR bytes into a AdminPlacementMove. */
+fun adminPlacementMoveFromCbor(bytes: ByteArray): AdminPlacementMove = adminPlacementMoveFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminPlacementIncident (deep, canonical key order). */
+fun AdminPlacementIncident.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("repair") to CborValue.CArray((this.repair).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("message") to CborValue.CText(this.message))
+    csilEntries.add(CborValue.CText("subject") to CborValue.CText(this.subject))
+    this.endedMs?.let { csilV -> csilEntries.add(CborValue.CText("ended_ms") to CborValue.CUint(csilV)) }
+    csilEntries.add(CborValue.CText("since_ms") to CborValue.CUint(this.sinceMs))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminPlacementIncident to canonical CSIL CBOR bytes. */
+fun AdminPlacementIncident.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminPlacementIncident from a decoded CBOR value tree. */
+fun adminPlacementIncidentFromCborValue(cbor: CborValue): AdminPlacementIncident {
+    val subject = CsilCbor.asText(CsilCbor.require(cbor, "subject"))
+    val message = CsilCbor.asText(CsilCbor.require(cbor, "message"))
+    val sinceMs = CsilCbor.asULong(CsilCbor.require(cbor, "since_ms"))
+    val repair = CsilCbor.asArray(CsilCbor.require(cbor, "repair")).map { csilE -> CsilCbor.asText(csilE) }
+    val endedMs = CsilCbor.mapGet(cbor, "ended_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return AdminPlacementIncident(subject = subject, message = message, sinceMs = sinceMs, repair = repair, endedMs = endedMs)
+}
+
+/** Decode CSIL CBOR bytes into a AdminPlacementIncident. */
+fun adminPlacementIncidentFromCbor(bytes: ByteArray): AdminPlacementIncident = adminPlacementIncidentFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a AdminPlacement (deep, canonical key order). */
+fun AdminPlacement.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.atMs?.let { csilV -> csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(csilV)) }
+    csilEntries.add(CborValue.CText("moves") to CborValue.CArray((this.moves).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("roles") to CborValue.CArray((this.roles).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("incidents") to CborValue.CArray((this.incidents).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a AdminPlacement to canonical CSIL CBOR bytes. */
+fun AdminPlacement.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a AdminPlacement from a decoded CBOR value tree. */
+fun adminPlacementFromCborValue(cbor: CborValue): AdminPlacement {
+    val atMs = CsilCbor.mapGet(cbor, "at_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val roles = CsilCbor.asArray(CsilCbor.require(cbor, "roles")).map { csilE -> adminRolePlacementFromCborValue(csilE) }
+    val moves = CsilCbor.asArray(CsilCbor.require(cbor, "moves")).map { csilE -> adminPlacementMoveFromCborValue(csilE) }
+    val incidents = CsilCbor.asArray(CsilCbor.require(cbor, "incidents")).map { csilE -> adminPlacementIncidentFromCborValue(csilE) }
+    return AdminPlacement(atMs = atMs, roles = roles, moves = moves, incidents = incidents)
+}
+
+/** Decode CSIL CBOR bytes into a AdminPlacement. */
+fun adminPlacementFromCbor(bytes: ByteArray): AdminPlacement = adminPlacementFromCborValue(CsilCbor.decode(bytes))
 
 /** The CBOR value tree for a AdminInferenceHostsResponse (deep, canonical key order). */
 fun AdminInferenceHostsResponse.toCborValue(): CborValue {
@@ -3986,6 +4098,7 @@ fun AdminInferenceHostsResponse.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("hosts") to CborValue.CArray((this.hosts).map { csilE -> csilE.toCborValue() }))
     csilEntries.add(CborValue.CText("models") to CborValue.CArray((this.models).map { csilE -> csilE.toCborValue() }))
     this.release?.let { csilV -> csilEntries.add(CborValue.CText("release") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("placement") to this.placement.toCborValue())
     return CborValue.CMap(csilEntries)
 }
 
@@ -3997,7 +4110,8 @@ fun adminInferenceHostsResponseFromCborValue(cbor: CborValue): AdminInferenceHos
     val hosts = CsilCbor.asArray(CsilCbor.require(cbor, "hosts")).map { csilE -> adminInferenceHostFromCborValue(csilE) }
     val release = CsilCbor.mapGet(cbor, "release")?.let { csilV -> CsilCbor.asText(csilV) }
     val models = CsilCbor.asArray(CsilCbor.require(cbor, "models")).map { csilE -> adminPlacedModelFromCborValue(csilE) }
-    return AdminInferenceHostsResponse(hosts = hosts, release = release, models = models)
+    val placement = adminPlacementFromCborValue(CsilCbor.require(cbor, "placement"))
+    return AdminInferenceHostsResponse(hosts = hosts, release = release, models = models, placement = placement)
 }
 
 /** Decode CSIL CBOR bytes into a AdminInferenceHostsResponse. */
@@ -6132,6 +6246,10 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is AdminInferenceHostsRequest -> value.toCborValue()
     is AdminModelHost -> value.toCborValue()
     is AdminPlacedModel -> value.toCborValue()
+    is AdminRolePlacement -> value.toCborValue()
+    is AdminPlacementMove -> value.toCborValue()
+    is AdminPlacementIncident -> value.toCborValue()
+    is AdminPlacement -> value.toCborValue()
     is AdminInferenceHostsResponse -> value.toCborValue()
     is PutRunnerPackageRequest -> value.toCborValue()
     is PutRunnerPackageResponse -> value.toCborValue()
@@ -6367,6 +6485,10 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     AdminInferenceHostsRequest::class -> adminInferenceHostsRequestFromCborValue(cbor)
     AdminModelHost::class -> adminModelHostFromCborValue(cbor)
     AdminPlacedModel::class -> adminPlacedModelFromCborValue(cbor)
+    AdminRolePlacement::class -> adminRolePlacementFromCborValue(cbor)
+    AdminPlacementMove::class -> adminPlacementMoveFromCborValue(cbor)
+    AdminPlacementIncident::class -> adminPlacementIncidentFromCborValue(cbor)
+    AdminPlacement::class -> adminPlacementFromCborValue(cbor)
     AdminInferenceHostsResponse::class -> adminInferenceHostsResponseFromCborValue(cbor)
     PutRunnerPackageRequest::class -> putRunnerPackageRequestFromCborValue(cbor)
     PutRunnerPackageResponse::class -> putRunnerPackageResponseFromCborValue(cbor)

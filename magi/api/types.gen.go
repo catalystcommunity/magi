@@ -1109,19 +1109,58 @@ type AdminModelHost struct {
 
 // AdminPlacedModel represents a structured data type
 type AdminPlacedModel struct {
-	Name    string           `json:"name" yaml:"name"`
-	Model   string           `json:"model" yaml:"model"`
-	Enabled bool             `json:"enabled" yaml:"enabled"`
-	Pin     *string          `json:"pin,omitempty" yaml:"pin,omitempty"`
-	NeedMib *uint64          `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
-	Hosts   []AdminModelHost `json:"hosts" yaml:"hosts"`
+	Name         string           `json:"name" yaml:"name"`
+	Model        string           `json:"model" yaml:"model"`
+	Enabled      bool             `json:"enabled" yaml:"enabled"`
+	Pin          *string          `json:"pin,omitempty" yaml:"pin,omitempty"`
+	NeedMib      *uint64          `json:"need_mib,omitempty" yaml:"need_mib,omitempty"`
+	NeedMeasured *bool            `json:"need_measured,omitempty" yaml:"need_measured,omitempty"`
+	Hosts        []AdminModelHost `json:"hosts" yaml:"hosts"`
+}
+
+// AdminRolePlacement represents a structured data type
+type AdminRolePlacement struct {
+	Role       string  `json:"role" yaml:"role"`
+	Importance uint64  `json:"importance" yaml:"importance"`
+	State      string  `json:"state" yaml:"state"`
+	Model      *string `json:"model,omitempty" yaml:"model,omitempty"`
+	Host       *string `json:"host,omitempty" yaml:"host,omitempty"`
+	Reason     *string `json:"reason,omitempty" yaml:"reason,omitempty"`
+}
+
+// AdminPlacementMove represents a structured data type
+type AdminPlacementMove struct {
+	AtMs   uint64  `json:"at_ms" yaml:"at_ms"`
+	Role   string  `json:"role" yaml:"role"`
+	Model  string  `json:"model" yaml:"model"`
+	Host   string  `json:"host" yaml:"host"`
+	Reason string  `json:"reason" yaml:"reason"`
+	Error  *string `json:"error,omitempty" yaml:"error,omitempty"`
+}
+
+// AdminPlacementIncident represents a structured data type
+type AdminPlacementIncident struct {
+	Subject string   `json:"subject" yaml:"subject"`
+	Message string   `json:"message" yaml:"message"`
+	SinceMs uint64   `json:"since_ms" yaml:"since_ms"`
+	Repair  []string `json:"repair" yaml:"repair"`
+	EndedMs *uint64  `json:"ended_ms,omitempty" yaml:"ended_ms,omitempty"`
+}
+
+// AdminPlacement represents a structured data type
+type AdminPlacement struct {
+	AtMs      *uint64                  `json:"at_ms,omitempty" yaml:"at_ms,omitempty"`
+	Roles     []AdminRolePlacement     `json:"roles" yaml:"roles"`
+	Moves     []AdminPlacementMove     `json:"moves" yaml:"moves"`
+	Incidents []AdminPlacementIncident `json:"incidents" yaml:"incidents"`
 }
 
 // AdminInferenceHostsResponse represents a structured data type
 type AdminInferenceHostsResponse struct {
-	Hosts   []AdminInferenceHost `json:"hosts" yaml:"hosts"`
-	Release *string              `json:"release,omitempty" yaml:"release,omitempty"`
-	Models  []AdminPlacedModel   `json:"models" yaml:"models"`
+	Hosts     []AdminInferenceHost `json:"hosts" yaml:"hosts"`
+	Release   *string              `json:"release,omitempty" yaml:"release,omitempty"`
+	Models    []AdminPlacedModel   `json:"models" yaml:"models"`
+	Placement AdminPlacement       `json:"placement" yaml:"placement"`
 }
 
 // PutRunnerPackageRequest represents a structured data type

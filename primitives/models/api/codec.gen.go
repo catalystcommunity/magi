@@ -821,7 +821,7 @@ func csilEncInference(csilV Inference, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	if csilV.File != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("file"), csilE.val(csilEncFileRef((*csilV.File), csilDepth+1))})
 	}
@@ -833,6 +833,9 @@ func csilEncInference(csilV Inference, csilDepth int) (cborValue, error) {
 	}
 	if csilV.NeedMib != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("need_mib"), cborUint((*csilV.NeedMib))})
+	}
+	if csilV.NeedMeasured != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("need_measured"), csilE.val(csilEncNeedMeasure((*csilV.NeedMeasured), csilDepth+1))})
 	}
 	return csilE.result(csilEntries)
 }
@@ -853,6 +856,13 @@ func csilDecInference(csilRoot cborValue) (Inference, error) {
 			return csilOut, csilErr
 		}
 		csilOut.NeedMib = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "need_measured"); csilOk {
+		csilVal, csilErr := (csilDecNeedMeasure)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.NeedMeasured = &csilVal
 	}
 	if csilField, csilOk := cborMapGet(csilRoot, "file"); csilOk {
 		csilVal, csilErr := (csilDecFileRef)(csilField)
@@ -884,6 +894,60 @@ func DecodeInference(csilData []byte) (Inference, error) {
 		return csilZero, csilErr
 	}
 	return csilDecInference(csilRoot)
+}
+
+// csilEncNeedMeasure builds the canonical CBOR value tree for a NeedMeasure.
+func csilEncNeedMeasure(csilV NeedMeasure, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("mib"), cborUint(csilV.Mib)})
+	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
+	return csilEntries, nil
+}
+
+// csilDecNeedMeasure reconstructs a NeedMeasure from a decoded CBOR value tree.
+func csilDecNeedMeasure(csilRoot cborValue) (NeedMeasure, error) {
+	var csilOut NeedMeasure
+	{
+		csilField, csilErr := cborRequire(csilRoot, "mib")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Mib = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "at_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.AtMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeNeedMeasure encodes a NeedMeasure to canonical CSIL CBOR bytes.
+func EncodeNeedMeasure(csilV NeedMeasure) ([]byte, error) {
+	return cborEncodeE(csilEncNeedMeasure(csilV, 0))
+}
+
+// DecodeNeedMeasure decodes canonical CSIL CBOR bytes into a NeedMeasure.
+func DecodeNeedMeasure(csilData []byte) (NeedMeasure, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero NeedMeasure
+		return csilZero, csilErr
+	}
+	return csilDecNeedMeasure(csilRoot)
 }
 
 // csilEncModel builds the canonical CBOR value tree for a Model.
@@ -1174,9 +1238,12 @@ func csilEncTaskDefault(csilV TaskDefault, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	csilEntries = append(csilEntries, cborEntry{cborText("task"), cborText(csilV.Task)})
 	csilEntries = append(csilEntries, cborEntry{cborText("selector"), csilE.val(csilEncSelector(csilV.Selector, csilDepth+1))})
+	if csilV.Importance != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("importance"), cborUint((*csilV.Importance))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
 	if csilV.Description != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("description"), cborText((*csilV.Description))})
@@ -1215,6 +1282,13 @@ func csilDecTaskDefault(csilRoot cborValue) (TaskDefault, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Description = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "importance"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Importance = &csilVal
 	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "updated_ms")
@@ -1568,6 +1642,60 @@ func DecodeScoreRequest(csilData []byte) (ScoreRequest, error) {
 		return csilZero, csilErr
 	}
 	return csilDecScoreRequest(csilRoot)
+}
+
+// csilEncMeasureRequest builds the canonical CBOR value tree for a MeasureRequest.
+func csilEncMeasureRequest(csilV MeasureRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("mib"), cborUint(csilV.Mib)})
+	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	return csilEntries, nil
+}
+
+// csilDecMeasureRequest reconstructs a MeasureRequest from a decoded CBOR value tree.
+func csilDecMeasureRequest(csilRoot cborValue) (MeasureRequest, error) {
+	var csilOut MeasureRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "name")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Name = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "mib")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Mib = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeMeasureRequest encodes a MeasureRequest to canonical CSIL CBOR bytes.
+func EncodeMeasureRequest(csilV MeasureRequest) ([]byte, error) {
+	return cborEncodeE(csilEncMeasureRequest(csilV, 0))
+}
+
+// DecodeMeasureRequest decodes canonical CSIL CBOR bytes into a MeasureRequest.
+func DecodeMeasureRequest(csilData []byte) (MeasureRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero MeasureRequest
+		return csilZero, csilErr
+	}
+	return csilDecMeasureRequest(csilRoot)
 }
 
 // csilEncPutTaskRequest builds the canonical CBOR value tree for a PutTaskRequest.

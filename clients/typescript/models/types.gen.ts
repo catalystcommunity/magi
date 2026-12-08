@@ -58,7 +58,12 @@ export interface FileRef {
  * host: the one host that can run the model (a pin), for example a
  * command-line agent that uses the sign-in of that machine. Without it,
  * Magi selects the host.
- * need_mib: the GPU memory that the engine needs.
+ * need_mib: the GPU memory that the engine needs. An operator sets it, or
+ * Magi learns it from the hosts (measure).
+ * need_measured: the highest recent GPU memory that a host measured for
+ * the engine of the model, and when (measure). Magi keeps need_mib at
+ * this measure plus a margin. A model with need_mib and no need_measured
+ * has a need that an operator set by hand: measure does not change it.
  * file: the model file of the engine. A host that does not have it gets
  * it from the artifacts with the load.
  * adapters: the model names of the adapters of the engine. Each adapter
@@ -67,8 +72,17 @@ export interface FileRef {
 export interface Inference {
   host?: string;
   needMib?: number;
+  needMeasured?: NeedMeasure;
   file?: FileRef;
   adapters?: string[];
+}
+
+/**
+ * A measure of the GPU memory of an engine: mib, and when (at_ms).
+ */
+export interface NeedMeasure {
+  mib: number;
+  atMs: number;
 }
 
 /**
@@ -120,11 +134,18 @@ export interface Selector {
 /**
  * The default selector of a task, for example "note-taker",
  * "persona-turn", "librarian", "decide".
+ * importance: the order of the roles in the placement of the models on
+ * the inference hosts (docs/models.md, "Placement controller"). A role
+ * with a higher number gets its model first, and it can make a host stop
+ * the engine of a less important role. 0: Magi places no model for the
+ * role; a request loads its model. Without it, Magi uses a default for
+ * the name of the task.
  */
 export interface TaskDefault {
   task: string;
   selector: Selector;
   description?: string;
+  importance?: number;
   updatedMs: number;
 }
 
@@ -160,6 +181,18 @@ export interface ScoreRequest {
   name: string;
   scores?: Record<string, number>;
   calibration?: Record<string, number>;
+}
+
+/**
+ * A host measured mib of GPU memory for the engine of the model name,
+ * after the engine was ready. When the model has no need that an
+ * operator set by hand, the catalog keeps the highest measure of the
+ * last 7 days in need_measured, and sets need_mib to it plus 512 MiB. A
+ * lower measure replaces an older one. The answer is the model.
+ */
+export interface MeasureRequest {
+  name: string;
+  mib: number;
 }
 
 export interface PutTaskRequest {

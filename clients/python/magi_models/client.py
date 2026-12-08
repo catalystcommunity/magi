@@ -51,6 +51,10 @@ class ModelClient:
         """score"""
         return Model.from_cbor(self._transport.call("ModelService", "score", req.to_cbor()))
 
+    def measure(self, req: MeasureRequest) -> Model:
+        """measure"""
+        return Model.from_cbor(self._transport.call("ModelService", "measure", req.to_cbor()))
+
     def put_task(self, req: PutTaskRequest) -> TaskDefault:
         """put_task"""
         return TaskDefault.from_cbor(self._transport.call("ModelService", "put_task", req.to_cbor()))

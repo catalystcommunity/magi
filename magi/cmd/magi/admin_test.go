@@ -16,7 +16,7 @@ import (
 )
 
 func (f *fakePages) AdminInferenceHosts(context.Context, magiapi.AdminInferenceHostsRequest) (magiapi.AdminInferenceHostsResponse, error) {
-	return magiapi.AdminInferenceHostsResponse{Hosts: f.hosts, Release: f.hostRelease, Models: f.placed}, nil
+	return magiapi.AdminInferenceHostsResponse{Hosts: f.hosts, Release: f.hostRelease, Models: f.placed, Placement: f.placement}, nil
 }
 
 // adminHosts are a host with a report and a host that did not answer.
@@ -94,7 +94,7 @@ func TestAdminHostsJSON(t *testing.T) {
 // a model that no host can run.
 func adminModels() []magiapi.AdminPlacedModel {
 	return []magiapi.AdminPlacedModel{
-		{Name: "gemma-4-12b", Model: "gemma-4-12b", Enabled: true, NeedMib: ptr(uint64(9000)), Hosts: []magiapi.AdminModelHost{
+		{Name: "gemma-4-12b", Model: "gemma-4-12b", Enabled: true, NeedMib: ptr(uint64(9000)), NeedMeasured: ptr(true), Hosts: []magiapi.AdminModelHost{
 			{Name: "alpha", State: "ready", InFlight: 2, FreeMib: ptr(uint64(7000))},
 			{Name: "beta", State: "room", FreeMib: ptr(uint64(24000))},
 			{Name: "delta", State: "no_room", FreeMib: ptr(uint64(2000))},
@@ -102,35 +102,75 @@ func adminModels() []magiapi.AdminPlacedModel {
 		}},
 		{Name: "claude-opus-5-5-cli", Model: "claude-opus-5-5", Pin: ptr("alpha"), Hosts: []magiapi.AdminModelHost{{Name: "alpha", State: "ready"}}},
 		{Name: "qwen3.8-27b-gsq", Model: "qwen3.8-27b-gsq", Enabled: true, Hosts: []magiapi.AdminModelHost{{Name: "beta", State: "starting"}}},
-		{Name: "big", Model: "big", Enabled: true, NeedMib: ptr(uint64(80000)), Hosts: []magiapi.AdminModelHost{}},
+		{Name: "big", Model: "big", Enabled: true, NeedMib: ptr(uint64(80000)), NeedMeasured: ptr(false), Hosts: []magiapi.AdminModelHost{}},
 	}
 }
 
-// admin models prints each model of the inference hosts with the hosts
-// that have it loaded or can load it; admin hosts prints the same table
-// after the hosts.
+// adminPlacement is a round of the placement controller after a host
+// left.
+func adminPlacement() magiapi.AdminPlacement {
+	return magiapi.AdminPlacement{AtMs: ptr(uint64(1770000060000)),
+		Roles: []magiapi.AdminRolePlacement{
+			{Role: "decide", Importance: 100, State: "ready", Model: ptr("dec"), Host: ptr("beta")},
+			{Role: "persona-turn", Importance: 80, State: "loading", Model: ptr("gemma-4-12b"), Host: ptr("beta"), Reason: ptr("host alpha left: no report for 2 minutes")},
+			{Role: "note-taker", Importance: 60, State: "none", Reason: ptr("notes: no host has an engine for it")},
+			{Role: "step.code-change.backup", Importance: 0, State: "on_demand"},
+		},
+		Moves: []magiapi.AdminPlacementMove{
+			{AtMs: 1770000060000, Role: "persona-turn", Model: "gemma-4-12b", Host: "beta", Reason: "host alpha left: no report for 2 minutes"},
+			{AtMs: 1770000000000, Role: "decide", Model: "dec", Host: "beta", Reason: "host alpha left: no report for 2 minutes", Error: ptr("no_room: dec needs 4000 MiB")},
+		},
+		Incidents: []magiapi.AdminPlacementIncident{{Subject: "inference/alpha", SinceMs: 1770000000000,
+			Message: "Inference host alpha left (no report for 2 minutes). Roles with no loaded model: decide, persona-turn.",
+			Repair:  []string{"load dec on beta for decide", "load gemma-4-12b on beta for persona-turn"}, EndedMs: ptr(uint64(1770000060000))}},
+	}
+}
+
+// admin models prints the placement of each role with the last moves and
+// the incidents, then each model of the inference hosts with its need and
+// the hosts that have it loaded or can load it; admin hosts prints the
+// same model table after the hosts.
 func TestAdminModelsCommand(t *testing.T) {
-	c := jsonCLI(t, &fakePages{placed: adminModels()})
+	c := jsonCLI(t, &fakePages{placed: adminModels(), placement: adminPlacement()})
 	out := capture(t, func() error { return c.run("admin", []string{"models"}) })
-	want := "MODEL                ENGINE           ON   PIN    NEEDS      HOSTS\n" +
-		"gemma-4-12b          gemma-4-12b      on   -      9000 MiB   alpha: loaded, 2 in flight; beta: can load, 24000 MiB free; delta: no room, 2000 MiB free; gamma: busy with the work of its owner\n" +
-		"claude-opus-5-5-cli  claude-opus-5-5  off  alpha  ?          alpha: loaded, 0 in flight\n" +
-		"qwen3.8-27b-gsq      qwen3.8-27b-gsq  on   -      ?          beta: loading\n" +
-		"big                  big              on   -      80000 MiB  none\n"
-	if out != want {
+	t0 := time.UnixMilli(1770000000000).Format("15:04:05")
+	t1 := time.UnixMilli(1770000060000).Format("15:04:05")
+	placement := "Placement of " + t1 + ":\n" +
+		"ROLE                     IMPORTANCE  STATE      MODEL        HOST  REASON\n" +
+		"decide                   100         ready      dec          beta  -\n" +
+		"persona-turn             80          loading    gemma-4-12b  beta  host alpha left: no report for 2 minutes\n" +
+		"note-taker               60          none       -            -     notes: no host has an engine for it\n" +
+		"step.code-change.backup  0           on_demand  -            -     -\n" +
+		"\nLast moves:\n" +
+		"TIME      ROLE          MODEL        HOST  REASON\n" +
+		t1 + "  persona-turn  gemma-4-12b  beta  host alpha left: no report for 2 minutes\n" +
+		t0 + "  decide        dec          beta  host alpha left: no report for 2 minutes; failed: no_room: dec needs 4000 MiB\n" +
+		"\nIncidents:\n" +
+		t0 + " inference/alpha (ended " + t1 + "): Inference host alpha left (no report for 2 minutes). Roles with no loaded model: decide, persona-turn. " +
+		"Repair: load dec on beta for decide; load gemma-4-12b on beta for persona-turn.\n"
+	models := "MODEL                ENGINE           ON   PIN    NEEDS                HOSTS\n" +
+		"gemma-4-12b          gemma-4-12b      on   -      9000 MiB (measured)  alpha: loaded, 2 in flight; beta: can load, 24000 MiB free; delta: no room, 2000 MiB free; gamma: busy with the work of its owner\n" +
+		"claude-opus-5-5-cli  claude-opus-5-5  off  alpha  ?                    alpha: loaded, 0 in flight\n" +
+		"qwen3.8-27b-gsq      qwen3.8-27b-gsq  on   -      ?                    beta: loading\n" +
+		"big                  big              on   -      80000 MiB (set)      none\n"
+	if want := placement + "\n" + models; out != want {
 		t.Fatalf("admin models\n got:\n%s\nwant:\n%s", out, want)
 	}
 	hosts := capture(t, func() error { return c.run("admin", []string{"hosts"}) })
-	if hosts != "No inference host connected to this Magi since it started.\n\n"+want {
+	if hosts != "No inference host connected to this Magi since it started.\n\n"+models {
 		t.Fatalf("admin hosts with models:\n%s", hosts)
 	}
 	js := capture(t, func() error { return c.run("admin", []string{"models", "-json"}) })
-	var got []magiapi.AdminPlacedModel
-	if err := json.Unmarshal([]byte(js), &got); err != nil || len(got) != 4 || got[0].Hosts[1].State != "room" || *got[1].Pin != "alpha" {
+	var got struct {
+		Placement magiapi.AdminPlacement     `json:"placement"`
+		Models    []magiapi.AdminPlacedModel `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || len(got.Models) != 4 || got.Models[0].Hosts[1].State != "room" || *got.Models[1].Pin != "alpha" ||
+		len(got.Placement.Roles) != 4 || got.Placement.Roles[1].State != "loading" || len(got.Placement.Moves) != 2 {
 		t.Fatalf("admin models -json: %q %v", js, err)
 	}
 	none := jsonCLI(t, &fakePages{})
-	if out := capture(t, func() error { return none.run("admin", []string{"models"}) }); out != "The model catalog has no model of the inference hosts.\n" {
+	if out := capture(t, func() error { return none.run("admin", []string{"models"}) }); out != "The placement controller did not run yet.\n\nThe model catalog has no model of the inference hosts.\n" {
 		t.Fatalf("no models: %q", out)
 	}
 }
