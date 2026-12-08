@@ -1953,6 +1953,8 @@ export function toTaskStepCborValue(v) {
     const csilMap = new Map();
     csilMap.set("step", v.step);
     csilMap.set("notes", v.notes);
+    if (v.output !== undefined)
+        csilMap.set("output", v.output);
     csilMap.set("status", v.status);
     if (v.outcome !== undefined)
         csilMap.set("outcome", v.outcome);
@@ -1969,6 +1971,7 @@ export function fromTaskStepCborValue(value) {
         notes: asArray(requireKey(value, "notes")).map((csilE) => asString(csilE)),
         startedMs: asNumber(requireKey(value, "started_ms")),
         endedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
+        output: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "output")),
     };
 }
 export function toTaskStepCbor(v) {

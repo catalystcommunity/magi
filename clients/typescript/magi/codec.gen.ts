@@ -2102,6 +2102,7 @@ export function toTaskStepCborValue(v: TaskStep): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("step", v.step);
   csilMap.set("notes", v.notes);
+  if (v.output !== undefined) csilMap.set("output", v.output);
   csilMap.set("status", v.status);
   if (v.outcome !== undefined) csilMap.set("outcome", v.outcome);
   if (v.endedMs !== undefined) csilMap.set("ended_ms", v.endedMs);
@@ -2117,6 +2118,7 @@ export function fromTaskStepCborValue(value: CborValue): TaskStep {
     notes: asArray(requireKey(value, "notes")).map((csilE) => asString(csilE)),
     startedMs: asNumber(requireKey(value, "started_ms")),
     endedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
+    output: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "output")),
   };
 }
 

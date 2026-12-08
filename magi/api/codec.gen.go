@@ -5246,9 +5246,12 @@ func csilEncTaskStep(csilV TaskStep, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
 	csilEntries = append(csilEntries, cborEntry{cborText("notes"), csilE.val(cborEncArray(csilV.Notes, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Output != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("output"), cborText((*csilV.Output))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
 	if csilV.Outcome != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("outcome"), cborText((*csilV.Outcome))})
@@ -5320,6 +5323,13 @@ func csilDecTaskStep(csilRoot cborValue) (TaskStep, error) {
 			return csilOut, csilErr
 		}
 		csilOut.EndedMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "output"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Output = &csilVal
 	}
 	return csilOut, nil
 }

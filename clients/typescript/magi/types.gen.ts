@@ -643,6 +643,12 @@ export interface ListNoticesResponse {
   notices: Notice[];
 }
 
+/**
+ * output: the output of a failed step, when the step has one (the build
+ * output of a failed release build, the reason of a failed check). It is
+ * plain text with no control characters. A client shows it as text, not
+ * as markup.
+ */
 export interface TaskStep {
   step: string;
   status: string;
@@ -650,6 +656,7 @@ export interface TaskStep {
   notes: string[];
   startedMs: number;
   endedMs?: number;
+  output?: string;
 }
 
 /**

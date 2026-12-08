@@ -4,8 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +17,8 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/selfupdate"
+	"github.com/catalystcommunity/magi/magi/compose"
+	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 )
 
 func TestPackUnpack(t *testing.T) {
@@ -114,5 +119,72 @@ func TestServiceUnitStop(t *testing.T) {
 	}
 	if !(stopWait < superviseStopWait && superviseStopWait < sec) {
 		t.Errorf("stop times: runner %s, launcher %s, systemd %s; each must be less than the next", stopWait, superviseStopWait, sec)
+	}
+}
+
+// A runner that checks the magi repository needs the targets of the check
+// (wasm32-wasip2). Only a runner that builds and publishes its releases
+// also needs the target of the release controller. A runner of other
+// repositories needs none.
+func TestRustTargetsOfARunner(t *testing.T) {
+	names := func(repos map[string]Repo) []string {
+		var out []string
+		for _, rt := range rustTargets(repos) {
+			out = append(out, rt.Name)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		repos map[string]Repo
+		want  []string
+	}{
+		{map[string]Repo{"magi": {Build: true, Publish: true}}, []string{"x86_64-unknown-linux-musl", "wasm32-wasip2"}},
+		{map[string]Repo{"magi": {Publish: true}}, []string{"wasm32-wasip2"}},
+		{map[string]Repo{"magi": {Build: true}}, []string{"wasm32-wasip2"}},
+		{map[string]Repo{"magi": {}}, []string{"wasm32-wasip2"}},
+		{map[string]Repo{"assistant": {Build: true, Publish: true}, "site": {Publish: true}}, []string{"x86_64-unknown-linux-musl", "wasm32-wasip2"}},
+		{map[string]Repo{"site": {Publish: true}}, nil},
+		{nil, nil},
+	} {
+		if got := names(c.repos); !slices.Equal(got, c.want) {
+			t.Errorf("%+v: %v, want %v", c.repos, got, c.want)
+		}
+	}
+}
+
+// The self-test of a runner that publishes the magi repository fails when
+// rustc in its sandbox has no standard library for the targets. The
+// error names that rustc, each target, and the fix. Before, this showed
+// only at the release of a merged change. The test uses a fake rustc on
+// the PATH of the sandbox.
+func TestSelfTestNeedsTheRustTargets(t *testing.T) {
+	box := sandbox.Config{}
+	if p, err := exec.LookPath("bwrap"); err == nil {
+		box.Bwrap = p
+	} else if p, err := exec.LookPath("sandbox-exec"); err == nil {
+		box.SandboxExec = p
+	} else {
+		t.Skip("neither bubblewrap nor sandbox-exec is installed")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte("#!/bin/sh\necho /no-such-dir\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self, _ := os.Executable()
+	state := t.TempDir()
+	box.Root, box.Envd, box.EnvdArgs = filepath.Join(state, "envs"), self, []string{"envd"}
+	box.ReadOnly, box.Env = []string{bin}, map[string]string{"PATH": bin + ":/usr/bin:/bin"}
+	cfg := Config{Server: "http://127.0.0.1:1", Name: "test", StateDir: state,
+		Repos: map[string]Repo{"magi": {Upstream: "https://example.local/magi.git", Build: true, Publish: true}}}
+	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Boxes: &sandbox.Sandboxes{Cfg: box}}
+	err := SelfTest(context.Background(), r)
+	if err == nil || !strings.HasPrefix(err.Error(), "rust targets: ") {
+		t.Fatalf("self-test: %v", err)
+	}
+	for _, rt := range compose.RustTargets {
+		want := "rustc is " + filepath.Join(bin, "rustc") + ", which has no " + rt.Name + "; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME"
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("self-test: %v\nwant: %s", err, want)
+		}
 	}
 }

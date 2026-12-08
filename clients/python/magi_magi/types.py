@@ -2080,6 +2080,7 @@ class TaskStep:
     started_ms: int
     outcome: Optional[str] = None
     ended_ms: Optional[int] = None
+    output: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2095,12 +2096,14 @@ class TaskStep:
             result['started_ms'] = self.started_ms
         if hasattr(self, 'ended_ms') and self.ended_ms is not None:
             result['ended_ms'] = self.ended_ms
+        if hasattr(self, 'output') and self.output is not None:
+            result['output'] = self.output
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'TaskStep':
         """Create instance from dictionary."""
-        return cls(step=data.get('step'), status=data.get('status'), outcome=data.get('outcome'), notes=data.get('notes'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'))
+        return cls(step=data.get('step'), status=data.get('status'), outcome=data.get('outcome'), notes=data.get('notes'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), output=data.get('output'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

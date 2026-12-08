@@ -2465,6 +2465,9 @@ def _encode_task_step_value(v: "TaskStep") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["step"] = v.step
     csil_m["notes"] = v.notes
+    csil_x = v.output
+    if csil_x is not None:
+        csil_m["output"] = csil_x
     csil_m["status"] = v.status
     csil_x = v.outcome
     if csil_x is not None:
@@ -2484,6 +2487,7 @@ def _decode_task_step_value(tree: Any) -> "TaskStep":
         notes=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["notes"])],
         started_ms=_csil_expect_uint(tree["started_ms"]),
         ended_ms=(None if tree.get("ended_ms") is None else _csil_expect_uint(tree["ended_ms"])),
+        output=(None if tree.get("output") is None else _csil_expect_text(tree["output"])),
     )
 
 

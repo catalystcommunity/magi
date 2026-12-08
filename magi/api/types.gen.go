@@ -509,6 +509,7 @@ type TaskStep struct {
 	Notes     []string `json:"notes" yaml:"notes"`
 	StartedMs uint64   `json:"started_ms" yaml:"started_ms"`
 	EndedMs   *uint64  `json:"ended_ms,omitempty" yaml:"ended_ms,omitempty"`
+	Output    *string  `json:"output,omitempty" yaml:"output,omitempty"`
 }
 
 // Task represents a structured data type

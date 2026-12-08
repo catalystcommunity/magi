@@ -219,6 +219,8 @@ button.about:hover { color: var(--harbor); }
 .step-name { font-weight: 600; }
 .step.waiting::marker { color: var(--apricot); }
 .step-note { color: var(--slate); font-size: 0.88rem; white-space: pre-wrap; }
+.step-output pre { max-height: 32rem; overflow-y: auto; }
+.step-output button { margin-top: 0.4rem; }
 .decision { background: var(--peach); border: 1px solid var(--peach-line); border-radius: 16px; padding: 1rem; display: grid; gap: 0.6rem; }
 .diff .add { color: var(--leaf); }
 .diff .del { color: var(--rose); }

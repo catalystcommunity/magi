@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -161,5 +162,52 @@ func TestTaskCommandShowsTheTaskOfTheRebuildWait(t *testing.T) {
 	out = capture(t, func() error { return c.run("task", []string{"run_2"}) })
 	if strings.Contains(out, "waits for task") {
 		t.Fatalf("task output should not contain waits-for line: %q", out)
+	}
+}
+
+// A failed step shows the end of its output: the last 40 lines, and how
+// to see the rest. -full shows all lines. A step with no output shows
+// only its notes.
+func TestTaskCommandShowsTheOutputOfAFailedStep(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 45; i++ {
+		lines = append(lines, fmt.Sprintf("line %d", i))
+	}
+	f := &fakePages{
+		task: magiapi.Task{
+			Id: "run_3", Kind: "code-change", Title: "Change the controller", Status: "build-failed", CurrentStep: "cleanup",
+			Steps: []magiapi.TaskStep{
+				{Step: "merge", Status: "done", Outcome: ptr("build-failed"), Notes: []string{"Building magi-server."},
+					Output: ptr(strings.Join(lines, "\n") + "\n")},
+				{Step: "cleanup", Status: "done", Outcome: ptr("done"), Notes: []string{}},
+			},
+			Refs: []magiapi.Ref{},
+		},
+	}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+
+	out := capture(t, func() error { return c.run("task", []string{"run_3"}) })
+	want := "  - merge    done      build-failed\n" +
+		"      Building magi-server.\n" +
+		"      output (the last 40 lines; magi task -full run_3 shows 5 more):\n" +
+		"      | line 6\n"
+	if !strings.Contains(out, want) || !strings.Contains(out, "      | line 45\n  - cleanup") || strings.Contains(out, "| line 5\n") {
+		t.Fatalf("task output:\n%s", out)
+	}
+	if n := strings.Count(out, "      | "); n != 40 {
+		t.Fatalf("%d output lines, want 40:\n%s", n, out)
+	}
+
+	out = capture(t, func() error { return c.run("task", []string{"-full", "run_3"}) })
+	if !strings.Contains(out, "      output:\n      | line 1\n") || strings.Count(out, "      | ") != 45 {
+		t.Fatalf("task -full output:\n%s", out)
+	}
+
+	f.task.Steps[0].Output = nil
+	out = capture(t, func() error { return c.run("task", []string{"run_3"}) })
+	if strings.Contains(out, "output") {
+		t.Fatalf("a step with no output:\n%s", out)
 	}
 }
