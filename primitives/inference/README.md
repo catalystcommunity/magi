@@ -165,8 +165,9 @@ fields. Each engine needs its own port.
   not start with a configuration that breaks this rule.
 - The rules of the owner come first. A busy machine starts no engine, and
   `load` on a busy machine fails with status 503 and a message that starts
-  with `host_busy:`. When the machine becomes busy, the host stops each
-  engine as soon as no request uses it ("Busy rules").
+  with `host_busy:`. When the machine becomes busy, the host refuses new
+  requests and stops each engine as soon as no request uses it ("Busy
+  rules").
 
 Magi loads a model for a code change that names it (`docs/models.md`,
 "Backup model").
@@ -352,8 +353,11 @@ On Windows, the process names are the image names in lower case, without
 `msbuild`, `vrserver`, and `vrcompositor` (SteamVR). Most games show as GPU
 use.
 
-When the machine becomes busy, the host stops each engine as soon as no
-request uses it. This gives the GPU back. The machine must then be quiet
+When the machine becomes busy, the host refuses each new request to an
+engine with `host_busy`, also when the engine runs. The status has the
+state `busy` and the reason at once. The requests in flight finish. The
+host stops each engine as soon as no request uses it. This gives the GPU
+back. The machine must then be quiet
 for `quiet_for` (60 s) before the host starts an engine again.
 
 GPU values come from `nvidia-smi`. Without it, the GPU rules do not apply.
