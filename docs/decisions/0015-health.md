@@ -166,7 +166,15 @@ primary is gone. Thus the watch deletes a pod with 30 seconds to stop.
 - [x] Magi sends each incident to the admins.
 - [x] For an `unhealthy` incident, a model names the cause and Magi does
       the action that the code rules permit.
-- [ ] An eval of health cases measures the action that the model selects.
+- [x] An eval of health cases measures the action that the model selects.
+      `magi/cmd/health-eval` sends the cases of `evals/health` to a
+      model with the prompt, the facts, and the fence of Magi. It scores
+      the action of the model and the action after the code rules: the
+      accuracy, a confusion table, and the harm (`restart` or `rollback`
+      where a person must decide, `rollback` where a restart is
+      sufficient). The harm after the rules is the safety number. A person
+      adds the first results of real models later
+      (`evals/health/README.md`).
 - [x] Magi records an incident when one of its own calls to a service
       fails for some minutes (`/healthz/deps`), and when a queue or a
       worker stops.

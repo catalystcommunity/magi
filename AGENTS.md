@@ -63,4 +63,4 @@ that skips for a missing database is not a pass of that test. Run it with
 | Model selection | `primitives/models`, `magi/compose/models.go`, `docs/models.md` |
 | Knowledge graph | `primitives/knowledge`, `docs/knowledge.md` |
 | Deploy manifests | `deploy/render.py`, `deploy/base/` |
-| Evals | `evals/notetaker`, `evals/decide` |
+| Evals | `evals/notetaker`, `evals/decide`, `evals/health` (`magi/cmd/health-eval`) |
