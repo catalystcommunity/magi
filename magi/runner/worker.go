@@ -5,7 +5,10 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +25,8 @@ import (
 // (checkerview.go): in a view of the host with an empty home directory, on
 // a copy of the tree of the task, never in the sandbox of the task. Its
 // sign-in stays on the host. The runner takes the diff of the copy and
-// applies it in the work directory of the task. The check step, the
+// applies it in the work directory of the task, also when the runner
+// stops before the worker ends (keepCopy). The check step, the
 // checker, and the review of a person then go on as after a round of the
 // apprentice. A failed check gives the next round, as for the apprentice.
 //
@@ -206,37 +210,172 @@ func dropPlaceholders(ctx context.Context, gitDir, tree string) error {
 	return nil
 }
 
-// outsideWork does one work round with an outside worker.
-func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
-	r.post(ctx, st, "The outside worker "+name+" started.")
+// workerCopy is the directory of the copy of an outside work step: "view"
+// (the tree and the result file, which the agent sees), "git" (the git
+// directory of the copy, outside the view), and "step.json" (copyStep). It
+// has a fixed name for the run and the step, so that a runner process that
+// ends with no word leaves it where the next process finds it (keepCopy).
+func (r *Runner) workerCopy(run, step string) string {
+	return filepath.Join(r.Cfg.StateDir, "workers", url.PathEscape(run+"."+step))
+}
+
+// copyStep tells where the diff of a copy goes. The runner writes it when
+// the copy is complete: a copy with no such file has no work in it.
+type copyStep struct {
+	Environment string `json:"environment"`
+	Workdir     string `json:"workdir"`
+}
+
+// makeCopy makes the copy of the tree of the task for an outside work
+// step. A copy that was there is replaced.
+func (r *Runner) makeCopy(ctx context.Context, a magiapi.RunnerAssignment) (base string, err error) {
 	tree, err := r.treeArchive(ctx, a, "worker-tree.tgz")
 	if err != nil {
-		return Result{}, err
+		return "", err
 	}
-	dir, err := os.MkdirTemp(r.Cfg.StateDir, "worker-")
-	if err != nil {
-		return Result{}, err
+	base = r.workerCopy(a.Run, a.Step)
+	if err := os.RemoveAll(base); err != nil {
+		return "", err
 	}
-	defer os.RemoveAll(dir)
-	gitDir, err := os.MkdirTemp(r.Cfg.StateDir, "worker-git-")
-	if err != nil {
-		return Result{}, err
-	}
-	defer os.RemoveAll(gitDir)
-	work, out := filepath.Join(dir, "tree"), filepath.Join(dir, "result.txt")
-	if err := os.Mkdir(work, 0o700); err != nil {
-		return Result{}, err
+	defer func() {
+		if err != nil {
+			os.RemoveAll(base)
+		}
+	}()
+	work, gitDir := filepath.Join(base, "view", "tree"), filepath.Join(base, "git")
+	for _, d := range []string{work, gitDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return "", err
+		}
 	}
 	untar := exec.CommandContext(ctx, "tar", "-xzf", "-", "--no-same-owner", "-C", work)
 	untar.Stdin = bytes.NewReader(tree)
 	if b, err := untar.CombinedOutput(); err != nil {
-		return Result{}, fmt.Errorf("unpack the tree: %v: %s", err, tail(string(b), 300))
+		return "", fmt.Errorf("unpack the tree: %v: %s", err, tail(string(b), 300))
 	}
 	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "--allow-empty", "-m", "base"}} {
 		if _, err := gitCopy(ctx, gitDir, work, args...); err != nil {
-			return Result{}, err
+			return "", err
 		}
 	}
+	b, _ := json.Marshal(copyStep{Environment: a.Vars["environment"], Workdir: a.Vars["workdir"]})
+	if err := os.WriteFile(filepath.Join(base, "step.json"), b, 0o600); err != nil {
+		return "", err
+	}
+	return base, nil
+}
+
+// copyDiff gives the diff of the copy against its base, with no
+// placeholders of the sandbox of the agent.
+func copyDiff(ctx context.Context, gitDir, work string) ([]byte, error) {
+	if err := dropPlaceholders(ctx, gitDir, work); err != nil {
+		return nil, err
+	}
+	if _, err := gitCopy(ctx, gitDir, work, "add", "-A"); err != nil {
+		return nil, err
+	}
+	patch, err := gitCopy(ctx, gitDir, work, "diff", "--cached", "--binary", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if len(patch) > workerMaxPatch {
+		return nil, fmt.Errorf("the diff of the outside worker has %d bytes; the limit is %d", len(patch), workerMaxPatch)
+	}
+	return patch, nil
+}
+
+// applyDiff applies the diff of a copy in the work directory of the task,
+// and tells if it did. With once, a diff that the work directory has
+// already (its reverse applies) is not applied again: a process can end
+// after the apply and before it removed the copy.
+func (r *Runner) applyDiff(ctx context.Context, env, workdir string, patch []byte, once bool) (bool, error) {
+	pf := r.Boxes.Work(env) + "/worker.patch"
+	if err := r.writeFile(ctx, env, pf, patch); err != nil {
+		return false, err
+	}
+	if once {
+		rev, err := r.exec(ctx, env, workdir, "git apply --binary --reverse --check "+shellQuote(pf)+" 2>/dev/null", 120000)
+		if err != nil {
+			return false, err
+		}
+		if rev.ExitCode == 0 {
+			return false, nil
+		}
+	}
+	ap, err := r.exec(ctx, env, workdir, "git apply --binary --whitespace=nowarn "+shellQuote(pf), 120000)
+	if err != nil {
+		return false, err
+	}
+	if ap.ExitCode != 0 {
+		return false, fmt.Errorf("apply the diff of the outside worker: %s", tail(string(ap.Stdout)+string(ap.Stderr), 500))
+	}
+	return true, nil
+}
+
+// keepCopy applies the diff of a copy of an outside work step that did
+// not end (the runner stopped, or a process before this one ended with no
+// word) in the work directory of the task, and removes the copy. The step
+// runs again from the tree of the task: with this, it goes on from the
+// work of the copy. A copy that the runner cannot apply goes too, but a
+// copy stays when ctx ends first: the next process tries again.
+func (r *Runner) keepCopy(ctx context.Context, st magiapi.RunnerStep) error {
+	base := r.workerCopy(st.Run, st.Step)
+	b, err := os.ReadFile(filepath.Join(base, "step.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.RemoveAll(base)
+	}
+	var c copyStep
+	if err == nil {
+		err = json.Unmarshal(b, &c)
+	}
+	var patch []byte
+	if err == nil {
+		patch, err = copyDiff(ctx, filepath.Join(base, "git"), filepath.Join(base, "view", "tree"))
+	}
+	if err == nil && len(patch) > 0 {
+		var applied bool
+		if applied, err = r.applyDiff(ctx, c.Environment, c.Workdir, patch, true); applied {
+			r.note(ctx, st, fmt.Sprintf("The runner stopped; the work of the outside worker until then is kept (%d files changed).", len(numstatFiles(patch))))
+		}
+	}
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	if rm := os.RemoveAll(base); err == nil {
+		err = rm
+	}
+	return err
+}
+
+// outsideWork does one work round with an outside worker.
+func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
+	// A copy that an earlier attempt of this step left has work that the
+	// tree of the task does not have yet. The copy of this attempt
+	// replaces it.
+	if err := r.keepCopy(ctx, st); err != nil {
+		r.Log.Warn("could not keep the work of an earlier outside worker", "run", a.Run, "step", a.Step, "err", err)
+	}
+	r.post(ctx, st, "The outside worker "+name+" started.")
+	base, err := r.makeCopy(ctx, a)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() {
+		if ctx.Err() == nil {
+			os.RemoveAll(base)
+			return
+		}
+		// The runner stops, or the step lost its claim: the step is given
+		// back and runs again. Its next attempt starts from the tree of the
+		// task, so the work of the copy goes there first.
+		kctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
+		defer done()
+		if err := r.keepCopy(kctx, st); err != nil {
+			r.Log.Warn("could not keep the work of the outside worker", "run", a.Run, "step", a.Step, "err", err)
+		}
+	}()
+	dir, gitDir := filepath.Join(base, "view"), filepath.Join(base, "git")
+	work, out := filepath.Join(dir, "tree"), filepath.Join(dir, "result.txt")
 	argv := make([]string, len(w.Command))
 	for i, arg := range w.Command {
 		argv[i] = strings.NewReplacer("{dir}", work, "{out}", out).Replace(arg)
@@ -270,6 +409,9 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	start := time.Now()
 	runErr := cmd.Run()
 	endCmd()
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
 	body, err := os.ReadFile(out)
 	if err != nil || len(bytes.TrimSpace(body)) == 0 {
 		// A command with no option for a result file prints the result.
@@ -281,18 +423,9 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	case stopped = <-stopWhy:
 	default:
 	}
-	if err := dropPlaceholders(ctx, gitDir, work); err != nil {
-		return Result{}, err
-	}
-	if _, err := gitCopy(ctx, gitDir, work, "add", "-A"); err != nil {
-		return Result{}, err
-	}
-	patch, err := gitCopy(ctx, gitDir, work, "diff", "--cached", "--binary", "HEAD")
+	patch, err := copyDiff(ctx, gitDir, work)
 	if err != nil {
 		return Result{}, err
-	}
-	if len(patch) > workerMaxPatch {
-		return Result{}, fmt.Errorf("the diff of the outside worker has %d bytes; the limit is %d", len(patch), workerMaxPatch)
 	}
 	why := ""
 	switch {
@@ -308,16 +441,8 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		return Result{}, fmt.Errorf("%s", why)
 	}
 	if len(patch) > 0 {
-		pf := r.Boxes.Work(a.Vars["environment"]) + "/worker.patch"
-		if err := r.writeFile(ctx, a.Vars["environment"], pf, patch); err != nil {
+		if _, err := r.applyDiff(ctx, a.Vars["environment"], a.Vars["workdir"], patch, false); err != nil {
 			return Result{}, err
-		}
-		ap, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], "git apply --binary --whitespace=nowarn "+shellQuote(pf), 120000)
-		if err != nil {
-			return Result{}, err
-		}
-		if ap.ExitCode != 0 {
-			return Result{}, fmt.Errorf("apply the diff of the outside worker: %s", tail(string(ap.Stdout)+string(ap.Stderr), 500))
 		}
 	}
 	summary := res.Summary
