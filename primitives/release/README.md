@@ -116,6 +116,11 @@ broken.
 - The incidents are in `incidents.jsonl` in the data directory.
 - Magi reads `list-incidents` and sends each incident to the admins as a
   notice (`magi/compose/health.go`).
+- A service can be ready and still fail each call. The watch does not see
+  this. Magi finds it with its own calls (`magi/compose/depwatch.go`): a
+  dependency check each minute, and the failed claims of its workers. When
+  `health-status` shows the service as not ready, Magi sends no notice:
+  the incidents of the watch tell about it.
 - A pod is ready when all its containers are ready. Thus a container in
   the pod can make the readiness signal for a part. The pod of the queue
   (Corndogs) has a write probe: `workflow probe-queue`

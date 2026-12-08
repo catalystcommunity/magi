@@ -203,6 +203,7 @@ func (s *System) RunWorkers(ctx context.Context) {
 	}
 	go s.Librarian(ctx)
 	go s.HealthWatch(ctx)
+	go s.CallWatch(ctx)
 	go s.SiteWatch(ctx)
 }
 

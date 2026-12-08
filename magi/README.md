@@ -1362,6 +1362,20 @@ rising tone (880 to 1320 Hz, 0.1 s). It is different from the notice tone
 An answer that this build cannot decode fails the check. This finds a
 client of a newer contract and a server of an older one.
 
+Magi does the same calls each minute, and its workers count their failed
+claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
+
+- A service that fails 3 checks in a row is an incident. Claims of a queue
+  that fail without a break for 3 minutes are an incident.
+- Magi sends one notice to the admins ("A part of Magi is not healthy",
+  urgency high) with each service or queue and its last error. When the
+  calls pass again, it sends one notice "A part of Magi is healthy again"
+  (urgency low).
+- Magi sends no notice in the first 3 minutes after its start, and no
+  notice for a part that `health-status` of the release controller shows
+  as not ready.
+- `magi_system` with topic `health` shows the calls that fail now.
+
 ## Configuration
 
 `MAGI_LISTEN`, `MAGI_AUTH_KEYS`, `MAGI_SERVICE_TOKEN_FILE`, the `MAGI_*_URL`
