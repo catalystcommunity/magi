@@ -3,10 +3,13 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/catalystcommunity/magi/primitives/inference/host"
 )
 
 // The hash cache is in state_dir, else next to the token of connect, else
@@ -88,5 +91,32 @@ func TestSelfTestConfig(t *testing.T) {
 	}
 	if err := selfTestConfig(write("b.json", `{"auth_keys": ["k"]}`)); err == nil || !strings.Contains(err.Error(), "engine.command") {
 		t.Fatalf("no engine: %v", err)
+	}
+}
+
+// No code reads keep_warm: the placement of Magi keeps the models of the
+// roles loaded, and the first engine stops for idle time and for a load as
+// the other engines do. A host config of an earlier release with keep_warm
+// still loads, and the key changes nothing.
+func TestNoKeepWarm(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeOf(config{}), reflect.TypeOf(host.Config{})} {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if f.Name == "KeepWarm" || strings.HasPrefix(f.Tag.Get("json"), "keep_warm") {
+				t.Errorf("%s has the field %s %q", typ, f.Name, f.Tag)
+			}
+		}
+	}
+	p := filepath.Join(t.TempDir(), "host.json")
+	body := `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}, "keep_warm": true}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := load(p)
+	if err != nil {
+		t.Fatalf("a config with keep_warm: %v", err)
+	}
+	if time.Duration(cfg.IdleStop) != 15*time.Minute {
+		t.Fatalf("idle_stop of a config with keep_warm = %v, want the default 15m", time.Duration(cfg.IdleStop))
 	}
 }

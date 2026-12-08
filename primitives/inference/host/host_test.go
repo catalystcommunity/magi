@@ -353,30 +353,6 @@ func TestRules(t *testing.T) {
 	}
 }
 
-// KeepWarm loads the engine when the host starts, keeps it through idle
-// time, gives the GPU back when the machine is busy, and loads it again
-// when the machine is quiet.
-func TestKeepWarm(t *testing.T) {
-	e := setup(t, 0, func(c *Config) { c.KeepWarm = true })
-	waitState(t, e, "ready")
-	if code, _, body := e.chat(t, e.tok(Scope)); code != 200 {
-		t.Fatalf("first request must not wait: %d %s", code, body)
-	}
-	e.advance(time.Hour)
-	e.h.check(context.Background())
-	if st := e.state(); st != "ready" {
-		t.Fatalf("idle: %s", st)
-	}
-	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 9000, GPUTotalMiB: 16000, Processes: []string{"rustc"}})
-	e.h.check(context.Background())
-	waitState(t, e, "busy")
-	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 1000, GPUTotalMiB: 16000})
-	e.h.check(context.Background())
-	e.advance(31 * time.Second)
-	e.h.check(context.Background())
-	waitState(t, e, "ready")
-}
-
 // The status with detail has the facts for a placement: the GPUs, the GPU
 // memory of the engine, and the model names. Without detail it has none.
 func TestStatusDetail(t *testing.T) {

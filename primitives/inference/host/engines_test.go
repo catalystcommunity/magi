@@ -187,20 +187,22 @@ func TestHoldKeepsTheEngineUntilItEnds(t *testing.T) {
 	if es := e.engine("careful"); es.State == "ready" || es.HoldUntilMs != nil || deref(es.Reason) != "the hold ended" {
 		t.Fatalf("the hold did not end 61 s after the last request: %+v", es)
 	}
-	// No keep_warm: the first engine starts with the next request.
+	// The first engine starts with the next request.
 	waitState(t, e, "off")
 	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
 		t.Fatalf("first engine after the hold: %d %s", code, model)
 	}
 }
 
-// With keep_warm, the first engine stays while a load holds a second
-// engine next to it. When the hold ends, the second engine stops, and the
-// first engine still runs.
-func TestKeepWarmFirstEngineStaysThroughAHold(t *testing.T) {
-	e, c := twoEngines(t, fits, func(c *Config) { c.KeepWarm = true })
+// With room, the first engine stays while a load holds a second engine
+// next to it. When the hold ends, the second engine stops, and the first
+// engine still answers.
+func TestFirstEngineStaysThroughAHold(t *testing.T) {
+	e, c := twoEngines(t, fits)
 	ctx := context.Background()
-	waitEngine(t, e, "local", "ready")
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine: %d %s", code, model)
+	}
 	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful", HoldSeconds: ptr(uint64(60))}); err != nil {
 		t.Fatal(err)
 	}
@@ -389,12 +391,15 @@ func TestLoadStopsTheLeastRecentlyUsedEngine(t *testing.T) {
 	}
 }
 
-// keep_warm holds the first engine: a load does not stop it, also when it
-// is the least recently used one.
-func TestLoadKeepsTheFirstEngineOfKeepWarm(t *testing.T) {
-	e, c := twoEngines(t, thirdEngine(t), fits, func(c *Config) { c.KeepWarm = true })
+// The index of an engine gives it no protection: a load stops an idle
+// first engine that was used least recently, and the more recent engine
+// stays.
+func TestLoadStopsAnIdleFirstEngine(t *testing.T) {
+	e, c := twoEngines(t, thirdEngine(t), fits)
 	ctx := context.Background()
-	waitEngine(t, e, "local", "ready")
+	if code, _, _ := e.ask(t, "local", ""); code != 200 {
+		t.Fatal("first engine did not answer")
+	}
 	e.advance(time.Minute)
 	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful"}); err != nil {
 		t.Fatal(err)
@@ -402,12 +407,15 @@ func TestLoadKeepsTheFirstEngineOfKeepWarm(t *testing.T) {
 	waitEngine(t, e, "careful", "ready")
 	e.advance(time.Minute)
 	st, err := c.Load(ctx, api.LoadRequest{Model: "fast"})
-	if err != nil || st.Engines[0].State != "ready" || st.Engines[1].State == "ready" || st.Engines[2].State != "starting" {
+	if err != nil || st.Engines[0].State == "ready" || st.Engines[1].State != "ready" || st.Engines[2].State != "starting" {
 		t.Fatalf("load of a third engine = %+v, %v", engineList(st), err)
 	}
+	if r := deref(st.Engines[0].Reason); r != "stopped to make room for fast" {
+		t.Fatalf("reason of the first engine = %q", r)
+	}
 	waitEngine(t, e, "fast", "ready")
-	if e.engine("local").State != "ready" {
-		t.Fatalf("the load stopped the first engine of keep_warm: %+v", e.engine("local"))
+	if code, _, model := e.ask(t, "fast", ""); code != 200 || model != "fast" {
+		t.Fatalf("third engine after the load: %d %s", code, model)
 	}
 }
 
@@ -415,19 +423,32 @@ func TestLoadKeepsTheFirstEngineOfKeepWarm(t *testing.T) {
 // the status tells why.
 func TestLoadWithNoRoom(t *testing.T) {
 	e, c := twoEngines(t, fits, func(c *Config) {
-		c.KeepWarm = true
 		c.Engines[0].NeedMiB = 9000
 	})
 	ctx := context.Background()
-	waitEngine(t, e, "local", "ready")
+	if code, _, _ := e.ask(t, "local", ""); code != 200 {
+		t.Fatal("first engine did not answer")
+	}
+	// A request in flight keeps the first engine.
+	done := make(chan int, 1)
+	go func() {
+		code, _, _ := e.ask(t, "local", "slow")
+		done <- code
+	}()
+	for i := 0; i < 200 && e.inFlight() == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
 	_, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
-	want := "no_room: careful needs 9000 MiB of GPU memory, and 8000 MiB are free (margin 1000 MiB); local is the first engine and keep_warm holds it"
+	want := "no_room: careful needs 9000 MiB of GPU memory, and 8000 MiB are free (margin 1000 MiB); local has 1 requests in flight"
 	if rpc.CodeOf(err) != 503 || !strings.Contains(err.Error(), want) {
 		t.Fatalf("load with no room: %v", err)
 	}
 	st, err := c.Status(ctx, api.StatusRequest{})
 	if err != nil || st.Engines[1].State != "off" || deref(st.Engines[1].Reason) != want || st.Engines[1].HoldUntilMs != nil {
 		t.Fatalf("status after no_room = %+v, %v", st, err)
+	}
+	if code := <-done; code != 200 {
+		t.Fatalf("request in flight: %d", code)
 	}
 	if e.engine("local").State != "ready" {
 		t.Fatalf("first engine after no_room: %+v", e.engine("local"))
@@ -920,16 +941,17 @@ func TestOneEngineStartsAgainAfterAnIdleStop(t *testing.T) {
 	}
 }
 
-// keep_warm starts the one engine of a host again after a busy stop, also
+// A request starts the one engine of a host again after a busy stop, also
 // when its measured use is more than the free memory less the margin. The
 // busy rules of the owner decide on the memory then.
-func TestKeepWarmStartsAgainAfterABusyStop(t *testing.T) {
-	e := setup(t, 0, func(c *Config) {
-		c.KeepWarm = true
+func TestOneEngineStartsAgainAfterABusyStop(t *testing.T) {
+	e := setup(t, 20*time.Second, func(c *Config) {
 		c.GPUMarginMiB = 1000
 	})
 	ctx := context.Background()
-	waitState(t, e, "ready")
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first request: %d %s", code, model)
+	}
 	e.h.mu.Lock()
 	pid := e.h.slots[0].pid
 	e.h.mu.Unlock()
@@ -951,8 +973,14 @@ func TestKeepWarmStartsAgainAfterABusyStop(t *testing.T) {
 	e.h.check(ctx)
 	e.advance(31 * time.Second)
 	e.h.check(ctx)
-	waitState(t, e, "ready")
+	// The engine starts with the next request, not before it.
+	if st := e.state(); st != "off" {
+		t.Fatalf("state after the busy time: %s", st)
+	}
 	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
 		t.Fatalf("request after the busy time: %d %s", code, model)
+	}
+	if es := e.engine("local"); es.State != "ready" {
+		t.Fatalf("engine after the request: %+v", es)
 	}
 }

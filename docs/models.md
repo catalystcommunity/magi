@@ -254,7 +254,9 @@ These rules apply to each load:
   a load, the least recently used first. Thus the controller makes a host
   stop engines only for a more important role: each idle engine of the
   host must serve only less important roles, or no role. The first engine
-  of a host gets no protection.
+  of a host gets no protection. The host program has no setting that
+  keeps its first engine loaded: the holds of the controller keep the
+  models of the roles.
 - The controller does not stop an engine that served a request in the
   last 20 minutes (the hold of a request load). Else, in the short gaps
   between the model calls of a code change, the controller stops the

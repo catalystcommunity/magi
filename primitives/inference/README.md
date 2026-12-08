@@ -2,9 +2,9 @@
 
 The inference primitive runs model engines on a machine that also does
 other work, such as a desktop. It starts the first engine when a request
-comes, and stops it after an idle time. With `keep_warm`, it starts the
-first engine before the first request and keeps it loaded. Magi loads more
-engines next to it when the GPU memory permits ("More than one engine").
+comes, and stops it after an idle time. Magi loads more engines next to
+it when the GPU memory permits ("More than one engine"). Magi keeps the
+models of its roles loaded with the holds of loads (`docs/models.md`).
 When the machine is busy with other work, it refuses new work, so that
 callers use a different provider.
 
@@ -166,8 +166,8 @@ fields. Each engine needs its own port.
   last time that the engine was ready. Before the first measurement, the
   need is `need_mib` of the engine. An engine with neither runs alone.
 - An engine with no engine next to it always starts, for example the one
-  engine of a host after an idle stop or a busy stop, and with
-  `keep_warm`. The busy rules decide then ("Busy rules").
+  engine of a host after an idle stop or a busy stop. The busy rules
+  decide then ("Busy rules").
 - The free GPU memory is that of the last sample, less the need of the
   engines that were not ready when the sample began. The memory of an
   engine that stopped after the sample is free.
@@ -177,9 +177,10 @@ fields. Each engine needs its own port.
   holds the engines that were ready.
 - When the memory is not enough, `load` stops engines until there is room:
   the least recently used engine first. It does not stop an engine with a
-  request in flight. It does not stop the first engine while `keep_warm`
-  holds it. A new engine starts after the stopped engines ended, because a
-  process holds its GPU memory until then.
+  request in flight. The first engine has no protection: an idle first
+  engine stops as the other engines do. A new engine starts after the
+  stopped engines ended, because a process holds its GPU memory until
+  then.
 - When there is still no room, `load` fails with status 503 and a message
   that starts with `no_room:`. The message tells the need, the free
   memory, and the engines that cannot stop. The engine has the same
@@ -189,9 +190,8 @@ fields. Each engine needs its own port.
 - The host keeps an engine that a load started (not the first one) for
   `hold_seconds` after its last request (the default is 900, the maximum
   is 14400). Then the engine stops, and its memory is free for the first
-  engine again. With `keep_warm`, the first engine starts at once when it
-  fits; else it starts with the next request. The first engine has no
-  hold.
+  engine again. The first engine starts with the next request. The first
+  engine has no hold.
 - A request for a model of an engine that does not run and that no load
   holds gets status 503 with the type `not_loaded`. With more than one
   engine, a model name that no engine has gets the same answer. A host
@@ -413,7 +413,6 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
     "model": "model-name"
   },
   "idle_stop": "15m",
-  "keep_warm": true,
   "start_wait": "10s",
   "engine_log": "/path/to/engine.log",
   "model_dirs": ["/path/to/models"],
@@ -432,13 +431,6 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   provider. A 9B model on one GPU starts in about 2 s, and a hosted
   provider can take 8 to 10 s to answer. Thus a short wait gives a faster
   reply than the fallback.
-- `keep_warm`: the host starts the engine when the host starts, and each
-  time the machine becomes quiet. It does not stop the engine for idle time
-  (it ignores `idle_stop`). The busy rules still apply: when the machine is
-  busy, the host stops the engine and gives the GPU back. Use this on the
-  host of the model that Magi uses most, so that a reply does not wait for
-  the model to load. If the engine fails, the host waits 1 minute before
-  it starts the engine again.
 - `rules` replaces all default rules when it is given.
 - `need_mib` of an engine, `gpu_margin_mib`: the GPU memory of each engine
   ("More than one engine").
@@ -597,8 +589,7 @@ the directory of `connect.token_file`:
 6. The new release starts its engine again. It does not adopt the engine
    of the old release, because it cannot know that the process on the
    port is an engine that it can stop. A model loads in seconds to a
-   minute. `keep_warm` starts the engine at once; else the next request
-   starts it.
+   minute. The next request or load starts it.
 7. The new release must say hello to Magi in 3 minutes, and must not exit
    two times before that. Otherwise the supervisor points `current` back
    at the old release and writes the error. The old release sends the
