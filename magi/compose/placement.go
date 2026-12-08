@@ -25,8 +25,9 @@ import (
 // no host has it, Magi loads it on a host whose configuration has an
 // engine for it and that has room, and waits until it is ready. When that
 // is not possible, the request fails, and the route goes on to its next
-// model. A host that is busy with the work of its owner gets no request
-// and no load.
+// model. A host that is busy with the work of its owner gets no load, and
+// no request for a model of its engines. It still gets the requests for
+// its agents: an agent uses no GPU.
 
 // placedModel is a model of the inference hosts.
 type placedModel struct {

@@ -401,6 +401,40 @@ func TestPlacementControllerSkipsABusyHost(t *testing.T) {
 	}
 }
 
+// The incident of 2026-12-08: the owner of the host of an agent plays a
+// game. The host is busy, and it still serves its agent: the roles of the
+// agent keep it, and get no load on a different host. The busy host gets
+// no load of a GPU model, and its ready engine serves no role: decide
+// moves to the other host.
+func TestPlacementControllerBusyHostKeepsItsAgent(t *testing.T) {
+	studio := newEngineHost(48000, eng("dec", "off", 4000))
+	studio.agents = []string{"claude-opus-5-5"}
+	tower := newEngineHost(24000, eng("dec", "off", 4000), eng("qwen", "off", 14000))
+	agent := ctlModel("claude-opus-5-5-cli", 0)
+	agent.Endpoint.Model, agent.Tags, agent.Inference.Host = "claude-opus-5-5", []string{"agent"}, ptr("studio")
+	cat := newRoleCatalog(agent, ctlModel("dec", 4000), ctlModel("qwen", 14000)).
+		role("decide", "dec").role("persona-turn", "claude-opus-5-5-cli", "qwen").role("note-taker", "claude-opus-5-5-cli", "qwen")
+	c := ctlEnv(t, map[string]*engineHost{"studio": studio, "tower": tower}, cat)
+	agentRoles := "persona-turn(80) ready claude-opus-5-5-cli@studio; note-taker(60) ready claude-opus-5-5-cli@studio"
+	if p := c.round(0); c.loads() != "studio: dec; tower: " || rolesText(p) != "decide(100) loading dec@studio; "+agentRoles {
+		t.Fatalf("before the game: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	studio.mu.Lock()
+	studio.busy = "GPU use is 100%"
+	studio.mu.Unlock()
+	p := c.round(time.Minute)
+	if c.loads() != "studio: dec; tower: dec" || rolesText(p) != "decide(100) loading dec@tower; "+agentRoles {
+		t.Fatalf("busy: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if len(p.Moves) != 2 || p.Moves[0].Role != "decide" || p.Moves[0].Host != "tower" || p.Moves[0].Reason != "host studio is busy with the work of its owner" {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	// The game goes on: nothing moves.
+	if p = c.round(time.Minute); c.loads() != "studio: dec; tower: dec" || rolesText(p) != "decide(100) ready dec@tower; "+agentRoles || len(p.Moves) != 2 {
+		t.Fatalf("still busy: loads %s, roles %s, moves %+v", c.loads(), rolesText(p), p.Moves)
+	}
+}
+
 // The memory that a more important role needs is not room for a less
 // important one: a load that waits for the host keeps its memory, and an
 // idle engine of a role of the same or more importance never stops for

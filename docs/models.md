@@ -192,8 +192,9 @@ inference hosts, Magi selects the host of each request
    change.
 4. When no host can take the model, the route goes on to its next model,
    as when a model fails.
-5. A host that is busy with the work of its owner gets no request and no
-   load.
+5. A host that is busy with the work of its owner gets no load. It gets
+   no request for a model of its engines (a GPU model). It still gets the
+   requests for its agents.
 6. A model with `inference.host` goes only to that host.
 
 "Room" is free GPU memory for `need_mib`. Only the first model of a code
@@ -293,8 +294,11 @@ These rules apply to each load:
   The file size comes from `inference.file`, else from the model files of
   the host. The model takes all free memory of the host in that round:
   the next rounds see what it uses.
-- A host that is busy with the work of its owner gets no load, and its
-  models serve no role.
+- A host that is busy with the work of its owner gets no load, and the
+  models of its engines serve no role. Its agents still serve their
+  roles: an agent uses no GPU, and the host answers it also while the
+  owner uses the machine. Thus a game or a compile on the machine of the
+  owner does not move a role from its agent.
 - A load of the controller has a hold of 1 hour. When less than 30
   minutes of the hold of a ready engine of a role are left, the
   controller loads it again. Thus a role with no requests keeps its
