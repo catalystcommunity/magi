@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"hash/fnv"
@@ -38,9 +39,15 @@ import (
 //
 // A host that leaves while it served a role that then has no loaded model
 // is an incident (decision record 0015); so is a decision role with no GPU
-// model. The loads of the controller are the repair. The controller does
-// not move a model back when the host returns: a loaded model that serves
-// stays.
+// model. The loads of the controller are the repair.
+//
+// A role on a later model of its route goes back to an earlier one: the
+// controller loads the earliest model before it that a host can load with
+// no stop of an engine, by the rules of a first placement. The role stays
+// on its model until the earlier one is ready; the controller does not
+// stop the later model, and its hold ends. When such a load fails, or its
+// host leaves or becomes busy, the controller does not try that model on
+// that host for backPause.
 
 const (
 	// placeEvery is the time between two rounds when no host changes.
@@ -76,6 +83,10 @@ const (
 	// placeKeep is the number of moves and incidents that the admin view
 	// shows.
 	placeKeep = 20
+	// backPause: after a load back to an earlier model of a route failed
+	// on a host, the controller does not try that model there again for
+	// this time. Else a role goes back and forth.
+	backPause = 15 * time.Minute
 )
 
 // The default importance of the roles (TaskDefault importance).
@@ -193,6 +204,11 @@ type placeState struct {
 	learned map[string]bool
 	ready   map[string][]string
 	stale   map[string][]string
+	// back are the loads back to an earlier model of the route that run,
+	// by role. paused: the controller does not load the model on the host
+	// for a role that goes back before this time.
+	back   map[string]placeLoad
+	paused map[placeAt]time.Time
 }
 
 // sentMeasure is a measure that Magi sent: mib, when (at), and the time of
@@ -228,8 +244,9 @@ type placeHost struct {
 type placeLoad struct {
 	role, host, reason string
 	pm                 placedModel
-	// refresh: the engine is ready; the load renews its hold.
-	refresh bool
+	// refresh: the engine is ready; the load renews its hold. back: the
+	// role goes back to an earlier model of its route.
+	refresh, back bool
 }
 
 // placePlan is the result of the plan of one round.
@@ -247,6 +264,8 @@ type planner struct {
 	last map[string]placeAt
 	left map[string]string
 	now  time.Time
+	// paused: no load back to the model on the host before this time.
+	paused map[placeAt]time.Time
 }
 
 func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map[string]string, recent map[string][]string, loadRuns func(string) bool, now time.Time) *planner {
@@ -393,7 +412,13 @@ func (p *planner) plan(roles []placeRole) placePlan {
 	var out placePlan
 	views := make([]magiapi.AdminRolePlacement, len(roles))
 	served := make([]bool, len(roles))
-	// First the roles that a loaded model serves: they keep it.
+	// at is the place in the route of the model that serves a ready role;
+	// starts: an earlier model of the route starts on a host.
+	at := make([]int, len(roles))
+	starts := make([]bool, len(roles))
+	// First the roles that a loaded model serves: they keep it. A ready
+	// model comes before an earlier model that starts: the role goes back
+	// to that one when it is ready.
 	for i, r := range roles {
 		views[i] = magiapi.AdminRolePlacement{Role: r.task, Importance: r.importance, State: "none"}
 		if r.importance == 0 {
@@ -401,22 +426,37 @@ func (p *planner) plan(roles []placeRole) placePlan {
 			served[i] = true
 			continue
 		}
-		for _, it := range r.items() {
+		var name, host, state, early, earlyHost string
+		var pm *placedModel
+		for k, it := range r.items() {
 			if it.pm == nil {
 				break
 			}
-			host, state := p.loadedOn(r.task, *it.pm)
-			if state == "" {
+			h, st := p.loadedOn(r.task, *it.pm)
+			if st == "" || (st == "loading" && state != "") {
 				continue
 			}
-			views[i].State, views[i].Model, views[i].Host = state, ptr(it.name), ptr(host)
-			h := p.hosts[host]
-			if e, ok := engineFor(h.st.Status, it.pm.Model); ok {
-				h.uses[e.Model] = max(h.uses[e.Model], r.importance)
+			if st == "loading" {
+				early, earlyHost = it.name, h
 			}
-			served[i] = true
-			break
+			name, host, state, pm, at[i] = it.name, h, st, it.pm, k
+			if st == "ready" {
+				break
+			}
 		}
+		if state == "" {
+			continue
+		}
+		views[i].State, views[i].Model, views[i].Host = state, ptr(name), ptr(host)
+		if state == "ready" && early != "" {
+			starts[i] = true
+			views[i].Reason = ptr(fmt.Sprintf("%s loads on %s: the role goes back to it when it is ready", early, earlyHost))
+		}
+		h := p.hosts[host]
+		if e, ok := engineFor(h.st.Status, pm.Model); ok {
+			h.uses[e.Model] = max(h.uses[e.Model], r.importance)
+		}
+		served[i] = true
 	}
 	// Then a load for each other role, in the order of importance.
 	for i, r := range roles {
@@ -433,7 +473,7 @@ func (p *planner) plan(roles []placeRole) placePlan {
 				whys = append(whys, it.name+": its host does not serve it")
 				continue
 			}
-			host, state, l, why := p.place(r, *it.pm)
+			host, state, l, why := p.place(r, *it.pm, false)
 			if why != "" {
 				whys = append(whys, it.name+": "+why)
 				continue
@@ -456,6 +496,32 @@ func (p *planner) plan(roles []placeRole) placePlan {
 				}
 			}
 			views[i].Reason = ptr(strings.Join(whys, "; "))
+		}
+	}
+	// Then a role on a later model of its route goes back to the earliest
+	// model before it that a host can load with no stop (decision record
+	// 0016): else a fallback never ends. The roles with no model come
+	// first: this load does not take their memory. The role stays on its
+	// model until the earlier one is ready.
+	for i, r := range roles {
+		if views[i].State != "ready" || at[i] == 0 || starts[i] {
+			continue
+		}
+		for _, it := range r.items()[:at[i]] {
+			if it.agent {
+				continue
+			}
+			host, _, l, why := p.place(r, *it.pm, true)
+			if why != "" {
+				continue
+			}
+			if l != nil {
+				l.back = true
+				l.reason = fmt.Sprintf("back to an earlier model of the route; the role stays on %s until it is ready", deref(views[i].Model))
+				out.loads = append(out.loads, *l)
+			}
+			views[i].Reason = ptr(fmt.Sprintf("%s loads on %s: the role goes back to it when it is ready", it.name, host))
+			break
 		}
 	}
 	// A ready engine of a role keeps its hold.
@@ -522,8 +588,11 @@ func (p *planner) loadedOn(role string, pm placedModel) (string, string) {
 // role: "loading" (l is the load, or nil when the load of a more
 // important role starts the same engine) or "waiting" (the best host
 // loads a different model now; the memory stays for this role). why: no
-// host can load it.
-func (p *planner) place(r placeRole, pm placedModel) (host, state string, l *placeLoad, why string) {
+// host can load it. back: the role goes back to an earlier model of its
+// route. Then only a host that loads nothing now and stops no engine for
+// pm can load it, as for a model of the route after the first, and not a
+// host where such a load of pm failed in the last backPause.
+func (p *planner) place(r placeRole, pm placedModel, back bool) (host, state string, l *placeLoad, why string) {
 	type cand struct {
 		h     *placeHost
 		stops bool
@@ -558,10 +627,15 @@ func (p *planner) place(r placeRole, pm placedModel) (host, state string, l *pla
 		case e.State != "off":
 			whys = append(whys, fmt.Sprintf("the engine on %s is %s", name, e.State))
 			continue
+		case back && (h.loading || p.now.Before(p.paused[placeAt{pm.Name, name}])):
+			continue
 		}
 		stops, ok, why := h.room(pm, e, r.importance)
 		if !ok {
 			whys = append(whys, name+": "+why)
+			continue
+		}
+		if back && stops {
 			continue
 		}
 		cands = append(cands, cand{h, stops})
@@ -679,6 +753,8 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	pc := &s.placing
 	pc.mu.Lock()
 	last := maps.Clone(pc.served)
+	s.watchBack(reports, left, now)
+	paused := maps.Clone(pc.paused)
 	pc.mu.Unlock()
 	p := ih.placer()
 	pl := newPlanner(reports, last, left, ih.servedSince(now.Add(-p.Hold)), func(host string) bool {
@@ -689,6 +765,7 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 		l.Unlock()
 		return false
 	}, now)
+	pl.paused = paused
 	plan := pl.plan(roles)
 	// A load of a request reads the roles of the engines (hasRoom). The
 	// round makes a new map: a reader can keep the one that it has.
@@ -715,10 +792,71 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 		} else {
 			s.Log.Info("placement: load", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason)
 		}
+		if l.back {
+			pc.mu.Lock()
+			if err != nil {
+				s.pauseBack(l, "the load failed: "+err.Error(), now)
+			} else {
+				if pc.back == nil {
+					pc.back = map[string]placeLoad{}
+				}
+				pc.back[l.role] = l
+			}
+			pc.mu.Unlock()
+		}
 		moves = append(moves, mv)
 	}
 	s.notePlacement(now, reports, left, plan.roles, moves)
 	s.placeNotices(ctx, tell)
+}
+
+// watchBack follows the loads back to an earlier model of a route. A load
+// ends when its engine is ready: then the role is on it. When the engine
+// does not start, or its host leaves or becomes busy, the controller does
+// not try the model on that host again for backPause. pc.mu is held.
+func (s *System) watchBack(reports map[string]hostStatus, left map[string]string, now time.Time) {
+	pc := &s.placing
+	maps.DeleteFunc(pc.paused, func(_ placeAt, until time.Time) bool { return !now.Before(until) })
+	for _, role := range slices.Sorted(maps.Keys(pc.back)) {
+		l := pc.back[role]
+		st, ok := reports[l.host]
+		var why string
+		switch {
+		case left[l.host] != "":
+			why = fmt.Sprintf("host %s left: %s", l.host, left[l.host])
+		case !ok:
+			why = fmt.Sprintf("host %s sent no report", l.host)
+		case hostBusy(st.Status):
+			why = fmt.Sprintf("host %s is busy with the work of its owner", l.host)
+		default:
+			e, _ := engineFor(st.Status, l.pm.Model)
+			switch e.State {
+			case "starting":
+				continue
+			case "ready":
+				delete(pc.back, role)
+				continue
+			}
+			why = fmt.Sprintf("the engine is %s", cmp.Or(e.State, "absent"))
+			if e.Reason != nil {
+				why += ": " + *e.Reason
+			}
+		}
+		s.pauseBack(l, why, now)
+	}
+}
+
+// pauseBack ends the load back of l: the controller does not try its model
+// on its host again for backPause. pc.mu is held.
+func (s *System) pauseBack(l placeLoad, why string, now time.Time) {
+	pc := &s.placing
+	delete(pc.back, l.role)
+	if pc.paused == nil {
+		pc.paused = map[placeAt]time.Time{}
+	}
+	pc.paused[placeAt{l.pm.Name, l.host}] = now.Add(backPause)
+	s.Log.Warn("placement: the load back to an earlier model of the route did not end ready; the controller does not try the model on the host for 15 minutes",
+		"role", l.role, "model", l.pm.Name, "host", l.host, "reason", why)
 }
 
 // servedSince gives the model names of each host that served a request of

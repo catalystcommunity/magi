@@ -1038,3 +1038,147 @@ func TestPlacementControllerStartsOnAChange(t *testing.T) {
 		t.Fatal("a host that became busy did not start the controller")
 	}
 }
+
+// The case of the dev installation: decide.host is on the second model of
+// its route (the adapter on nas), and gamelt has an empty GPU with room for
+// the first model (the scoring head). The controller loads the scoring
+// head with no stop, and the role stays on the adapter until the scoring
+// head is ready. Then the placement moves to it. The controller does not
+// stop the adapter, and does not renew its hold.
+func TestPlacementControllerGoesBackToAnEarlierModel(t *testing.T) {
+	nas := newEngineHost(24000, eng("adapter", "ready", 4049))
+	gamelt := newEngineHost(8188, eng("head", "off", 5045))
+	gamelt.polls = 1000
+	cat := newRoleCatalog(ctlModel("head", 5045), ctlModel("adapter", 4049)).role("decide.host", "head", "adapter")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "gamelt": gamelt}, cat)
+	nas.mu.Lock()
+	nas.engines[0].HoldUntilMs = ptr(uint64(c.clock().Add(40 * time.Minute).UnixMilli()))
+	nas.mu.Unlock()
+	p := c.round(0)
+	if c.loads() != "gamelt: head; nas: " || rolesText(p) != "decide.host(100) ready adapter@nas" {
+		t.Fatalf("loads %s, roles %s; want a load of the scoring head, and the role on the adapter", c.loads(), rolesText(p))
+	}
+	if r := deref(p.Roles[0].Reason); r != "head loads on gamelt: the role goes back to it when it is ready" {
+		t.Fatalf("reason %q", r)
+	}
+	if len(p.Moves) != 1 || p.Moves[0].Reason != "back to an earlier model of the route; the role stays on adapter until it is ready" || p.Moves[0].Error != nil {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	// The engine starts: no second load, and the role stays.
+	p = c.round(time.Minute)
+	if c.loads() != "gamelt: head; nas: " || rolesText(p) != "decide.host(100) ready adapter@nas" ||
+		deref(p.Roles[0].Reason) != "head loads on gamelt: the role goes back to it when it is ready" {
+		t.Fatalf("while the engine starts: loads %s, roles %s, reason %q", c.loads(), rolesText(p), deref(p.Roles[0].Reason))
+	}
+	gamelt.set("head", "ready")
+	// 15 minutes later, less than 30 minutes of the hold of the adapter
+	// are left: it serves no role, so it gets no load.
+	p = c.round(15 * time.Minute)
+	if rolesText(p) != "decide.host(100) ready head@gamelt" || p.Roles[0].Reason != nil {
+		t.Fatalf("after the scoring head is ready: roles %s, reason %q", rolesText(p), deref(p.Roles[0].Reason))
+	}
+	c.round(time.Minute)
+	if c.loads() != "gamelt: head; nas: " || nas.engines[0].State != "ready" || len(c.sys.placing.view().Moves) != 1 {
+		t.Fatalf("loads %s, adapter %s; want no stop and no new hold of the adapter", c.loads(), nas.engines[0].State)
+	}
+}
+
+// A role does not go back to an earlier model when the host must stop an
+// engine for it, also an engine that serves no role. When the engine stops
+// at the end of its hold, the controller loads the earlier model.
+func TestPlacementControllerGoesBackOnlyWithNoStop(t *testing.T) {
+	nas := newEngineHost(24000, eng("adapter", "ready", 4049))
+	gamelt := newEngineHost(8188, eng("other", "ready", 4000), eng("head", "off", 5045))
+	cat := newRoleCatalog(ctlModel("head", 5045), ctlModel("adapter", 4049), ctlModel("other", 4000)).role("decide.host", "head", "adapter")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "gamelt": gamelt}, cat)
+	for range 3 {
+		if p := c.round(time.Minute); c.loads() != "gamelt: ; nas: " || rolesText(p) != "decide.host(100) ready adapter@nas" || p.Roles[0].Reason != nil {
+			t.Fatalf("loads %s, roles %s, reason %q; want no load that needs a stop", c.loads(), rolesText(p), deref(p.Roles[0].Reason))
+		}
+	}
+	// The hold of the other engine ends.
+	gamelt.mu.Lock()
+	gamelt.engines[0].State = "off"
+	gamelt.used -= 4000
+	gamelt.mu.Unlock()
+	c.round(time.Minute)
+	if p := c.round(time.Minute); c.loads() != "gamelt: head; nas: " || rolesText(p) != "decide.host(100) ready head@gamelt" {
+		t.Fatalf("after the stop of the other engine: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+}
+
+// When a load back to an earlier model fails, when its engine does not
+// start, or when its host becomes busy during the load, the controller
+// does not try that model on that host again for 15 minutes, and the log
+// tells why.
+func TestPlacementControllerGoBackPause(t *testing.T) {
+	nas := newEngineHost(24000, eng("adapter", "ready", 4049))
+	gamelt := newEngineHost(8188, eng("head", "off", 5045))
+	gamelt.fail = "disk full on /models"
+	gamelt.polls = 1000
+	cat := newRoleCatalog(ctlModel("head", 5045), ctlModel("adapter", 4049)).role("decide.host", "head", "adapter")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "gamelt": gamelt}, cat)
+	var log strings.Builder
+	var mu sync.Mutex
+	c.sys.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil))
+	logged := func(why string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Contains(log.String(), "the controller does not try the model on the host for 15 minutes") &&
+			strings.Contains(log.String(), why)
+	}
+	loads := func() int {
+		ls, _, _ := gamelt.seen()
+		return len(ls)
+	}
+	// The load fails.
+	p := c.round(0)
+	if loads() != 1 || len(p.Moves) != 1 || p.Moves[0].Error == nil || !logged("the load failed") || !logged("disk full on /models") {
+		t.Fatalf("%d loads, moves %+v, log:\n%s", loads(), p.Moves, log.String())
+	}
+	gamelt.mu.Lock()
+	gamelt.fail = ""
+	gamelt.mu.Unlock()
+	c.round(time.Minute)
+	if p = c.round(13 * time.Minute); loads() != 1 || rolesText(p) != "decide.host(100) ready adapter@nas" {
+		t.Fatalf("14 minutes after the failed load: %d loads, roles %s; want no new try", loads(), rolesText(p))
+	}
+	// 15 minutes after the failed load: the engine starts, and then stops
+	// with no room.
+	if c.round(time.Minute); loads() != 2 {
+		t.Fatalf("15 minutes after the failed load: %d loads, want a new try", loads())
+	}
+	gamelt.mu.Lock()
+	gamelt.engines[0].State, gamelt.engines[0].Reason = "off", ptr("no_room: head needs 5045 MiB")
+	gamelt.used -= 5045
+	gamelt.mu.Unlock()
+	if p = c.round(time.Minute); loads() != 2 || rolesText(p) != "decide.host(100) ready adapter@nas" || !logged("the engine is off: no_room: head needs 5045 MiB") {
+		t.Fatalf("after the engine did not start: %d loads, roles %s, log:\n%s", loads(), rolesText(p), log.String())
+	}
+	c.round(14 * time.Minute)
+	if loads() != 2 {
+		t.Fatalf("14 minutes after the engine did not start: %d loads", loads())
+	}
+	// The next try: the host becomes busy during the load.
+	if c.round(time.Minute); loads() != 3 {
+		t.Fatalf("15 minutes after the engine did not start: %d loads", loads())
+	}
+	gamelt.mu.Lock()
+	gamelt.busy = "process vrserver"
+	gamelt.mu.Unlock()
+	c.round(time.Minute)
+	if !logged("host gamelt is busy with the work of its owner") {
+		t.Fatalf("log:\n%s", log.String())
+	}
+	gamelt.mu.Lock()
+	gamelt.busy = ""
+	gamelt.engines[0].State = "off"
+	gamelt.used -= 5045
+	gamelt.mu.Unlock()
+	if p = c.round(14 * time.Minute); loads() != 3 || rolesText(p) != "decide.host(100) ready adapter@nas" {
+		t.Fatalf("14 minutes after the host was busy: %d loads, roles %s", loads(), rolesText(p))
+	}
+	if c.round(time.Minute); loads() != 4 {
+		t.Fatalf("15 minutes after the host was busy: %d loads", loads())
+	}
+}
