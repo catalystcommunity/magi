@@ -72,6 +72,12 @@ tools/models.py convert ~/.config/magi/models.json > models-new.json
 tools/models.py --url URL --token-file F apply models-new.json
 ```
 
+- The command takes the host from `base_url`. It removes the host from
+  the end of the name: the full host name, or its last parts. For example,
+  the entry `gemma-4-12b-lab` on the host `rig0-lab` becomes `gemma-4-12b`.
+- The command writes a warning for a name with no part of its host. Such
+  an entry keeps its name, and it does not become one model with the
+  entries of the same model on other hosts.
 - The entries of one model on its hosts become one model with no host.
   The model has the tags and the scores of all its entries, and the other
   fields of the first entry by name.

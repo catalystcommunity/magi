@@ -95,18 +95,22 @@ func freeMib(st inferenceapi.Status) (uint64, bool) {
 	return free, known
 }
 
-// hostBusy tells if the owner of the machine uses it: the host has no
-// engine that runs, or it stopped engines for that reason.
+// hostBusy tells if the owner of the machine uses it. A busy host with no
+// engine that runs has the state "busy". A busy host keeps an engine with
+// requests in flight, and it stopped the other engines for the owner.
+// A stop reason on a host where no engine runs is from earlier: the owner's
+// work ended, else the state is "busy". Such a host must stay in the
+// placement, because only a load starts its engines again.
 func hostBusy(st inferenceapi.Status) bool {
 	if st.State == "busy" {
 		return true
 	}
+	runs, stopped := false, false
 	for _, e := range st.Engines {
-		if strings.HasPrefix(deref(e.Reason), "machine busy") {
-			return true
-		}
+		runs = runs || e.State == "ready" || e.State == "starting"
+		stopped = stopped || strings.HasPrefix(deref(e.Reason), "machine busy")
 	}
-	return false
+	return runs && stopped
 }
 
 // engineMib is the GPU memory of an engine that the host reports.

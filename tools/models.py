@@ -20,6 +20,7 @@ no URL and no token. It writes what it cannot convert to stderr.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from urllib.parse import urlparse
@@ -96,12 +97,35 @@ def host_of(m):
     return h[:-len(REVCONN)] if h.endswith(REVCONN) else None
 
 
+def host_suffixes(host):
+    """The ends of a host name that a model name can have, longest first:
+    the host rig0-lab gives rig0-lab and lab."""
+    parts = re.split(r"[-.]", host)
+    return [host] + ["-".join(parts[i:]) for i in range(len(parts)) if "-".join(parts[i:]) != host]
+
+
+def without_host(m, host, pins, warn):
+    """The name of entry m without its host. The catalog names an entry
+    with the full host name or with its last parts (gemma-4-12b-lab on the
+    host rig0-lab). A name with no part of the host stays, with a warning:
+    the entries of one model then do not become one model. An agent and a
+    pin keep their name and their host, so they need no warning."""
+    name = m["name"]
+    for s in host_suffixes(host):
+        if name.endswith("-" + s) and len(name) > len(s) + 1:
+            return name[:-len(s) - 1]
+    if name != m["endpoint"].get("model") and "agent" not in m.get("tags", []) and name not in pins:
+        warn(f"{name}: the name has no part of the host {host}; it keeps its name")
+    return name
+
+
 def convert(old, pins=(), warn=None):
     """Gives the catalog old in the form with no host.
 
     Each entry of an inference host loses its base_url and its host
     attributes, and gets "inference". Its new name is its name without
-    "-<host>". The entries of one model on several hosts become one model:
+    "-<host>" or without the last parts of the host ("-lab" of rig0-lab).
+    The entries of one model on several hosts become one model:
     the tags and the scores of all, the rest of the first by name. A model
     with the tag "agent" (a command-line agent with the sign-in of its
     machine) and a model in pins keep their host as a pin. The tasks name
@@ -113,7 +137,7 @@ def convert(old, pins=(), warn=None):
         if host is None:
             models.append(m)
             continue
-        new = m["name"][:-len(host) - 1] if m["name"].endswith("-" + host) else m["name"]
+        new = without_host(m, host, pins, warn)
         groups.setdefault(new, []).append((host, m))
     for new, entries in groups.items():
         first_host, first = entries[0]

@@ -463,6 +463,42 @@ func TestBusyHostRefusesALoadAndStopsTheEngines(t *testing.T) {
 	}
 }
 
+// Magi skips a host with an engine that stopped for the owner. When the
+// owner's work ends, that reason goes, and a load starts the engine again.
+func TestQuietHostClearsTheBusyReason(t *testing.T) {
+	e, c := twoEngines(t, fits)
+	ctx := context.Background()
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful"}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 13000, GPUTotalMiB: 16000, Processes: []string{"rustc"}})
+	e.h.check(ctx)
+	waitState(t, e, "busy")
+	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 1000, GPUTotalMiB: 16000})
+	e.h.check(ctx)
+	e.advance(10 * time.Second)
+	e.h.check(ctx)
+	if es := e.engine("careful"); !strings.HasPrefix(deref(es.Reason), "machine busy") {
+		t.Fatalf("the machine is not quiet for long enough yet, but the reason went: %+v", es)
+	}
+	e.advance(25 * time.Second)
+	e.h.check(ctx)
+	waitEngine(t, e, "careful", "off")
+	if st := e.state(); st == "busy" {
+		t.Fatalf("host state after quiet: %s", st)
+	}
+	for _, m := range []string{"local", "careful"} {
+		if es := e.engine(m); es.Reason != nil {
+			t.Fatalf("engine %s keeps a reason after quiet: %+v", m, es)
+		}
+	}
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful"}); err != nil {
+		t.Fatalf("load after quiet: %v", err)
+	}
+	waitEngine(t, e, "careful", "ready")
+}
+
 func TestCheckEngines(t *testing.T) {
 	first := Engine{Command: []string{"x"}, Port: 1, Model: "a", Models: map[string]Variant{"a-notes": {}}}
 	if err := CheckEngines(Engine{Command: []string{"x"}, Port: 1}, nil); err != nil {
