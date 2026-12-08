@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -167,7 +168,33 @@ func (s *System) InstallDefinitions(ctx context.Context) error {
 	return nil
 }
 
-// RunWorkers starts the step workers and the librarian.
+// installRetry is the time between two tries of InstallDefinitions.
+var installRetry = 5 * time.Second
+
+// Start starts the watch of Magi's own calls, installs the workflow
+// definitions, and then starts the workers. The watch starts first: the
+// install writes to the workflow service, and it retries while that
+// service fails, and an outage of the workflow service must also be an
+// incident. Start returns false when ctx ends before the workers start.
+func (s *System) Start(ctx context.Context) bool {
+	go s.CallWatch(ctx)
+	for {
+		err := s.InstallDefinitions(ctx)
+		if err == nil {
+			break
+		}
+		s.Log.Warn("install definitions", "err", err)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(installRetry):
+		}
+	}
+	s.RunWorkers(ctx)
+	return true
+}
+
+// RunWorkers starts the step workers and the librarian. Start calls it.
 func (s *System) RunWorkers(ctx context.Context) {
 	go s.Work(ctx, "magi.prepare", s.prepare)
 	go s.Work(ctx, "magi.check", s.check)
@@ -203,7 +230,6 @@ func (s *System) RunWorkers(ctx context.Context) {
 	}
 	go s.Librarian(ctx)
 	go s.HealthWatch(ctx)
-	go s.CallWatch(ctx)
 	go s.SiteWatch(ctx)
 }
 

@@ -85,6 +85,9 @@ call. The watch of the release controller does not see this.
   a dependency failure like all others, and Magi tells about each outage.
 - Magi sends these notices to the conversation service directly, not
   through a workflow step. Thus they work while the queue does not.
+- The watch starts before Magi writes its workflow definitions. That
+  write retries while the workflow service fails, and the workers start
+  only after it. The watch must not wait for it.
 - Magi keeps this state in its memory. The lookup of the system state
   (`magi_system`, topic `health`) shows it. An admin also sees the last
   errors.
