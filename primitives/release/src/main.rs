@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use magi_release::auth::Verifier;
-use magi_release::cluster::KubeCluster;
+use magi_release::cluster::{GuardSpec, KubeCluster, run_guard};
 use magi_release::config::{Settings, load_targets};
 use magi_release::controller::{App, Worker, is_terminal};
 use magi_release::watch::{Blocking, Incidents, KubeWorkloads, Operator, Watch};
@@ -15,6 +15,12 @@ async fn main() -> anyhow::Result<()> {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
     ).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The guard pod of a rollout of the controller itself.
+    if args.first().map(String::as_str) == Some("guard") {
+        let spec: GuardSpec = serde_json::from_str(args.get(1).map(String::as_str).unwrap_or_default())?;
+        let cluster = KubeCluster::connect(None, spec.via_proxy).await?;
+        return run_guard(&cluster, &spec).await;
+    }
     let cfg = Settings::from_args(&args)?;
     let verifier = if cfg.auth_keys.is_empty() {
         tracing::warn!("MAGI_AUTH_KEYS is empty; every call is rejected");
@@ -25,7 +31,8 @@ async fn main() -> anyhow::Result<()> {
     let targets: HashMap<_, _> = load_targets(&cfg.targets)?.into_iter().map(|t| (t.name.clone(), t)).collect();
     let targets = Arc::new(targets);
     let store = Arc::new(Store::open(&cfg.data)?);
-    let cluster = KubeCluster::connect(cfg.kube_context.clone(), cfg.health_via_proxy).await?;
+    let mut cluster = KubeCluster::connect(cfg.kube_context.clone(), cfg.health_via_proxy).await?;
+    cluster.pod_name = cfg.pod_name.clone();
     let incidents = Arc::new(Incidents::open(Some(&cfg.data))?);
     let mut operator: Option<Arc<dyn Operator>> = None;
     let watch = cfg.watch_namespace.clone().map(|namespace| {

@@ -64,10 +64,61 @@ result is `rolled-back`. If a restore fails, the result is `failed`. The
 `message` of an item gives the cause.
 
 Status values: `pending`, `rolling`, `verifying`, `succeeded`,
-`rolling-back`, `rolled-back`, `failed`.
+`rolling-back`, `rolled-back`, `failed`. An item can also be
+`rolling-itself` (see below).
 
 If the process stops during a release, the next start restores the previous
-images of that release.
+images of that release. The exception is the release of the controller
+itself.
+
+### Release of the controller itself
+
+The target with `controller: true` is the Deployment of this controller.
+A release can have it as an item, like the other targets. The rollout
+replaces the process that watches it. Thus the release ends in a
+different way:
+
+1. The controller puts its own item last. It rolls it out only after each
+   other item passed its rollout and its stabilization window. When an
+   other item fails, the controller does not change itself.
+2. The old process runs the preflight of its item, when the target has
+   `preflight_args`.
+3. The old process starts a guard pod (label `magi.release/guard`). The
+   guard pod has the pod spec of the Deployment, the previous image, the
+   arguments `guard <JSON>`, and no volume.
+4. The old process records the item as `rolling-itself` in
+   `releases.jsonl`. Then it patches its own Deployment. The platform
+   stops the old process.
+5. The new process starts. It finds the item `rolling-itself` in its data.
+   It reads the image of its own pod (`MAGI_RELEASE_POD`, default
+   `HOSTNAME`). It waits for the rollout of the new revision of its
+   Deployment (`observedGeneration` shows the patch: the status of the old
+   pod does not count) and for the stabilization window.
+6. When the new process is ready, it records the item and the release as
+   `succeeded`, and it deletes the guard pod.
+7. When the new process starts but does not get ready, it writes the
+   cause in the item, and it puts the previous image back.
+8. When the new pod does not start (for example `CrashLoopBackOff` or a
+   missing image), the guard puts the previous image back.
+9. Thus after a failure the old image starts again. It finds the item
+   `rolling-itself` and sees that it runs the previous image. It records
+   the item as `failed` with the message `the new controller did not get
+   ready; the controller runs <image> again`, after the cause of step 7.
+   It restores the other items, as for each failed release. The status of
+   the release is `failed`. A failed rollout thus does not leave the
+   installation without a release controller.
+
+Magi tells the person the `message` of each item.
+
+During the rollout, the controller does not answer for some seconds.
+Magi waits for it (`magi/compose/release.go`, `waitRelease`).
+
+The controller cannot change its own Role: that needs the verb
+`escalate`. When a change changes `deploy/rbac.yaml`, a person applies it.
+The release step of Magi tells the person, and the image still rolls out.
+The guard and the new process use only the access of the Role that
+exists: get and patch the Deployment, list the ReplicaSets, and get,
+list, create, and delete pods.
 
 ## Watch
 
@@ -154,6 +205,7 @@ Each flag has an environment variable default.
 | `--service-restart-after` | `MAGI_RELEASE_SERVICE_RESTART_AFTER` | `180` seconds that a service is not ready before the restart |
 | `--give-up-after` | `MAGI_RELEASE_GIVE_UP_AFTER` | `600` seconds after the restart before the incident `unhealthy` |
 | `--kube-context` | `MAGI_KUBE_CONTEXT` | none. Without it, the controller uses the in-cluster configuration, then the default kubeconfig. |
+| `--pod-name` | `MAGI_RELEASE_POD` | `HOSTNAME`. The pod of this process. The new process of a release of the controller reads its own image from it. |
 
 `RUST_LOG` sets the log level. Logs are JSON on stdout.
 
@@ -173,6 +225,7 @@ targets:
     preflight_timeout_seconds: 120  # optional; default 120
     timeout_seconds: 180     # optional; local only
     stabilize_seconds: 20    # optional; local only
+    controller: false        # optional; true for the Deployment of this controller (one target only)
 ```
 
 The controller reads the file at start. Restart it after a change.
@@ -185,6 +238,11 @@ The controller reads the file at start. Restart it after a change.
 2. Apply `deploy/rbac.yaml`.
 3. Edit and apply `deploy/release.yaml`. It has an example ConfigMap, a PVC,
    a Deployment with one replica, and a Service.
+
+Install the first version that releases itself by hand. After that,
+Magi builds and releases the controller with a change of it
+(`magi/README.md`). Apply `deploy/rbac.yaml` by hand after each change of
+it.
 
 Build the image from the repository root:
 
@@ -210,7 +268,15 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   a fake cluster. It tests success, manual rollback, rollout failure, health
   failure, restore failure, queue order, item order with preflight,
   preflight failure of the first and of a later item, restart recovery,
-  validation, and authorization.
+  validation, and authorization. It also tests the release of the
+  controller itself: the controller goes last and writes its record
+  before the patch; the new process finishes the release; the old image
+  that starts again records `failed`; a new process that is not healthy
+  restores the previous image.
+- `src/cluster.rs` tests the release of the controller itself against a
+  fake API server: the guard restores the previous image of a new pod that
+  does not get ready, and the old image records `failed`. The new process
+  waits for the status of its own revision.
 - `tests/kube.rs` uses kube context `default` (`MAGI_TEST_KUBE_CONTEXT`) and
   namespace `magi-release-test` only. It creates Deployment `release-probe`
   with a public image. It releases a good image, then a missing image tag,
@@ -226,7 +292,12 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 - One release at a time. There is no cancel operation.
 - Only Deployments, and only one container of each Deployment.
 - The restore does not do a health check. It waits for the rollout only.
-- A restart during a release always restores the previous images.
+- A restart during a release restores the previous images. The release
+  of the controller itself is the exception.
+- The controller cannot apply its own Role. A person applies
+  `deploy/rbac.yaml`.
+- The guard pod runs the previous image. Thus the first version that
+  releases itself must be installed by hand.
 - The targets file is read only at start.
 - The live test covers `proxy` health checks only. `direct` checks need a
   network path from the controller pod to the target pods.

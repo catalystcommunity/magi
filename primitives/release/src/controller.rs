@@ -3,6 +3,13 @@
 //!
 //! Release status: pending -> rolling -> verifying -> succeeded. On a failure:
 //! rolling-back -> rolled-back, or failed if the restore fails too.
+//!
+//! The item of the controller itself (the target with `controller`) goes
+//! last. The old process records it as `rolling-itself` and patches its own
+//! Deployment. The new process finishes the release at its start. A guard
+//! pod with the old image restores the Deployment when the new process
+//! cannot do it (it does not start). When the rollout fails, the process
+//! with the old image finishes the release: it restores the other items.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -25,6 +32,12 @@ pub const SUCCEEDED: &str = "succeeded";
 pub const ROLLING_BACK: &str = "rolling-back";
 pub const ROLLED_BACK: &str = "rolled-back";
 pub const FAILED: &str = "failed";
+/// Item status: the old process patched its own Deployment. The new
+/// process records the result.
+pub const ROLLING_ITSELF: &str = "rolling-itself";
+/// The message of an item `rolling-itself` before the new process wrote
+/// a result.
+const ROLLING_ITSELF_NOTE: &str = "the controller rolls out itself; the new controller records the result";
 
 pub fn is_terminal(status: &str) -> bool {
     matches!(status, SUCCEEDED | ROLLED_BACK | FAILED)
@@ -39,6 +52,21 @@ pub trait Cluster: Send + Sync + 'static {
     /// Runs `image` once with the preflight arguments of `t`, before any
     /// change. A target without `preflight_args` passes.
     fn preflight(&self, t: &TargetConfig, image: &str, release: &str) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// The image of container `t.container` in the pod of this process.
+    fn own_image(&self, t: &TargetConfig) -> impl Future<Output = anyhow::Result<String>> + Send;
+    /// Starts the guard of a rollout of the controller itself: a pod with
+    /// the `previous` image that waits for the rollout to `image`, and
+    /// restores `previous` when the new pods do not get ready.
+    fn start_guard(&self, t: &TargetConfig, image: &str, previous: &str, release: &str, guard: Guard) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// Removes the guard pods of `t`.
+    fn end_guard(&self, t: &TargetConfig) -> impl Future<Output = anyhow::Result<()>> + Send;
+}
+
+/// The time limits of a guard, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Guard {
+    pub timeout: u64,
+    pub stabilize: u64,
 }
 
 fn err(code: i32, message: impl Into<String>) -> ServiceError {
@@ -85,7 +113,9 @@ impl App {
         Ok(rec.release)
     }
 
-    fn new_release(&self, owner: &str, images: Vec<(String, String)>, reason: Option<String>, rollback_of: Option<String>) -> Record {
+    fn new_release(&self, owner: &str, mut images: Vec<(String, String)>, reason: Option<String>, rollback_of: Option<String>) -> Record {
+        // The controller goes last: its rollout replaces this process.
+        images.sort_by_key(|(t, _)| self.targets.get(t).is_some_and(|t| t.controller));
         let now = now_ms();
         Record {
             release: Release {
@@ -243,6 +273,12 @@ impl<C: Cluster> Worker<C> {
         for rec in self.store.all() {
             match rec.release.status.as_str() {
                 PENDING => self.process(&rec.release.id).await,
+                s if !is_terminal(s) && rec.release.items.iter().any(|i| i.status == ROLLING_ITSELF) => {
+                    tracing::info!(id = %rec.release.id, "the release rolled out this controller; finishing it");
+                    let i = rec.release.items.iter().position(|i| i.status == ROLLING_ITSELF).unwrap_or_default();
+                    let mut rec = rec;
+                    self.finish_self(&mut rec, i).await;
+                }
                 s if !is_terminal(s) => {
                     tracing::warn!(id = %rec.release.id, status = s, "release was interrupted; restoring previous images");
                     let mut rec = rec;
@@ -265,6 +301,14 @@ impl<C: Cluster> Worker<C> {
 
     fn target(&self, name: &str) -> anyhow::Result<&TargetConfig> {
         self.targets.get(name).ok_or_else(|| anyhow::anyhow!("target {name} is no longer configured"))
+    }
+
+    fn timeout_of(&self, t: &TargetConfig) -> Duration {
+        Duration::from_secs(t.timeout_seconds.unwrap_or(self.timeout.as_secs()))
+    }
+
+    fn stabilize_of(&self, t: &TargetConfig) -> Duration {
+        Duration::from_secs(t.stabilize_seconds.unwrap_or(self.stabilize.as_secs()))
     }
 
     pub async fn process(&self, id: &str) {
@@ -299,9 +343,14 @@ impl<C: Cluster> Worker<C> {
         // rollout. An item thus runs its preflight against the items before
         // it (a server before its clients). A preflight failure of the
         // first item changes nothing.
+        // The item of the controller itself goes after all others passed.
+        let me = rec.release.items.iter().position(|it| self.targets.get(&it.target).is_some_and(|t| t.controller));
         let mut failure = None;
         let mut not_applied = None;
         for i in 0..rec.release.items.len() {
+            if Some(i) == me {
+                continue;
+            }
             let item = rec.release.items[i].clone();
             rec.release.items[i].status = ROLLING.into();
             self.save(&mut rec);
@@ -315,42 +364,33 @@ impl<C: Cluster> Worker<C> {
                 failure = Some((i, format!("apply image: {e:#}")));
                 break;
             }
-            if let Err(e) = self.cluster.wait_rollout(t, Duration::from_secs(t.timeout_seconds.unwrap_or(self.timeout.as_secs()))).await {
+            if let Err(e) = self.cluster.wait_rollout(t, self.timeout_of(t)).await {
                 failure = Some((i, format!("rollout: {e:#}")));
                 break;
             }
         }
         if failure.is_none() {
             rec.release.status = VERIFYING.into();
-            for item in &mut rec.release.items {
-                item.status = VERIFYING.into();
+            let others: Vec<usize> = (0..rec.release.items.len()).filter(|i| Some(*i) != me).collect();
+            for &i in &others {
+                rec.release.items[i].status = VERIFYING.into();
             }
             self.save(&mut rec);
-            let checks = rec.release.items.iter().map(|item| async {
-                let t = self.target(&item.target)?;
-                self.cluster.verify(t, Duration::from_secs(t.stabilize_seconds.unwrap_or(self.stabilize.as_secs()))).await
+            let checks = others.iter().map(|&i| {
+                let item = &rec.release.items[i];
+                async move {
+                    let t = self.target(&item.target)?;
+                    self.cluster.verify(t, self.stabilize_of(t)).await
+                }
             });
             let results = futures::future::join_all(checks).await;
-            failure = results.into_iter().enumerate().find_map(|(i, r)| r.err().map(|e| (i, format!("health: {e:#}"))));
+            failure = others.iter().zip(results).find_map(|(&i, r)| r.err().map(|e| (i, format!("health: {e:#}"))));
         }
         match failure {
-            None => {
-                rec.release.status = SUCCEEDED.into();
-                for item in &mut rec.release.items {
-                    item.status = SUCCEEDED.into();
-                }
-                self.save(&mut rec);
-                tracing::info!(id, "release succeeded");
-                if let Some(orig) = rec.rollback_of.as_deref().and_then(|o| self.store.get(o)) {
-                    let mut orig = orig;
-                    orig.release.status = ROLLED_BACK.into();
-                    for item in &mut orig.release.items {
-                        item.status = ROLLED_BACK.into();
-                        item.message = Some(format!("restored by {}", rec.release.id));
-                    }
-                    self.save(&mut orig);
-                }
-            }
+            None => match me {
+                Some(i) => self.roll_self(&mut rec, i).await,
+                None => self.succeed(&mut rec),
+            },
             Some((i, msg)) => {
                 tracing::warn!(id, target = %rec.release.items[i].target, error = %msg, "release item failed");
                 rec.release.items[i].status = FAILED.into();
@@ -358,6 +398,185 @@ impl<C: Cluster> Worker<C> {
                 let cause = format!("{} failed: {msg}", rec.release.items[i].target);
                 self.restore(&mut rec, &cause, not_applied).await;
             }
+        }
+    }
+
+    fn succeed(&self, rec: &mut Record) {
+        rec.release.status = SUCCEEDED.into();
+        for item in &mut rec.release.items {
+            item.status = SUCCEEDED.into();
+            item.message = None;
+        }
+        self.save(rec);
+        tracing::info!(id = %rec.release.id, "release succeeded");
+        if let Some(orig) = rec.rollback_of.as_deref().and_then(|o| self.store.get(o)) {
+            let mut orig = orig;
+            orig.release.status = ROLLED_BACK.into();
+            for item in &mut orig.release.items {
+                item.status = ROLLED_BACK.into();
+                item.message = Some(format!("restored by {}", rec.release.id));
+            }
+            self.save(&mut orig);
+        }
+    }
+
+    /// Rolls out item `i`, the controller itself, after all other items
+    /// passed. The rollout replaces this process: the record tells the new
+    /// process to finish the release (`finish_self`).
+    async fn roll_self(&self, rec: &mut Record, i: usize) {
+        let item = rec.release.items[i].clone();
+        for (j, it) in rec.release.items.iter_mut().enumerate() {
+            if j != i {
+                it.status = SUCCEEDED.into();
+            }
+        }
+        rec.release.status = ROLLING.into();
+        rec.release.items[i].status = ROLLING.into();
+        self.save(rec);
+        let t = match self.target(&item.target) {
+            Ok(t) => t.clone(),
+            Err(e) => return self.fail_unapplied(rec, i, format!("{e:#}")).await,
+        };
+        if item.image == item.previous_image {
+            // Nothing changes, and no new process comes.
+            return self.succeed(rec);
+        }
+        if let Err(e) = self.cluster.preflight(&t, &item.image, &rec.release.id).await {
+            return self.fail_unapplied(rec, i, format!("preflight: {e:#}")).await;
+        }
+        // A guard of an earlier release can still be there: a failed
+        // rollout of the controller does not remove it.
+        self.end_guard(&t).await;
+        let guard = Guard { timeout: self.timeout_of(&t).as_secs(), stabilize: self.stabilize_of(&t).as_secs() };
+        if let Err(e) = self.cluster.start_guard(&t, &item.image, &item.previous_image, &rec.release.id, guard).await {
+            return self.fail_unapplied(rec, i, format!("start the guard: {e:#}")).await;
+        }
+        // The record goes first: the patch can stop this process at once.
+        rec.release.items[i].status = ROLLING_ITSELF.into();
+        rec.release.items[i].message = Some(ROLLING_ITSELF_NOTE.into());
+        self.save(rec);
+        if let Err(e) = self.cluster.set_image(&t, &item.image, &rec.release.id, &item.previous_image).await {
+            if let Err(e) = self.cluster.end_guard(&t).await {
+                tracing::warn!(error = %e, "remove the guard");
+            }
+            return self.fail_unapplied(rec, i, format!("apply image: {e:#}")).await;
+        }
+        tracing::info!(id = %rec.release.id, image = %item.image, "patched the Deployment of this controller; waiting for the new controller");
+        // The platform stops this process now. A process that still runs
+        // after the time of the guard was not replaced: it finishes the
+        // release itself.
+        tokio::time::sleep(self.timeout_of(&t) * 2 + self.stabilize_of(&t) + Duration::from_secs(60)).await;
+        let mut rec = self.store.get(&rec.release.id).unwrap_or_else(|| rec.clone());
+        if rec.release.items.get(i).is_some_and(|it| it.status == ROLLING_ITSELF) {
+            self.finish_self(&mut rec, i).await;
+        }
+    }
+
+    /// Item `i` failed before the release changed it: the release restores
+    /// the other items.
+    async fn fail_unapplied(&self, rec: &mut Record, i: usize, msg: String) {
+        tracing::warn!(id = %rec.release.id, target = %rec.release.items[i].target, error = %msg, "release item failed");
+        rec.release.items[i].status = FAILED.into();
+        rec.release.items[i].message = Some(msg.clone());
+        let cause = format!("{} failed: {msg}", rec.release.items[i].target);
+        self.restore(rec, &cause, Some(i)).await;
+    }
+
+    /// Finishes a release whose item `i` rolled out this controller. The
+    /// process checks that it runs the new image, and waits for the
+    /// rollout and the stabilization window of its Deployment. The process
+    /// sees only a status that the Deployment made after the patch
+    /// (`wait_rollout` checks `observedGeneration`), thus not the ready
+    /// pod of the old process. When the new process does not get ready, it
+    /// restores the previous image, and the old image finishes the
+    /// release. When this process runs the old image, the new process did
+    /// not get ready: the release failed.
+    pub async fn finish_self(&self, rec: &mut Record, i: usize) {
+        let item = rec.release.items[i].clone();
+        let t = match self.target(&item.target) {
+            Ok(t) => t.clone(),
+            Err(e) => return self.fail_self(rec, i, format!("{e:#}")).await,
+        };
+        // The API server can be away for some seconds: try again until the
+        // time of the rollout ends.
+        let deadline = tokio::time::Instant::now() + self.timeout_of(&t);
+        let own = loop {
+            match self.cluster.own_image(&t).await {
+                Ok(img) => break img,
+                Err(e) if tokio::time::Instant::now() >= deadline => {
+                    return self.fail_self(rec, i, format!("read the image of this controller: {e:#}")).await;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "read the image of this controller");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        };
+        if own != item.image {
+            // The new process can have written the cause before it put
+            // the previous image back.
+            let cause = item.message.as_deref().filter(|m| *m != ROLLING_ITSELF_NOTE).map(|m| format!("{m}; ")).unwrap_or_default();
+            let mut msg = format!("{cause}the new controller did not get ready; the controller runs {own} again");
+            // The Deployment must stay on the image that runs.
+            match self.cluster.current_image(&t).await {
+                Ok(cur) if cur == own => {}
+                Ok(_) => match self.cluster.set_image(&t, &own, &rec.release.id, &own).await {
+                    Ok(()) => msg.push_str(&format!("; the Deployment is back on {own}")),
+                    Err(e) => msg.push_str(&format!("; restore of the Deployment failed: {e:#}")),
+                },
+                Err(e) => msg.push_str(&format!("; read the Deployment: {e:#}")),
+            }
+            self.end_guard(&t).await;
+            return self.fail_self(rec, i, msg).await;
+        }
+        let res = async {
+            self.cluster.wait_rollout(&t, self.timeout_of(&t)).await.map_err(|e| anyhow::anyhow!("rollout: {e:#}"))?;
+            self.cluster.verify(&t, self.stabilize_of(&t)).await.map_err(|e| anyhow::anyhow!("health: {e:#}"))
+        }.await;
+        match res {
+            Ok(()) => {
+                self.end_guard(&t).await;
+                self.succeed(rec);
+            }
+            Err(e) => {
+                // The restore stops this process, and the old image
+                // finishes the release: the item stays `rolling-itself`.
+                // The record goes first.
+                let msg = format!("{e:#}; restoring {}", item.previous_image);
+                tracing::warn!(id = %rec.release.id, error = %msg, "this controller did not get ready");
+                rec.release.items[i].message = Some(msg.clone());
+                self.save(rec);
+                if let Err(e) = self.cluster.set_image(&t, &item.previous_image, &rec.release.id, &item.previous_image).await {
+                    return self.fail_self(rec, i, format!("{msg}; restore failed: {e:#}")).await;
+                }
+                // A process that is still there after the time of the
+                // guard was not replaced: it finishes the release itself.
+                tokio::time::sleep(self.timeout_of(&t) * 2 + self.stabilize_of(&t) + Duration::from_secs(60)).await;
+                if self.store.get(&rec.release.id).is_some_and(|r| r.release.items.get(i).is_some_and(|it| it.status == ROLLING_ITSELF)) {
+                    self.fail_self(rec, i, format!("{msg}; the controller was not replaced")).await;
+                }
+            }
+        }
+    }
+
+    /// Records that the rollout of this controller failed, and restores
+    /// the other items, as for each failed release. They passed their
+    /// checks, but the change is not live as one: the person decides
+    /// again. The status of the release is `failed`.
+    async fn fail_self(&self, rec: &mut Record, i: usize, msg: String) {
+        tracing::warn!(id = %rec.release.id, error = %msg, "the rollout of this controller failed");
+        let it = &mut rec.release.items[i];
+        it.status = FAILED.into();
+        it.message = Some(msg.clone());
+        let cause = format!("{} failed: {msg}", it.target);
+        self.restore(rec, &cause, Some(i)).await;
+        rec.release.status = FAILED.into();
+        self.save(rec);
+    }
+
+    async fn end_guard(&self, t: &TargetConfig) {
+        if let Err(e) = self.cluster.end_guard(t).await {
+            tracing::warn!(error = %e, "remove the guard");
         }
     }
 
@@ -387,7 +606,7 @@ impl<C: Cluster> Worker<C> {
             let res = async {
                 let t = self.target(&item.target)?;
                 self.cluster.set_image(t, &item.previous_image, &rec.release.id, &item.previous_image).await?;
-                self.cluster.wait_rollout(t, Duration::from_secs(t.timeout_seconds.unwrap_or(self.timeout.as_secs()))).await
+                self.cluster.wait_rollout(t, self.timeout_of(t)).await
             }.await;
             let it = &mut rec.release.items[i];
             match res {

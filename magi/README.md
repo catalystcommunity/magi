@@ -119,6 +119,27 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   (execution, source) is named in a message: a person deploys it. When the
   release keeps a newer release of Magi, the message names the services
   of the change too.
+- A change of the release controller (`primitives/release`,
+  `contracts/release.csil`) releases it too. The runner builds it with
+  cargo for linux/amd64. Magi puts the binary on the base image with the C
+  library (`MAGI_IMAGE_BASE_CC`, default
+  `gcr.io/distroless/cc-debian12:nonroot`). The controller rolls out
+  itself last, after each other item passed (`primitives/release/README.md`,
+  "Release of the controller itself"). When its new version does not get
+  ready, the old version comes back, restores the other items, and the
+  release is `failed`.
+- While the controller rolls out itself, it does not answer for some
+  seconds. A call of the release step that does not reach the controller
+  is not a failure: the step waits. After 10 minutes with no answer, the
+  step tells the person that the result is not known, and it does not
+  publish the change. An error that the controller gives (for example, an
+  unknown release) is not a wait: the step fails with it. When the step
+  resumes after a restart of Magi, it finds its release in the same way:
+  a controller that does not answer does not give a second release.
+- The controller cannot change its own Role. When the change changes
+  `primitives/release/deploy/rbac.yaml`, the release step tells the
+  person: "The Role of the release controller changed: apply
+  primitives/release/deploy/rbac.yaml". The image still rolls out.
 
 Environments never receive Git or registry credentials.
 
@@ -1399,7 +1420,8 @@ claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
 `MAGI_RELEASE_URL`, `MAGI_IMAGE_REGISTRY`, `MAGI_IMAGE_PULL_REGISTRY`,
-`MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE`, `MAGI_RELEASE_TARGET`,
+`MAGI_IMAGE_CREDENTIALS_FILE`, `MAGI_IMAGE_BASE`, `MAGI_IMAGE_BASE_CC` (the
+base of the image of the release controller), `MAGI_RELEASE_TARGET`,
 `MAGI_WATCHES` (the file of the sites that Magi looks at; see
 `docs/attention.md`, "Watches"),
 `MAGI_EGRESS_URL` (the egress proxy API; set it when the installation has

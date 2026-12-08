@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::Target;
 
 /// One configured target. Fields other than the contract `Target` fields
 /// stay local to the controller.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetConfig {
     pub name: String,
@@ -30,6 +30,10 @@ pub struct TargetConfig {
     /// Time limit of the preflight run in seconds (default 120).
     #[serde(default)]
     pub preflight_timeout_seconds: Option<u64>,
+    /// The Deployment of this controller. A release rolls it out last,
+    /// and the new process finishes the release (`Worker::finish_self`).
+    #[serde(default)]
+    pub controller: bool,
 }
 
 impl TargetConfig {
@@ -70,6 +74,7 @@ pub fn parse_targets(text: &str) -> anyhow::Result<Vec<TargetConfig>> {
             anyhow::ensure!(p.starts_with('/'), "target {:?}: health_path must start with /", t.name);
         }
     }
+    anyhow::ensure!(ts.iter().filter(|t| t.controller).count() <= 1, "only one target can be the controller");
     Ok(ts)
 }
 
@@ -89,6 +94,9 @@ pub struct Settings {
     pub stabilize: Duration,
     pub health_via_proxy: bool,
     pub kube_context: Option<String>,
+    /// The name of the pod of this process. The new process of a release
+    /// of the controller reads its own image from it.
+    pub pod_name: Option<String>,
     /// The watch: the namespace, the CloudNativePG cluster of the
     /// database, and the label (name, value) of the pods of the services.
     pub watch_namespace: Option<String>,
@@ -170,6 +178,8 @@ impl Settings {
             stabilize: secs("stabilize", "MAGI_RELEASE_STABILIZE", 20)?,
             health_via_proxy: health == "proxy",
             kube_context: get("kube-context", "MAGI_KUBE_CONTEXT"),
+            // Kubernetes sets HOSTNAME to the name of the pod.
+            pod_name: get("pod-name", "MAGI_RELEASE_POD").or_else(|| std::env::var("HOSTNAME").ok().filter(|v| !v.is_empty())),
         })
     }
 }
@@ -187,6 +197,10 @@ mod tests {
         assert_eq!(parse_targets(j).unwrap()[0].name, "a");
         assert!(parse_targets(r#"[{"name":"a","namespace":"n","deployment":"d","container":"c"},{"name":"a","namespace":"n","deployment":"d","container":"c"}]"#).is_err());
         assert!(parse_targets(r#"[{"name":"a","namespace":"","deployment":"d","container":"c"}]"#).is_err());
+        let both = r#"[{"name":"a","namespace":"n","deployment":"a","container":"c","controller":true},{"name":"b","namespace":"n","deployment":"b","container":"c","controller":true}]"#;
+        assert_eq!(parse_targets(both).unwrap_err().to_string(), "only one target can be the controller");
+        let one = parse_targets(r#"[{"name":"release","namespace":"n","deployment":"release","container":"release","controller":true}]"#).unwrap();
+        assert!(one[0].controller);
     }
 
     #[test]

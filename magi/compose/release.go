@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
+	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
@@ -33,8 +34,28 @@ type ReleaseConfig struct {
 	Username     string
 	Password     string
 	BaseImage    string
-	Target       string // release target name of the magi Deployment
+	// CBaseImage is the base of the image of the release controller: a
+	// Rust program that needs the C library.
+	CBaseImage string
+	Target     string // release target name of the magi Deployment
 }
+
+// controllerService is the release controller (primitives/release). A
+// change of it builds its image like a Go service, and the release rolls
+// it out last: the controller rolls out itself.
+const controllerService = "release"
+
+// roleFile has the Role of the release controller. The controller cannot
+// change its own Role (that needs the verb escalate): a person applies it.
+const roleFile = "primitives/release/deploy/rbac.yaml"
+
+// releaseAway is how long the release step waits for a release controller
+// that does not answer. The controller is away for some seconds when it
+// rolls out itself.
+var releaseAway = 10 * time.Minute
+
+// releasePoll is the time between two reads of a release.
+var releasePoll = 3 * time.Second
 
 // release builds the merged magi-server in the task environment, pushes an
 // image, and asks the release controller to roll it out. The environment
@@ -55,7 +76,22 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		return Result{Outcome: "skipped"}, nil
 	}
 	reason := "run:" + a.Run
-	if rel, ok := s.findRelease(ctx, reason); ok {
+	// The rollout of Magi replaces this process, and the next process
+	// resumes here: a controller that does not answer must not give a
+	// second release.
+	var rel releaseapi.Release
+	var found bool
+	reached, err := s.reachRelease(ctx, note, func() (err error) {
+		rel, found, err = s.findRelease(ctx, reason)
+		return err
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("find the release: %w", err)
+	}
+	if !reached {
+		return s.releaseUnknown(ctx, a, "", note), nil
+	}
+	if found {
 		note("Resuming release " + rel.Id)
 		return s.waitRelease(ctx, a, rel.Id, note)
 	}
@@ -85,6 +121,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 				out["release.undeployed"] = names
 			}
 			s.post(ctx, a, msg)
+			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "skipped", Outputs: out}, nil
 		}
 		body = got.Body
@@ -119,14 +156,14 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		s.report(ctx, a, "normal", "Release failed", msg)
 		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
 	}
-	digest, err := pushImage(ctx, rc, "magi/magi", tag, body)
+	digest, err := pushImage(ctx, rc, rc.BaseImage, "magi/magi", tag, body)
 	if err != nil {
 		return Result{}, fmt.Errorf("push image: %w", err)
 	}
 	image := fmt.Sprintf("%s/magi/magi:%s@%s", rc.PullRegistry, tag, digest)
 	images = append(images, releaseapi.TargetImage{Target: rc.Target, Image: image})
 	note("Releasing " + image)
-	rel, err := s.Release.Create(ctx, releaseapi.CreateReleaseRequest{Images: images, Reason: ptr(reason)})
+	rel, err = s.Release.Create(ctx, releaseapi.CreateReleaseRequest{Images: images, Reason: ptr(reason)})
 	if err != nil {
 		return Result{}, fmt.Errorf("create release: %w", err)
 	}
@@ -183,11 +220,12 @@ func concreteServices(names []string) []string {
 }
 
 // requiredServices are the services of the change that the release must
-// roll out with Magi.
+// roll out with Magi. The release controller is one of them: a change of
+// it does not use lib/, so "all services" does not name it.
 func requiredServices(vars map[string]string) []string {
 	var out []string
 	for _, n := range concreteServices(ChangedServices(vars)) {
-		if slices.Contains(autoServices, n) {
+		if slices.Contains(autoServices, n) || n == controllerService {
 			out = append(out, n)
 		}
 	}
@@ -203,7 +241,9 @@ var serviceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
 // the working directory, and prints the name of each one that it built. A
 // service is a Go primitive with primitives/<name>/cmd/<name>; a different
 // name is not built (the person deploys it). "all services" builds each Go
-// primitive.
+// primitive. The release controller ("release") is a Rust program: cargo
+// builds it for linux/amd64 with the C library (its base image is
+// CBaseImage), and only when it is named.
 func ServiceBuildScript(work string, names []string) string {
 	var list []string
 	for _, n := range names {
@@ -217,6 +257,13 @@ func ServiceBuildScript(work string, names []string) string {
 work=%[1]s
 mkdir -p "$work/out"
 names="%[2]s"
+case " $names " in *" release "*)
+  if [ -f primitives/release/Cargo.toml ]; then
+    (cd primitives/release && cargo build -q --release --locked --target x86_64-unknown-linux-gnu \
+      && cp "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu/release/magi-release" "$work/out/svc-release")
+    echo "BUILT release"
+  fi ;;
+esac
 case " $names " in *" ALL "*) names=$(cd primitives && for d in */; do echo "${d%%/}"; done) ;; esac
 for n in $names; do
   case "$n" in apprentice|inference|ALL) continue ;; esac
@@ -247,6 +294,9 @@ func IsCommit(s string) bool {
 // build.service.<name>) and that the release controller has a target for.
 // A service with no target is not released: the notice after the release
 // names it.
+//
+// The release controller sorts its own item last (primitives/release,
+// "The release of the controller itself").
 //
 // Each service of requiredServices must have a build and a target: a
 // release of Magi alone would put a new client in front of an old service,
@@ -283,7 +333,13 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		if err != nil {
 			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
 		}
-		digest, err := pushImage(ctx, rc, "magi/"+n, tag, got.Body)
+		base := rc.BaseImage
+		if n == controllerService {
+			if base = rc.CBaseImage; base == "" {
+				return nil, "", fmt.Errorf("no base image for the release controller (MAGI_IMAGE_BASE_CC)")
+			}
+		}
+		digest, err := pushImage(ctx, rc, base, "magi/"+n, tag, got.Body)
 		if err != nil {
 			return nil, "", fmt.Errorf("push image of %s: %w", n, err)
 		}
@@ -309,24 +365,97 @@ func (s *System) releasedAfter(ctx context.Context, ms uint64) (releaseapi.Relea
 	return releaseapi.Release{}, false
 }
 
-func (s *System) findRelease(ctx context.Context, reason string) (releaseapi.Release, bool) {
+// findRelease gives the release with the reason. found is false only when
+// the controller answered and has no such release; a failed call is an
+// error.
+func (s *System) findRelease(ctx context.Context, reason string) (_ releaseapi.Release, found bool, _ error) {
 	res, err := s.Release.List(ctx, releaseapi.ListReleasesRequest{Limit: ptr(uint64(50))})
 	if err != nil {
-		return releaseapi.Release{}, false
+		return releaseapi.Release{}, false, err
 	}
 	for _, r := range res.Releases {
 		if deref(r.Reason) == reason {
-			return r, true
+			return r, true, nil
 		}
 	}
-	return releaseapi.Release{}, false
+	return releaseapi.Release{}, false, nil
 }
 
+// reachRelease calls f until the release controller answers it. An error
+// of the controller itself (rpc.FromService) is an answer: it goes to the
+// caller. A call that does not reach the controller is not: the
+// controller can be away while it rolls out itself. reached is false when
+// the controller did not answer for releaseAway.
+func (s *System) reachRelease(ctx context.Context, note func(string), f func() error) (reached bool, _ error) {
+	var since time.Time
+	for {
+		err := f()
+		if err == nil || rpc.FromService(err) {
+			return true, err
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if since.IsZero() {
+			since = time.Now()
+			note("The release controller does not answer. It can be rolling out itself: I wait for it.")
+		} else if time.Since(since) >= releaseAway {
+			s.Log.Warn("the release controller does not answer", "for", releaseAway, "err", err)
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(releasePoll):
+		}
+	}
+}
+
+// releaseUnknown tells the person that the release controller did not
+// answer for releaseAway. id is the release, or "" when the step did not
+// find it.
+func (s *System) releaseUnknown(ctx context.Context, a workflowapi.Assignment, id string, note func(string)) Result {
+	what := "I do not know if a release of this change started."
+	if id != "" {
+		what = "I do not know the result of release " + id + "."
+	}
+	msg := fmt.Sprintf("The release controller did not answer for %s. %s Look at the Deployment \"release\" and its log. The change is not published.", releaseAway, what)
+	s.report(ctx, a, "normal", "Release result not known", msg)
+	out := map[string]string{"release.status": "unknown", "task.result": "release-unknown"}
+	if id != "" {
+		out["release.id"] = id
+	}
+	s.roleNotice(ctx, a, out, note)
+	return Result{Outcome: "rolled-back", Outputs: out}
+}
+
+// roleNotice tells the person to apply the Role of the release
+// controller when the change changed it. The image of the controller
+// still rolls out with the release.
+func (s *System) roleNotice(ctx context.Context, a workflowapi.Assignment, out map[string]string, note func(string)) {
+	if !slices.Contains(patchPaths(a.Vars), roleFile) {
+		return
+	}
+	msg := "The Role of the release controller changed: apply " + roleFile
+	note(msg)
+	s.post(ctx, a, msg)
+	out["release.manual"] = "apply " + roleFile
+}
+
+// waitRelease waits for the end of release id and reports it. It waits
+// for a release controller that does not answer (reachRelease).
 func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id string, note func(string)) (Result, error) {
 	for {
-		rel, err := s.Release.Get(ctx, releaseapi.GetReleaseRequest{Id: id})
+		var rel releaseapi.Release
+		reached, err := s.reachRelease(ctx, note, func() (err error) {
+			rel, err = s.Release.Get(ctx, releaseapi.GetReleaseRequest{Id: id})
+			return err
+		})
 		if err != nil {
 			return Result{}, err
+		}
+		if !reached {
+			return s.releaseUnknown(ctx, a, id, note), nil
 		}
 		out := map[string]string{"release.id": id, "release.status": rel.Status}
 		switch rel.Status {
@@ -339,6 +468,7 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 				s.post(ctx, a, "This change also changes "+names+". The release did not roll it out: deploy "+names+" to make the change live.")
 				out["release.undeployed"] = names
 			}
+			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "done", Outputs: out}, nil
 		case "rolled-back", "failed":
 			msg := ""
@@ -347,23 +477,24 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 			}
 			s.report(ctx, a, "normal", "Release failed", fmt.Sprintf("Release %s did not pass and is %s: %s", id, rel.Status, strings.TrimSpace(msg)))
 			out["task.result"] = "release-" + rel.Status
+			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "rolled-back", Outputs: out}, nil
 		}
 		select {
 		case <-ctx.Done():
 			return Result{}, ctx.Err()
-		case <-time.After(3 * time.Second):
+		case <-time.After(releasePoll):
 		}
 	}
 }
 
-// pushImage writes base + one layer with /app as the entrypoint.
-func pushImage(ctx context.Context, rc ReleaseConfig, repo, tag string, binary []byte) (string, error) {
-	baseRef, err := name.ParseReference(rc.BaseImage)
+// pushImage writes the image base + one layer with /app as the entrypoint.
+func pushImage(ctx context.Context, rc ReleaseConfig, base, repo, tag string, binary []byte) (string, error) {
+	baseRef, err := name.ParseReference(base)
 	if err != nil {
 		return "", err
 	}
-	base, err := remote.Image(baseRef, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "amd64"}))
+	baseImg, err := remote.Image(baseRef, remote.WithContext(ctx), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "amd64"}))
 	if err != nil {
 		return "", fmt.Errorf("base image: %w", err)
 	}
@@ -376,7 +507,7 @@ func pushImage(ctx context.Context, rc ReleaseConfig, repo, tag string, binary [
 	if err != nil {
 		return "", err
 	}
-	img, err := mutate.AppendLayers(base, layer)
+	img, err := mutate.AppendLayers(baseImg, layer)
 	if err != nil {
 		return "", err
 	}
