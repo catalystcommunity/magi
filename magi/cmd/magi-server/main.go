@@ -180,20 +180,8 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 			}
 		}
 	}()
-	if workers {
-		for {
-			if err := sys.InstallDefinitions(ctx); err == nil {
-				break
-			} else {
-				log.Warn("install definitions", "err", err)
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(5 * time.Second):
-			}
-		}
-		sys.RunWorkers(ctx)
+	if workers && !sys.Start(ctx) {
+		return nil
 	}
 	srv := &rpc.Server{Verifier: ver, Log: log, MaxBody: 80 << 20} // a runner uploads a build (artifacts.MaxBody)
 	srv.Register("MagiService", magiapi.MagiServiceOps(&compose.Service{S: sys}))

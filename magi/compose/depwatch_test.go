@@ -485,3 +485,88 @@ func TestCallWatchWaitsAfterAStart(t *testing.T) {
 		t.Fatalf("3 minutes after the start: %+v", told.got)
 	}
 }
+
+// downWorkflow is a workflow service that is ready and fails each call, as
+// the queue on 7 December 2026. puts counts the tries to write a definition.
+type downWorkflow struct {
+	workflowapi.WorkflowService
+	puts atomic.Int32
+}
+
+func (w *downWorkflow) PutDefinition(context.Context, workflowapi.Definition) (workflowapi.Definition, error) {
+	w.puts.Add(1)
+	return workflowapi.Definition{}, rpc.Unavailable("write: input/output error")
+}
+
+func (*downWorkflow) GetDefinition(context.Context, workflowapi.GetDefinitionRequest) (workflowapi.Definition, error) {
+	return workflowapi.Definition{}, rpc.Unavailable("read: input/output error")
+}
+
+func (*downWorkflow) ListRuns(context.Context, workflowapi.ListRunsRequest) (workflowapi.ListRunsResponse, error) {
+	return workflowapi.ListRunsResponse{}, rpc.Unavailable("read: input/output error")
+}
+
+// Magi starts while the workflow service fails each call: the install of
+// the definitions retries and the workers do not start, but the watch of
+// the calls runs. It waits 3 minutes after the start, and then it sends
+// the notice through the transport.
+func TestStartWatchesCallsWhileInstallFails(t *testing.T) {
+	every, retry := depEvery, installRetry
+	depEvery, installRetry = 10*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { depEvery, installRetry = every, retry })
+	admin := "user:admin@example.local"
+	conv, wf := &noticeConv{}, &downWorkflow{}
+	rel := depRelease{&healthRelease{workloads: []releaseapi.Workload{
+		{Name: "workflow", Kind: "service", Ready: true}, {Name: "corndogs", Kind: "service", Ready: true},
+		{Name: "db-1", Kind: "database", Role: ptr("primary"), Ready: true}}}}
+	sys, _, _ := adminEnv(t, Config{Admins: []string{admin}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ArtifactService":     artifactsapi.ArtifactServiceOps(depArtifacts{}),
+		"ConversationService": conversationapi.ConversationServiceOps(conv),
+		"ExecutionService":    executionapi.ExecutionServiceOps(depExecution{}),
+		"KnowledgeService":    knowledgeapi.KnowledgeServiceOps(&depKnowledge{}),
+		"SourceService":       sourceapi.SourceServiceOps(depSource{}),
+		"SpeechService":       speechapi.SpeechServiceOps(depSpeech{}),
+		"WorkflowService":     workflowapi.WorkflowServiceOps(wf),
+		"ReleaseService":      releaseapi.ReleaseServiceOps(rel),
+	})
+	set := callClock(sys, time.Now())
+	set(time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan bool, 1)
+	go func() { started <- sys.Start(ctx) }()
+	waitUntil(t, "3 failed checks of the workflow service", func() bool {
+		o, ok := callState(sys, "service/workflow")
+		return ok && o.fails >= depFailLimit
+	})
+	if got := conv.sent(); len(got) != 0 {
+		t.Fatalf("1 minute after the start: notices %+v", got)
+	}
+	set(3 * time.Minute)
+	waitUntil(t, "the notice about the workflow service", func() bool { return len(conv.sent()) > 0 })
+	n := conv.sent()[0]
+	if n.Title != "A part of Magi is not healthy" || n.Urgency != "high" || !strings.Contains(n.Text, "service workflow:") ||
+		!strings.Contains(n.Text, "Last error: rpc 503: read: input/output error") {
+		t.Fatalf("notice = %+v", n)
+	}
+	if wf.puts.Load() < 2 {
+		t.Fatalf("the install tried %d times, want retries", wf.puts.Load())
+	}
+	select {
+	case ok := <-started:
+		t.Fatalf("Start returned %v while the install fails", ok)
+	default:
+	}
+	cancel()
+	select {
+	case ok := <-started:
+		if ok {
+			t.Fatal("Start returned true without the workers")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Start did not return after the end of ctx")
+	}
+	if got := conv.sent(); len(got) != 1 {
+		t.Fatalf("notices = %d, want 1", len(got))
+	}
+}
