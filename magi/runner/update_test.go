@@ -215,3 +215,29 @@ func fileHas(p, s string) bool {
 	b, _ := os.ReadFile(p)
 	return strings.Contains(string(b), s)
 }
+
+// At a stop, systemd sends SIGTERM only to the launcher, so that the task
+// VMs run while the runner keeps the work of its steps. The launcher waits
+// for the stop work of the runner, and systemd waits for the launcher.
+func TestServiceUnitStop(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/runner/magi-runner@.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && !strings.HasPrefix(l, "#") {
+			set[k] = v
+		}
+	}
+	if set["KillMode"] != "mixed" {
+		t.Errorf("KillMode=%q, want mixed", set["KillMode"])
+	}
+	sec, err := time.ParseDuration(set["TimeoutStopSec"] + "s")
+	if err != nil {
+		t.Fatalf("TimeoutStopSec=%q: %v", set["TimeoutStopSec"], err)
+	}
+	if !(stopWait < superviseStopWait && superviseStopWait < sec) {
+		t.Errorf("stop times: runner %s, launcher %s, systemd %s; each must be less than the next", stopWait, superviseStopWait, sec)
+	}
+}

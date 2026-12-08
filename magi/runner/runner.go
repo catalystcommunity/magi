@@ -654,7 +654,8 @@ func (r *Runner) keepClaim(st magiapi.RunnerStep) func() {
 // steps that an earlier process of this runner had when it ended with no
 // word, before giveBackOld gives the steps back. It runs before the loops
 // start: a loop can get the same step again, and the new copy of the step
-// has the same directory.
+// has the same directory. A copy that it cannot apply stays for the next
+// attempt of the step.
 func (r *Runner) keepOldCopies(ctx context.Context, files []string) {
 	for _, f := range files {
 		var st magiapi.RunnerStep
@@ -831,7 +832,8 @@ func (r *Runner) report(ctx context.Context, st magiapi.RunnerStep, urgency, tit
 // collect removes the environments of runs that ended, also after a
 // cancel, when no cleanup step runs. It also removes the environment of a
 // run that Magi releases (an eval run at review), because a waiting run
-// keeps a VM of many GB.
+// keeps a VM of many GB. The copies of outside workers of such a run are
+// set aside, and the copies that were set aside go after asideFor.
 func (r *Runner) collect(ctx context.Context) {
 	for ctx.Err() == nil {
 		for _, id := range r.Boxes.List() {
@@ -843,6 +845,8 @@ func (r *Runner) collect(ctx context.Context) {
 				r.Log.Info("removing environment of an ended or released run", "run", id, "status", st.Status)
 				if err := r.removeBox(id); err != nil {
 					r.Log.Warn("remove environment", "run", id, "err", err)
+				} else {
+					r.asideRunCopies(id)
 				}
 			case err == nil && !r.Boxes.Alive(id):
 				// The runner restarted while the run waits (for example
@@ -852,6 +856,7 @@ func (r *Runner) collect(ctx context.Context) {
 				}
 			}
 		}
+		r.dropAsideCopies(time.Now())
 		sleep(ctx, 2*time.Minute)
 	}
 }

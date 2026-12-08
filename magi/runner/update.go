@@ -311,6 +311,11 @@ func SelfTest(ctx context.Context, r *Runner) error {
 	return nil
 }
 
+// superviseStopWait is how long the supervisor waits for the runner to
+// stop before it kills it. It is more than stopWait, the stop work of the
+// runner, and less than TimeoutStopSec of deploy/runner/magi-runner@.service.
+const superviseStopWait = 60 * time.Second
+
 // Supervise runs <state>/current/magi-runner -config cfgPath and keeps it
 // running. It rolls a trial release back when the release fails. When ctx
 // ends, it stops the runner with SIGTERM and returns.
@@ -379,7 +384,7 @@ func Supervise(ctx context.Context, cfgPath string, cfg Config, log *slog.Logger
 				cmd.Process.Signal(syscall.SIGTERM)
 				select {
 				case <-done:
-				case <-time.After(60 * time.Second):
+				case <-time.After(superviseStopWait):
 					cmd.Process.Kill()
 				}
 				return nil

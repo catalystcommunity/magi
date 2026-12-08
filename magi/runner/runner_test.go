@@ -460,6 +460,16 @@ func TestCollectRemovesReleasedEnvironment(t *testing.T) {
 	}
 	r := &Runner{Cfg: Config{StateDir: t.TempDir(), Name: "test"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Magi: magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok))), Boxes: boxes}
+	// Copies of outside workers: of each run, and two that were set aside
+	// 8 days and 1 day ago.
+	workers := filepath.Join(r.Cfg.StateDir, "workers")
+	now := time.Now()
+	old, recent := "run_x.work"+asideMark+now.Add(-8*24*time.Hour).UTC().Format(asideTime), "run_x.work"+asideMark+now.Add(-24*time.Hour).UTC().Format(asideTime)
+	for _, name := range []string{"run_eval.work", "run_evaluate.work", "run_normal.work", old, recent} {
+		if err := os.MkdirAll(filepath.Join(workers, name, "view", "tree"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { r.collect(ctx); close(done) }()
@@ -478,5 +488,16 @@ func TestCollectRemovesReleasedEnvironment(t *testing.T) {
 	}
 	if !dirExists(filepath.Join(boxes.WorkDir("run_normal"), "repo")) {
 		t.Fatal("the environment of the normal task at review was removed")
+	}
+	// The copy of the removed run is set aside, not removed. The copy that
+	// was set aside 8 days ago goes.
+	aside, _ := filepath.Glob(filepath.Join(workers, "run_eval.work"+asideMark+"*"))
+	if len(aside) != 1 || !dirExists(filepath.Join(aside[0], "view", "tree")) {
+		t.Errorf("the copies of the removed run that were set aside: %q", aside)
+	}
+	for name, want := range map[string]bool{"run_eval.work": false, "run_evaluate.work": true, "run_normal.work": true, old: false, recent: true} {
+		if got := dirExists(filepath.Join(workers, name)); got != want {
+			t.Errorf("%s is there: %v, want %v", name, got, want)
+		}
 	}
 }

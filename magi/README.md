@@ -480,6 +480,23 @@ host, so dev and production runners on one machine do not share files.
      machine, installs `deploy/runner/magi-runner.plist` as a launchd
      daemon that runs as the user at boot.
 
+An update of the runner release does not change the service unit. Only
+`tools/install-runner.sh --service` installs the unit. When
+`deploy/runner/magi-runner@.service` changes, update each installed Linux
+host:
+
+1. Run `tools/install-runner.sh` again with `--service`. It copies the
+   unit, reloads systemd, and restarts the runner. Or do these steps by
+   hand:
+   - Copy `deploy/runner/magi-runner@.service` to `~/.config/systemd/user/`.
+   - Run `systemctl --user daemon-reload`.
+   - Run `systemctl --user restart magi-runner@magi.example.com`.
+2. Make sure that the unit has the new settings, for example `systemctl
+   --user show -p KillMode magi-runner@magi.example.com`. The unit must
+   have `KillMode=mixed`. Without it, a stop of the runner also stops the
+   task VMs at the same moment. The work of an outside worker then goes
+   to the task only at the next attempt of the step.
+
 To see the log of a runner, run `journalctl --user -u magi-runner@<magi
 host>` (Linux) or read `~/Library/Logs/magi-runner-<magi host>.log`
 (macOS).

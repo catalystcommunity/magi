@@ -307,53 +307,138 @@ func (r *Runner) applyDiff(ctx context.Context, env, workdir string, patch []byt
 		return false, err
 	}
 	if ap.ExitCode != 0 {
-		return false, fmt.Errorf("apply the diff of the outside worker: %s", tail(string(ap.Stdout)+string(ap.Stderr), 500))
+		return false, &copyUnusable{fmt.Errorf("apply the diff of the outside worker: %s", tail(string(ap.Stdout)+string(ap.Stderr), 500))}
 	}
 	return true, nil
 }
+
+// copyUnusable marks an error of a copy that a second try does not fix:
+// git apply refuses the diff in a live environment, or the copy itself is
+// broken. An environment that does not answer is not such an error: at a
+// stop it can go before the runner, and it answers again later.
+type copyUnusable struct{ err error }
+
+func (e *copyUnusable) Error() string { return e.err.Error() }
+func (e *copyUnusable) Unwrap() error { return e.err }
 
 // keepCopy applies the diff of a copy of an outside work step that did
 // not end (the runner stopped, or a process before this one ended with no
 // word) in the work directory of the task, and removes the copy. The step
 // runs again from the tree of the task: with this, it goes on from the
-// work of the copy. A copy that the runner cannot apply goes too, but a
-// copy stays when ctx ends first: the next process tries again.
+// work of the copy. The copy goes only when the work directory has its
+// diff now, or when it has no diff. After each other result it stays: the
+// next attempt of the step (outsideWork) or the next process
+// (keepOldCopies) tries again, and a diff that the work directory has
+// already is not applied again.
 func (r *Runner) keepCopy(ctx context.Context, st magiapi.RunnerStep) error {
 	base := r.workerCopy(st.Run, st.Step)
 	b, err := os.ReadFile(filepath.Join(base, "step.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return os.RemoveAll(base)
 	}
+	if err != nil {
+		return err
+	}
 	var c copyStep
-	if err == nil {
-		err = json.Unmarshal(b, &c)
+	if err := json.Unmarshal(b, &c); err != nil {
+		return &copyUnusable{fmt.Errorf("the step file of the copy: %w", err)}
 	}
-	var patch []byte
-	if err == nil {
-		patch, err = copyDiff(ctx, filepath.Join(base, "git"), filepath.Join(base, "view", "tree"))
+	patch, err := copyDiff(ctx, filepath.Join(base, "git"), filepath.Join(base, "view", "tree"))
+	if err != nil {
+		return &copyUnusable{err}
 	}
-	if err == nil && len(patch) > 0 {
-		var applied bool
-		if applied, err = r.applyDiff(ctx, c.Environment, c.Workdir, patch, true); applied {
+	if len(patch) > 0 {
+		applied, err := r.applyDiff(ctx, c.Environment, c.Workdir, patch, true)
+		if err != nil {
+			return err
+		}
+		if applied {
 			r.note(ctx, st, fmt.Sprintf("The runner stopped; the work of the outside worker until then is kept (%d files changed).", len(numstatFiles(patch))))
 		}
 	}
-	if err != nil && ctx.Err() != nil {
+	return os.RemoveAll(base)
+}
+
+// A copy that cannot be applied stays for a person for asideFor, with
+// asideMark and the time in its name, out of the way of the step.
+const (
+	asideFor  = 7 * 24 * time.Hour
+	asideMark = ".failed-"
+	asideTime = "20060102T150405Z"
+)
+
+// setAside moves the copy in base out of the way and gives its new name.
+func setAside(base string, now time.Time) (string, error) {
+	aside := base + asideMark + now.UTC().Format(asideTime)
+	return aside, os.Rename(base, aside)
+}
+
+// setCopyAside sets aside the copy of a step whose diff cannot be applied
+// (why), and tells it on the step. Without it the copy blocks the step for
+// all time: each attempt would fail on it again.
+func (r *Runner) setCopyAside(ctx context.Context, st magiapi.RunnerStep, why error) error {
+	aside, err := setAside(r.workerCopy(st.Run, st.Step), time.Now())
+	if err != nil {
 		return err
 	}
-	if rm := os.RemoveAll(base); err == nil {
-		err = rm
+	r.Log.Warn("set aside the copy of an outside worker that cannot be applied", "run", st.Run, "step", st.Step, "copy", aside, "err", why)
+	r.note(ctx, st, fmt.Sprintf("The work of an earlier outside worker could not be applied: %s. The runner keeps its copy for %d days in workers/%s of its state directory. The worker starts from the tree of the task.",
+		strings.TrimSpace(tail(why.Error(), 500)), int(asideFor.Hours()/24), filepath.Base(aside)))
+	return nil
+}
+
+// asideRunCopies sets aside the copies of the steps of a run whose
+// environment is gone: their diffs have no place now.
+func (r *Runner) asideRunCopies(run string) {
+	dir := filepath.Join(r.Cfg.StateDir, "workers")
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), url.PathEscape(run+".")) || strings.Contains(e.Name(), asideMark) {
+			continue
+		}
+		if aside, err := setAside(filepath.Join(dir, e.Name()), time.Now()); err != nil {
+			r.Log.Warn("set aside the copy of an outside worker", "run", run, "err", err)
+		} else {
+			r.Log.Warn("set aside the copy of an outside worker of an ended run", "run", run, "copy", aside)
+		}
 	}
-	return err
+}
+
+// dropAsideCopies removes the copies that were set aside before now
+// minus asideFor.
+func (r *Runner) dropAsideCopies(now time.Time) {
+	dir := filepath.Join(r.Cfg.StateDir, "workers")
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		i := strings.LastIndex(e.Name(), asideMark)
+		if i < 0 {
+			continue
+		}
+		at, err := time.Parse(asideTime, e.Name()[i+len(asideMark):])
+		if err != nil || now.Sub(at) < asideFor {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			r.Log.Warn("remove a copy that was set aside", "copy", e.Name(), "err", err)
+		}
+	}
 }
 
 // outsideWork does one work round with an outside worker.
 func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
 	// A copy that an earlier attempt of this step left has work that the
 	// tree of the task does not have yet. The copy of this attempt
-	// replaces it.
+	// replaces it, so it can go only when its work is kept or cannot be.
 	if err := r.keepCopy(ctx, st); err != nil {
-		r.Log.Warn("could not keep the work of an earlier outside worker", "run", a.Run, "step", a.Step, "err", err)
+		var bad *copyUnusable
+		if !errors.As(err, &bad) || ctx.Err() != nil {
+			// envd starts the environment again for each call: an error
+			// that stays fails this attempt, and the copy waits for the next.
+			return Result{}, fmt.Errorf("keep the work of an earlier outside worker: %w", err)
+		}
+		if err := r.setCopyAside(ctx, st, err); err != nil {
+			return Result{}, err
+		}
 	}
 	r.post(ctx, st, "The outside worker "+name+" started.")
 	base, err := r.makeCopy(ctx, a)
@@ -367,11 +452,12 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		}
 		// The runner stops, or the step lost its claim: the step is given
 		// back and runs again. Its next attempt starts from the tree of the
-		// task, so the work of the copy goes there first.
+		// task, so the work of the copy goes there first. When the
+		// environment is gone already, the copy stays for the next attempt.
 		kctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
 		defer done()
 		if err := r.keepCopy(kctx, st); err != nil {
-			r.Log.Warn("could not keep the work of the outside worker", "run", a.Run, "step", a.Step, "err", err)
+			r.Log.Warn("could not keep the work of the outside worker; its copy stays for the next attempt", "run", a.Run, "step", a.Step, "err", err)
 		}
 	}()
 	dir, gitDir := filepath.Join(base, "view"), filepath.Join(base, "git")
