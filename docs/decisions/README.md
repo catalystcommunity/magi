@@ -27,7 +27,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0013](0013-not-done.md) | Things that Magi does not do | accepted |
 | [0014](0014-automatic-destinations.md) | Magi permits known public destinations with no person | accepted |
 | [0015](0015-health.md) | Magi keeps itself healthy: the platform, code rules, then a model | accepted |
-| [0016](0016-placement.md) | Magi places the models on the hosts | accepted |
+| [0016](0016-placement.md) | Magi places the models on the hosts | done |
 | [0017](0017-paging.md) | A page, quiet mode, and hours for each urgency | accepted |
 | [0018](0018-gate.md) | The gate of a change is a rule of its repository | accepted |
 | [0019](0019-task-queue.md) | Code runs a queue of Longhouse tasks | accepted |
