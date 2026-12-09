@@ -531,6 +531,39 @@ highest part of the case minus the lowest part in the runs of that side.
 The spread of the verdict is the larger of the two sides. One baseline run gives `no verdict`.
 The exit status is 0, 1, 2, or 3 in that sequence.
 
+A harness change can keep the score and double the cost. Thus judge a
+harness change by its score and by its cost. `verdict.py` shows the cost
+of each side after the scores. For each measure, it shows the mean for
+each case and the mean of the total over the cases:
+
+| Measure | Source |
+| --- | --- |
+| `minutes` | `minutes` of `result.json` |
+| `model_calls` | `apprentice.steps` of `result.json` |
+| `tool_calls` | `apprentice.tool_calls` of `result.json` |
+| `prompt_tokens`, `completion_tokens`, `cached_tokens` | `usage` of the records of kind `result` in `<case>/transcript.ndjson` |
+
+`run.py` does not write `transcript.ndjson`. To get the tokens, put the
+transcript of each case in the directory of the case:
+`magi output RUN transcript > results/<label>/<case>/transcript.ndjson`.
+A run that went back to work has more than one record of kind `result`.
+`verdict.py` adds their usage.
+
+A run that does not have a value is not in the mean. The number in
+brackets is the number of runs that have the value. A run is in the mean
+of the total only when it has the value for each case. The output shows
+the change of each total in percent, candidate against baseline. The
+line `cost: higher` means that the candidate total of minutes or of
+prompt tokens is more than 25% above the baseline. The line `cost: lower`
+means more than 25% below. Else the line is `cost: same`. The line is
+`cost: unknown` when neither total of the baseline is above 0.
+
+The cost does not change the verdict or the exit status. The cost is
+information for the person who reads the verdict.
+
+Add `--json` to get the verdict, the scores, and the cost as one JSON
+object.
+
 ### One case by hand
 
 The candidate runs in the code-change workflow of Magi (a sandbox on a
