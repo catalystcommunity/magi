@@ -41,6 +41,16 @@ func (s Sample) allUsedMiB() int {
 	return n
 }
 
+// allTotalMiB gives the sum of the memory of the GPUs that tell it, or 0.
+// It is the limit of an engine, which can use more than one GPU.
+func (s Sample) allTotalMiB() int {
+	n := 0
+	for _, g := range s.GPUs {
+		n += max(g.TotalMiB, 0)
+	}
+	return n
+}
+
 // GPU is one GPU of the machine. A value below zero is unknown.
 type GPU struct {
 	Name     string

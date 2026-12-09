@@ -35,7 +35,7 @@ type engineHost struct {
 	mu      sync.Mutex
 	engines []inferenceapi.EngineStatus
 	// total and used: the GPU memory in MiB; used counts the engines that
-	// run.
+	// run, and a test can add the desktop of the owner.
 	total, used uint64
 	// agents are model names of command-line agents (no engine).
 	agents []string
@@ -193,7 +193,12 @@ func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (infere
 				f.used -= *o.NeedMib
 			}
 		}
-		if f.used+need > f.total {
+		// As the host: with no engine next to it, an engine needs only the
+		// total memory of the GPU.
+		alone := !slices.ContainsFunc(f.engines, func(o inferenceapi.EngineStatus) bool {
+			return o.Model != e.Model && (o.State == "ready" || o.State == "starting")
+		})
+		if need > f.total || (!alone && f.used+need > f.total) {
 			return inferenceapi.Status{}, rpc.Unavailable("no_room: %s needs %d MiB", e.Model, need)
 		}
 		f.used += need
@@ -502,6 +507,55 @@ func TestPlacementEvictsOnlyForTheFirstModel(t *testing.T) {
 	}
 	if loads, _, _ := a.seen(); len(loads) != 1 || a.engines[1].State != "off" {
 		t.Fatalf("loads %+v, engines %+v", loads, a.engines)
+	}
+}
+
+// The defect of 2026-12-09 on ht0-vr1 (RTX 3090, 24576 MiB): the engine
+// took all free memory at its first load, and its measure (23851 MiB) is
+// more than the free memory (23483 MiB; the desktop of the owner uses the
+// rest). With no other engine on the GPU, a request loads it again.
+func TestPlacementLoadsAnEngineThatFillsTheGPU(t *testing.T) {
+	a := newEngineHost(24576, eng("qwen4-35b-a3b", "off", 23851))
+	a.used = 1093
+	p := placeEnv(t, map[string]*engineHost{"a": a}, "", freeModel("qwen4-35b-a3b", 23851))
+	if code, body := p.call(t, "qwen4-35b-a3b"); code != 200 || !strings.Contains(body, `"model":"qwen4-35b-a3b"`) {
+		t.Fatalf("call: %d %s", code, body)
+	}
+	if loads, _, _ := a.seen(); len(loads) != 1 || a.engines[0].State != "ready" {
+		t.Fatalf("loads %+v, engines %+v", loads, a.engines)
+	}
+}
+
+// hasRoom: an engine with no engine next to it, also after the stops,
+// needs only the total memory of the GPU. Next to an engine that runs, it
+// needs the free memory.
+func TestHasRoomOfAnEngineThatFillsTheGPU(t *testing.T) {
+	gpu := []inferenceapi.Gpu{{Name: "RTX 3090", TotalMib: ptr(uint64(24576)), UsedMib: ptr(uint64(1093))}}
+	big := eng("qwen4-35b-a3b", "off", 0)
+	busy := eng("dec", "ready", 2000)
+	busy.InFlight = 1
+	cases := []struct {
+		name   string
+		others []inferenceapi.EngineStatus
+		need   uint64
+		evict  bool
+		uses   map[string]uint64
+		want   bool
+	}{
+		{"alone, 23483 MiB free", nil, 23851, false, nil, true},
+		{"alone, all the GPU", nil, 24576, false, nil, true},
+		{"alone, above the GPU", nil, 24577, true, nil, false},
+		{"next to an engine that runs", []inferenceapi.EngineStatus{eng("dec", "ready", 2000)}, 23851, false, nil, false},
+		{"next to an engine that starts", []inferenceapi.EngineStatus{eng("dec", "starting", 2000)}, 23851, true, nil, false},
+		{"next to an engine with a request in flight", []inferenceapi.EngineStatus{busy}, 23851, true, nil, false},
+		{"next to an engine of an important role", []inferenceapi.EngineStatus{eng("dec", "ready", 2000)}, 23851, true, map[string]uint64{"dec": importanceDecide}, false},
+		{"the host stops the idle engine", []inferenceapi.EngineStatus{eng("dec", "ready", 2000)}, 23851, true, nil, true},
+	}
+	for _, c := range cases {
+		st := inferenceapi.Status{Gpus: gpu, Engines: append([]inferenceapi.EngineStatus{big}, c.others...)}
+		if got := hasRoom(st, big, c.need, c.evict, c.uses); got != c.want {
+			t.Errorf("%s: hasRoom = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

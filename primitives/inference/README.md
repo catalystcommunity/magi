@@ -68,7 +68,9 @@ total and used memory, and the model names that a request can use: those
 of the first engine, of each engine that a load holds, and of the agents.
 NVIDIA GPUs come from `nvidia-smi`. On Linux, AMD and Intel GPUs come from
 `/sys/class/drm`. A value that the host cannot read is absent. The busy
-rules and the room of an engine use the first NVIDIA GPU only.
+rules and the free memory for an engine use the first NVIDIA GPU only.
+The limit of the need of an engine is the total memory of all GPUs,
+because an engine can use more than one GPU.
 
 The status with detail also has `model_files` ("Model files").
 
@@ -167,9 +169,19 @@ fields. Each engine needs its own port.
   of the engine. The need is the GPU memory that the host measured the
   last time that the engine was ready. Before the first measurement, the
   need is `need_mib` of the engine. An engine with neither runs alone.
-- An engine with no engine next to it always starts, for example the one
-  engine of a host after an idle stop or a busy stop. The busy rules
-  decide then ("Busy rules").
+- An engine with no engine next to it starts when its need is not more
+  than the total memory of the GPUs. This applies also after `load` stops
+  the other engines. The host does not subtract the margin, and it does
+  not check the free memory. The desktop and the other programs of the
+  owner use some memory, and the busy rules cover them ("Busy rules").
+  Example: the one engine of a host after an idle stop or a busy stop.
+- An engine can take all free GPU memory: with mmap, Windows (WDDM) moves
+  what does not fit to shared memory. Then its measure is near the size of
+  the GPU. Without the rule above, such an engine cannot start again after
+  its first measure.
+- An engine whose need is more than the total memory of the GPUs never
+  starts. `load` fails with `no_room:`, and the message tells the need and
+  the total memory. An engine with no known need starts alone.
 - The free GPU memory is that of the last sample, less the need of the
   engines that were not ready when the sample began. The memory of an
   engine that stopped after the sample is free.

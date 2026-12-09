@@ -358,10 +358,15 @@ func (h *Host) stoppedMiBLocked(sl *slot) int {
 
 // roomLocked tells which engines must stop so that engine i fits on the
 // GPU next to the engines that run. With evict false, a start that needs a
-// stop is an error. An engine with no engine next to it always starts: the
-// busy rules of the owner decide then, as on a host with one engine, and
-// its own earlier process gives the memory back before the start
-// (startLocked waits for it). The free memory is that of the last sample,
+// stop is an error. An engine whose need is more than the memory of the
+// GPUs never starts. Else an engine with no engine next to it, also after
+// the stops, always starts, with no margin and no check of the free
+// memory: the busy rules of the owner cover the desktop and the other
+// programs, as on a host with one engine. Such an engine takes what is
+// free (with mmap, WDDM moves the rest to shared memory), so its measure is
+// near the size of the GPU and never fits a free-memory check again. Its
+// own earlier process gives the memory back before the start (startLocked
+// waits for it). The free memory is that of the last sample,
 // less the margin, less the memory that engines will take which were not
 // ready when the sample began. The GPU report has the memory of each
 // engine process, else GPUUsedMiB holds an engine that was ready. A
@@ -374,11 +379,14 @@ func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
 			others = append(others, j)
 		}
 	}
+	s := h.sample
+	need := h.needLocked(i)
+	if total := s.allTotalMiB(); need > 0 && total > 0 && need > total {
+		return nil, &noRoom{fmt.Sprintf("%s needs %d MiB of GPU memory, more than the %d MiB of the GPU", h.engines[i].Model, need, total)}
+	}
 	if len(others) == 0 {
 		return nil, nil
 	}
-	s := h.sample
-	need := h.needLocked(i)
 	known := s.GPUTotalMiB > 0 && s.GPUUsedMiB >= 0 && need > 0
 	free := s.GPUTotalMiB - s.GPUUsedMiB - h.cfg.GPUMarginMiB
 	charge := map[int]int{}   // the memory of each other engine in free
@@ -408,11 +416,9 @@ func (h *Host) roomLocked(i int, evict bool) ([]int, error) {
 			unknown[j], charge[j] = true, got
 		}
 	}
+	// The margin and the free memory apply only next to other engines.
 	fits := func(left int) bool {
-		if !known {
-			return left == 0
-		}
-		return len(unknown) == 0 && free >= need
+		return left == 0 || (known && len(unknown) == 0 && free >= need)
 	}
 	if fits(len(others)) {
 		return nil, nil

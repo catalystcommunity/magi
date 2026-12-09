@@ -323,6 +323,9 @@ func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance
 	if !h.known {
 		return false, false, "the host reports no GPU memory"
 	}
+	if total := totalMib(h.st.Status); pm.NeedMib > total {
+		return false, false, fmt.Sprintf("the need of %d MiB is more than the %d MiB of the GPU", pm.NeedMib, total)
+	}
 	if h.free >= pm.NeedMib {
 		return false, true, ""
 	}
@@ -333,8 +336,16 @@ func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance
 	// the model calls of a code change, the role and the code change take
 	// the GPU from each other.
 	var spare uint64
+	// alone: no engine starts or stays next to e (an engine that starts
+	// or a load of this round makes h loading). Then e needs only the total
+	// memory of the GPU, as on the host (hasRoom).
+	alone, idle := !h.loading, false
 	for _, o := range h.st.Engines {
-		if o.Model == e.Model || o.State != "ready" || o.InFlight > 0 {
+		if o.Model == e.Model || o.State != "ready" {
+			continue
+		}
+		if o.InFlight > 0 {
+			alone = false
 			continue
 		}
 		if h.uses[o.Model] >= importance {
@@ -344,6 +355,10 @@ func (h *placeHost) room(pm placedModel, e inferenceapi.EngineStatus, importance
 			return false, false, fmt.Sprintf("%d MiB free of %d MiB, and %s served a request in the hold of a request load", h.free, pm.NeedMib, o.Model)
 		}
 		spare += engineMib(o)
+		idle = true
+	}
+	if alone {
+		return idle, true, ""
 	}
 	if h.free+spare >= pm.NeedMib {
 		return true, true, ""
