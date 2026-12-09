@@ -540,6 +540,90 @@ func TestLoadWithNoRoom(t *testing.T) {
 	}
 }
 
+// fullGPU gives a test host the GPU of ht0-vr1 (an RTX 3090 with 24576
+// MiB) with 23483 MiB free after the margin of 1024 MiB. measured sets the
+// GPU memory that the host measured for the engine careful.
+func fullGPU(t *testing.T, e *env) (measured func(int)) {
+	t.Helper()
+	e.s.set(Sample{GPUUtil: 0, GPUUsedMiB: 69, GPUTotalMiB: 24576, GPUs: []GPU{{Name: "RTX 3090", TotalMiB: 24576, UsedMiB: 69, Util: 0}}})
+	e.h.check(context.Background())
+	return func(mib int) {
+		e.h.mu.Lock()
+		e.h.slots[1].usedMiB, e.h.slots[1].usedMeasure = mib, "gpu_used"
+		e.h.mu.Unlock()
+	}
+}
+
+// An engine with no engine next to it needs only the total memory of the
+// GPU, with no margin and no check of the free memory: a model that fills
+// the GPU loads again after its first measure. A need above the total
+// memory never loads.
+func TestLoadAloneNeedsOnlyTheMemoryOfTheGPU(t *testing.T) {
+	e, c := twoEngines(t, func(c *Config) { c.GPUMarginMiB = 1024 })
+	ctx := context.Background()
+	measured := fullGPU(t, e)
+	measured(24577)
+	_, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	want := "no_room: careful needs 24577 MiB of GPU memory, more than the 24576 MiB of the GPU"
+	if rpc.CodeOf(err) != 503 || !strings.Contains(err.Error(), want) {
+		t.Fatalf("load of a need above the GPU: %v", err)
+	}
+	if es := e.engine("careful"); es.State != "off" || deref(es.Reason) != want {
+		t.Fatalf("status of the engine with a need above the GPU: %+v", es)
+	}
+	// A need of all the memory of the GPU fits.
+	measured(24576)
+	e.h.mu.Lock()
+	stops, err := e.h.roomLocked(1, true)
+	e.h.mu.Unlock()
+	if err != nil || len(stops) != 0 {
+		t.Fatalf("room for a need of all the GPU: %v %v", stops, err)
+	}
+	// The case of ht0-vr1: 23851 MiB of need, 23483 MiB free.
+	measured(23851)
+	st, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	if err != nil || engineList(st) != "local:off,careful:starting" {
+		t.Fatalf("load of an engine that fills the GPU = %+v, %v", st, err)
+	}
+	waitEngine(t, e, "careful", "ready")
+}
+
+// Next to an engine that runs, the margin and the free memory apply. When
+// that engine stops for the load, the engine that fills the GPU runs alone.
+func TestLoadOfAnEngineThatFillsTheGPUNextToAnEngine(t *testing.T) {
+	e, c := twoEngines(t, func(c *Config) { c.GPUMarginMiB = 1024 })
+	ctx := context.Background()
+	measured := fullGPU(t, e)
+	measured(23851)
+	if code, _, _ := e.ask(t, "local", ""); code != 200 {
+		t.Fatal("first engine did not answer")
+	}
+	done := make(chan int, 1)
+	go func() {
+		code, _, _ := e.ask(t, "local", "slow")
+		done <- code
+	}()
+	for i := 0; i < 200 && e.inFlight() == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	want := "no_room: careful needs 23851 MiB of GPU memory, and 23483 MiB are free (margin 1024 MiB); local has 1 requests in flight"
+	if rpc.CodeOf(err) != 503 || !strings.Contains(err.Error(), want) {
+		t.Fatalf("load next to an engine with a request in flight: %v", err)
+	}
+	if code := <-done; code != 200 {
+		t.Fatalf("request in flight: %d", code)
+	}
+	st, err := c.Load(ctx, api.LoadRequest{Model: "careful"})
+	if err != nil || st.Engines[0].State == "ready" || st.Engines[1].State != "starting" {
+		t.Fatalf("load after the request ended = %+v, %v", engineList(st), err)
+	}
+	if r := deref(st.Engines[0].Reason); r != "stopped to make room for careful" {
+		t.Fatalf("reason of the first engine = %q", r)
+	}
+	waitEngine(t, e, "careful", "ready")
+}
+
 // The rules of the owner come first: a busy host refuses a load, and the
 // busy rule stops all engines with no request in flight.
 func TestBusyHostRefusesALoadAndStopsTheEngines(t *testing.T) {

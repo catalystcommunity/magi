@@ -99,6 +99,16 @@ func freeMib(st inferenceapi.Status) (uint64, bool) {
 	return free, known
 }
 
+// totalMib is the memory of the GPUs of a host: the most that an engine
+// with no engine next to it can take (an engine can use more than one GPU).
+func totalMib(st inferenceapi.Status) uint64 {
+	var total uint64
+	for _, g := range st.Gpus {
+		total += deref(g.TotalMib)
+	}
+	return total
+}
+
 // hasGPU tells if the host reports a GPU with its memory.
 func hasGPU(st inferenceapi.Status) bool {
 	return slices.ContainsFunc(st.Gpus, func(g inferenceapi.Gpu) bool { return deref(g.TotalMib) > 0 })
@@ -192,7 +202,10 @@ func (st hostStatus) fitEarlier(model string) string {
 // in the configuration of the host gives it no protection. The host stops
 // idle engines the least recently used first, so a load that needs a stop
 // must find no idle engine of a role with the importance evictBelow or
-// more.
+// more. An engine with no engine next to it (also after the stops) needs
+// only the total memory of the GPUs, with no margin, as on the host
+// (roomLocked): it takes what is free, and the busy rules of the owner
+// cover the desktop and the other programs.
 func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, evict bool, uses map[string]uint64) bool {
 	if need == 0 {
 		need = deref(e.NeedMib)
@@ -216,6 +229,9 @@ func hasRoom(st inferenceapi.Status, e inferenceapi.EngineStatus, need uint64, e
 	free, known := freeMib(st)
 	if need == 0 || !known {
 		return alone
+	}
+	if alone {
+		return need <= totalMib(st)
 	}
 	return free >= need || (evict && !kept && free+spare >= need)
 }

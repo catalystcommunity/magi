@@ -211,6 +211,16 @@ turn, and a decision load only where the memory is free: a fallback must
 not take the GPU from the models that the host runs. A host with no known memory for the engine loads it only
 when it runs no other engine.
 
+When no other engine runs on the host, also after the stops, "room" is
+the total memory of the GPUs, with no margin. The free memory does not
+apply then: the desktop and the other programs of the owner use some
+memory, and the busy rules of the host cover them. An engine can take all
+free GPU memory (with mmap, Windows moves the rest to shared memory), so
+its measure is near the size of the GPU. Thus such a model can load again
+after its first measure. A need above the total memory of the GPUs never
+loads. The host applies the same rules (`primitives/inference/README.md`,
+"More than one engine").
+
 A host refuses a model that it stopped after the last report
 (`not_loaded`). Then Magi reads the host again, and places the request one
 more time. An agent needs no GPU, and its host answers also while its
@@ -272,7 +282,11 @@ These rules apply to each load:
 - A host gets one load at a time. While an engine of the host starts, or
   while a load of a request runs on it, the role waits ("waiting"). The
   memory of that load is not room for a less important role.
-- "Room" is free GPU memory for `need_mib`. A host stops idle engines for
+- "Room" is free GPU memory for `need_mib`. On a host where no other
+  engine runs and no load runs, also after the stops, "room" is the total
+  memory of the GPUs, with no margin ("Placement"). A `need_mib` above the
+  total memory of the GPUs never loads. The reason of the role tells the
+  need and the total memory. A host stops idle engines for
   a load, the least recently used first. Thus the controller makes a host
   stop engines only for a more important role: each idle engine of the
   host must serve only less important roles, or no role. The first engine

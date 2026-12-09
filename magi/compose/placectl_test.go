@@ -833,6 +833,41 @@ func TestPlacementControllerResetHoldsForRunningEngine(t *testing.T) {
 	}
 }
 
+// The defect of 2026-12-09 on ht0-vr1 (RTX 3090, 24576 MiB, 1093 MiB of
+// desktop): a model with a need of 23851 MiB loads again when no other
+// engine runs on the GPU. Next to an engine that runs, it needs the free
+// memory. A need above the GPU never loads, and the reason tells why.
+func TestPlacementControllerEngineThatFillsTheGPU(t *testing.T) {
+	busy := eng("dec", "ready", 2000)
+	busy.InFlight = 1
+	cases := []struct {
+		name  string
+		need  uint64
+		other *inferenceapi.EngineStatus
+		loads string
+		why   string
+	}{
+		{"alone, 23483 MiB free", 23851, nil, "a: big", "first placement"},
+		{"alone, all the GPU", 24576, nil, "a: big", "first placement"},
+		{"alone, above the GPU", 24577, nil, "a: ", "big: a: the need of 24577 MiB is more than the 24576 MiB of the GPU"},
+		{"next to an engine that runs", 23851, &busy, "a: ", "big: a: 21483 MiB free of 23851 MiB"},
+		{"the host stops the idle engine", 23851, ptr(eng("dec", "ready", 2000)), "a: big", "first placement; the host stops idle engines of less important roles"},
+	}
+	for _, tc := range cases {
+		engines := []inferenceapi.EngineStatus{eng("big", "off", tc.need)}
+		if tc.other != nil {
+			engines = append(engines, *tc.other)
+		}
+		a := newEngineHost(24576, engines...)
+		a.used += 1093
+		c := ctlEnv(t, map[string]*engineHost{"a": a}, newRoleCatalog(ctlModel("big", tc.need)).role("persona-turn", "big"))
+		p := c.round(0)
+		if c.loads() != tc.loads || deref(p.Roles[0].Reason) != tc.why {
+			t.Errorf("%s: loads %s, roles %s, reason %q", tc.name, c.loads(), rolesText(p), deref(p.Roles[0].Reason))
+		}
+	}
+}
+
 // A model with no need gets its first placement on one empty GPU with
 // room for its file and a margin, also when an engine runs on the other
 // GPU of the host. A GPU that a load of this round takes is not empty for
