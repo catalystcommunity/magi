@@ -17,6 +17,9 @@ same local model, and compares them.
   cannot test, and a judge cannot change a failed assertion to a pass.
 - The verdict states the number of runs. A difference that is smaller
   than the difference between two runs of the baseline is "no change".
+- The verdict of the coding harness also shows the cost of each side. A
+  harness change can keep the score and double the cost, so a person
+  judges it by score and by cost. The cost does not change the verdict.
 - The eval runs use only local models, on an inference server that
   serves no other traffic.
 
@@ -32,8 +35,10 @@ judge it. The goal is that a person does not need to.
   `evals/turn/verdict.py` (`evals/turn/README.md`).
 - The command gives a verdict for the coding harness. Partly done:
   `evals/coding/verdict.py` gives the verdict from the probe results of
-  baseline runs and candidate runs (`evals/coding/README.md`). A person
-  still starts the runs of each version through an installation.
+  baseline runs and candidate runs (`evals/coding/README.md`). It also
+  shows the cost of each side: minutes, model calls, tool calls, and
+  tokens. The cost does not change the verdict. A person still starts the
+  runs of each version through an installation.
 - The code-change workflow runs the verdict for a change that touches a
   prompt or the persona turn, and shows the verdict with the diff. Not
   done.
