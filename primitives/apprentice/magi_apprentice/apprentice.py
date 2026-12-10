@@ -129,6 +129,12 @@ DIFF_GATE_REJECTS = 2
 STUB_SUMMARY = ("finish rejected: this summary is a compaction stub, not the report of the task. "
                 "Write the full summary: what you changed, how you verified it, and what is left "
                 "undone. Then call finish again.")
+# Compaction also shortens the long arguments of old tool calls to a stub. The
+# model can copy that stub into a new call; as a command it fails with "command
+# not found", and five such failures stop the run as a loop. The harness sends
+# the call back before the tool runs, and the guards do not count it.
+STUB_ARGUMENT = ("{name} not run: the argument {key} is a compaction stub of an earlier call, "
+                 "not a value. Write the full {key} again.")
 
 
 @dataclass
@@ -537,6 +543,25 @@ def _shrink_args(arguments: str) -> str:
                        for k, v in d.items()})
 
 
+def _stub_argument(name: str, arguments: str) -> str | None:
+    """The key of an argument that is a compaction stub, or None. A finish
+    summary has its own gate."""
+    if name == "finish":
+        return None
+    try:
+        d = json.loads(arguments)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    if "_compacted" in d:
+        return "arguments"
+    for k, v in d.items():
+        if isinstance(v, str) and v.lstrip().startswith("[compacted"):
+            return k
+    return None
+
+
 def _describe(name: str, arguments: str, ok: bool) -> str:
     try:
         a = json.loads(arguments)
@@ -740,6 +765,15 @@ class Apprentice:
                     tr.record("tool_call", id=call.id, name=call.name, arguments=call.arguments)
                     t1 = time.monotonic()
                     self.alive(f"the tool {call.name}")
+                    if (key := _stub_argument(call.name, call.arguments)) is not None:
+                        content = STUB_ARGUMENT.format(name=call.name, key=key)
+                        tr.record("stub_call", id=call.id, name=call.name, key=key)
+                        tr.record("tool_result", id=call.id, name=call.name, ok=False, duration_ms=0, content=content)
+                        res.tool_calls += 1
+                        recent.append(_describe(call.name, call.arguments, False))
+                        ctx.messages.append({"role": "tool", "tool_call_id": call.id, "_name": call.name,
+                                             "_ok": False, "content": content})
+                        continue
                     r = self.tools.call(call.name, call.arguments)
                     content, ok = r.content, r.ok
                     if r.finished:
