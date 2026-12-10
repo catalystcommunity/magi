@@ -1,8 +1,9 @@
 """Run guards: rules in code that stop a run that goes wrong, before it uses
 its whole budget.
 
-The guards look only at the tool calls and their results. They do not call a
-model, so they cost nothing and give the same answer each time. Each rule
+The guards look at the tool calls and their results, and at a fingerprint of
+the work tree at a few limits. They do not call a model, so they cost little
+and give the same answer each time. Each rule
 first sends a steering note to the model, then ends the run when the model
 does not change its approach. The thresholds come from the runs of
 2026-11-15 and 2026-11-16: one grep ran 68 times, one command 94 times, and
@@ -13,8 +14,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from collections import deque
 from dataclasses import dataclass
+from typing import Callable
 
 # The same call with the same result: a note at REPEAT_NOTE, the end at
 # REPEAT_STOP, counted in the last REPEAT_WINDOW calls.
@@ -24,7 +27,7 @@ REPEAT_STOP = 5
 # The same error from different commands, counted over the whole run.
 ERROR_NOTE = 3
 ERROR_STOP = 5
-# Steps with no change to a file: a note at the limit, the end at
+# Steps with no change to the work tree: a note at the limit, the end at
 # NO_EDIT_STOP times the limit. A revise round has a shorter limit: the review
 # comment says what to change. The end is at 3x, not 2x: a replay of the
 # published runs of 2026-11-16 showed a run that verified for 80 steps
@@ -49,6 +52,8 @@ STATUS_NOTE = 3
 STATUS_STOP = 5
 
 EDIT_TOOLS = {"edit_file", "write_file"}
+# The rule of the transcript record of a fingerprint check.
+FINGERPRINT_RULE = "work tree fingerprint"
 
 REPEAT = ("You ran {what} {n} times, and it gave the same result each time. Do not run it "
           "again. Change the approach, or call finish and report what blocks you.")
@@ -165,13 +170,35 @@ def environment_line(content: str) -> tuple[int, str] | None:
 
 
 class Guards:
-    """The guards of one run. The loop calls step() before each model call
-    and tool() after each tool result."""
+    """The guards of one run. The loop calls start() before the first model
+    call, step() before each model call, and tool() after each tool result.
 
-    def __init__(self, revise: bool = False, edits: bool = True):
+    Progress is a change of the work tree, not the name of a tool: a model
+    can change files with bash (sed -i, a heredoc, gofmt -w). A fingerprint
+    after each call doubles the commands that go to the environment, so
+    fingerprint() runs only at the start, at the limits of the rule for
+    steps with no change, at a compaction, and before the first bash call
+    after an edit. It returns a text that changes when the work tree
+    changes, and it raises when it fails. record writes a transcript
+    record: record(kind, **fields)."""
+
+    def __init__(self, revise: bool = False, edits: bool = True,
+                 fingerprint: Callable[[], str] | None = None,
+                 record: Callable[..., None] | None = None):
         # edits is False for a run that changes no file (a question): the
         # rule for steps with no change does not apply to it.
         self.edits = edits
+        self.fingerprint = fingerprint if edits else None
+        self.record = record or (lambda kind, **fields: None)
+        # The last fingerprint. None when there is no base for a comparison:
+        # the command failed, or an edit_file call came after it. The edit
+        # already reset the counts, so its change must not count again.
+        self.last_fingerprint: str | None = None
+        # An edit came after the last fingerprint. The first bash call after
+        # it takes a new base first; else a bash change after the edit is
+        # lost, because the next check has no base.
+        self.base_after_edit = False
+        self.model_calls = 0
         self.no_edit_limit = NO_EDIT_STEPS_REVISE if revise else NO_EDIT_STEPS
         self.calls: deque[tuple[str, str]] = deque(maxlen=REPEAT_WINDOW)
         self.noted_repeat: set[str] = set()
@@ -187,26 +214,83 @@ class Guards:
         self.same_status = 0
         self.noted_status = False
 
+    def start(self) -> None:
+        """Take the first fingerprint, the base of the first check."""
+        if self.fingerprint is None:
+            return
+        self._base(0)
+
+    def _base(self, step: int) -> None:
+        """Take a fingerprint as the base of the next check. It is not a
+        check: the record is "fingerprint", not "guard"."""
+        fingerprint, ms, error = self._take()
+        self.last_fingerprint = fingerprint
+        self.base_after_edit = False
+        self.record("fingerprint", step=step, ms=ms, error=error)
+
+    def before_tool(self, name: str) -> None:
+        """Called before each tool call. The first bash call after an edit
+        takes a new base before it runs. Other tools do not change the work
+        tree, so they take none."""
+        if name == "bash" and self.base_after_edit and self.fingerprint is not None:
+            self._base(self.model_calls)
+
+    def _take(self) -> tuple[str | None, int, str | None]:
+        t0 = time.monotonic()
+        try:
+            fingerprint, error = self.fingerprint(), None
+        except Exception as e:  # a failed check is not a change; the run goes on
+            fingerprint, error = None, f"{type(e).__name__}: {e}"[:300]
+        return fingerprint, int((time.monotonic() - t0) * 1000), error
+
+    def _work_tree_changed(self, at: str) -> bool:
+        """Take a fingerprint and compare it with the last one. A change
+        counts as an edit. A failed command counts as no change: the rule
+        then only sees edit_file and write_file."""
+        if self.fingerprint is None:
+            return False
+        fingerprint, ms, error = self._take()
+        changed = None not in (fingerprint, self.last_fingerprint) and fingerprint != self.last_fingerprint
+        if fingerprint is not None:
+            self.last_fingerprint, self.base_after_edit = fingerprint, False
+        self.record("guard", rule=FINGERPRINT_RULE, note=None, stop=None, step=self.model_calls, at=at,
+                    changed=changed, ms=ms, error=error)
+        if changed:
+            self._reset()
+        return changed
+
+    def _reset(self) -> None:
+        self.steps_since_edit, self.noted_no_edit = 0, False
+        self.compactions_since_edit, self.noted_compaction = 0, False
+
     def step(self) -> Action | None:
-        """Count one model call. A run with no change to a file gets a note at
-        the limit and ends at NO_EDIT_STOP times the limit."""
+        """Count one model call. A run with no change to the work tree gets a
+        note at the limit and ends at NO_EDIT_STOP times the limit. At each
+        of the two, a change of the fingerprint starts the count again."""
+        self.model_calls += 1
         if not self.edits:
             return None
         self.steps_since_edit += 1
         n = self.steps_since_edit
         if n >= NO_EDIT_STOP * self.no_edit_limit:
+            if self._work_tree_changed("stop"):
+                return None
             return Action(stop="no_progress", reason=f"no file changed in {n} steps")
         if n >= self.no_edit_limit and not self.noted_no_edit:
+            if self._work_tree_changed("note"):
+                return None
             self.noted_no_edit = True
             return Action(note=NO_EDIT.format(n=n), reason="no edit")
         return None
 
     def compaction(self) -> Action | None:
         """Count one compaction of the context. A run that has compactions
-        and no change to a file between them gets a note, one time until
-        its next change."""
+        and no change to the work tree between them gets a note, one time
+        until its next change. A fingerprint change since the last
+        compaction starts the count again, as an edit_file call does."""
         if not self.edits:
             return None
+        self._work_tree_changed("compaction")
         self.compactions_since_edit += 1
         n = self.compactions_since_edit
         if n >= COMPACTIONS_NO_EDIT and not self.noted_compaction:
@@ -239,8 +323,8 @@ class Guards:
     def tool(self, name: str, arguments: str, content: str, ok: bool) -> Action | None:
         """Look at one tool result. Returns the first rule that fires."""
         if name in EDIT_TOOLS and ok:
-            self.steps_since_edit, self.noted_no_edit = 0, False
-            self.compactions_since_edit, self.noted_compaction = 0, False
+            self._reset()
+            self.last_fingerprint, self.base_after_edit = None, True
         key = _call_key(name, arguments)
         result = _digest(content)
         self.calls.append((key, result))

@@ -348,6 +348,32 @@ def workdir_diff(tools: Tools) -> str:
     return truncate(_parse_repository(as_text(r.stdout)), tools.ws.limits.tool_output_chars)
 
 
+# One exec gives the fingerprint of the work tree for the rule for steps with
+# no change (guards.py). It reads the index and the files, and it changes
+# neither: a temporary index entry would break git stash. git diff does not
+# show untracked files, so their content goes in as a hash for each file.
+# Files that .gitignore ignores (build outputs) do not count. A nested
+# repository is a directory, and sha256sum skips it.
+FINGERPRINT_SCRIPT = "\n".join([
+    "set -o pipefail",
+    "{ git status --porcelain=v1 -z --untracked-files=all &&",
+    "  git diff HEAD --no-ext-diff --binary &&",
+    "  { git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum -- 2>/dev/null || true; }",
+    "} | sha256sum | cut -c1-64",
+])
+
+
+def work_tree_fingerprint(tools: Tools) -> str:
+    """The fingerprint of the work tree. Raises when the command fails, so
+    that the guard does not take an error text for a fingerprint."""
+    r = tools.ws.sh(FINGERPRINT_SCRIPT, timeout_s=tools.ws.limits.bash_timeout_s)
+    lines = as_text(r.stdout).split()
+    failed = r.exit_code != 0 or getattr(r, "timed_out", False)
+    if failed or not lines or not re.fullmatch(r"[0-9a-f]{64}", lines[-1]):
+        raise RuntimeError(f"exit code {r.exit_code}: {as_text(r.stderr).strip()[-200:]}")
+    return lines[-1]
+
+
 def add_start_context(task: Task, tools: Tools, transcript: Transcript) -> Task:
     """Give the task the project instructions and the repository picture.
     The harness calls this once, before the first model call."""
@@ -643,7 +669,9 @@ class Apprentice:
         idle = 0
         thinking_cuts = 0
         check_fails = 0
-        guards = Guards(revise=bool(task.review_comment), edits=task.mode != QUESTION)
+        guards = Guards(revise=bool(task.review_comment), edits=task.mode != QUESTION,
+                        fingerprint=lambda: work_tree_fingerprint(self.tools), record=tr.record)
+        guards.start()
         sent = 0  # messages already recorded
 
         def done(status: str, summary: str, error: str | None = None) -> Result:
@@ -762,6 +790,7 @@ class Apprentice:
                 if finished is not None:
                     content, ok = "skipped: finish was called", False
                 else:
+                    guards.before_tool(call.name)
                     tr.record("tool_call", id=call.id, name=call.name, arguments=call.arguments)
                     t1 = time.monotonic()
                     self.alive(f"the tool {call.name}")

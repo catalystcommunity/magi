@@ -114,7 +114,9 @@ finishes with `apprentice.check_passed` = `false`.
 - When the context has two compactions and no file changed between them, the
   model gets a note: work on one file at a time, and make the first change
   now. The transcript records it as `guard` with the rule `compactions with
-  no edit`. The next change of a file starts the count again.
+  no edit`. The next change of a file starts the count again. A change is an
+  `edit_file` or `write_file` call, or a change of the fingerprint of the
+  work tree since the last compaction ("Run guards").
 - Before each model call, the harness calls a steering hook. The hook returns
   operator notes. The default hook returns no notes, because the workflow
   service cannot send messages to a worker yet.
@@ -200,13 +202,49 @@ the model does not change its approach. The transcript records each rule as
 | --- | --- | --- |
 | The same tool call with the same result, in the last 10 calls | at 3 | at 5, status `loop` |
 | The same error lines from different commands (numbers and `/tmp` paths removed) | at 3 | at 5, status `loop` |
-| No `edit_file` or `write_file` | after 40 steps (25 in a round with a review comment) | after 120 steps (75), status `no_progress` |
+| No change of the work tree (see below) | after 40 steps (25 in a round with a review comment) | after 120 steps (75), status `no_progress` |
 | An environment error in a failed tool result (for example `Connection reset by peer`, `no space left on device`) | once for each kind: do not fix the environment, report it | none |
-| Compactions of the context with no `edit_file` or `write_file` between them | at 2: work on one file at a time | none; the rule for steps with no change ends the run |
+| Compactions of the context with no change of the work tree between them | at 2: work on one file at a time | none; the rule for steps with no change ends the run |
 | Status lines with the same actions, one after the other. A status line has the last 5 tool calls | at 3 lines (15 calls) | at 5 lines (25 calls), status `loop` |
 
 The end of a run by a rule makes one more model call without tools, for the
 summary, as at a limit.
+
+The rule for steps with no change counts a change of the work tree, not
+only a call of `edit_file` or `write_file`. Some models change files with
+`bash` (`sed -i`, a heredoc, `gofmt -w`, `tools/gen.sh`). The rule works as
+follows:
+
+- A successful `edit_file` or `write_file` call starts the count again at
+  once. It takes no fingerprint.
+- The harness takes a fingerprint of the work tree with one command in the
+  environment. The fingerprint is a hash of `git status`, of
+  `git diff HEAD`, and of the content of the untracked files. Files that
+  `.gitignore` ignores do not count.
+- The harness takes a fingerprint at the start of the run, when the count
+  gets to the note limit, before a stop, and at each compaction. It takes
+  no fingerprint after each tool call, because that doubles the commands
+  that go to the environment.
+- A fingerprint that is different from the last one counts as an edit: the
+  count of steps and the count of compactions start again. A stop with
+  `no_progress` occurs only when the fingerprint did not change.
+- After a successful `edit_file` or `write_file` call, the harness takes a
+  new base fingerprint before the next `bash` call runs. The edit already
+  started the count again, so its change does not count two times. A later
+  `bash` change is compared with the work tree after the edit, so it is
+  not lost. The harness takes one base for each edit that a `bash` call
+  follows, not one for each `bash` call. Other tools do not change the
+  work tree, so they take no base. When no `bash` call follows the edit,
+  the harness takes no base.
+- When the fingerprint command fails, the run continues. The check counts
+  no change, so only `edit_file` and `write_file` count for that check. A
+  failed base gives the next check no base, so that check also counts no
+  change.
+- The transcript records each check as `guard` with the rule `work tree
+  fingerprint`, with `step`, `at` (`note`, `stop`, or `compaction`),
+  `changed`, `ms`, and `error`. Each base fingerprint (at the start, and
+  after an edit) is the record `fingerprint`, with `step` (0 at the start),
+  `ms`, and `error`.
 
 The rule for status lines finds a model that runs one kind of command again
 and again with different results, for example a test that fails only in
