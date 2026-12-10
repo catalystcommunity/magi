@@ -20,6 +20,13 @@ same local model, and compares them.
 - The verdict of the coding harness also shows the cost of each side. A
   harness change can keep the score and double the cost, so a person
   judges it by score and by cost. The cost does not change the verdict.
+- A change that repairs a defect of the harness is kept with the verdict
+  "pass". It is also kept with "no change" when the candidate fails no
+  floor case. A change that adds a behavior is kept only with "pass".
+  Example: the harness sends back a tool call that has a compaction stub
+  as an argument. This change repairs a defect. Its verdict was "no
+  change": difference -0.07, spread 0.72, no failed floor case. The stub
+  calls came in one of the two candidate rounds only. The change is kept.
 - The eval runs use only local models, on an inference server that
   serves no other traffic.
 

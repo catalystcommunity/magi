@@ -142,6 +142,34 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(len(records(tr, "check")), 1)
         self.assertEqual(r.check_passed, True)
 
+    def test_stub_argument_is_sent_back_and_not_run(self):
+        # The model copies the stub of an old command into new calls. Each call
+        # comes back with a note, nothing runs, and the guards do not count the
+        # calls as one error from many commands.
+        stub = "[compacted 4668 chars]"
+        e = MemExecution()
+        model = FakeModel([reply(call("bash", command=stub))] * 6 + [reply(call("finish", summary="done"))])
+        lim = Limits(self_review=False)
+        tr = Transcript(Redactor())
+        r = Apprentice(model, Tools(Workspace(e, "env", "/w", lim)), lim, tr).run(Task("t"))
+        self.assertEqual(r.status, "finished")
+        self.assertFalse(any(stub in req.argv[-1] for req in e.execs))
+        result = model.requests[1][-1]["content"]
+        self.assertIn("bash not run: the argument command is a compaction stub", result)
+        self.assertIn("Write the full command again", result)
+        self.assertEqual(len(records(tr, "stub_call")), 6)
+        self.assertEqual(records(tr, "guard"), [])
+
+    def test_whole_arguments_stub_is_sent_back(self):
+        e = MemExecution()
+        model = FakeModel([reply(call("write_file", _compacted="5000 chars")),
+                           reply(call("finish", summary="done"))])
+        lim = Limits(self_review=False)
+        r = Apprentice(model, Tools(Workspace(e, "env", "/w", lim)), lim, Transcript(Redactor())).run(Task("t"))
+        self.assertEqual(r.status, "finished")
+        self.assertIn("write_file not run: the argument arguments is a compaction stub",
+                      model.requests[1][-1]["content"])
+
     def test_stub_summary_does_not_use_up_the_review(self):
         stub = "[compacted 1978 chars]"
         e = diff_exec()
