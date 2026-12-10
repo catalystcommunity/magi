@@ -27,6 +27,9 @@ same local model, and compares them.
   as an argument. This change repairs a defect. Its verdict was "no
   change": difference -0.07, spread 0.72, no failed floor case. The stub
   calls came in one of the two candidate rounds only. The change is kept.
+  The work-tree guard also repairs a defect: the old rule did not see
+  edits made with bash. Its verdict was "no change": difference +0.40,
+  spread 0.72, no failed floor case. The change is kept.
 - The eval runs use only local models, on an inference server that
   serves no other traffic.
 

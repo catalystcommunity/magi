@@ -170,6 +170,17 @@ setting of the runner. Give each local model its `context`: a compaction
 limit above the window of the engine makes each long call fail one time
 before the apprentice recovers.
 
+The guards of the apprentice end a run that goes wrong
+(`primitives/apprentice/README.md`, "Run guards"). The rule for steps with
+no change counts a change of the work tree, not the name of a tool. Some
+models change files only with `bash` (`sed -i`, a heredoc). When the rule
+counted only `edit_file` and `write_file`, Qwen4 stopped with
+`no_progress` on the long cases of the coding eval after 213 and 322
+steps, while it changed files with `bash`. The rule now takes a
+fingerprint of the work tree at its limits, and a base fingerprint before
+the first `bash` call after an edit. A run stops with `no_progress` only
+when the fingerprint did not change.
+
 ## Placement
 
 A request names a role or a model, never a host. For a model of the
