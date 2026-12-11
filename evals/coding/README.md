@@ -285,7 +285,10 @@ Each case writes `results/<label>/<id>/`: `result.json` (the run, the
 status, the step of the end, the check outcome with the attempts, the
 apprentice steps, tool calls, and cost, the minutes, and the files that
 the diff touches together with the `changed` files of the case),
-`diff.patch`, and `check.output.txt`. A run that stopped before its checks
+`diff.patch`, `check.output.txt`, and `transcript.ndjson` (the transcript
+of the apprentice, `magi output RUN transcript`). When the task has no check
+output or no transcript, the script logs it and does not write that file.
+A run that stopped before its checks
 passed has the change of its work directory as `diff.patch`, and
 `result.json` has `diff_partial` true: the probes grade the work that the
 run did until it stopped. The script prints one line for each
@@ -543,8 +546,9 @@ each case and the mean of the total over the cases:
 | `tool_calls` | `apprentice.tool_calls` of `result.json` |
 | `prompt_tokens`, `completion_tokens`, `cached_tokens` | `usage` of the records of kind `result` in `<case>/transcript.ndjson` |
 
-`run.py` does not write `transcript.ndjson`. To get the tokens, put the
-transcript of each case in the directory of the case:
+`run.py` writes `transcript.ndjson` in the directory of each case. For a
+result directory of an earlier `run.py`, put the transcript of each case in
+the directory of the case:
 `magi output RUN transcript > results/<label>/<case>/transcript.ndjson`.
 A run that went back to work has more than one record of kind `result`.
 `verdict.py` adds their usage.

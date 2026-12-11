@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2].joinpath("clients", "python")))
 
 import run as R  # noqa: E402
+import verdict  # noqa: E402
 from magi_rpc import RpcError  # noqa: E402
 from magi_magi import types as T  # noqa: E402
 
@@ -82,6 +83,16 @@ class TestCheckView(unittest.TestCase):
 
     def test_no_check_step(self):
         self.assertIsNone(R.check_view(task("failed", [step("prepare", "failed", ["no runner"])])))
+
+
+# A transcript of the apprentice: a run that went back to work once has two
+# records of kind "result".
+TRANSCRIPT = "".join(json.dumps(r) + "\n" for r in [
+    {"kind": "assistant", "usage": {"prompt_tokens": 999}},
+    {"kind": "result", "status": "finished",
+     "usage": {"prompt_tokens": 11289783, "completion_tokens": 56741, "cached_tokens": 10979488}},
+    {"kind": "result", "status": "finished", "usage": {"prompt_tokens": 1000, "completion_tokens": 10, "cached_tokens": 500}},
+])
 
 
 READERS_NOTE = ("Checks passed. Readers of the change: the checker found defects; "
@@ -448,9 +459,10 @@ class TestMain(unittest.TestCase):
                 self.cancelled = req
 
             def get_task_output(self, req):
-                self.output = req
+                self.outputs = getattr(self, "outputs", []) + [req.name]
+                text = {"check.output": "ALL CHECKS PASSED\n", "apprentice.transcript": TRANSCRIPT}[req.name]
                 return T.TaskOutput(task=req.id, name=req.name, media_type="text/plain",
-                                    text="ALL CHECKS PASSED\n", truncated=False)
+                                    text=text, truncated=False)
 
         c = C()
         self.run_main(c)
@@ -482,10 +494,64 @@ class TestMain(unittest.TestCase):
         self.assertIn("primitives/apprentice/README.md", r["files"])  # the changed files of the case
         with open(os.path.join(d, "diff.patch")) as f:
             self.assertEqual(f.read(), "--- a/f\n+++ b/f\n")
-        # The check output comes from the same operation as `magi output`.
-        self.assertEqual(c.output.name, "check.output")
+        # The check output and the transcript come from the same operation as `magi output`.
+        self.assertEqual(c.outputs, ["check.output", "apprentice.transcript"])
         with open(os.path.join(d, "check.output.txt")) as f:
             self.assertEqual(f.read(), "ALL CHECKS PASSED\n")
+        with open(os.path.join(d, "transcript.ndjson")) as f:
+            self.assertEqual(f.read(), TRANSCRIPT)
+
+    def outputs_client(self, outputs):
+        """A client of a task that waits for review. outputs is name ->
+        text of each output of the task; an other name gives a 404."""
+        class C:
+            def start_task(self, req):
+                return task("running", [], "prepare")
+
+            def get_task(self, req):
+                return task("waiting", [step("work", "done", WORK_NOTES), step("review", "waiting")], "review")
+
+            def get_task_diff(self, req):
+                return T.TaskDiff(task=req.id, patch="", truncated=False, files=[])
+
+            def cancel_task(self, req):
+                return None
+
+            def get_task_output(self, req):
+                if req.name not in outputs:
+                    raise RpcError(404, "task %s has no %s yet" % (req.id, req.name))
+                return T.TaskOutput(task=req.id, name=req.name, media_type="application/x-ndjson",
+                                    text=outputs[req.name], truncated=False)
+
+        return C()
+
+    def test_the_saved_transcript_gives_the_tokens_of_the_verdict(self):
+        """verdict.py reads the token use from the transcript that run.py saves."""
+        self.run_main(self.outputs_client({"apprentice.transcript": TRANSCRIPT}))
+        got = verdict.load_cost(self.out, "cand")
+        self.assertEqual(list(got), ["pr2"])
+        # The usage of the two records of kind "result" adds up; the usage of
+        # the other record does not count.
+        self.assertEqual({k: got["pr2"][k] for k in ("prompt_tokens", "completion_tokens", "cached_tokens")},
+                         {"prompt_tokens": 11289783 + 1000, "completion_tokens": 56741 + 10,
+                          "cached_tokens": 10979488 + 500})
+        self.assertEqual(got["pr2"]["model_calls"], 42)
+
+    def test_a_missing_transcript_is_logged_and_is_not_an_error(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.run_main(self.outputs_client({"check.output": "ALL CHECKS PASSED\n"}))
+        d = os.path.join(self.out, "cand", "pr2")
+        self.assertIn("apprentice.transcript of run_1: ", printed.getvalue())
+        self.assertIn("task run_1 has no apprentice.transcript yet", printed.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(d, "transcript.ndjson")))
+        with open(os.path.join(d, "check.output.txt")) as f:
+            self.assertEqual(f.read(), "ALL CHECKS PASSED\n")
+        with open(os.path.join(d, "result.json")) as f:
+            self.assertEqual(json.load(f)["status"], "waiting")
+        # The verdict has no tokens for the case, as before.
+        got = verdict.load_cost(self.out, "cand")["pr2"]
+        self.assertEqual((got["prompt_tokens"], got["completion_tokens"], got["cached_tokens"]), (None, None, None))
 
     def test_a_pass_with_readers_that_found_defects(self):
         """The check passed after the round of the checker, but the readers
