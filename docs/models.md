@@ -463,6 +463,33 @@ record 0016):
 - A role that moved for a different reason keeps its host. Examples are a
   busy host and a move to an earlier model of the route.
 
+### A role on a later model of its route
+
+A role can go to a later model of its route. For example, on 2026-12-09
+the host of the first model of `decide` left. Another host had a later
+model of the route loaded, and the role used that model with no load.
+These rules apply:
+
+- "Last moves" records each move to a later model of the route, also a
+  move with no load. Magi sends no load for such a move. The reason tells
+  the earlier model, why no host has it loaded, and the later model. An
+  example is "gemma-4-e4b-decide is not loaded on a host (host lab-nas
+  left: the connection ended): the role uses gemma-4-12b, a later model
+  of its route".
+- This is not an incident: the role has a loaded model.
+- A role with an importance of 60 or more can run on a later model for
+  more than 5 minutes. Then Magi sends one notice to each admin ("A role
+  uses a later model of its route", urgency low). The notice tells the
+  role, the model that it uses, its first model, and why it does not use
+  the first model.
+- When the role is ready on its first model again, Magi sends one more
+  notice ("A role uses its first model again", urgency low).
+- A role that is back on its first model in 5 minutes or less gets no
+  notice.
+- Each period gets one notice and one notice of its end. When a notice
+  does not go to an admin, Magi sends it again in the next round. Its key
+  prevents a second notice to the admins that got it.
+
 ### Admin view
 
 `magi admin models` (and `-json`) and the page "Inference hosts" show:
@@ -470,8 +497,8 @@ record 0016):
 - each role with its importance, its state, its model and host, and the
   reason. The states are `ready`, `loading`, `waiting`, `provider`,
   `on_demand`, and `none`;
-- the last 20 loads with their reason, and the error of a load that the
-  host refused;
+- the last 20 loads and moves with their reason, and the error of a load
+  that the host refused;
 - the incidents of the placement, with their repair;
 - the need of each model, and if the hosts measured it or an operator set
   it.

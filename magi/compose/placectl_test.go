@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1549,5 +1550,141 @@ func TestPlacementControllerOtherMovesKeepTheHost(t *testing.T) {
 		if p := c.round(time.Minute); c.loads() != "a: ; b: adapter; gamelt: head" || rolesText(p) != "decide.host(100) ready head@gamelt" {
 			t.Fatalf("after the return of a: loads %s, roles %s", c.loads(), rolesText(p))
 		}
+	}
+}
+
+// The defect of 2026-12-09 in dev: host nas left while it served decide
+// with its first model. The role went to a later model of its route that
+// a different host had loaded, with no load. The moves record such a
+// switch. A role of importance 60 or more that runs on a later model for
+// more than 5 minutes gets one low notice to each admin, and one more when
+// it is back on its first model. A notice that did not go goes again in
+// the next round with the same key. A role under importance 60 gets no
+// notice. This is not an incident.
+func TestPlacementControllerLaterModelOfTheRoute(t *testing.T) {
+	nas := newEngineHost(24000, eng("e4b", "ready", 4000), eng("notes", "ready", 6000), eng("lib", "ready", 4000))
+	studio := newEngineHost(24000, eng("g12", "ready", 9000))
+	cat := newRoleCatalog(ctlModel("e4b", 4000), ctlModel("notes", 6000), ctlModel("lib", 4000), ctlModel("g12", 9000)).
+		role("decide", "e4b", "g12").role("note-taker", "notes", "g12")
+	cat.tasks = append(cat.tasks, modelsapi.TaskDefault{Task: "librarian", Importance: ptr(uint64(59))})
+	cat.routes["librarian"] = []string{"lib", "g12"}
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "studio": studio}, cat)
+	admins := []string{"user:admin@example.local", "user:kim@example.local"}
+	c.sys.Cfg.Admins = admins
+	if p := c.round(0); rolesText(p) != "decide(100) ready e4b@nas; note-taker(60) ready notes@nas; librarian(59) ready lib@nas" || len(p.Moves) != 0 {
+		t.Fatalf("roles %s, moves %+v", rolesText(p), p.Moves)
+	}
+	nas.setDown(true)
+	c.round(time.Minute)
+	p := c.round(61 * time.Second)
+	since := c.clock().In(time.UTC).Format("2 January, 15:04")
+	if c.loads() != "nas: ; studio: " || rolesText(p) != "decide(100) ready g12@studio; note-taker(60) ready g12@studio; librarian(59) ready g12@studio" {
+		t.Fatalf("after nas left: loads %s, roles %s; want each role on g12 with no load", c.loads(), rolesText(p))
+	}
+	if len(p.Moves) != 3 {
+		t.Fatalf("moves %+v, want the switch of each role", p.Moves)
+	}
+	for i, first := range []string{"e4b", "notes", "lib"} {
+		mv := p.Moves[i]
+		want := first + " is not loaded on a host (host nas left: no report for 2 minutes): the role uses g12, a later model of its route"
+		if mv.Role != p.Roles[i].Role || mv.Model != "g12" || mv.Host != "studio" || mv.Reason != want || mv.Error != nil {
+			t.Fatalf("move %d: %+v, want reason %q", i, mv, want)
+		}
+	}
+	if len(p.Incidents) != 0 || len(c.notices) != 0 {
+		t.Fatalf("incidents %+v, notices %+v", p.Incidents, c.notices)
+	}
+	// The next round records no second move.
+	if p = c.round(time.Minute); len(p.Moves) != 3 {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	// Exactly 5 minutes on the later model: no notice yet.
+	if c.round(4 * time.Minute); len(c.notices) != 0 {
+		t.Fatalf("notices after 5 minutes: %+v", c.notices)
+	}
+	// After 6 minutes: one low notice to each admin for decide and for the
+	// note taker. The notice to the second admin fails.
+	c.mu.Lock()
+	c.now = c.now.Add(time.Minute)
+	c.mu.Unlock()
+	var got []callNotice
+	c.sys.placeRound(context.Background(), func(_ context.Context, admin string, n callNotice) error {
+		if admin == admins[1] {
+			return errors.New("the chat service is down")
+		}
+		got = append(got, n)
+		return nil
+	})
+	if len(got) != 2 || len(c.notices) != 0 {
+		t.Fatalf("notices with a failure: %+v", got)
+	}
+	c.round(time.Minute)
+	if len(c.notices) != 4 {
+		t.Fatalf("notices after the failure: %+v, want one for each role and admin", c.notices)
+	}
+	texts := map[string]string{
+		"decide":     "The role decide uses g12, a later model of its route, since " + since + ". It does not have e4b, the first model of its route. Why: e4b: no host has an engine for it. This is not an incident: the role has a loaded model.",
+		"note-taker": "The role note-taker uses g12, a later model of its route, since " + since + ". It does not have notes, the first model of its route. Why: notes: no host has an engine for it. This is not an incident: the role has a loaded model.",
+	}
+	for i, n := range c.notices {
+		role := []string{"decide", "note-taker"}[i/2]
+		if n.urgency != "low" || n.title != "A role uses a later model of its route" || n.text != texts[role] || !strings.HasSuffix(n.key, "/"+admins[i%2]) {
+			t.Fatalf("notice %d: %+v, want the text %q", i, n, texts[role])
+		}
+		if i%2 == 0 && n.key != got[i/2].key {
+			t.Fatalf("the notice that went again has the key %s, before %s", n.key, got[i/2].key)
+		}
+	}
+	if c.notices[0].key == c.notices[2].key {
+		t.Fatalf("two roles with one key: %s", c.notices[0].key)
+	}
+	// One notice for each period.
+	if p = c.round(time.Minute); len(c.notices) != 4 || len(p.Incidents) != 0 {
+		t.Fatalf("notices %+v, incidents %+v", c.notices[4:], p.Incidents)
+	}
+	// nas returns with its models ready: each role is back on its first
+	// model, and the admins get one low notice for each role.
+	nas.setDown(false)
+	p = c.round(time.Minute)
+	if rolesText(p) != "decide(100) ready e4b@nas; note-taker(60) ready notes@nas; librarian(59) ready lib@nas" || len(c.notices) != 8 {
+		t.Fatalf("roles %s, notices %+v", rolesText(p), c.notices[4:])
+	}
+	back := map[string]string{
+		"decide":     "The role decide uses e4b, the first model of its route, again. From " + since + " it used g12, a later model of its route.",
+		"note-taker": "The role note-taker uses notes, the first model of its route, again. From " + since + " it used g12, a later model of its route.",
+	}
+	for i, n := range c.notices[4:] {
+		role := []string{"decide", "note-taker"}[i/2]
+		if n.urgency != "low" || n.title != "A role uses its first model again" || n.text != back[role] || !strings.HasSuffix(n.key, "/"+admins[i%2]) ||
+			!strings.HasPrefix(n.key, "placement-later-back:") {
+			t.Fatalf("notice %d: %+v, want the text %q", i, n, back[role])
+		}
+	}
+	if c.round(time.Minute); len(c.notices) != 8 {
+		t.Fatalf("notices after the return: %+v", c.notices[8:])
+	}
+}
+
+// A role that is back on its first model in 5 minutes or less gets no
+// notice, also no notice of its return. The moves still record the switch.
+func TestPlacementControllerShortLaterModel(t *testing.T) {
+	nas := newEngineHost(24000, eng("e4b", "ready", 4000))
+	studio := newEngineHost(24000, eng("g12", "ready", 9000))
+	cat := newRoleCatalog(ctlModel("e4b", 4000), ctlModel("g12", 9000)).role("decide", "e4b", "g12")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "studio": studio}, cat)
+	c.round(0)
+	nas.setDown(true)
+	c.round(time.Minute)
+	if p := c.round(61 * time.Second); rolesText(p) != "decide(100) ready g12@studio" || len(p.Moves) != 1 {
+		t.Fatalf("roles %s, moves %+v", rolesText(p), p.Moves)
+	}
+	c.round(4 * time.Minute)
+	nas.setDown(false)
+	if p := c.round(time.Minute); rolesText(p) != "decide(100) ready e4b@nas" {
+		t.Fatalf("roles %s", rolesText(p))
+	}
+	c.round(10 * time.Minute)
+	if len(c.notices) != 0 {
+		t.Fatalf("notices %+v", c.notices)
 	}
 }
