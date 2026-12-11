@@ -199,14 +199,20 @@ def poll(client, run_id, max_minutes, sleep=time.sleep, now=time.monotonic):
         sleep(POLL_SECONDS)
 
 
+# The outputs of a task (the names of `magi output` check and transcript)
+# -> the file of each in the case directory. verdict.py reads the token use
+# from transcript.ndjson.
+OUTPUT_FILES = {"check.output": "check.output.txt", "apprentice.transcript": "transcript.ndjson"}
+
+
 def collect(client, case, task, model, label, started, out_dir, timed_out=False):
-    """Write result.json, the diff, and the check output of one case.
+    """Write result.json, the diff, the check output, and the transcript of one case.
 
     The diff and the outputs come from the same RPC operations that the
     commands `magi diff` and `magi output` use.
     """
     run = task.id if task else ""
-    diff, files, check_output, partial = "", [], None, False
+    diff, files, outputs, partial = "", [], {}, False
     if task:
         try:
             d = call(client, "get_task_diff", T.GetTaskDiffRequest(id=run))
@@ -216,11 +222,12 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
             partial = bool(getattr(d, "partial", False))
         except RpcError as e:
             log("diff of %s: %s" % (run, e))
-        try:
-            o = call(client, "get_task_output", T.GetTaskOutputRequest(id=run, name="check.output"))
-            check_output = o.text
-        except RpcError as e:
-            log("check output of %s: %s" % (run, e))
+        # A missing output is logged: the case keeps its other files.
+        for name in OUTPUT_FILES:
+            try:
+                outputs[name] = call(client, "get_task_output", T.GetTaskOutputRequest(id=run, name=name)).text
+            except RpcError as e:
+                log("%s of %s: %s" % (name, run, e))
     work = work_totals(task) if task else {"status": "", "steps": 0, "tool_calls": 0, "cost": None}
     result = {
         "id": case["id"],
@@ -245,9 +252,9 @@ def collect(client, case, task, model, label, started, out_dir, timed_out=False)
         f.write("\n")
     with open(os.path.join(out_dir, "diff.patch"), "w") as f:
         f.write(diff)
-    if check_output is not None:
-        with open(os.path.join(out_dir, "check.output.txt"), "w") as f:
-            f.write(check_output)
+    for name, text in outputs.items():
+        with open(os.path.join(out_dir, OUTPUT_FILES[name]), "w") as f:
+            f.write(text)
     return result
 
 
