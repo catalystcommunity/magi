@@ -49,6 +49,16 @@ import (
 // stop the later model, and its hold ends. When such a load fails, or its
 // host leaves or becomes busy, the controller does not try that model on
 // that host for backPause.
+//
+// A role that a repair moved goes back to its home host: the host that
+// served it before that host left. A repair model can hold GPU memory
+// that the models of its host need, and a hold keeps it there. When the
+// home host returns and can load the model of the role with no stop of an
+// engine, the controller loads it there, with the rules and the pause of a
+// load back to an earlier model. The role stays on the repair host until
+// the model is ready at home. A further repair load does not change the
+// home host. A role that moved for a different reason (a busy host, a
+// route move) keeps its host.
 
 const (
 	// placeEvery is the time between two rounds when no host changes.
@@ -84,9 +94,10 @@ const (
 	// placeKeep is the number of moves and incidents that the admin view
 	// shows.
 	placeKeep = 20
-	// backPause: after a load back to an earlier model of a route failed
-	// on a host, the controller does not try that model there again for
-	// this time. Else a role goes back and forth.
+	// backPause: after a load back to an earlier model of a route, or to
+	// the home host of a role, failed on a host, the controller does not
+	// try that model there again for this time. Else a role goes back and
+	// forth.
 	backPause = 15 * time.Minute
 )
 
@@ -164,6 +175,14 @@ func (r placeRole) items() []routeItem {
 // placeAt is where a role was served.
 type placeAt struct{ model, host string }
 
+// placeHome is the home host of a role that a repair moved. sent: a load
+// of the controller on the home host runs or ended ready; that load is
+// the record of the move.
+type placeHome struct {
+	host string
+	sent bool
+}
+
 // placeIncident is a health incident of the placement.
 type placeIncident struct {
 	subject, message string
@@ -205,11 +224,14 @@ type placeState struct {
 	learned map[string]bool
 	ready   map[string][]string
 	stale   map[string][]string
-	// back are the loads back to an earlier model of the route that run,
-	// by role. paused: the controller does not load the model on the host
-	// for a role that goes back before this time.
+	// back are the loads back to an earlier model of the route or to the
+	// home host that run, by role. paused: the controller does not load the
+	// model on the host for a role that goes back before this time.
 	back   map[string]placeLoad
 	paused map[placeAt]time.Time
+	// home is the home host of each role that a repair moved, until the
+	// role is ready there again.
+	home map[string]placeHome
 }
 
 // sentMeasure is a measure that Magi sent: mib, when (at), and the time of
@@ -246,8 +268,10 @@ type placeLoad struct {
 	role, host, reason string
 	pm                 placedModel
 	// refresh: the engine is ready; the load renews its hold. back: the
-	// role goes back to an earlier model of its route.
-	refresh, back bool
+	// role goes back to an earlier model of its route, or to its home host
+	// (home). repair: the host of the role left. moved: the model is ready
+	// on the home host; the round sends no load and only records the move.
+	refresh, back, home, repair, moved bool
 }
 
 // placePlan is the result of the plan of one round.
@@ -267,6 +291,8 @@ type planner struct {
 	now  time.Time
 	// paused: no load back to the model on the host before this time.
 	paused map[placeAt]time.Time
+	// home is the home host of each role that a repair moved.
+	home map[string]placeHome
 }
 
 func newPlanner(reports map[string]hostStatus, last map[string]placeAt, left map[string]string, recent map[string][]string, loadRuns func(string) bool, now time.Time) *planner {
@@ -539,8 +565,49 @@ func (p *planner) plan(roles []placeRole) placePlan {
 				out.loads = append(out.loads, *l)
 			}
 			views[i].Reason = ptr(fmt.Sprintf("%s loads on %s: the role goes back to it when it is ready", it.name, host))
+			starts[i] = true
 			break
 		}
+	}
+	// Then a role that a repair moved goes back to its home host with its
+	// model, by the same rules: a repair model can hold GPU memory that the
+	// models of its host need. A role that goes back to an earlier model
+	// does not also go home. loadedOn moves the role when its model is ready
+	// at home.
+	for i, r := range roles {
+		home, ok := p.home[r.task]
+		if !ok || views[i].State != "ready" || starts[i] {
+			continue
+		}
+		on, name, pm := deref(views[i].Host), deref(views[i].Model), r.items()[at[i]].pm
+		h := p.hosts[home.host]
+		going := ptr(fmt.Sprintf("%s loads on %s: the role goes back to its host when it is ready", name, home.host))
+		switch {
+		case on == home.host:
+			// The role is home in this round. A model that was still ready at
+			// home needed no load of the controller: the move gets a record.
+			if p.last[r.task].host != on && !home.sent {
+				out.loads = append(out.loads, placeLoad{role: r.task, host: on, pm: *pm, reason: fmt.Sprintf("back to its host %s after the repair", on), moved: true})
+			}
+			continue
+		case h == nil || (pm.Pin != "" && pm.Pin != home.host):
+			continue
+		case h.loaded(*pm) == "loading":
+			views[i].Reason = going
+			continue
+		}
+		pinned := *pm
+		pinned.Pin = home.host
+		_, _, l, why := p.place(r, pinned, true)
+		if why != "" {
+			continue
+		}
+		if l != nil {
+			l.pm, l.back, l.home = *pm, true, true
+			l.reason = fmt.Sprintf("back to its host %s after the repair; the role stays on %s until it is ready", home.host, on)
+			out.loads = append(out.loads, *l)
+		}
+		views[i].Reason = going
 	}
 	// A ready engine of a role keeps its hold.
 	for _, v := range views {
@@ -579,13 +646,14 @@ func (p *planner) routeModel(roles []placeRole, v magiapi.AdminRolePlacement) *p
 }
 
 // loadedOn gives the host that serves pm for role, and the state there:
-// the host of the last round when it is still ready there, so that the
-// role does not move back to a host that returns; else a ready host
-// first.
+// the home host of a role that a repair moved when pm is ready there, so
+// that the role goes home; then the host of the last round when pm is
+// still ready there, so that a role that moved for a different reason does
+// not move back to a host that returns; else a ready host first.
 func (p *planner) loadedOn(role string, pm placedModel) (string, string) {
-	if was, ok := p.last[role]; ok {
-		if h := p.hosts[was.host]; h != nil && h.loaded(pm) == "ready" {
-			return was.host, "ready"
+	for _, host := range []string{p.home[role].host, p.last[role].host} {
+		if h := p.hosts[host]; h != nil && h.loaded(pm) == "ready" {
+			return host, "ready"
 		}
 	}
 	host, state := "", ""
@@ -690,7 +758,7 @@ func (p *planner) place(r placeRole, pm placedModel, back bool) (host, state str
 		return c.h.name, "waiting", nil, ""
 	}
 	c.h.loading, c.h.planned[e.Model] = true, "loading"
-	load := &placeLoad{role: r.task, host: c.h.name, pm: pm, reason: p.reason(r.task)}
+	load := &placeLoad{role: r.task, host: c.h.name, pm: pm, reason: p.reason(r.task), repair: !back && p.left[p.last[r.task].host] != ""}
 	if c.stops {
 		load.reason += "; the host stops idle engines of less important roles"
 	}
@@ -772,7 +840,7 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	pc.mu.Lock()
 	last := maps.Clone(pc.served)
 	s.watchBack(reports, left, now)
-	paused := maps.Clone(pc.paused)
+	paused, home := maps.Clone(pc.paused), maps.Clone(pc.home)
 	pc.mu.Unlock()
 	p := ih.placer()
 	pl := newPlanner(reports, last, left, ih.servedSince(now.Add(-p.Hold)), func(host string) bool {
@@ -783,7 +851,7 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 		l.Unlock()
 		return false
 	}, now)
-	pl.paused = paused
+	pl.paused, pl.home = paused, home
 	plan := pl.plan(roles)
 	// A load of a request reads the roles of the engines (hasRoom). The
 	// round makes a new map: a reader can keep the one that it has.
@@ -796,7 +864,10 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	ih.mu.Unlock()
 	var moves []magiapi.AdminPlacementMove
 	for _, l := range plan.loads {
-		err := ih.placeLoad(ctx, l)
+		var err error
+		if !l.moved {
+			err = ih.placeLoad(ctx, l)
+		}
 		if l.refresh {
 			if err != nil {
 				s.Log.Warn("placement: hold", "host", l.host, "model", l.pm.Name, "err", err)
@@ -807,31 +878,47 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 		if err != nil {
 			mv.Error = ptr(err.Error())
 			s.Log.Warn("placement: load", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason, "err", err)
+		} else if l.moved {
+			s.Log.Info("placement: move", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason)
 		} else {
 			s.Log.Info("placement: load", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason)
 		}
-		if l.back {
-			pc.mu.Lock()
-			if err != nil {
-				s.pauseBack(l, "the load failed: "+err.Error(), now)
-			} else {
-				if pc.back == nil {
-					pc.back = map[string]placeLoad{}
-				}
-				pc.back[l.role] = l
+		pc.mu.Lock()
+		switch {
+		case l.back && err != nil:
+			s.pauseBack(l, "the load failed: "+err.Error(), now)
+		case l.back:
+			if pc.back == nil {
+				pc.back = map[string]placeLoad{}
 			}
-			pc.mu.Unlock()
+			pc.back[l.role] = l
+			if h, ok := pc.home[l.role]; ok && l.home {
+				h.sent = true
+				pc.home[l.role] = h
+			}
+		case l.repair:
+			// The host of the last round left: it is the home host. A
+			// further repair load keeps the first home host.
+			if _, ok := pc.home[l.role]; !ok {
+				if pc.home == nil {
+					pc.home = map[string]placeHome{}
+				}
+				pc.home[l.role] = placeHome{host: last[l.role].host}
+			}
 		}
+		pc.mu.Unlock()
 		moves = append(moves, mv)
 	}
 	s.notePlacement(now, reports, left, plan.roles, moves)
 	s.placeNotices(ctx, tell)
 }
 
-// watchBack follows the loads back to an earlier model of a route. A load
-// ends when its engine is ready: then the role is on it. When the engine
-// does not start, or its host leaves or becomes busy, the controller does
-// not try the model on that host again for backPause. pc.mu is held.
+// watchBack follows the loads back to an earlier model of a route or to
+// the home host. A load ends when its engine is ready: then the role is on
+// it. A role on an earlier model of its route moved for the route: it has
+// no home host now. When the engine does not start, or its host leaves or
+// becomes busy, the controller does not try the model on that host again
+// for backPause. pc.mu is held.
 func (s *System) watchBack(reports map[string]hostStatus, left map[string]string, now time.Time) {
 	pc := &s.placing
 	maps.DeleteFunc(pc.paused, func(_ placeAt, until time.Time) bool { return !now.Before(until) })
@@ -853,6 +940,9 @@ func (s *System) watchBack(reports map[string]hostStatus, left map[string]string
 				continue
 			case "ready":
 				delete(pc.back, role)
+				if !l.home {
+					delete(pc.home, role)
+				}
 				continue
 			}
 			why = fmt.Sprintf("the engine is %s", cmp.Or(e.State, "absent"))
@@ -873,7 +963,13 @@ func (s *System) pauseBack(l placeLoad, why string, now time.Time) {
 		pc.paused = map[placeAt]time.Time{}
 	}
 	pc.paused[placeAt{l.pm.Name, l.host}] = now.Add(backPause)
-	s.Log.Warn("placement: the load back to an earlier model of the route did not end ready; the controller does not try the model on the host for 15 minutes",
+	what := "the load back to an earlier model of the route"
+	if h, ok := pc.home[l.role]; ok && l.home {
+		what = "the load back to the home host of the role"
+		h.sent = false
+		pc.home[l.role] = h
+	}
+	s.Log.Warn("placement: "+what+" did not end ready; the controller does not try the model on the host for 15 minutes",
 		"role", l.role, "model", l.pm.Name, "host", l.host, "reason", why)
 }
 
@@ -1218,6 +1314,9 @@ func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, lef
 	pc.at, pc.roles = now, roles
 	served := map[string]placeAt{}
 	for _, v := range roles {
+		if h, ok := pc.home[v.Role]; ok && v.State == "ready" && deref(v.Host) == h.host {
+			delete(pc.home, v.Role)
+		}
 		if (v.State == "ready" || v.State == "loading") && v.Host != nil {
 			served[v.Role] = placeAt{model: deref(v.Model), host: *v.Host}
 		} else if at, ok := pc.served[v.Role]; ok {
