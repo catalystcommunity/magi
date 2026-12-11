@@ -50,6 +50,25 @@ class TestWorkTotals(unittest.TestCase):
             step("work", "done", ["apprentice finished after 3 steps, 4 tool calls: done"])]))
         self.assertEqual(got, {"status": "finished", "steps": 3, "tool_calls": 4, "cost": None})
 
+    def test_tokens_and_cost(self):
+        """The runner puts the tokens between the tool calls and the cost."""
+        got = R.work_totals(task("waiting", [step("work", "done", [
+            "apprentice finished after 3 steps, 7 tool calls, 1k prompt tokens (400 cached), "
+            "300 completion tokens (cost $0.031): done"])]))
+        self.assertEqual(got, {"status": "finished", "steps": 3, "tool_calls": 7, "cost": 0.031})
+
+    def test_tokens_and_no_cost(self):
+        """A local model reports tokens and no cost."""
+        got = R.work_totals(task("waiting", [step("work", "done", [
+            "apprentice finished after 80 steps, 120 tool calls, 11.3M prompt tokens (11.0M cached), "
+            "57k completion tokens: done"])]))
+        self.assertEqual(got, {"status": "finished", "steps": 80, "tool_calls": 120, "cost": None})
+
+    def test_prompt_tokens_only(self):
+        got = R.work_totals(task("waiting", [step("work", "done", [
+            "apprentice finished after 2 steps, 4 tool calls, 900 prompt tokens (cost $0.010): done"])]))
+        self.assertEqual(got, {"status": "finished", "steps": 2, "tool_calls": 4, "cost": 0.01})
+
     def test_two_work_steps_add_up(self):
         """A task that the check step sent back has two work steps."""
         got = R.work_totals(task("waiting", [step("work", "done", WORK_NOTES_TWICE)]))
