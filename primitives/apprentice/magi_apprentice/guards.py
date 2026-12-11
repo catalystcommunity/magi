@@ -24,7 +24,11 @@ from typing import Callable
 REPEAT_WINDOW = 10
 REPEAT_NOTE = 3
 REPEAT_STOP = 5
-# The same error from different commands, counted over the whole run.
+# The same error from different commands, counted in the last ERROR_WINDOW
+# calls. Over the whole run, five unrelated misses of one kind (for example
+# "old_string not found" over 38 steps of real edits) stopped a run that
+# made progress.
+ERROR_WINDOW = 20
 ERROR_NOTE = 3
 ERROR_STOP = 5
 # Steps with no change to the work tree: a note at the limit, the end at
@@ -202,7 +206,8 @@ class Guards:
         self.no_edit_limit = NO_EDIT_STEPS_REVISE if revise else NO_EDIT_STEPS
         self.calls: deque[tuple[str, str]] = deque(maxlen=REPEAT_WINDOW)
         self.noted_repeat: set[str] = set()
-        self.errors: dict[str, set[str]] = {}
+        self.errors: dict[str, list[tuple[int, str]]] = {}
+        self.tool_calls = 0
         self.noted_error: set[str] = set()
         self.noted_env: set[int] = set()
         self.steps_since_edit = 0
@@ -325,6 +330,7 @@ class Guards:
         if name in EDIT_TOOLS and ok:
             self._reset()
             self.last_fingerprint, self.base_after_edit = None, True
+        self.tool_calls += 1
         key = _call_key(name, arguments)
         result = _digest(content)
         self.calls.append((key, result))
@@ -344,8 +350,10 @@ class Guards:
         sig = error_signature(content)
         if sig is None:
             return None
-        keys = self.errors.setdefault(sig, set())
-        keys.add(key)
+        at = self.tool_calls
+        seen = [(i, k) for i, k in self.errors.get(sig, []) if i > at - ERROR_WINDOW] + [(at, key)]
+        self.errors[sig] = seen
+        keys = {k for _, k in seen}
         if len(keys) >= ERROR_STOP:
             return Action(stop="loop", reason=f"the same error from {len(keys)} different commands")
         if len(keys) >= ERROR_NOTE and sig not in self.noted_error:
