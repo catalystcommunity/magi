@@ -53,6 +53,14 @@ import (
 // host leaves or becomes busy, the controller does not try that model on
 // that host for backPause.
 //
+// A role that goes to a later model of its route is a move, also when that
+// model was loaded and the controller sends no load: "Last moves" tells
+// it. This is not an incident: the role has a loaded model. When a role of
+// importance laterImportance or more runs on a later model for more than
+// laterAfter, the admins get one notice with urgency low, and one more
+// when the role is back on its first model. A fallback can last hours when
+// no host can load the first model.
+//
 // A role that a repair moved goes back to its home host: the host that
 // served it before that host left. A repair model can hold GPU memory
 // that the models of its host need, and a hold keeps it there. When the
@@ -102,6 +110,11 @@ const (
 	// try that model there again for this time. Else a role goes back and
 	// forth.
 	backPause = 15 * time.Minute
+	// A role of importance laterImportance or more that runs on a later
+	// model of its route for more than laterAfter gets a notice. A short
+	// fallback, for example while a host restarts, gets none.
+	laterImportance = 60
+	laterAfter      = 5 * time.Minute
 )
 
 // The default importance of the roles (TaskDefault importance).
@@ -197,6 +210,18 @@ type placeIncident struct {
 	told, toldEnd bool
 }
 
+// placeLater is a role on a later model of its route: model. first is the
+// first model of the route, and why tells why the role does not use it.
+// In the state of the controller, it is a period with its notices.
+type placeLater struct {
+	role, model, first, why string
+	importance              uint64
+	since, ended            time.Time
+	// told: the admins got the notice; toldEnd: the notice that the role
+	// is back on its first model.
+	told, toldEnd bool
+}
+
 // placeState is the state of the placement controller. Its zero value is
 // ready for use.
 type placeState struct {
@@ -235,6 +260,9 @@ type placeState struct {
 	// home is the home host of each role that a repair moved, until the
 	// role is ready there again.
 	home map[string]placeHome
+	// later are the periods of the roles on a later model of their route,
+	// the oldest first, until the admins got the notice of the end.
+	later []*placeLater
 }
 
 // sentMeasure is a measure that Magi sent: mib, when (at), and the time of
@@ -273,14 +301,17 @@ type placeLoad struct {
 	// refresh: the engine is ready; the load renews its hold. back: the
 	// role goes back to an earlier model of its route, or to its home host
 	// (home). repair: the host of the role left. moved: the model is ready
-	// on the home host; the round sends no load and only records the move.
+	// on the home host, or the role goes to a later model of its route that
+	// is loaded; the round sends no load and only records the move.
 	refresh, back, home, repair, moved bool
 }
 
-// placePlan is the result of the plan of one round.
+// placePlan is the result of the plan of one round. later are the ready
+// roles on a later model of their route.
 type placePlan struct {
 	roles []magiapi.AdminRolePlacement
 	loads []placeLoad
+	later []placeLater
 }
 
 // planner makes the plan of one round.
@@ -499,6 +530,12 @@ func (p *planner) plan(roles []placeRole) placePlan {
 			starts[i] = true
 			views[i].Reason = ptr(fmt.Sprintf("%s loads on %s: the role goes back to it when it is ready", early, earlyHost))
 		}
+		// The model of the last round is earlier in the route: the role goes
+		// to a later model with no load, and the moves record it.
+		if was, ok := p.last[r.task]; ok && slices.ContainsFunc(r.items()[:at[i]], func(it routeItem) bool { return it.name == was.model }) {
+			out.loads = append(out.loads, placeLoad{role: r.task, host: host, pm: *pm, moved: true,
+				reason: fmt.Sprintf("%s is not loaded on a host (%s): the role uses %s, a later model of its route", was.model, p.reason(r.task), name)})
+		}
 		h := p.hosts[host]
 		if e, ok := engineFor(h.st.Status, pm.Model); ok {
 			h.uses[e.Model] = max(h.uses[e.Model], r.importance)
@@ -549,17 +586,24 @@ func (p *planner) plan(roles []placeRole) placePlan {
 	// model before it that a host can load with no stop (decision record
 	// 0016): else a fallback never ends. The roles with no model come
 	// first: this load does not take their memory. The role stays on its
-	// model until the earlier one is ready.
+	// model until the earlier one is ready. The plan keeps why the role is
+	// not on its first model, for the notice of a long fallback.
 	for i, r := range roles {
-		if views[i].State != "ready" || at[i] == 0 || starts[i] {
+		if views[i].State != "ready" || at[i] == 0 {
 			continue
 		}
+		var whys []string
 		for _, it := range r.items()[:at[i]] {
+			if starts[i] {
+				break
+			}
 			if it.agent {
+				whys = append(whys, it.name+": its host does not serve it")
 				continue
 			}
 			host, _, l, why := p.place(r, *it.pm, true)
 			if why != "" {
+				whys = append(whys, it.name+": "+why)
 				continue
 			}
 			if l != nil {
@@ -571,6 +615,10 @@ func (p *planner) plan(roles []placeRole) placePlan {
 			starts[i] = true
 			break
 		}
+		if starts[i] {
+			whys = []string{deref(views[i].Reason)}
+		}
+		out.later = append(out.later, placeLater{role: r.task, importance: r.importance, model: deref(views[i].Model), first: r.items()[0].name, why: strings.Join(whys, "; ")})
 	}
 	// Then a role that a repair moved goes back to its home host with its
 	// model, by the same rules: a repair model can hold GPU memory that the
@@ -716,7 +764,11 @@ func (p *planner) place(r placeRole, pm placedModel, back bool) (host, state str
 		case e.State != "off":
 			whys = append(whys, fmt.Sprintf("the engine on %s is %s", name, e.State))
 			continue
-		case back && (h.loading || p.now.Before(p.paused[placeAt{pm.Name, name}])):
+		case back && h.loading:
+			whys = append(whys, name+" loads a different model now")
+			continue
+		case back && p.now.Before(p.paused[placeAt{pm.Name, name}]):
+			whys = append(whys, fmt.Sprintf("a load of it on %s did not end ready in the last %d minutes", name, int(backPause.Minutes())))
 			continue
 		}
 		stops, ok, why := h.room(pm, e, r.importance)
@@ -725,6 +777,7 @@ func (p *planner) place(r placeRole, pm placedModel, back bool) (host, state str
 			continue
 		}
 		if back && stops {
+			whys = append(whys, name+" must stop an engine for it")
 			continue
 		}
 		cands = append(cands, cand{h, stops})
@@ -912,7 +965,7 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 		pc.mu.Unlock()
 		moves = append(moves, mv)
 	}
-	s.notePlacement(now, reports, left, plan.roles, moves)
+	s.notePlacement(now, reports, left, plan.roles, plan.later, moves)
 	s.placeNotices(ctx, tell)
 }
 
@@ -1242,9 +1295,9 @@ func (m *Service) AdminResetNeed(ctx context.Context, req magiapi.AdminResetNeed
 	return out, nil
 }
 
-// notePlacement keeps the result of a round, and opens and ends the
-// incidents.
-func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, left map[string]string, roles []magiapi.AdminRolePlacement, moves []magiapi.AdminPlacementMove) {
+// notePlacement keeps the result of a round, opens and ends the
+// incidents, and the periods of the roles on a later model of their route.
+func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, left map[string]string, roles []magiapi.AdminRolePlacement, later []placeLater, moves []magiapi.AdminPlacementMove) {
 	pc := &s.placing
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
@@ -1342,6 +1395,45 @@ func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, lef
 	pc.served = served
 	pc.moves = append(slices.Clone(moves), pc.moves...)
 	pc.moves = pc.moves[:min(len(pc.moves), placeKeep)]
+	pc.noteLater(now, state, later)
+}
+
+// noteLater opens and ends the periods in which a role of importance
+// laterImportance or more runs on a later model of its route. A period
+// ends when the role is ready on its first model. A period that ends
+// before its notice goes with no notice. A period with a notice stays
+// open while the role has no ready model: its end has a notice. pc.mu is
+// held.
+func (pc *placeState) noteLater(now time.Time, state map[string]magiapi.AdminRolePlacement, later []placeLater) {
+	on := map[string]placeLater{}
+	for _, l := range later {
+		on[l.role] = l
+	}
+	keep := pc.later[:0]
+	for _, l := range pc.later {
+		cur, ok := on[l.role]
+		switch {
+		case !l.ended.IsZero():
+			if l.toldEnd {
+				continue
+			}
+		case ok && cur.importance >= laterImportance:
+			l.model, l.why = cur.model, cur.why
+			delete(on, l.role)
+		case !l.told:
+			continue
+		case !ok && state[l.role].State == "ready":
+			l.ended = now
+		}
+		keep = append(keep, l)
+	}
+	pc.later = keep
+	for _, l := range later {
+		if _, ok := on[l.role]; ok && l.importance >= laterImportance {
+			l.since = now
+			pc.later = append(pc.later, &l)
+		}
+	}
 }
 
 // open adds an incident. pc.mu is held.
@@ -1358,18 +1450,21 @@ func (pc *placeState) open(inc *placeIncident) {
 	pc.incidents = keep
 }
 
-// placeNotices tells the admins each new incident and each end, one
-// notice for each. A notice that an admin did not get goes again in the
-// next round; its key stops a second notice for the admins that got it.
+// placeNotices tells the admins each new incident and each end, and each
+// role that runs on a later model of its route for more than laterAfter and
+// its return to its first model, one notice for each. A notice that an
+// admin did not get goes again in the next round; its key stops a second
+// notice for the admins that got it.
 func (s *System) placeNotices(ctx context.Context, tell func(context.Context, string, callNotice) error) {
 	if ctx.Err() != nil || len(s.Cfg.Admins) == 0 {
 		return
 	}
+	// what and id make the key. told records the notice; pc.mu is held.
 	type notice struct {
-		inc            *placeIncident
-		end            bool
+		what, id       string
 		title, urgency string
 		text           string
+		told           func()
 	}
 	pc := &s.placing
 	pc.mu.Lock()
@@ -1379,25 +1474,44 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 		if len(inc.repair) > 0 {
 			repair = "Repair: " + strings.Join(inc.repair, "; ") + "."
 		}
+		id := fmt.Sprintf("%s@%d", inc.subject, inc.since.UnixMilli())
 		switch {
 		case !inc.told:
-			ns = append(ns, notice{inc: inc, title: incidentNotices["unhealthy"].title, urgency: "high", text: inc.message + "\n" + repair})
+			ns = append(ns, notice{what: "health-placement", id: id, title: incidentNotices["unhealthy"].title, urgency: "high", text: inc.message + "\n" + repair,
+				told: func() {
+					inc.told = true
+					// An incident that ended before its first notice needs no
+					// second one: the first has the repair.
+					inc.toldEnd = !inc.ended.IsZero()
+				}})
 		case !inc.ended.IsZero() && !inc.toldEnd:
-			ns = append(ns, notice{inc: inc, end: true, title: incidentNotices["recovered"].title, urgency: "low",
-				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair})
+			ns = append(ns, notice{what: "health-placement-back", id: id, title: incidentNotices["recovered"].title, urgency: "low",
+				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair, told: func() { inc.toldEnd = true }})
+		}
+	}
+	// A role on a later model is not an incident: it has a loaded model.
+	for _, l := range pc.later {
+		id := fmt.Sprintf("%s@%d", l.role, l.since.UnixMilli())
+		since := l.since.In(s.zone()).Format("2 January, 15:04")
+		switch {
+		case !l.told && l.ended.IsZero() && pc.at.Sub(l.since) > laterAfter:
+			ns = append(ns, notice{what: "placement-later", id: id, title: "A role uses a later model of its route", urgency: "low",
+				text: fmt.Sprintf("The role %s uses %s, a later model of its route, since %s. It does not have %s, the first model of its route. Why: %s. This is not an incident: the role has a loaded model.",
+					l.role, l.model, since, l.first, l.why),
+				told: func() { l.told = true }})
+		case l.told && !l.ended.IsZero() && !l.toldEnd:
+			ns = append(ns, notice{what: "placement-later-back", id: id, title: "A role uses its first model again", urgency: "low",
+				text: fmt.Sprintf("The role %s uses %s, the first model of its route, again. From %s it used %s, a later model of its route.", l.role, l.first, since, l.model),
+				told: func() { l.toldEnd = true }})
 		}
 	}
 	pc.mu.Unlock()
 	for _, n := range ns {
-		what := "health-placement"
-		if n.end {
-			what = "health-placement-back"
-		}
 		h := fnv.New64a()
-		fmt.Fprintf(h, "%s@%d", n.inc.subject, n.inc.since.UnixMilli())
+		h.Write([]byte(n.id))
 		sent := true
 		for _, admin := range s.Cfg.Admins {
-			if err := tell(ctx, admin, callNotice{title: n.title, urgency: n.urgency, text: n.text, key: fmt.Sprintf("%s:%x/%s", what, h.Sum64(), admin)}); err != nil {
+			if err := tell(ctx, admin, callNotice{title: n.title, urgency: n.urgency, text: n.text, key: fmt.Sprintf("%s:%x/%s", n.what, h.Sum64(), admin)}); err != nil {
 				s.Log.Warn("placement: notice", "err", err)
 				sent = false
 				break
@@ -1407,14 +1521,7 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 			continue
 		}
 		pc.mu.Lock()
-		if n.end {
-			n.inc.toldEnd = true
-		} else {
-			n.inc.told = true
-			// An incident that ended before its first notice needs no second
-			// one: the first has the repair.
-			n.inc.toldEnd = !n.inc.ended.IsZero()
-		}
+		n.told()
 		pc.mu.Unlock()
 	}
 }
