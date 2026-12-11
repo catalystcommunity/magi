@@ -463,7 +463,12 @@ Assignment vars:
 
 Outputs: `apprentice.summary`, `apprentice.transcript` (artifact digest), `apprentice.steps`,
 `apprentice.status`, `apprentice.tool_calls`, `apprentice.check_passed` (when a check
-ran), and `apprentice.blocked` (`true` after a blocked round, empty after the others). After
+ran), and `apprentice.blocked` (`true` after a blocked round, empty after the others). The
+runner also writes `apprentice.prompt_tokens`, `apprentice.completion_tokens`, and
+`apprentice.cached_tokens` when the value is more than 0. A local model with no cost also
+gets these outputs. The runner writes `apprentice.cost_usd` only when the cost is more than
+0. The note of the work step shows the tokens in a short form, for example "11.3M prompt
+tokens (11.0M cached), 57k completion tokens". After
 a blocked round, the next round gets `blocked.comment` (the comment of the person's
 decision) in place of `review.comment`.
 

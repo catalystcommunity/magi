@@ -257,27 +257,89 @@ func TestWorkStepCostOutputs(t *testing.T) {
 	if outputs["apprentice.prompt_tokens"] != "1200" {
 		t.Errorf("prompt_tokens = %q", outputs["apprentice.prompt_tokens"])
 	}
-	if !hasNote(notes, "apprentice finished after 3 steps, 7 tool calls (cost $0.031): done") {
+	if outputs["apprentice.completion_tokens"] != "300" || outputs["apprentice.cached_tokens"] != "400" {
+		t.Errorf("completion_tokens = %q, cached_tokens = %q", outputs["apprentice.completion_tokens"], outputs["apprentice.cached_tokens"])
+	}
+	if !hasNote(notes, "apprentice finished after 3 steps, 7 tool calls, 1k prompt tokens (400 cached), 300 completion tokens (cost $0.031): done") {
 		t.Errorf("no note with the cost: %q", notes)
 	}
 }
 
-// A provider that reports no cost leaves the outputs and the note out.
+// A provider that reports no cost leaves the cost output and the cost in the
+// note out. The tokens stay.
 func TestWorkStepWithoutCost(t *testing.T) {
 	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 2, "tool_calls": 4,
 		"usage": {"prompt_tokens": 900, "completion_tokens": 100}}`)
-	for _, k := range []string{"apprentice.cost_usd", "apprentice.prompt_tokens"} {
+	for _, k := range []string{"apprentice.cost_usd", "apprentice.cached_tokens"} {
 		if v, ok := outputs[k]; ok {
-			t.Errorf("%s is set without a cost: %q", k, v)
+			t.Errorf("%s is set without a value: %q", k, v)
+		}
+	}
+	if outputs["apprentice.prompt_tokens"] != "900" || outputs["apprentice.completion_tokens"] != "100" {
+		t.Errorf("prompt_tokens = %q, completion_tokens = %q", outputs["apprentice.prompt_tokens"], outputs["apprentice.completion_tokens"])
+	}
+	for _, n := range notes {
+		if strings.Contains(n, "cost") || strings.Contains(n, "cached") {
+			t.Errorf("note tells a cost or cached tokens without one: %q", n)
+		}
+	}
+	if !hasNote(notes, "apprentice finished after 2 steps, 4 tool calls, 900 prompt tokens, 100 completion tokens: done") {
+		t.Errorf("no note without the cost: %q", notes)
+	}
+}
+
+// A local model reports cost 0. Its token use is in the outputs and in the
+// note all the same. The numbers are of one long coding-eval case.
+func TestWorkStepLocalModelTokens(t *testing.T) {
+	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 80, "tool_calls": 120,
+		"usage": {"prompt_tokens": 11289783, "completion_tokens": 56741, "cached_tokens": 10979488, "cost": 0}}`)
+	want := map[string]string{"apprentice.prompt_tokens": "11289783", "apprentice.completion_tokens": "56741",
+		"apprentice.cached_tokens": "10979488"}
+	for k, v := range want {
+		if outputs[k] != v {
+			t.Errorf("%s = %q, want %q", k, outputs[k], v)
+		}
+	}
+	if v, ok := outputs["apprentice.cost_usd"]; ok {
+		t.Errorf("cost_usd is set with cost 0: %q", v)
+	}
+	if !hasNote(notes, "apprentice finished after 80 steps, 120 tool calls, 11.3M prompt tokens (11.0M cached), 57k completion tokens: done") {
+		t.Errorf("no note with the tokens: %q", notes)
+	}
+}
+
+// A result with no usage gives no token outputs and no tokens in the note.
+func TestWorkStepNoUsage(t *testing.T) {
+	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 2, "tool_calls": 4}`)
+	for _, k := range []string{"apprentice.prompt_tokens", "apprentice.completion_tokens", "apprentice.cached_tokens", "apprentice.cost_usd"} {
+		if v, ok := outputs[k]; ok {
+			t.Errorf("%s is set without usage: %q", k, v)
 		}
 	}
 	for _, n := range notes {
-		if strings.Contains(n, "cost") {
-			t.Errorf("note tells a cost without one: %q", n)
+		if strings.Contains(n, "tokens") {
+			t.Errorf("note tells tokens without usage: %q", n)
 		}
 	}
 	if !hasNote(notes, "apprentice finished after 2 steps, 4 tool calls: done") {
-		t.Errorf("no note without the cost: %q", notes)
+		t.Errorf("no note without usage: %q", notes)
+	}
+}
+
+// The short form keeps a count under 1000, rounds to thousands under one
+// million, and gives millions with one decimal above.
+func TestShortCount(t *testing.T) {
+	cases := []struct {
+		n    int
+		want string
+	}{
+		{0, "0"}, {999, "999"}, {1000, "1k"}, {1499, "1k"}, {56741, "57k"},
+		{999499, "999k"}, {999500, "1.0M"}, {1000000, "1.0M"}, {10979488, "11.0M"}, {11289783, "11.3M"},
+	}
+	for _, c := range cases {
+		if got := shortCount(c.n); got != c.want {
+			t.Errorf("shortCount(%d) = %q, want %q", c.n, got, c.want)
+		}
 	}
 }
 

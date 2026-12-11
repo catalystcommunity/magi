@@ -367,8 +367,10 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		CheckPassed *bool  `json:"check_passed"`
 		Error       string `json:"error"`
 		Usage       struct {
-			PromptTokens int     `json:"prompt_tokens"`
-			Cost         float64 `json:"cost"`
+			PromptTokens     int     `json:"prompt_tokens"`
+			CompletionTokens int     `json:"completion_tokens"`
+			CachedTokens     int     `json:"cached_tokens"`
+			Cost             float64 `json:"cost"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(stdout.String()), &out); err != nil {
@@ -391,12 +393,27 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if out.CheckPassed != nil {
 		outputs["apprentice.check_passed"] = strconv.FormatBool(*out.CheckPassed)
 	}
-	// A provider that reports no cost leaves the outputs and the note out.
-	cost := ""
-	if out.Usage.Cost > 0 {
-		cost = fmt.Sprintf(" (cost $%.3f)", out.Usage.Cost)
-		outputs["apprentice.cost_usd"] = fmt.Sprintf("%.3f", out.Usage.Cost)
+	// A local model reports tokens but no cost. The tokens tell a person how
+	// much context the run used, so they do not depend on the cost.
+	usage := ""
+	if out.Usage.PromptTokens > 0 {
 		outputs["apprentice.prompt_tokens"] = strconv.Itoa(out.Usage.PromptTokens)
+		usage += ", " + shortCount(out.Usage.PromptTokens) + " prompt tokens"
+		if out.Usage.CachedTokens > 0 {
+			usage += " (" + shortCount(out.Usage.CachedTokens) + " cached)"
+		}
+	}
+	if out.Usage.CachedTokens > 0 {
+		outputs["apprentice.cached_tokens"] = strconv.Itoa(out.Usage.CachedTokens)
+	}
+	if out.Usage.CompletionTokens > 0 {
+		outputs["apprentice.completion_tokens"] = strconv.Itoa(out.Usage.CompletionTokens)
+		usage += ", " + shortCount(out.Usage.CompletionTokens) + " completion tokens"
+	}
+	// A provider that reports no cost leaves the cost out.
+	if out.Usage.Cost > 0 {
+		usage += fmt.Sprintf(" (cost $%.3f)", out.Usage.Cost)
+		outputs["apprentice.cost_usd"] = fmt.Sprintf("%.3f", out.Usage.Cost)
 	}
 	if b, err := os.ReadFile(transcript); err == nil {
 		if d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/x-ndjson", Body: b,
@@ -407,7 +424,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		}
 	}
 	r.note(ctx, st, fmt.Sprintf("apprentice %s after %d steps, %d tool calls%s: %s",
-		out.Status, out.Steps, out.ToolCalls, cost, out.Summary))
+		out.Status, out.Steps, out.ToolCalls, usage, out.Summary))
 	if ask {
 		// The summary is the answer, or what the apprentice found until a
 		// limit or a guard stopped it. The answer step tells the person in
@@ -470,6 +487,18 @@ func rebaseRound(vars map[string]string) string {
 	}
 	return fmt.Sprintf(" It rebases the change onto the newest %s after a merge conflict (conflict round %s of %d). Then the change goes through the checks and the review again.",
 		vars["default_branch"], vars["conflict.rounds"], compose.MaxConflictRounds)
+}
+
+// shortCount gives a token count in a short form for a note: 999, 57k,
+// 11.3M. A count that rounds to 1000k is 1.0M.
+func shortCount(n int) string {
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 999_500:
+		return fmt.Sprintf("%.0fk", float64(n)/1e3)
+	}
+	return fmt.Sprintf("%.1fM", float64(n)/1e6)
 }
 
 // statusLine matches a status line of the apprentice: "step 12, 30 tool
