@@ -781,6 +781,29 @@ def _load_request_from_cbor(data: bytes) -> "LoadRequest":
 LoadRequest.to_cbor = _load_request_to_cbor
 LoadRequest.from_cbor = staticmethod(_load_request_from_cbor)
 
+def _encode_release_request_value(v: "ReleaseRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["model"] = v.model
+    return csil_m
+
+def _decode_release_request_value(tree: Any) -> "ReleaseRequest":
+    tree = _csil_expect_map(tree)
+    return ReleaseRequest(
+        model=_csil_expect_text(tree["model"]),
+    )
+
+
+def _release_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_release_request_value(self))
+
+
+def _release_request_from_cbor(data: bytes) -> "ReleaseRequest":
+    return _decode_release_request_value(cbor_decode(data))
+
+
+ReleaseRequest.to_cbor = _release_request_to_cbor
+ReleaseRequest.from_cbor = staticmethod(_release_request_from_cbor)
+
 def _encode_question_value(v: "Question") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id

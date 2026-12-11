@@ -25,6 +25,7 @@ Contract: `contracts/inference.csil`, service `InferenceService`.
 | `InferenceService/decide` | Probabilities for typed questions about a state ("Decide") |
 | `InferenceService/warm` | Starts the engine if the machine is not busy. It does not wait. |
 | `InferenceService/load` | Starts the engine of a model next to the engines that run, and gets its model file when it is not on the disk ("More than one engine", "Model downloads"). It does not wait. |
+| `InferenceService/release` | Ends the hold of the load of a model now ("More than one engine"). |
 | `GET /healthz` | Health of the host process |
 
 Every request, except `/healthz`, needs a Magi token with the scope
@@ -207,6 +208,15 @@ fields. Each engine needs its own port.
   engine gives it a new hold. Then the engine stops, and its memory is
   free for the other engines again. The first engine starts with the next
   request.
+- `release` ends the hold of the load of a model now. The host stops the
+  engine at once when no request is in flight. When a request is in
+  flight, the request finishes first, and then the engine stops. The
+  reason of the engine is `released`. A load that needs the memory can
+  also stop the engine. An engine that waits for its model file does not
+  start after the download. A new load gives the engine a new hold. An
+  engine with no hold does not change. Magi releases a repair engine when
+  its role goes back to its home host (`docs/models.md`). Else the hold
+  keeps the memory, and the first engine can have no room.
 - `idle_stop` applies only to an engine with no hold: an engine that a
   request started with no load. An engine with a hold does not stop for
   `idle_stop`.

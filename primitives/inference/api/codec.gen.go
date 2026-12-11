@@ -1418,6 +1418,48 @@ func DecodeLoadRequest(csilData []byte) (LoadRequest, error) {
 	return csilDecLoadRequest(csilRoot)
 }
 
+// csilEncReleaseRequest builds the canonical CBOR value tree for a ReleaseRequest.
+func csilEncReleaseRequest(csilV ReleaseRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	return csilEntries, nil
+}
+
+// csilDecReleaseRequest reconstructs a ReleaseRequest from a decoded CBOR value tree.
+func csilDecReleaseRequest(csilRoot cborValue) (ReleaseRequest, error) {
+	var csilOut ReleaseRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeReleaseRequest encodes a ReleaseRequest to canonical CSIL CBOR bytes.
+func EncodeReleaseRequest(csilV ReleaseRequest) ([]byte, error) {
+	return cborEncodeE(csilEncReleaseRequest(csilV, 0))
+}
+
+// DecodeReleaseRequest decodes canonical CSIL CBOR bytes into a ReleaseRequest.
+func DecodeReleaseRequest(csilData []byte) (ReleaseRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ReleaseRequest
+		return csilZero, csilErr
+	}
+	return csilDecReleaseRequest(csilRoot)
+}
+
 // csilEncQuestion builds the canonical CBOR value tree for a Question.
 func csilEncQuestion(csilV Question, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

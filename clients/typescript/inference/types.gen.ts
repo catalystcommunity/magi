@@ -71,7 +71,8 @@ export interface ModelFile {
  * when the host knows neither (then the engine runs alone). in_flight:
  * its requests in flight.
  * hold_until_ms: an engine that a load started for a hold (not the first
- * engine) stops at this time, unless a request moves it. reason: why the
+ * engine) stops at this time, unless a request moves it. After a release,
+ * the hold ends with the last request in flight. reason: why the
  * engine stopped or did not start, for example "no_room: ...".
  */
 export interface EngineStatus {
@@ -188,6 +189,18 @@ export interface LoadRequest {
   model: string;
   holdSeconds?: number;
   file?: LoadFile;
+}
+
+/**
+ * release ends the hold of the load of model now. The host stops the
+ * engine at once when no request is in flight, else when the last
+ * request in flight ends. A load that needs the memory can stop it too.
+ * An engine that waits for its file does not start after the download.
+ * A new load holds the engine again. An engine with no hold does not
+ * change. The answer is the status with detail.
+ */
+export interface ReleaseRequest {
+  model: string;
 }
 
 /**

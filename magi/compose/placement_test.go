@@ -64,6 +64,7 @@ type engineHost struct {
 	fail string
 
 	loads    []inferenceapi.LoadRequest
+	releases []string
 	statuses int
 	chats    map[string]int
 	keys     []string
@@ -206,6 +207,23 @@ func (f *engineHost) Load(_ context.Context, r inferenceapi.LoadRequest) (infere
 		if f.polls > 0 {
 			e.State = "starting"
 		}
+	}
+	return f.statusLocked(), nil
+}
+
+// Release stops the engine of the model as the host does when it has a
+// hold and no request in flight.
+func (f *engineHost) Release(_ context.Context, r inferenceapi.ReleaseRequest) (inferenceapi.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases = append(f.releases, r.Model)
+	i := f.engine(r.Model)
+	if i < 0 {
+		return inferenceapi.Status{}, rpc.NotFound("no model %q on this host", r.Model)
+	}
+	if e := &f.engines[i]; e.HoldUntilMs != nil && e.InFlight == 0 && e.State == "ready" {
+		e.State, e.Reason, e.HoldUntilMs = "off", ptr("released"), nil
+		f.used -= *e.NeedMib
 	}
 	return f.statusLocked(), nil
 }

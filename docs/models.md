@@ -449,9 +449,18 @@ record 0016):
   loads the model of the role there. The rules of step 4 apply: no stop
   of an engine, and room as for a first placement.
 - The role stays on the repair host until the model is ready on the home
-  host. Then the role moves home. The controller does not stop the repair
-  model. The controller does not renew its hold. The host stops it when
-  its hold ends.
+  host. Then the role moves home. The controller does not renew the hold
+  of the repair model.
+- When the role is home, the controller releases the repair model on the
+  repair host (`InferenceService/release`). The host stops that engine
+  when no request is in flight. A request in flight finishes first. Then
+  the first engine of the repair host has room again. On 2026-12-11 a
+  hold that the controller did not renew still lasted up to 1 hour, and
+  the first engine of the repair host could not start.
+- When a different role uses the same model on the repair host, the
+  controller does not release it. The hold stays for that role.
+- The log tells each release ("placement: release", with the role, the
+  model, the repair host, and the reason).
 - When the load at home fails, the controller does not load that model
   on the home host for 15 minutes. The same applies when the engine does
   not start, and when the home host leaves or becomes busy during the
