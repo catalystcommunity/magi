@@ -3,12 +3,14 @@ package runner
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -359,19 +361,7 @@ func TestWatchCopyKeepsTheIndexOfTheCopy(t *testing.T) {
 	fastLooks(t)
 	r, fake := reportRunner(t, nil)
 	ctx := context.Background()
-	base := t.TempDir()
-	work, gitDir := filepath.Join(base, "tree"), filepath.Join(base, "git")
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "base"}} {
-		if _, err := gitCopy(ctx, gitDir, work, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	work, gitDir := baseCopy(t)
 	index, err := os.ReadFile(filepath.Join(gitDir, "index"))
 	if err != nil {
 		t.Fatal(err)
@@ -425,6 +415,181 @@ func TestWatchCopyKeepsTheIndexOfTheCopy(t *testing.T) {
 	}
 	if files := numstatFiles(patch); !slices.Equal(files, []string{"greeting.txt", "new.txt"}) {
 		t.Errorf("files of the diff: %q", files)
+	}
+}
+
+// baseCopy makes a copy of an outside worker with greeting.txt in its base,
+// with no sandbox.
+func baseCopy(t *testing.T) (work, gitDir string) {
+	t.Helper()
+	base := t.TempDir()
+	work, gitDir = filepath.Join(base, "tree"), filepath.Join(base, "git")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "base"}} {
+		if _, err := gitCopy(context.Background(), gitDir, work, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return work, gitDir
+}
+
+// unreadable writes a file with mode 000. The test skips when the file
+// stays readable (as root): then git can read it, and the test tests
+// nothing.
+func unreadable(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("a file with mode 000 is readable here")
+	}
+}
+
+// lockedLog is a log output that the test reads while the runner writes it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// The sandbox can make a placeholder unreadable. The looks leave it out of
+// the add: a real change still gives a status line. The tree of a look is
+// the tree of copyDiff, also after a look added a file that is a
+// placeholder now.
+func TestWatchCopyLeavesUnreadablePlaceholdersOut(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	logs := &lockedLog{}
+	r.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := context.Background()
+	work, gitDir := baseCopy(t)
+	unreadable(t, filepath.Join(work, "package.json"), nil)
+	head, err := gitCopy(ctx, gitDir, work, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tree, err := lookCopy(ctx, gitDir, work, filepath.Join(gitDir, "test-index")); err != nil || tree != strings.TrimSpace(string(head)) {
+		t.Fatalf("a look with only an unreadable placeholder: %q, %v; want the base tree %s", tree, err, head)
+	}
+
+	wctx, stop := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+	}()
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); len(stepNotes(fake)) < 1; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatalf("no status line; log:\n%s", logs.String())
+		}
+	}
+	stop()
+	<-watched
+	if lines := stepNotes(fake); !slices.Equal(lines, []string{"step 1 (outside worker claude-agent): 1 files changed, +1 -1"}) {
+		t.Errorf("status lines = %q", lines)
+	}
+	if strings.Contains(logs.String(), "look at the copy") {
+		t.Errorf("the looks failed:\n%s", logs.String())
+	}
+
+	// A look adds notes.txt. The agent empties it: it is a placeholder now,
+	// and the next look removes it from the look index.
+	index := filepath.Join(gitDir, "test-index")
+	if err := os.WriteFile(filepath.Join(work, "notes.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := lookCopy(ctx, gitDir, work, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := gitCopy(ctx, gitDir, work, "ls-tree", "--name-only", tree); !strings.Contains(string(b), "notes.txt") {
+		t.Fatalf("the look did not add notes.txt: %q", b)
+	}
+	if err := os.WriteFile(filepath.Join(work, "notes.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tree, err = lookCopy(ctx, gitDir, work, index); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyDiff(ctx, gitDir, work); err != nil {
+		t.Fatal(err)
+	}
+	want, err := gitCopy(ctx, gitDir, work, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tree != strings.TrimSpace(string(want)) {
+		t.Errorf("the tree of the look is %s; copyDiff gives %s", tree, want)
+	}
+	if b, _ := gitCopy(ctx, gitDir, work, "ls-tree", "--name-only", tree); string(b) != "greeting.txt\n" {
+		t.Errorf("files of the tree of the look: %q", b)
+	}
+}
+
+// A look that fails each time gives a warning with the error once, and
+// debug lines after it.
+func TestWatchCopyWarnsAtTheFirstLookError(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	logs := &lockedLog{}
+	r.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	work, gitDir := baseCopy(t)
+	// A file with content is no placeholder: the add reads it and fails.
+	unreadable(t, filepath.Join(work, "locked.txt"), []byte("secret\n"))
+	wctx, stop := context.WithCancel(context.Background())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+	}()
+	for start := time.Now(); strings.Count(logs.String(), "level=DEBUG") < 3; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			stop()
+			t.Fatalf("no 3 debug lines; log:\n%s", logs.String())
+		}
+	}
+	stop()
+	<-watched
+	var looks []string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, `msg="look at the copy of the outside worker"`) {
+			looks = append(looks, l)
+		}
+	}
+	if len(looks) < 4 {
+		t.Fatalf("%d lines of failed looks; want 4 or more; log:\n%s", len(looks), logs.String())
+	}
+	if !strings.Contains(looks[0], "level=WARN") || !strings.Contains(looks[0], "unable to index file 'locked.txt'") ||
+		!strings.Contains(looks[0], "run=run_1 step=work") {
+		t.Errorf("the first failed look: %s", looks[0])
+	}
+	for _, l := range looks[1:] {
+		if !strings.Contains(l, "level=DEBUG") || !strings.Contains(l, "unable to index file 'locked.txt'") {
+			t.Errorf("a later failed look: %s", l)
+		}
+	}
+	if lines := stepNotes(fake); len(lines) != 0 {
+		t.Errorf("status lines of failed looks: %q", lines)
 	}
 }
 

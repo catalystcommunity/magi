@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -316,16 +317,25 @@ var workerLookEvery = 2 * time.Minute
 // look, and copyDiff gives the same diff after it. The index file stays
 // from look to look: git then hashes only the files that changed.
 func lookCopy(ctx context.Context, gitDir, work, index string) (string, error) {
-	env := []string{"GIT_INDEX_FILE=" + index, "GIT_LITERAL_PATHSPECS=1"}
-	if _, err := gitCopyEnv(ctx, env, gitDir, work, "add", "-A"); err != nil {
-		return "", err
-	}
+	env := []string{"GIT_INDEX_FILE=" + index}
 	names, err := placeholders(ctx, gitDir, work)
 	if err != nil {
 		return "", err
 	}
+	// The add must not read a placeholder: the sandbox can make it
+	// unreadable, and then the add fails. GIT_LITERAL_PATHSPECS would stop
+	// the exclude magic, so each name has its own literal magic.
+	add := []string{"add", "-A", "--"}
+	for _, n := range names {
+		add = append(add, ":(exclude,literal)"+n)
+	}
+	if _, err := gitCopyEnv(ctx, env, gitDir, work, add...); err != nil {
+		return "", err
+	}
+	// An earlier look can have added a file that is a placeholder now.
 	if len(names) > 0 {
-		if _, err := gitCopyEnv(ctx, env, gitDir, work, append([]string{"rm", "-q", "--cached", "--ignore-unmatch", "--"}, names...)...); err != nil {
+		rm := append([]string{"rm", "-q", "--cached", "--ignore-unmatch", "--"}, names...)
+		if _, err := gitCopyEnv(ctx, append(env, "GIT_LITERAL_PATHSPECS=1"), gitDir, work, rm...); err != nil {
 			return "", err
 		}
 	}
@@ -358,6 +368,7 @@ func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, git
 	seen := strings.TrimSpace(string(b))
 	t := time.NewTicker(workerLookEvery)
 	defer t.Stop()
+	failed := false
 	for n := 1; ; {
 		select {
 		case <-ctx.Done():
@@ -372,8 +383,14 @@ func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, git
 		if err != nil {
 			if ctx.Err() == nil {
 				// The agent can change a file during the look: the next look
-				// tries again.
-				r.Log.Debug("look at the copy of the outside worker", "run", st.Run, "step", st.Step, "err", err)
+				// tries again. A look that always fails gives no status line,
+				// and the stall check stops the worker: the first failure is
+				// a warning, so that the log shows its cause.
+				level := slog.LevelDebug
+				if !failed {
+					level, failed = slog.LevelWarn, true
+				}
+				r.Log.Log(ctx, level, "look at the copy of the outside worker", "run", st.Run, "step", st.Step, "err", err)
 			}
 			continue
 		}
