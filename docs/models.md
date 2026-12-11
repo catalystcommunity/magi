@@ -257,7 +257,9 @@ controller does these steps for each role, the most important role first:
 
 1. When a model of the route is loaded on a host, the role keeps it: the
    first such model in the route. A role does not move to a different
-   host while its model serves. A model that starts does not serve: the
+   host while its model serves. The exception is a role that goes back
+   to its home host after a repair ("A host that leaves"). A model that
+   starts does not serve: the
    role keeps its ready model until the earlier model is ready.
 2. Else the controller loads the first model of the route that a host can
    load. A host can load a model when its configuration has an engine for
@@ -423,6 +425,34 @@ for 2 minutes. A shorter break moves nothing.
 - When the host comes back, a role goes back to an earlier model of its
   route only by step 4 of the controller: a load with no stop. The host
   stops its engines that serve no role when their hold ends.
+
+A role that a repair moved goes back to its home host. The home host is
+the host that served the role before that host left. A repair model can
+hold GPU memory that the models of its host need. For example, on
+2026-12-10 the repair model of `decide` stayed on a host after its home
+host returned. The first model of that host then had no room, and each
+call of the librarian failed with `no_room`. These rules apply (decision
+record 0016):
+
+- A repair load does not change the home host. A later repair load keeps
+  the first home host.
+- When the home host is connected again and is not busy, the controller
+  loads the model of the role there. The rules of step 4 apply: no stop
+  of an engine, and room as for a first placement.
+- The role stays on the repair host until the model is ready on the home
+  host. Then the role moves home. The controller does not stop the repair
+  model. The controller does not renew its hold. The host stops it when
+  its hold ends.
+- When the load at home fails, the controller does not load that model
+  on the home host for 15 minutes. The same applies when the engine does
+  not start, and when the home host leaves or becomes busy during the
+  load.
+- When the model is still ready on the home host, the role moves home at
+  once, with no load.
+- "Last moves" records the move home with the reason "back to its host
+  `<host>` after the repair".
+- A role that moved for a different reason keeps its host. Examples are a
+  busy host and a move to an earlier model of the route.
 
 ### Admin view
 

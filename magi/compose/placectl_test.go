@@ -303,7 +303,8 @@ func TestPlacementControllerFirstPlacement(t *testing.T) {
 // which is an incident. The controller loads the models on the other host
 // at once, one load at a time, and the incident records the repair. When
 // each role has a loaded model, the incident ends. The host comes back
-// with the models loaded: nothing moves back.
+// with the models loaded: the roles go back to their home host with no
+// load.
 func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 	a := newEngineHost(48000, eng("dec", "ready", 4000), eng("gemma", "ready", 9000))
 	b := newEngineHost(24000, eng("dec", "off", 4000), eng("gemma", "off", 9000))
@@ -358,15 +359,21 @@ func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 		!strings.Contains(c.notices[1].text, "load gemma on b for persona-turn") {
 		t.Fatalf("notices %+v", c.notices)
 	}
-	// The host comes back with its models loaded.
+	// The host comes back with its models loaded: the roles go back to it
+	// with no load, and the moves record it.
 	a.mu.Lock()
 	a.down = false
 	a.mu.Unlock()
 	for range 3 {
 		p = c.round(time.Minute)
 	}
-	if c.loads() != "a: ; b: dec,gemma" || rolesText(p) != "decide(100) ready dec@b; persona-turn(80) ready gemma@b" || len(p.Moves) != 2 {
+	if c.loads() != "a: ; b: dec,gemma" || rolesText(p) != "decide(100) ready dec@a; persona-turn(80) ready gemma@a" || len(p.Moves) != 4 {
 		t.Fatalf("after the return of a: loads %s, roles %s, moves %d", c.loads(), rolesText(p), len(p.Moves))
+	}
+	for _, mv := range p.Moves[:2] {
+		if mv.Host != "a" || mv.Reason != "back to its host a after the repair" || mv.Error != nil {
+			t.Fatalf("moves %+v", p.Moves)
+		}
 	}
 	if len(p.Incidents) != 1 || len(c.notices) != 2 {
 		t.Fatalf("incidents %+v, notices %d", p.Incidents, len(c.notices))
@@ -1249,5 +1256,220 @@ func TestPlacementControllerGoBackPause(t *testing.T) {
 	}
 	if c.round(time.Minute); loads() != 4 {
 		t.Fatalf("15 minutes after the host was busy: %d loads", loads())
+	}
+}
+
+// setDown makes f answer status and load, or not.
+func (f *engineHost) setDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+}
+
+// restart makes f answer again after a restart of the host: its engines
+// are off.
+func (f *engineHost) restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down, f.used = false, 0
+	for i := range f.engines {
+		f.engines[i].State = "off"
+	}
+}
+
+// The defect of 2026-12-10 in dev: decide ran on host a, and a left. The
+// repair loaded its model on b, next to the model of the librarian. When a
+// returns and can load the model with no stop, the controller loads it
+// there. The role stays on b, and b serves the decisions, until the model
+// is ready on a. Then the role goes home. The controller does not renew
+// the hold of the repair model on b, and that model serves no role: a load
+// for the librarian can stop it.
+func TestPlacementControllerGoesBackToItsHost(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "ready", 4400))
+	b := newEngineHost(16000, eng("gemma", "ready", 10400), eng("dec", "off", 4400))
+	a.polls, b.polls = 1000, 1000
+	cat := newRoleCatalog(ctlModel("dec", 4400), ctlModel("gemma", 10400)).role("decide", "dec").role("librarian", "gemma")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	if p := c.round(0); rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" {
+		t.Fatalf("roles: %s", rolesText(p))
+	}
+	a.setDown(true)
+	c.round(time.Minute)
+	p := c.round(61 * time.Second)
+	if c.loads() != "a: ; b: dec" || rolesText(p) != "decide(100) loading dec@b; librarian(20) ready gemma@b" || p.Moves[0].Reason != "host a left: no report for 2 minutes" {
+		t.Fatalf("the repair: loads %s, roles %s, moves %+v", c.loads(), rolesText(p), p.Moves)
+	}
+	b.set("dec", "ready")
+	if p = c.round(time.Minute); rolesText(p) != "decide(100) ready dec@b; librarian(20) ready gemma@b" || p.Incidents[0].EndedMs == nil {
+		t.Fatalf("after the repair: roles %s, incidents %+v", rolesText(p), p.Incidents)
+	}
+	// a returns after a restart, and has room for the model.
+	a.restart()
+	onB := "decide(100) ready dec@b; librarian(20) ready gemma@b"
+	going := "dec loads on a: the role goes back to its host when it is ready"
+	p = c.round(time.Minute)
+	if c.loads() != "a: dec; b: dec" || rolesText(p) != onB || deref(p.Roles[0].Reason) != going {
+		t.Fatalf("the return of a: loads %s, roles %s, reason %q", c.loads(), rolesText(p), deref(p.Roles[0].Reason))
+	}
+	if len(p.Moves) != 2 || p.Moves[0].Host != "a" || p.Moves[0].Model != "dec" || p.Moves[0].Error != nil ||
+		p.Moves[0].Reason != "back to its host a after the repair; the role stays on b until it is ready" {
+		t.Fatalf("moves %+v", p.Moves)
+	}
+	// The engine starts on a: no second load, and b serves the role.
+	if p = c.round(time.Minute); c.loads() != "a: dec; b: dec" || rolesText(p) != onB || deref(p.Roles[0].Reason) != going || len(p.Moves) != 2 {
+		t.Fatalf("while the engine starts: loads %s, roles %s, reason %q, moves %+v", c.loads(), rolesText(p), deref(p.Roles[0].Reason), p.Moves)
+	}
+	res, err := c.sys.decideWith(context.Background(), ctlModel("dec", 4400), "a state", []magiapi.DecisionQuestion{{Id: "q", Type: "noul", Question: "Yes?"}})
+	if err != nil || len(res.Answers) != 1 {
+		t.Fatalf("decision %+v, %v", res, err)
+	}
+	a.mu.Lock()
+	b.mu.Lock()
+	decidesA, decidesB := a.decides, b.decides
+	b.mu.Unlock()
+	a.mu.Unlock()
+	if decidesA != 0 || decidesB != 1 {
+		t.Fatalf("decisions: a %d, b %d; want b while the engine starts on a", decidesA, decidesB)
+	}
+	a.set("dec", "ready")
+	b.mu.Lock()
+	b.engines[1].HoldUntilMs = ptr(uint64(c.clock().Add(40 * time.Minute).UnixMilli()))
+	b.mu.Unlock()
+	p = c.round(time.Minute)
+	if rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" || p.Roles[0].Reason != nil || len(p.Moves) != 2 {
+		t.Fatalf("after the model is ready on a: roles %s, reason %q, moves %+v", rolesText(p), deref(p.Roles[0].Reason), p.Moves)
+	}
+	c.ih.mu.Lock()
+	use := c.ih.uses["b"]["dec"]
+	c.ih.mu.Unlock()
+	if use != 0 {
+		t.Fatalf("the repair model on b serves a role of importance %d", use)
+	}
+	// Less than 30 minutes of the hold of the repair model are left: it
+	// gets no load, and the controller does not stop it.
+	p = c.round(15 * time.Minute)
+	if c.loads() != "a: dec; b: dec" || b.engines[1].State != "ready" || rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" || len(p.Moves) != 2 {
+		t.Fatalf("loads %s, repair model %s, roles %s, moves %d", c.loads(), b.engines[1].State, rolesText(p), len(p.Moves))
+	}
+}
+
+// When the load at home fails, or the home host becomes busy during the
+// load, the controller does not try the model on the home host again for
+// 15 minutes, and the log tells why. The role stays on the repair host.
+func TestPlacementControllerGoHomePause(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "ready", 4400))
+	b := newEngineHost(24000, eng("dec", "off", 4400))
+	cat := newRoleCatalog(ctlModel("dec", 4400)).role("decide", "dec")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	var log strings.Builder
+	var mu sync.Mutex
+	c.sys.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil))
+	logged := func(why string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Contains(log.String(), "the load back to the home host of the role did not end ready; the controller does not try the model on the host for 15 minutes") &&
+			strings.Contains(log.String(), why)
+	}
+	loads := func() int {
+		ls, _, _ := a.seen()
+		return len(ls)
+	}
+	c.round(0)
+	a.setDown(true)
+	c.round(time.Minute)
+	c.round(61 * time.Second)
+	if p := c.round(time.Minute); c.loads() != "a: ; b: dec" || rolesText(p) != "decide(100) ready dec@b" {
+		t.Fatalf("after the repair: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	a.restart()
+	a.mu.Lock()
+	a.fail = "disk full on /models"
+	a.mu.Unlock()
+	p := c.round(time.Minute)
+	if loads() != 1 || p.Moves[0].Host != "a" || p.Moves[0].Error == nil || !strings.Contains(*p.Moves[0].Error, "disk full on /models") ||
+		!logged("the load failed") || !logged("disk full on /models") {
+		t.Fatalf("%d loads, moves %+v, log:\n%s", loads(), p.Moves, log.String())
+	}
+	a.mu.Lock()
+	a.fail, a.polls = "", 1000
+	a.mu.Unlock()
+	c.round(time.Minute)
+	if p = c.round(13 * time.Minute); loads() != 1 || rolesText(p) != "decide(100) ready dec@b" {
+		t.Fatalf("14 minutes after the failed load: %d loads, roles %s; want no new try", loads(), rolesText(p))
+	}
+	if p = c.round(time.Minute); loads() != 2 || rolesText(p) != "decide(100) ready dec@b" || p.Moves[0].Error != nil {
+		t.Fatalf("15 minutes after the failed load: %d loads, roles %s, moves %+v", loads(), rolesText(p), p.Moves)
+	}
+	// The host becomes busy while the engine starts.
+	a.mu.Lock()
+	a.busy = "process vrserver"
+	a.mu.Unlock()
+	if p = c.round(time.Minute); rolesText(p) != "decide(100) ready dec@b" || !logged("host a is busy with the work of its owner") {
+		t.Fatalf("busy: roles %s, log:\n%s", rolesText(p), log.String())
+	}
+	a.mu.Lock()
+	a.busy, a.polls, a.engines[0].State, a.used = "", 0, "off", 0
+	a.mu.Unlock()
+	if p = c.round(14 * time.Minute); loads() != 2 || rolesText(p) != "decide(100) ready dec@b" {
+		t.Fatalf("14 minutes after the host was busy: %d loads, roles %s", loads(), rolesText(p))
+	}
+	if c.round(time.Minute); loads() != 3 {
+		t.Fatalf("15 minutes after the host was busy: %d loads", loads())
+	}
+	if p = c.round(time.Minute); rolesText(p) != "decide(100) ready dec@a" {
+		t.Fatalf("after the load at home: roles %s", rolesText(p))
+	}
+}
+
+// A role that moved for a reason other than a host that left keeps its
+// host: a busy host that is free again, or a host that returns after the
+// role moved to an earlier model of its route, gets no load.
+func TestPlacementControllerOtherMovesKeepTheHost(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "ready", 4000))
+	b := newEngineHost(24000, eng("dec", "off", 4000))
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec"))
+	c.round(0)
+	a.mu.Lock()
+	a.busy = "process vrserver"
+	a.mu.Unlock()
+	if p := c.round(time.Minute); c.loads() != "a: ; b: dec" || p.Moves[0].Reason != "host a is busy with the work of its owner" {
+		t.Fatalf("busy: loads %s, moves %+v", c.loads(), p.Moves)
+	}
+	a.mu.Lock()
+	a.busy, a.engines[0].State, a.used = "", "off", 0
+	a.mu.Unlock()
+	for range 3 {
+		if p := c.round(time.Minute); c.loads() != "a: ; b: dec" || rolesText(p) != "decide(100) ready dec@b" || len(p.Moves) != 1 {
+			t.Fatalf("after the busy host is free: loads %s, roles %s, moves %+v", c.loads(), rolesText(p), p.Moves)
+		}
+	}
+
+	// The scoring head runs on a, and a leaves. The repair loads the
+	// adapter on b. Then gamelt connects: the role goes back to the scoring
+	// head there, a move of the route. a returns and gets no load.
+	a = newEngineHost(24000, eng("head", "ready", 5045))
+	b = newEngineHost(24000, eng("adapter", "off", 4049))
+	gamelt := newEngineHost(8188, eng("head", "off", 5045))
+	gamelt.down = true
+	cat := newRoleCatalog(ctlModel("head", 5045), ctlModel("adapter", 4049)).role("decide.host", "head", "adapter")
+	c = ctlEnv(t, map[string]*engineHost{"a": a, "b": b, "gamelt": gamelt}, cat)
+	c.round(0)
+	a.setDown(true)
+	c.round(time.Minute)
+	if p := c.round(61 * time.Second); c.loads() != "a: ; b: adapter; gamelt: " || p.Moves[0].Reason != "host a left: no report for 2 minutes" {
+		t.Fatalf("the repair: loads %s, moves %+v", c.loads(), p.Moves)
+	}
+	gamelt.setDown(false)
+	if p := c.round(time.Minute); c.loads() != "a: ; b: adapter; gamelt: head" || rolesText(p) != "decide.host(100) ready adapter@b" {
+		t.Fatalf("gamelt connects: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	if p := c.round(time.Minute); rolesText(p) != "decide.host(100) ready head@gamelt" {
+		t.Fatalf("after the scoring head is ready: roles %s", rolesText(p))
+	}
+	a.restart()
+	for range 3 {
+		if p := c.round(time.Minute); c.loads() != "a: ; b: adapter; gamelt: head" || rolesText(p) != "decide.host(100) ready head@gamelt" {
+			t.Fatalf("after the return of a: loads %s, roles %s", c.loads(), rolesText(p))
+		}
 	}
 }
