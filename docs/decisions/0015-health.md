@@ -96,7 +96,11 @@ Magi also watches the placement of its models on the inference hosts
 (decision record 0016, `docs/models.md`, "Placement controller"). An
 inference host leaves (its connection ends, or it sends no report for 2
 minutes), and a role then has no loaded model: that is an incident. A
-decision role with no GPU model is an incident too. Code repairs it: the
+decision role with no GPU model is an incident too. When the role has no
+GPU model because its host left, the reason goes in the incident of the
+host: one event gives one notice. The role gets its own incident only
+when the incident of the host ended and the role still has no model.
+Code repairs it: the
 placement controller loads the models on other hosts at once, and the
 incident records each load. Magi tells the admins at the start and at
 the end of the incident, as for its own calls. The lookup of the system
