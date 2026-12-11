@@ -9,7 +9,7 @@ from fakes import FakeModel, MemExecution, _res, call, reply
 from magi_apprentice._clients import RpcError
 from magi_apprentice.apprentice import FINGERPRINT_SCRIPT, Apprentice, Task
 from magi_apprentice.config import Limits
-from magi_apprentice.guards import FINGERPRINT_RULE, Guards, error_signature, outcome_of, round_comment
+from magi_apprentice.guards import ERROR_WINDOW, FINGERPRINT_RULE, Guards, error_signature, outcome_of, round_comment
 from magi_apprentice.local import LocalExecution
 from magi_apprentice.model import ModelError
 from magi_apprentice.tools import Tools, Workspace
@@ -112,6 +112,47 @@ class GuardsTest(unittest.TestCase):
                          [None, None, ("error repeat", None), None,
                           ("the same error from 5 different commands", "loop")])
         self.assertIn("error: failed to compile `x v#`, at #", got[2].note)
+
+    def test_errors_far_apart_do_not_stop_the_run(self):
+        # The eval run of 2026-12-09: five "old_string not found" misses over
+        # 38 steps of real work. Counted only in the last ERROR_WINDOW calls,
+        # they are not a loop.
+        g = Guards()
+        err = "error: old_string not found in /work/repo/host/host.go. Read the file and copy the text exactly."
+        got = []
+        for i in range(5):
+            got.append(g.tool("edit_file", json.dumps({"path": "host/host.go", "old_string": f"x{i}"}), err, False))
+            got += [g.tool("bash", bash(f"sed -n {i * 10},{i * 10 + 40}p host/host.go"), f"line {i}-{j}", True)
+                    for j in range(8)]
+        self.assertFalse(any(a and a.stop for a in got))
+        # Five misses close together are still a loop.
+        g = Guards()
+        close = [g.tool("edit_file", json.dumps({"path": "host/host.go", "old_string": f"y{i}"}), err, False)
+                 for i in range(5)]
+        self.assertEqual((close[-1].reason, close[-1].stop),
+                         ("the same error from 5 different commands", "loop"))
+
+    def test_error_window_is_the_last_20_calls(self):
+        err = "error: old_string not found in host/host.go."
+
+        def run(gap: int) -> list:
+            g = Guards()
+            got = [g.tool("edit_file", json.dumps({"path": "a.go", "old_string": f"x{i}"}), err, False)
+                   for i in range(4)]
+            got += [g.tool("bash", bash(f"cmd {j}"), f"out {j}", True) for j in range(gap)]
+            got.append(g.tool("edit_file", json.dumps({"path": "a.go", "old_string": "x4"}), err, False))
+            return got
+
+        # The first miss is call 1 and the fifth miss is call 20: all five
+        # are in the last 20 calls.
+        at = run(ERROR_WINDOW - 5)
+        self.assertEqual(len(at), ERROR_WINDOW)
+        self.assertEqual((at[-1].reason, at[-1].stop), ("the same error from 5 different commands", "loop"))
+        # The fifth miss is call 21: the first miss is out of the window.
+        past = run(ERROR_WINDOW - 4)
+        self.assertEqual(len(past), ERROR_WINDOW + 1)
+        self.assertIsNone(past[-1])
+        self.assertFalse(any(a and a.stop for a in past))
 
     def test_error_signature_removes_numbers_and_temp_paths(self):
         a = error_signature("exit_code: 1\nerror: failed at /tmp/x-123/y line 45\nok line")

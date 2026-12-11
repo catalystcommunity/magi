@@ -201,7 +201,7 @@ the model does not change its approach. The transcript records each rule as
 | Rule | Note | End |
 | --- | --- | --- |
 | The same tool call with the same result, in the last 10 calls | at 3 | at 5, status `loop` |
-| The same error lines from different commands (numbers and `/tmp` paths removed) | at 3 | at 5, status `loop` |
+| The same error lines from different commands (numbers and `/tmp` paths removed) in the last 20 tool calls | at 3 | at 5, status `loop` |
 | No change of the work tree (see below) | after 40 steps (25 in a round with a review comment) | after 120 steps (75), status `no_progress` |
 | An environment error in a failed tool result (for example `Connection reset by peer`, `no space left on device`) | once for each kind: do not fix the environment, report it | none |
 | Compactions of the context with no change of the work tree between them | at 2: work on one file at a time | none; the rule for steps with no change ends the run |

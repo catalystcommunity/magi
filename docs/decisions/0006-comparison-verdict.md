@@ -30,6 +30,9 @@ same local model, and compares them.
   The work-tree guard also repairs a defect: the old rule did not see
   edits made with bash. Its verdict was "no change": difference +0.40,
   spread 0.72, no failed floor case. The change is kept.
+  The error-repeat guard also repairs a defect: it counted the same error
+  over the whole run. Its verdict was "no change": difference -0.09,
+  spread 0.19, no failed floor case. The change is kept.
 - The eval runs use only local models, on an inference server that
   serves no other traffic.
 
