@@ -111,6 +111,27 @@ func TestStallCheckStopsAQuietTask(t *testing.T) {
 	}
 }
 
+// The runner writes a status line for an outside worker only when its
+// copy changed (watchCopy in magi/runner). Two changes can have the same
+// counts, so the number of the line keeps such lines out of the repeat
+// rule.
+func TestStallCheckOutsideWorkerLinesAreNoRepeat(t *testing.T) {
+	sys, _, wf := eventEnv(t, nil)
+	sys.Cfg.Stall.Repeat, sys.Cfg.Stall.After = 3, 10*time.Minute
+	now := time.Now()
+	var lines []string
+	for i := range 4 {
+		lines = append(lines, fmt.Sprintf("step %d (outside worker claude-agent): 1 files changed, +2 -1", i+1))
+	}
+	run := working(sys, wf, "run_outside", now, lines...)
+	if got := sys.checkStalls(context.Background(), now.Add(5*time.Second)); len(got) != 0 || run.Status != "running" {
+		t.Fatalf("stopped %v: %q", got, deref(run.Error))
+	}
+	if why := stalled(*run, sys.stallLimits(), now, now.Add(5*time.Second)); why != "" {
+		t.Fatalf("stalled: %s", why)
+	}
+}
+
 // A question to an apprentice has the same check, with a shorter time: a
 // person waits for the answer. A question that no runner takes is stopped
 // too, and the person gets the reason in each case.

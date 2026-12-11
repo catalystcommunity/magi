@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -250,6 +251,180 @@ func TestOutsideWorkerCopyGoesAtTheEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(base); !os.IsNotExist(err) {
 		t.Fatalf("the copy stays after the round: %v", err)
+	}
+}
+
+// stepNotes gives the status lines of the looks at the copy (watchCopy).
+func stepNotes(f *fakeMagi) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var lines []string
+	for _, note := range f.notes {
+		if strings.HasPrefix(note, "step ") {
+			lines = append(lines, note)
+		}
+	}
+	return lines
+}
+
+// fastLooks makes the runner look at the copy of an outside worker often.
+func fastLooks(t *testing.T) {
+	t.Helper()
+	old := workerLookEvery
+	workerLookEvery = 20 * time.Millisecond
+	t.Cleanup(func() { workerLookEvery = old })
+}
+
+// An outside worker that changes the copy in two steps gives two status
+// lines with the numstat against the base. The placeholders of the sandbox
+// do not count. Looks that find no change give no line, and the looks do
+// not change the diff that goes to the task.
+func TestOutsideWorkerChangesGiveStatusLines(t *testing.T) {
+	fastLooks(t)
+	r, vars, seen, fake := workerSetup(t, "here=$(dirname \"$0\")\n"+
+		"printf 'one\\n' > greeting.txt\n: > package.json\n"+
+		"while [ ! -f \"$here/second\" ]; do sleep 0.02; done\n"+
+		"printf 'two\\nthree\\n' >> greeting.txt\nprintf 'new\\n' > new.txt\n"+
+		"while [ ! -f \"$here/end\" ]; do sleep 0.02; done", 0, nil)
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars}
+	type result struct {
+		res Result
+		err error
+	}
+	ended := make(chan result, 1)
+	go func() {
+		res, err := r.work(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"})
+		ended <- result{res, err}
+	}()
+	waitLines := func(n int) []string {
+		t.Helper()
+		for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			if lines := stepNotes(fake); len(lines) >= n || time.Since(start) > time.Minute {
+				return lines
+			}
+		}
+	}
+	if lines := waitLines(1); len(lines) != 1 || lines[0] != "step 1 (outside worker claude-agent): 1 files changed, +1 -1" {
+		t.Fatalf("status lines after the first change: %q", lines)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(seen), "second"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitLines(2)
+	// More looks with no change.
+	time.Sleep(10 * workerLookEvery)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(seen), "end"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := <-ended
+	if got.err != nil || got.res.Outcome != "done" {
+		t.Fatalf("%+v, %v", got.res, got.err)
+	}
+	want := []string{"step 1 (outside worker claude-agent): 1 files changed, +1 -1", "step 2 (outside worker claude-agent): 2 files changed, +4 -1"}
+	if lines := stepNotes(fake); !slices.Equal(lines, want) {
+		t.Errorf("status lines = %q; want %q", lines, want)
+	}
+	ctx := context.Background()
+	for path, want := range map[string]string{"greeting.txt": "one\ntwo\nthree\n", "new.txt": "new\n"} {
+		if b, err := r.readFile(ctx, vars["environment"], vars["workdir"]+"/"+path, 1<<20); err != nil || string(b) != want {
+			t.Errorf("%s in the task: %q, %v", path, b, err)
+		}
+	}
+	if _, err := r.readFile(ctx, vars["environment"], vars["workdir"]+"/package.json", 1<<20); err == nil {
+		t.Error("the placeholder package.json is in the task")
+	}
+}
+
+// An outside worker that only reads gives no status line after the start
+// message, also when its sandbox adds placeholders: the stall check still
+// stops it.
+func TestOutsideWorkerWithNoChangeGivesNoStatusLine(t *testing.T) {
+	fastLooks(t)
+	res, err, _, _, _, fake := workWithWorker(t, "cat greeting.txt > /dev/null\n: > .env\nsleep 1", 0, nil)
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if lines := stepNotes(fake); len(lines) != 0 {
+		t.Errorf("status lines of a worker with no change: %q", lines)
+	}
+	if !hasNote(fake.notes, "The outside worker claude-agent ended after") || !slices.Contains(fake.posts, "The outside worker claude-agent started.") {
+		t.Errorf("notes %q, posts %q", fake.notes, fake.posts)
+	}
+}
+
+// The looks at a copy (with no sandbox, as the agent works in it) write
+// only their own index: the index of the copy stays, and copyDiff gives
+// the change with no placeholders.
+func TestWatchCopyKeepsTheIndexOfTheCopy(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	ctx := context.Background()
+	base := t.TempDir()
+	work, gitDir := filepath.Join(base, "tree"), filepath.Join(base, "git")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "base"}} {
+		if _, err := gitCopy(ctx, gitDir, work, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index, err := os.ReadFile(filepath.Join(gitDir, "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, stop := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+	}()
+	waitLines := func(n int) {
+		t.Helper()
+		for start := time.Now(); len(stepNotes(fake)) < n; time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > time.Minute {
+				t.Fatalf("status lines: %q; want %d", stepNotes(fake), n)
+			}
+		}
+	}
+	// Looks with no change, and with only a placeholder.
+	if err := os.WriteFile(filepath.Join(work, ".env"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * workerLookEvery)
+	if lines := stepNotes(fake); len(lines) != 0 {
+		t.Fatalf("status lines with no change: %q", lines)
+	}
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitLines(1)
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitLines(2)
+	time.Sleep(10 * workerLookEvery)
+	stop()
+	<-watched
+	want := []string{"step 1 (outside worker claude-agent): 1 files changed, +1 -1", "step 2 (outside worker claude-agent): 2 files changed, +4 -1"}
+	if lines := stepNotes(fake); !slices.Equal(lines, want) {
+		t.Errorf("status lines = %q; want %q", lines, want)
+	}
+	if after, err := os.ReadFile(filepath.Join(gitDir, "index")); err != nil || !bytes.Equal(after, index) {
+		t.Errorf("the looks changed the index of the copy: %v", err)
+	}
+	patch, err := copyDiff(ctx, gitDir, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := numstatFiles(patch); !slices.Equal(files, []string{"greeting.txt", "new.txt"}) {
+		t.Errorf("files of the diff: %q", files)
 	}
 }
 

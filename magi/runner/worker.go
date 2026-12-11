@@ -152,10 +152,16 @@ func workerTask(a magiapi.RunnerAssignment, checkCommand string) string {
 // agent: the agent cannot write a git configuration that runs a command on
 // the host.
 func gitCopy(ctx context.Context, gitDir, tree string, args ...string) ([]byte, error) {
+	return gitCopyEnv(ctx, nil, gitDir, tree, args...)
+}
+
+// gitCopyEnv is gitCopy with more environment variables (env), for
+// example an index file of its own.
+func gitCopyEnv(ctx context.Context, env []string, gitDir, tree string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + gitDir, "--work-tree=" + tree,
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
 		"-c", "user.name=Magi", "-c", "user.email=magi@example.local"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd.Env = append(append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"), env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -183,14 +189,14 @@ func (r *Runner) treeArchive(ctx context.Context, a magiapi.RunnerAssignment, na
 	return r.readFile(ctx, env, w+"/"+name, 64<<20)
 }
 
-// dropPlaceholders removes new empty files at the top of the copy. The
+// placeholders gives the new empty files at the top of the copy. The
 // sandbox of an agent puts empty files there to block writes to them (for
 // example .env, package.json, .npmrc), and the list changes with each
 // agent version. A real change almost never adds an empty top-level file.
-func dropPlaceholders(ctx context.Context, gitDir, tree string) error {
+func placeholders(ctx context.Context, gitDir, tree string) ([]string, error) {
 	base, err := gitCopy(ctx, gitDir, tree, "ls-tree", "--name-only", "HEAD")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	known := map[string]bool{}
 	for _, n := range strings.Split(string(base), "\n") {
@@ -198,16 +204,29 @@ func dropPlaceholders(ctx context.Context, gitDir, tree string) error {
 	}
 	entries, err := os.ReadDir(tree)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var names []string
 	for _, e := range entries {
 		if known[e.Name()] || !e.Type().IsRegular() {
 			continue
 		}
 		if info, err := e.Info(); err == nil && info.Size() == 0 {
-			if err := os.Remove(filepath.Join(tree, e.Name())); err != nil {
-				return err
-			}
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+// dropPlaceholders removes the placeholders of the copy.
+func dropPlaceholders(ctx context.Context, gitDir, tree string) error {
+	names, err := placeholders(ctx, gitDir, tree)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := os.Remove(filepath.Join(tree, n)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -285,6 +304,97 @@ func copyDiff(ctx context.Context, gitDir, work string) ([]byte, error) {
 		return nil, fmt.Errorf("the diff of the outside worker has %d bytes; the limit is %d", len(patch), workerMaxPatch)
 	}
 	return patch, nil
+}
+
+// workerLookEvery is the time between two looks at the copy of an outside
+// worker (watchCopy). Tests make it shorter.
+var workerLookEvery = 2 * time.Minute
+
+// lookCopy gives the tree of the copy now, as copyDiff sees it: with no
+// placeholders. It uses the index file index, not the index of the copy,
+// and it changes no file of the copy. So the agent can work during the
+// look, and copyDiff gives the same diff after it. The index file stays
+// from look to look: git then hashes only the files that changed.
+func lookCopy(ctx context.Context, gitDir, work, index string) (string, error) {
+	env := []string{"GIT_INDEX_FILE=" + index, "GIT_LITERAL_PATHSPECS=1"}
+	if _, err := gitCopyEnv(ctx, env, gitDir, work, "add", "-A"); err != nil {
+		return "", err
+	}
+	names, err := placeholders(ctx, gitDir, work)
+	if err != nil {
+		return "", err
+	}
+	if len(names) > 0 {
+		if _, err := gitCopyEnv(ctx, env, gitDir, work, append([]string{"rm", "-q", "--cached", "--ignore-unmatch", "--"}, names...)...); err != nil {
+			return "", err
+		}
+	}
+	tree, err := gitCopyEnv(ctx, env, gitDir, work, "write-tree")
+	return strings.TrimSpace(string(tree)), err
+}
+
+// watchCopy looks at the copy of an outside worker each workerLookEvery
+// until ctx ends. The agent writes no status line, and the stall check
+// (record 0012) stops a step with no status line for 30 minutes. When the
+// copy changed since the last look, the step gets a status line with the
+// numstat of the copy against its base: "step 2 (outside worker
+// claude-agent): 3 files changed, +120 -15". The number counts the looks
+// that found a change. With no change there is no line: a worker that
+// hangs or only reads still meets the stall limit. The number makes each
+// line different, so the repeat rule of the stall check never matches
+// these lines, and only a real change makes a line.
+func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, gitDir, work string) {
+	index := filepath.Join(gitDir, "look-index")
+	// The index of the base has the times of the files: the first look
+	// does not hash the files that did not change.
+	if b, err := os.ReadFile(filepath.Join(gitDir, "index")); err == nil {
+		os.WriteFile(index, b, 0o600)
+	}
+	b, err := gitCopy(ctx, gitDir, work, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		r.Log.Warn("the runner cannot look at the copy of the outside worker", "run", st.Run, "step", st.Step, "err", err)
+		return
+	}
+	seen := strings.TrimSpace(string(b))
+	t := time.NewTicker(workerLookEvery)
+	defer t.Stop()
+	for n := 1; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		tree, err := lookCopy(ctx, gitDir, work, index)
+		var stat []byte
+		if err == nil && tree != seen {
+			stat, err = gitCopy(ctx, gitDir, work, "diff", "--numstat", "HEAD", tree)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				// The agent can change a file during the look: the next look
+				// tries again.
+				r.Log.Debug("look at the copy of the outside worker", "run", st.Run, "step", st.Step, "err", err)
+			}
+			continue
+		}
+		if tree == seen {
+			continue
+		}
+		files, added, removed := 0, 0, 0
+		for _, l := range strings.Split(string(stat), "\n") {
+			f := strings.SplitN(l, "\t", 3)
+			if len(f) < 3 {
+				continue
+			}
+			// A binary file has "-" for the counts.
+			a, _ := strconv.Atoi(f[0])
+			d, _ := strconv.Atoi(f[1])
+			files, added, removed = files+1, added+a, removed+d
+		}
+		r.note(ctx, st, fmt.Sprintf("step %d (outside worker %s): %d files changed, +%d -%d", n, name, files, added, removed))
+		seen = tree
+		n++
+	}
 }
 
 // applyDiff applies the diff of a copy in the work directory of the task,
@@ -427,7 +537,11 @@ func (r *Runner) dropAsideCopies(now time.Time) {
 	}
 }
 
-// outsideWork does one work round with an outside worker.
+// outsideWork does one work round with an outside worker. It posts one
+// message when the worker starts. While the agent runs, watchCopy gives
+// the step a status line each time that the copy changed (each 2 minutes
+// at most), so that the stall check does not stop a worker that works.
+// At the end the step gets a note with the result of the agent.
 func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
 	// A copy that an earlier attempt of this step left has work that the
 	// tree of the task does not have yet. The copy of this attempt
@@ -496,8 +610,15 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	start := time.Now()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(cmdCtx, st, name, gitDir, work)
+	}()
 	runErr := cmd.Run()
 	endCmd()
+	// copyDiff and keepCopy work on the copy after the last look.
+	<-watched
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
