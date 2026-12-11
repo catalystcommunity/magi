@@ -372,6 +372,31 @@ class LoadRequest:
 
 
 @dataclass
+class ReleaseRequest:
+    model: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ReleaseRequest':
+        """Create instance from dictionary."""
+        return cls(model=data.get('model'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ReleaseRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class Question:
     id: str
     type: str

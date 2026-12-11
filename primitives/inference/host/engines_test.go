@@ -305,6 +305,71 @@ func TestFirstEngineStaysThroughAHold(t *testing.T) {
 	}
 }
 
+// The defect of 2026-12-11 in dev: a repair load held an engine for one
+// hour after its role went home, and the first engine had no room. release
+// ends the hold: the host stops the engine at once with no request in
+// flight, else when the request in flight ends. Then the first engine
+// starts for a request.
+func TestReleaseStopsTheEngine(t *testing.T) {
+	e, c := twoEngines(t)
+	ctx := context.Background()
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful", HoldSeconds: ptr(uint64(3600))}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	if code, kind, _ := e.ask(t, "local", ""); code != 503 || kind != "not_loaded" {
+		t.Fatalf("first engine while the load holds careful: %d %s", code, kind)
+	}
+	st, err := c.Release(ctx, api.ReleaseRequest{Model: "careful"})
+	if err != nil || st.Engines[1].State == "ready" || st.Engines[1].HoldUntilMs != nil || deref(st.Engines[1].Reason) != "released" {
+		t.Fatalf("release = %+v, %v", st, err)
+	}
+	if strings.Join(st.Models, ",") != "local" {
+		t.Fatalf("models after the release = %v", st.Models)
+	}
+	waitEngine(t, e, "careful", "off")
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine after the release: %d %s", code, model)
+	}
+
+	// A request in flight finishes first.
+	if _, err := c.Load(ctx, api.LoadRequest{Model: "careful", HoldSeconds: ptr(uint64(3600))}); err != nil {
+		t.Fatal(err)
+	}
+	waitEngine(t, e, "careful", "ready")
+	done := make(chan int, 1)
+	go func() {
+		code, _, _ := e.ask(t, "careful", "slow")
+		done <- code
+	}()
+	for i := 0; i < 200 && e.inFlight() == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if e.inFlight() != 1 {
+		t.Fatal("the slow request is not in flight")
+	}
+	if st, err = c.Release(ctx, api.ReleaseRequest{Model: "careful-notes"}); err != nil || st.Engines[1].State != "ready" || st.Engines[1].InFlight != 1 {
+		t.Fatalf("release with a request in flight = %+v, %v", st, err)
+	}
+	if code := <-done; code != 200 {
+		t.Fatalf("request in flight: %d", code)
+	}
+	if es := e.engine("careful"); es.State == "ready" || es.HoldUntilMs != nil || deref(es.Reason) != "released" {
+		t.Fatalf("engine after the request in flight: %+v", es)
+	}
+	waitEngine(t, e, "careful", "off")
+	if code, _, model := e.ask(t, "local", ""); code != 200 || model != "local" {
+		t.Fatalf("first engine after the second release: %d %s", code, model)
+	}
+	// An engine with no hold does not change.
+	if st, err = c.Release(ctx, api.ReleaseRequest{Model: "local"}); err != nil || st.Engines[0].State != "ready" {
+		t.Fatalf("release of the first engine with no hold = %+v, %v", st, err)
+	}
+	if _, err := c.Release(ctx, api.ReleaseRequest{Model: "nope"}); rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), `no model "nope" on this host`) {
+		t.Fatalf("release of an unknown model: %v", err)
+	}
+}
+
 // A load never stops an engine with a request in flight. With no room
 // next to it, the load fails with no_room and tells why; after the request
 // ended, the same load stops that engine.

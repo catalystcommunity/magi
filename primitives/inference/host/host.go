@@ -550,6 +550,40 @@ func (h *Host) Load(ctx context.Context, req api.LoadRequest) (api.Status, error
 	return st, nil
 }
 
+// Release implements InferenceService: it ends the hold of the load of
+// req.Model now. Magi releases a repair engine when its role went back to
+// its home host: else the engine keeps its memory for the rest of the
+// hold, and the first engine has no room.
+func (h *Host) Release(ctx context.Context, req api.ReleaseRequest) (api.Status, error) {
+	if err := h.allowed(ctx); err != nil {
+		return api.Status{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i, ok := h.engineOf(req.Model)
+	_, agent := h.agents[req.Model]
+	switch {
+	case agent:
+		// An agent has no engine and no hold.
+	case !ok || req.Model == "":
+		return api.Status{}, rpc.NotFound("no model %q on this host", req.Model)
+	case h.slots[i].held && h.downloadOfLocked(i) != nil:
+		// The engine does not start after the download (joinLocked).
+		h.slots[i].held = false
+		h.log.Info("release", "model", req.Model)
+	case h.slots[i].held:
+		// A request in flight moves the end of the hold to its own end
+		// (touchLocked), and the last one stops the engine (release).
+		sl := h.slots[i]
+		sl.holdFor, sl.holdUntil = 0, h.now()
+		h.endHoldLocked(i, "released")
+		h.log.Info("release", "model", req.Model, "in_flight", sl.inFlight)
+	}
+	st := h.statusLocked()
+	h.detailLocked(&st)
+	return st, nil
+}
+
 // Run samples the machine until ctx ends, then stops the engines. It also
 // hashes the model files in the background.
 func (h *Host) Run(ctx context.Context) {
@@ -669,17 +703,23 @@ func (h *Host) check(ctx context.Context) {
 	for i, sl := range h.slots {
 		switch {
 		case sl.held:
-			// The hold of a load ended: the engine stops, and its memory is
-			// free for the other engines again. An engine that waits for
-			// its file keeps its hold until the download ends.
-			if sl.inFlight == 0 && !now.Before(sl.holdUntil) && h.downloadOfLocked(i) == nil {
-				sl.held = false
-				h.stopLocked(i, "the hold ended")
-			}
+			h.endHoldLocked(i, "the hold ended")
 		case sl.cmd != nil && sl.inFlight == 0 && h.cfg.IdleStop > 0 && now.Sub(sl.lastUsed) >= h.cfg.IdleStop:
 			// A request started the engine with no load.
 			h.stopLocked(i, "idle")
 		}
+	}
+}
+
+// endHoldLocked stops engine i when the hold of its load ended and no
+// request is in flight: its memory is free for the other engines again.
+// An engine that waits for its file keeps its hold until the download
+// ends. h.mu is held.
+func (h *Host) endHoldLocked(i int, why string) {
+	sl := h.slots[i]
+	if sl.held && sl.inFlight == 0 && !h.now().Before(sl.holdUntil) && h.downloadOfLocked(i) == nil {
+		sl.held = false
+		h.stopLocked(i, why)
 	}
 }
 
@@ -1349,6 +1389,8 @@ func (h *Host) release(i int) {
 	h.slots[i].inFlight--
 	h.inFlight--
 	h.touchLocked(i)
+	// Only a released engine has a hold that ends with a request.
+	h.endHoldLocked(i, "released")
 }
 
 func refuse(w http.ResponseWriter, kind, msg string, retry int) {

@@ -90,6 +90,11 @@ type LoadRequest struct {
 	File        *LoadFile `json:"file,omitempty" yaml:"file,omitempty"`
 }
 
+// ReleaseRequest represents a structured data type
+type ReleaseRequest struct {
+	Model string `json:"model" yaml:"model"`
+}
+
 // Question represents a structured data type
 type Question struct {
 	Id          string            `json:"id" yaml:"id"`

@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Answer, DecideRequest, DecideResponse, Download, EngineStatus, Gpu, HostHelloRequest, HostHelloResponse, HostModelFileRequest, HostModelFileResponse, HostPackageRequest, HostPackageResponse, HostUpdate, LoadFile, LoadRequest, ModelFile, Question, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
+import type { Answer, DecideRequest, DecideResponse, Download, EngineStatus, Gpu, HostHelloRequest, HostHelloResponse, HostModelFileRequest, HostModelFileResponse, HostPackageRequest, HostPackageResponse, HostUpdate, LoadFile, LoadRequest, ModelFile, Question, ReleaseRequest, Status, StatusRequest, WarmRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -734,6 +734,26 @@ export function toLoadRequestCbor(v: LoadRequest): Uint8Array {
 
 export function fromLoadRequestCbor(bytes: Uint8Array): LoadRequest {
   return fromLoadRequestCborValue(decode(bytes));
+}
+
+export function toReleaseRequestCborValue(v: ReleaseRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("model", v.model);
+  return csilMap;
+}
+
+export function fromReleaseRequestCborValue(value: CborValue): ReleaseRequest {
+  return {
+    model: asString(requireKey(value, "model")),
+  };
+}
+
+export function toReleaseRequestCbor(v: ReleaseRequest): Uint8Array {
+  return encodeValue(toReleaseRequestCborValue(v));
+}
+
+export function fromReleaseRequestCbor(bytes: Uint8Array): ReleaseRequest {
+  return fromReleaseRequestCborValue(decode(bytes));
 }
 
 export function toQuestionCborValue(v: Question): CborValue {

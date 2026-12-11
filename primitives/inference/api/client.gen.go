@@ -82,6 +82,19 @@ func (c *InferenceClient) Load(ctx context.Context, req LoadRequest) (Status, er
 	return DecodeStatus(csilResp)
 }
 
+func (c *InferenceClient) Release(ctx context.Context, req ReleaseRequest) (Status, error) {
+	var csilZero Status
+	csilReq, csilErr := EncodeReleaseRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "InferenceService", "release", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeStatus(csilResp)
+}
+
 func (c *InferenceClient) Decide(ctx context.Context, req DecideRequest) (DecideResponse, error) {
 	var csilZero DecideResponse
 	csilReq, csilErr := EncodeDecideRequest(req)

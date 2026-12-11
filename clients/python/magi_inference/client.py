@@ -43,6 +43,10 @@ class InferenceClient:
         """load"""
         return Status.from_cbor(self._transport.call("InferenceService", "load", req.to_cbor()))
 
+    def release(self, req: ReleaseRequest) -> Status:
+        """release"""
+        return Status.from_cbor(self._transport.call("InferenceService", "release", req.to_cbor()))
+
     def decide(self, req: DecideRequest) -> DecideResponse:
         """decide"""
         return DecideResponse.from_cbor(self._transport.call("InferenceService", "decide", req.to_cbor()))

@@ -12,6 +12,7 @@ type InferenceService interface {
 	Status(ctx context.Context, req StatusRequest) (Status, error)
 	Warm(ctx context.Context, req WarmRequest) (Status, error)
 	Load(ctx context.Context, req LoadRequest) (Status, error)
+	Release(ctx context.Context, req ReleaseRequest) (Status, error)
 	Decide(ctx context.Context, req DecideRequest) (DecideResponse, error)
 }
 

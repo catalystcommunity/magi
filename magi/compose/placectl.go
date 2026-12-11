@@ -67,7 +67,11 @@ import (
 // home host returns and can load the model of the role with no stop of an
 // engine, the controller loads it there, with the rules and the pause of a
 // load back to an earlier model. The role stays on the repair host until
-// the model is ready at home. A further repair load does not change the
+// the model is ready at home. Then the controller releases the repair
+// engine on the repair host (InferenceService release): else its hold
+// keeps the memory for up to placeHold, and the first engine of that host
+// has no room. When a different role uses the same engine there, the
+// hold stays for that role. A further repair load does not change the
 // home host. A role that moved for a different reason (a busy host, a
 // route move) keeps its host.
 
@@ -303,7 +307,9 @@ type placeLoad struct {
 	// (home). repair: the host of the role left. moved: the model is ready
 	// on the home host, or the role goes to a later model of its route that
 	// is loaded; the round sends no load and only records the move.
-	refresh, back, home, repair, moved bool
+	// release: the role went home; the round ends the hold of pm on host,
+	// the repair host, and sends no load.
+	refresh, back, home, repair, moved, release bool
 }
 
 // placePlan is the result of the plan of one round. later are the ready
@@ -637,8 +643,18 @@ func (p *planner) plan(roles []placeRole) placePlan {
 		case on == home.host:
 			// The role is home in this round. A model that was still ready at
 			// home needed no load of the controller: the move gets a record.
-			if p.last[r.task].host != on && !home.sent {
+			was := p.last[r.task]
+			if was.host != on && !home.sent {
 				out.loads = append(out.loads, placeLoad{role: r.task, host: on, pm: *pm, reason: fmt.Sprintf("back to its host %s after the repair", on), moved: true})
+			}
+			// The repair engine serves no role now: its hold ends. uses has
+			// each role of this round, also those that a load places.
+			rh, rpm := p.hosts[was.host], p.routeModel(roles, magiapi.AdminRolePlacement{Role: r.task, Model: ptr(was.model)})
+			if was.host == on || rh == nil || rpm == nil {
+				continue
+			}
+			if e, ok := engineFor(rh.st.Status, rpm.Model); ok && e.HoldUntilMs != nil && rh.uses[e.Model] == 0 {
+				out.loads = append(out.loads, placeLoad{role: r.task, host: was.host, pm: *rpm, reason: fmt.Sprintf("the role went back to its host %s", on), release: true})
 			}
 			continue
 		case h == nil || (pm.Pin != "" && pm.Pin != home.host):
@@ -921,6 +937,15 @@ func (s *System) placeRound(ctx context.Context, tell func(context.Context, stri
 	var moves []magiapi.AdminPlacementMove
 	for _, l := range plan.loads {
 		var err error
+		if l.release {
+			if err = ih.placeRelease(ctx, l); err != nil {
+				// The hold ends at its time.
+				s.Log.Warn("placement: release", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason, "err", err)
+			} else {
+				s.Log.Info("placement: release", "role", l.role, "model", l.pm.Name, "host", l.host, "reason", l.reason)
+			}
+			continue
+		}
 		if !l.moved {
 			err = ih.placeLoad(ctx, l)
 		}
@@ -1054,18 +1079,34 @@ func (ih *InferenceHosts) placeLoad(ctx context.Context, l placeLoad) error {
 		return fmt.Errorf("a different load runs on %s", l.host)
 	}
 	defer lock.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, ih.wait())
-	defer cancel()
 	req, err := inferenceapi.EncodeLoadRequest(inferenceapi.LoadRequest{Model: l.pm.Model, HoldSeconds: ptr(uint64(placeHold.Seconds())), File: l.pm.File})
 	if err != nil {
 		return err
 	}
-	// The key of the hosts, never a token of the context.
-	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(l.host), "load", req)
+	return ih.placeCall(ctx, l.host, "load", req)
+}
+
+// placeRelease ends the hold of the engine of l.pm on l.host. The host
+// stops the engine when no request is in flight.
+func (ih *InferenceHosts) placeRelease(ctx context.Context, l placeLoad) error {
+	req, err := inferenceapi.EncodeReleaseRequest(inferenceapi.ReleaseRequest{Model: l.pm.Model})
 	if err != nil {
 		return err
 	}
-	ih.note(l.host, st)
+	return ih.placeCall(ctx, l.host, "release", req)
+}
+
+// placeCall calls op of the controller on host, and keeps the status of
+// the answer.
+func (ih *InferenceHosts) placeCall(ctx context.Context, host, op string, req []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, ih.wait())
+	defer cancel()
+	// The key of the hosts, never a token of the context.
+	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(host), op, req)
+	if err != nil {
+		return err
+	}
+	ih.note(host, st)
 	return nil
 }
 

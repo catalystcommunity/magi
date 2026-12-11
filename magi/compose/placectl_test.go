@@ -1360,15 +1360,24 @@ func (f *engineHost) restart() {
 // repair loaded its model on b, next to the model of the librarian. When a
 // returns and can load the model with no stop, the controller loads it
 // there. The role stays on b, and b serves the decisions, until the model
-// is ready on a. Then the role goes home. The controller does not renew
-// the hold of the repair model on b, and that model serves no role: a load
-// for the librarian can stop it.
+// is ready on a. Then the role goes home. The defect of 2026-12-11 in
+// dev: the hold of the repair model on b lasted up to one hour, and the
+// first engine of b had no room. The controller releases the repair model
+// on b when the role went home, and the log tells it.
 func TestPlacementControllerGoesBackToItsHost(t *testing.T) {
 	a := newEngineHost(24000, eng("dec", "ready", 4400))
 	b := newEngineHost(16000, eng("gemma", "ready", 10400), eng("dec", "off", 4400))
 	a.polls, b.polls = 1000, 1000
 	cat := newRoleCatalog(ctlModel("dec", 4400), ctlModel("gemma", 10400)).role("decide", "dec").role("librarian", "gemma")
 	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	var log strings.Builder
+	var mu sync.Mutex
+	c.sys.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil))
+	releases := func() string {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return strings.Join(b.releases, ",")
+	}
 	if p := c.round(0); rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" {
 		t.Fatalf("roles: %s", rolesText(p))
 	}
@@ -1424,11 +1433,56 @@ func TestPlacementControllerGoesBackToItsHost(t *testing.T) {
 	if use != 0 {
 		t.Fatalf("the repair model on b serves a role of importance %d", use)
 	}
-	// Less than 30 minutes of the hold of the repair model are left: it
-	// gets no load, and the controller does not stop it.
+	b.mu.Lock()
+	repair := b.engines[1]
+	b.mu.Unlock()
+	mu.Lock()
+	text := log.String()
+	mu.Unlock()
+	if releases() != "dec" || repair.State != "off" || deref(repair.Reason) != "released" ||
+		!strings.Contains(text, `msg="placement: release" role=decide model=dec host=b reason="the role went back to its host a"`) {
+		t.Fatalf("after the role went home: releases %q, repair model %+v, log:\n%s", releases(), repair, text)
+	}
+	// The repair model gets no load and no second release.
 	p = c.round(15 * time.Minute)
-	if c.loads() != "a: dec; b: dec" || b.engines[1].State != "ready" || rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" || len(p.Moves) != 2 {
-		t.Fatalf("loads %s, repair model %s, roles %s, moves %d", c.loads(), b.engines[1].State, rolesText(p), len(p.Moves))
+	if c.loads() != "a: dec; b: dec" || releases() != "dec" || rolesText(p) != "decide(100) ready dec@a; librarian(20) ready gemma@b" || len(p.Moves) != 2 {
+		t.Fatalf("loads %s, releases %q, roles %s, moves %d", c.loads(), releases(), rolesText(p), len(p.Moves))
+	}
+}
+
+// A different role that uses the repair model keeps its hold: when decide
+// goes home, the librarian stays on the repair engine of b, and the
+// controller does not release it.
+func TestPlacementControllerKeepsTheHoldOfAnotherRole(t *testing.T) {
+	a := newEngineHost(24000, eng("dec", "ready", 4400))
+	b := newEngineHost(16000, eng("dec", "off", 4400))
+	a.polls, b.polls = 1000, 1000
+	cat := newRoleCatalog(ctlModel("dec", 4400)).role("decide", "dec").role("librarian", "dec")
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, cat)
+	if p := c.round(0); rolesText(p) != "decide(100) ready dec@a; librarian(20) ready dec@a" {
+		t.Fatalf("roles: %s", rolesText(p))
+	}
+	a.setDown(true)
+	c.round(time.Minute)
+	c.round(61 * time.Second)
+	b.set("dec", "ready")
+	b.mu.Lock()
+	b.engines[0].HoldUntilMs = ptr(uint64(c.clock().Add(time.Hour).UnixMilli()))
+	b.mu.Unlock()
+	if p := c.round(time.Minute); c.loads() != "a: ; b: dec" || rolesText(p) != "decide(100) ready dec@b; librarian(20) ready dec@b" {
+		t.Fatalf("after the repair: loads %s, roles %s", c.loads(), rolesText(p))
+	}
+	a.restart()
+	if c.round(time.Minute); c.loads() != "a: dec; b: dec" {
+		t.Fatalf("the return of a: loads %s", c.loads())
+	}
+	a.set("dec", "ready")
+	p := c.round(time.Minute)
+	b.mu.Lock()
+	released, repair := slices.Clone(b.releases), b.engines[0]
+	b.mu.Unlock()
+	if rolesText(p) != "decide(100) ready dec@a; librarian(20) ready dec@b" || len(released) != 0 || repair.State != "ready" || repair.HoldUntilMs == nil {
+		t.Fatalf("after decide went home: roles %s, releases %v, repair model %+v", rolesText(p), released, repair)
 	}
 }
 
