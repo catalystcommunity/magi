@@ -40,7 +40,10 @@ import (
 //
 // A host that leaves while it served a role that then has no loaded model
 // is an incident (decision record 0015); so is a decision role with no GPU
-// model. The loads of the controller are the repair.
+// model. A decision role that has no GPU model because its host left is a
+// part of the incident of the host, with the reason: one event gives one
+// notice. When that incident ends and the role still has no model, the
+// role gets its own incident. The loads of the controller are the repair.
 //
 // A role on a later model of its route goes back to an earlier one: the
 // controller loads the earliest model before it that a host can load with
@@ -1269,20 +1272,33 @@ func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, lef
 			continue
 		}
 		slices.Sort(lost)
+		// A decision role with no GPU model gets no incident of its own
+		// while this one is open: one event, one notice. Its reason is here.
+		named := slices.Clone(lost)
+		for i, role := range lost {
+			if v := state[role]; decisionRole(role) && v.State == "none" {
+				named[i] += " (" + deref(v.Reason) + ")"
+			}
+		}
 		pc.open(&placeIncident{subject: "inference/" + h, since: now, roles: lost,
-			message: fmt.Sprintf("Inference host %s left (%s). Roles with no loaded model: %s.", h, left[h], strings.Join(lost, ", "))})
+			message: fmt.Sprintf("Inference host %s left (%s). Roles with no loaded model: %s.", h, left[h], strings.Join(named, ", "))})
 	}
 	for h := range reports {
 		pc.hosts[h] = true
 	}
 	// A decision role with no GPU model. After a start, the hosts connect
-	// in the first minutes.
+	// in the first minutes. An open incident that has the role (its own,
+	// or the incident of a host that left) tells it already. When that
+	// incident ends and the role still has no model, the next round opens
+	// the incident of the role.
 	if pc.first.IsZero() {
 		pc.first = now
 	}
 	if now.Sub(pc.first) >= claimOutage {
 		for _, v := range roles {
-			if !decisionRole(v.Role) || v.State != "none" || pc.openIncident("role/"+v.Role) != nil {
+			if !decisionRole(v.Role) || v.State != "none" || slices.ContainsFunc(pc.incidents, func(inc *placeIncident) bool {
+				return inc.ended.IsZero() && slices.Contains(inc.roles, v.Role)
+			}) {
 				continue
 			}
 			pc.open(&placeIncident{subject: "role/" + v.Role, since: now, roles: []string{v.Role},
@@ -1340,17 +1356,6 @@ func (pc *placeState) open(inc *placeIncident) {
 		}
 	}
 	pc.incidents = keep
-}
-
-// openIncident gives the incident of subject that did not end, or nil.
-// pc.mu is held.
-func (pc *placeState) openIncident(subject string) *placeIncident {
-	for _, inc := range pc.incidents {
-		if inc.subject == subject && inc.ended.IsZero() {
-			return inc
-		}
-	}
-	return nil
 }
 
 // placeNotices tells the admins each new incident and each end, one

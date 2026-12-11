@@ -972,6 +972,84 @@ func TestPlacementControllerIncidentInTheLookup(t *testing.T) {
 	}
 }
 
+// The event of 2026-12-10 in dev: host nas left while it served decide,
+// and no other host has an engine of its model. That is one incident, the
+// incident of the host with the reason of the role, and each admin gets
+// one notice. A decision role that no host can load from the start keeps
+// its own incident. When the incident of the host ends and decide then has
+// no model, decide gets its own incident and notice.
+func TestPlacementControllerHostLeavesIsOneIncident(t *testing.T) {
+	nas := newEngineHost(24000, eng("dec", "ready", 4000))
+	gpu := newEngineHost(24000, eng("gemma", "off", 9000))
+	cat := newRoleCatalog(ctlModel("dec", 4000), ctlModel("gemma", 9000), ctlModel("adapter", 4000)).
+		role("decide", "dec").role("decide.host", "adapter")
+	c := ctlEnv(t, map[string]*engineHost{"nas": nas, "gpu": gpu}, cat)
+	admins := []string{"user:admin@example.local", "user:kim@example.local", "user:lee@example.local"}
+	c.sys.Cfg.Admins = admins
+	// told checks that each admin got one notice of the new ones, with the
+	// urgency and the text, and that no other notice came.
+	seen := 0
+	told := func(step, urgency, text string) {
+		t.Helper()
+		ns := c.notices[seen:]
+		seen = len(c.notices)
+		if len(ns) != len(admins) {
+			t.Fatalf("%s: %d notices, want one for each of %d admins: %+v", step, len(ns), len(admins), ns)
+		}
+		for i, n := range ns {
+			if n.urgency != urgency || !strings.Contains(n.text, text) || !strings.HasSuffix(n.key, "/"+admins[i]) {
+				t.Fatalf("%s: notice %+v, want urgency %s and %q", step, n, urgency, text)
+			}
+		}
+	}
+	if p := c.round(0); rolesText(p) != "decide(100) ready dec@nas; decide.host(100) none @" || len(p.Incidents) != 0 {
+		t.Fatalf("roles %s, incidents %+v", rolesText(p), p.Incidents)
+	}
+	// A different cause: no host can load the model of decide.host.
+	p := c.round(3 * time.Minute)
+	if len(p.Incidents) != 1 || p.Incidents[0].Subject != "role/decide.host" {
+		t.Fatalf("incidents %+v", p.Incidents)
+	}
+	told("no model from the start", "high", "No GPU model of the decision role decide.host can be placed: adapter: no host has an engine for it.")
+
+	nas.setDown(true)
+	c.round(time.Minute)
+	p = c.round(61 * time.Second)
+	if rolesText(p) != "decide(100) none @; decide.host(100) none @" {
+		t.Fatalf("roles after nas left: %s", rolesText(p))
+	}
+	hostMsg := "Inference host nas left (no report for 2 minutes). Roles with no loaded model: decide (dec: no host has an engine for it)."
+	if len(p.Incidents) != 2 || p.Incidents[0].Subject != "inference/nas" || p.Incidents[0].Message != hostMsg || p.Incidents[1].Subject != "role/decide.host" {
+		t.Fatalf("incidents after nas left: %+v", p.Incidents)
+	}
+	told("nas left", "high", hostMsg)
+	// The next round opens no incident of the role while the incident of
+	// the host is open.
+	if p = c.round(time.Minute); len(p.Incidents) != 2 || len(c.notices) != seen {
+		t.Fatalf("incidents %+v, notices %+v", p.Incidents, c.notices[seen:])
+	}
+
+	// nas returns with its model ready: the incident of the host ends.
+	nas.setDown(false)
+	p = c.round(time.Minute)
+	if rolesText(p) != "decide(100) ready dec@nas; decide.host(100) none @" || len(p.Incidents) != 2 ||
+		p.Incidents[0].Subject != "inference/nas" || p.Incidents[0].EndedMs == nil || p.Incidents[1].EndedMs != nil {
+		t.Fatalf("roles %s, incidents %+v", rolesText(p), p.Incidents)
+	}
+	told("nas returned", "low", "The incident: "+hostMsg)
+
+	// The incident of the host ended, and decide has no model again: its
+	// own incident opens, with its own notice.
+	nas.mu.Lock()
+	nas.busy = "process vrserver"
+	nas.mu.Unlock()
+	p = c.round(time.Minute)
+	if len(p.Incidents) != 3 || p.Incidents[0].Subject != "role/decide" || p.Incidents[0].EndedMs != nil {
+		t.Fatalf("incidents after the end of the host incident: %+v", p.Incidents)
+	}
+	told("decide has no model after the end", "high", "No GPU model of the decision role decide can be placed: dec: nas is busy.")
+}
+
 // lockedWriter writes to w under mu.
 type lockedWriter struct {
 	mu *sync.Mutex

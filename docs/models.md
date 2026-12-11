@@ -415,6 +415,15 @@ for 2 minutes. A shorter break moves nothing.
   with the subject `role/<task>`. The controller does not record it in
   the first 3 minutes after the start of Magi: the hosts connect in that
   time.
+- A decision role can have no GPU model because its host left. Then the
+  controller does not open an incident `role/<task>` while the incident
+  of the host is open. It adds the reason to the incident of the host,
+  for example "Roles with no loaded model: decide (gemma-4-e4b-decide:
+  no host has an engine for it)." Thus one event gives one notice to
+  each admin.
+- When the incident of the host ends and the role still has no GPU
+  model, the controller opens the incident `role/<task>` in the next
+  round. Magi sends a notice for it.
 - Magi sends a notice to the admins for each incident ("A part of Magi
   is not healthy", urgency high), with the repair. It sends one more
   notice when the incident ends ("A part of Magi is healthy again",
