@@ -38,6 +38,19 @@ when the check or the review starts, and when an operation starts after 3
 minutes with no line. Before that, the check stopped three tasks of a
 slow model (41 tokens/s) while their review ran.
 
+An outside worker (record 0023) writes no status line. Before
+2026-12-11 the check stopped two outside workers after 30 minutes with
+no line, and both changes were complete. Now the runner looks at the
+copy of the worker each 2 minutes. When the copy changed since the last
+look, the runner writes a status line with the numstat of the copy
+against its base, for example "step 3 (outside worker claude-agent): 3
+files changed, +120 -15". The number counts the lines, so these lines
+never repeat: the repeat rule does not stop a worker that changes the
+same files. When the copy did not change, the runner writes no line. A
+worker that hangs, or that only reads, still meets the time limit. The
+look uses an index of its own, so the diff of the copy stays the same
+(`watchCopy` in `magi/runner/worker.go`).
+
 The time of a quiet task starts when the check first sees the step with
 a worker, because a step can wait in the queue of a runner.
 
@@ -86,6 +99,8 @@ code change.
 Tests: `TestStallCheckStopsATaskThatRepeats`,
 `TestStallCheckStopsAQuietTask`, `TestStallCheckStopsAQuestion`,
 `TestStallCheckAsksTheRunnerFirst`,
+`TestStallCheckOutsideWorkerLinesAreNoRepeat`,
+`TestOutsideWorkerChangesGiveStatusLines` (the runner),
 `TestStopRequestEndsTheApprenticeAndCompletesTheStep` (the runner),
 `TestFailedCheckTellsThePerson`, and `TestQueueChildTellsTheError`.
 
