@@ -46,10 +46,20 @@ look, the runner writes a status line with the numstat of the copy
 against its base, for example "step 3 (outside worker claude-agent): 3
 files changed, +120 -15". The number counts the lines, so these lines
 never repeat: the repeat rule does not stop a worker that changes the
-same files. When the copy did not change, the runner writes no line. A
-worker that hangs, or that only reads, still meets the time limit. The
-look uses an index of its own, so the diff of the copy stays the same
-(`watchCopy` in `magi/runner/worker.go`).
+same files. The look uses an index of its own, so the diff of the copy
+stays the same (`watchCopy` in `magi/runner/worker.go`).
+
+On 2026-12-12 the check stopped a worker that changed 21 files and then
+ran the slow checks and the tests for 30 minutes with no change of a
+file. Now the runner also reads the event stream of the worker on its
+standard output (Claude Code with `--output-format stream-json
+--verbose`, Codex with `exec --json`) and counts the tool calls. A look
+writes a line when the copy changed or when the count of tool calls rose
+since the last line, for example "step 4 (outside worker
+claude-opus-5-5-agent): 21 files changed, +459 -31; 57 tool calls, last
+Bash". With no change and no new tool call, the runner writes no line. A
+worker that hangs still meets the time limit. When the check stops a
+worker, the last note has the turns and the tool calls of the stream.
 
 The time of a quiet task starts when the check first sees the step with
 a worker, because a step can wait in the queue of a runner.

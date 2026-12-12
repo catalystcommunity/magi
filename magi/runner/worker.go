@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -95,7 +96,7 @@ func (r *Runner) outsideWorker(a magiapi.RunnerAssignment) (string, Worker, erro
 }
 
 // workerResult is what the agent reports at the end: its last message, and
-// the numbers that Claude Code gives in its JSON output.
+// the numbers that Claude Code gives in its result event.
 type workerResult struct {
 	Summary string
 	Turns   int
@@ -103,20 +104,214 @@ type workerResult struct {
 	IsError bool
 }
 
-// parseWorkerResult reads the output of the agent: the JSON object of
-// Claude Code ("result", "num_turns", "total_cost_usd", "is_error"), or the
-// plain text of the last message (Codex writes it to {out}).
+// parseWorkerResult reads the output of the agent: the event stream of
+// Claude Code (stream-json, one JSON object on each line; the last event of
+// type "result" has "result", "num_turns", "total_cost_usd", "is_error"),
+// one such JSON object, or the plain text of the last message (Codex
+// writes it to {out}). A stream with no result event (the agent was
+// stopped) gives no summary: its events are not a message.
 func parseWorkerResult(body []byte) workerResult {
-	var j struct {
+	type event struct {
+		Type    string  `json:"type"`
 		Result  *string `json:"result"`
 		Turns   int     `json:"num_turns"`
 		Cost    float64 `json:"total_cost_usd"`
 		IsError bool    `json:"is_error"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(body), &j) == nil && j.Result != nil {
-		return workerResult{Summary: strings.TrimSpace(*j.Result), Turns: j.Turns, Cost: j.Cost, IsError: j.IsError}
+	parse := func(l []byte) (event, bool) {
+		var e event
+		l = bytes.TrimSpace(l)
+		return e, len(l) > 0 && l[0] == '{' && json.Unmarshal(l, &e) == nil
+	}
+	if e, ok := parse(body); ok && e.Result != nil {
+		return workerResult{Summary: strings.TrimSpace(*e.Result), Turns: e.Turns, Cost: e.Cost, IsError: e.IsError}
+	}
+	lines := bytes.Split(bytes.TrimSpace(body), []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		if e, ok := parse(lines[i]); ok && e.Type == "result" && e.Result != nil {
+			return workerResult{Summary: strings.TrimSpace(*e.Result), Turns: e.Turns, Cost: e.Cost, IsError: e.IsError}
+		}
+	}
+	// The plain text of a message can have a JSON line in it, but it
+	// seldom ends with an event.
+	if e, ok := parse(lines[len(lines)-1]); ok && e.Type != "" {
+		return workerResult{}
 	}
 	return workerResult{Summary: strings.TrimSpace(string(body))}
+}
+
+// Bounds of the memory of a workerStream. An event line longer than
+// streamMaxLine is not read (a tool call with a large file in it); the
+// rest of the stream is.
+const (
+	streamMaxLine = 4 << 20
+	streamTail    = 64 << 10
+)
+
+// workerStream reads the standard output of an outside worker while it
+// runs, one event on each line: Claude Code with "--output-format
+// stream-json --verbose", Codex with "exec --json". It counts the tool
+// calls and the turns, and it keeps only the last result event and the
+// end of the output, not all events: an agent can work for hours.
+// watchCopy reads the counts during the run; a nil stream has no counts.
+type workerStream struct {
+	mu      sync.Mutex
+	line    []byte
+	skip    bool // the current line is longer than streamMaxLine
+	events  int
+	tools   int
+	turns   int
+	last    string // the name of the last tool
+	message string // the id of the last assistant message of Claude Code
+	open    map[string]bool
+	result  []byte
+	tail    []byte
+}
+
+func (s *workerStream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tail = append(s.tail, p...)
+	if len(s.tail) > streamTail {
+		s.tail = append(s.tail[:0], s.tail[len(s.tail)-streamTail:]...)
+	}
+	for rest := p; len(rest) > 0; {
+		i := bytes.IndexByte(rest, '\n')
+		part := rest
+		if i >= 0 {
+			part, rest = rest[:i], rest[i+1:]
+		} else {
+			rest = nil
+		}
+		if !s.skip {
+			if len(s.line)+len(part) > streamMaxLine {
+				s.line, s.skip = s.line[:0], true
+			} else {
+				s.line = append(s.line, part...)
+			}
+		}
+		if i >= 0 {
+			if !s.skip {
+				s.event(s.line)
+			}
+			s.line, s.skip = s.line[:0], false
+		}
+	}
+	return len(p), nil
+}
+
+// end reads the last line when it has no newline.
+func (s *workerStream) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.skip && len(s.line) > 0 {
+		s.event(s.line)
+	}
+	s.line, s.skip = nil, false
+}
+
+// event reads one line of the stream. A line that is not a JSON event
+// counts nothing.
+func (s *workerStream) event(line []byte) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' {
+		return
+	}
+	var e struct {
+		Type    string `json:"type"`
+		Message struct {
+			ID      string `json:"id"`
+			Content []struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			} `json:"content"`
+		} `json:"message"`
+		Item struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			Tool string `json:"tool"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(line, &e) != nil || e.Type == "" {
+		return
+	}
+	s.events++
+	switch e.Type {
+	case "result":
+		// Claude Code: the result of the agent.
+		s.result = append(s.result[:0], line...)
+	case "assistant":
+		// Claude Code gives the blocks of one message in events with the
+		// same id: the id counts the turns.
+		if e.Message.ID == "" || e.Message.ID != s.message {
+			s.turns++
+			s.message = e.Message.ID
+		}
+		for _, c := range e.Message.Content {
+			if c.Type == "tool_use" {
+				s.tools++
+				s.last = c.Name
+			}
+		}
+	case "turn.started":
+		// Codex.
+		s.turns++
+	case "item.started", "item.completed":
+		// Codex: an item that started counts once, at its start. Some items
+		// (a file change) only complete.
+		switch e.Item.Type {
+		case "command_execution", "file_change", "mcp_tool_call", "web_search":
+		default:
+			return
+		}
+		if s.open == nil {
+			s.open = map[string]bool{}
+		}
+		if e.Type == "item.completed" && s.open[e.Item.ID] {
+			delete(s.open, e.Item.ID)
+			return
+		}
+		if e.Type == "item.started" && e.Item.ID != "" {
+			s.open[e.Item.ID] = true
+		}
+		s.tools++
+		s.last = firstNonEmpty(e.Item.Tool, e.Item.Type)
+	}
+}
+
+// counts gives the tool calls, the name of the last tool, and the turns.
+func (s *workerStream) counts() (tools int, last string, turns int) {
+	if s == nil {
+		return 0, "", 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tools, s.last, s.turns
+}
+
+// isStream tells if the output had JSON events.
+func (s *workerStream) isStream() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.events > 0
+}
+
+// output gives what parseWorkerResult needs of the output: the last result
+// event, or else the end of the output.
+func (s *workerStream) output() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.result != nil {
+		return append([]byte(nil), s.result...)
+	}
+	return append([]byte(nil), s.tail...)
+}
+
+// text gives the end of the output, for an error message.
+func (s *workerStream) text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.tail)
 }
 
 // workerTask is the text that the agent gets on standard input: the rules,
@@ -346,14 +541,18 @@ func lookCopy(ctx context.Context, gitDir, work, index string) (string, error) {
 // watchCopy looks at the copy of an outside worker each workerLookEvery
 // until ctx ends. The agent writes no status line, and the stall check
 // (record 0012) stops a step with no status line for 30 minutes. When the
-// copy changed since the last look, the step gets a status line with the
-// numstat of the copy against its base: "step 2 (outside worker
-// claude-agent): 3 files changed, +120 -15". The number counts the looks
-// that found a change. With no change there is no line: a worker that
-// hangs or only reads still meets the stall limit. The number makes each
-// line different, so the repeat rule of the stall check never matches
-// these lines, and only a real change makes a line.
-func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, gitDir, work string) {
+// copy changed since the last line, or the count of tool calls of the
+// event stream rose, the step gets a status line with the numstat of the
+// copy against its base and the counts of the stream: "step 2 (outside
+// worker claude-agent): 3 files changed, +120 -15; 57 tool calls, last
+// Bash". A worker that runs the tests for a long time changes no file, but
+// it calls tools. The number counts the lines. With no change and no new
+// tool call there is no line: a worker that hangs still meets the stall
+// limit. Only real progress makes a line, and the counts make it
+// different from the line before, so the repeat rule of the stall check
+// does not stop a worker that works. s is nil for a worker with no event
+// stream: then only a change of the copy makes a line.
+func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, gitDir, work string, s *workerStream) {
 	index := filepath.Join(gitDir, "look-index")
 	// The index of the base has the times of the files: the first look
 	// does not hash the files that did not change.
@@ -369,12 +568,15 @@ func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, git
 	t := time.NewTicker(workerLookEvery)
 	defer t.Stop()
 	failed := false
+	// The numstat and the tool calls of the last line.
+	files, added, removed, shown := 0, 0, 0, 0
 	for n := 1; ; {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+		tools, last, _ := s.counts()
 		tree, err := lookCopy(ctx, gitDir, work, index)
 		var stat []byte
 		if err == nil && tree != seen {
@@ -383,33 +585,48 @@ func (r *Runner) watchCopy(ctx context.Context, st magiapi.RunnerStep, name, git
 		if err != nil {
 			if ctx.Err() == nil {
 				// The agent can change a file during the look: the next look
-				// tries again. A look that always fails gives no status line,
-				// and the stall check stops the worker: the first failure is
-				// a warning, so that the log shows its cause.
+				// tries again. A look that always fails gives no line for a
+				// change of the copy, and with no tool calls the stall check
+				// stops the worker: the first failure is a warning, so that
+				// the log shows its cause.
 				level := slog.LevelDebug
 				if !failed {
 					level, failed = slog.LevelWarn, true
 				}
 				r.Log.Log(ctx, level, "look at the copy of the outside worker", "run", st.Run, "step", st.Step, "err", err)
 			}
-			continue
-		}
-		if tree == seen {
-			continue
-		}
-		files, added, removed := 0, 0, 0
-		for _, l := range strings.Split(string(stat), "\n") {
-			f := strings.SplitN(l, "\t", 3)
-			if len(f) < 3 {
+			if ctx.Err() != nil || tools <= shown {
 				continue
 			}
-			// A binary file has "-" for the counts.
-			a, _ := strconv.Atoi(f[0])
-			d, _ := strconv.Atoi(f[1])
-			files, added, removed = files+1, added+a, removed+d
+			// The tool calls are progress also when the look failed: the
+			// line has the numstat of the last line.
+			tree = seen
 		}
-		r.note(ctx, st, fmt.Sprintf("step %d (outside worker %s): %d files changed, +%d -%d", n, name, files, added, removed))
-		seen = tree
+		if tree == seen && tools <= shown {
+			continue
+		}
+		if tree != seen {
+			files, added, removed = 0, 0, 0
+			for _, l := range strings.Split(string(stat), "\n") {
+				f := strings.SplitN(l, "\t", 3)
+				if len(f) < 3 {
+					continue
+				}
+				// A binary file has "-" for the counts.
+				a, _ := strconv.Atoi(f[0])
+				d, _ := strconv.Atoi(f[1])
+				files, added, removed = files+1, added+a, removed+d
+			}
+		}
+		line := fmt.Sprintf("step %d (outside worker %s): %d files changed, +%d -%d", n, name, files, added, removed)
+		if tools > 0 {
+			line += fmt.Sprintf("; %d tool calls", tools)
+			if last != "" {
+				line += ", last " + last
+			}
+		}
+		r.note(ctx, st, line)
+		seen, shown = tree, tools
 		n++
 	}
 }
@@ -555,9 +772,11 @@ func (r *Runner) dropAsideCopies(now time.Time) {
 }
 
 // outsideWork does one work round with an outside worker. It posts one
-// message when the worker starts. While the agent runs, watchCopy gives
-// the step a status line each time that the copy changed (each 2 minutes
-// at most), so that the stall check does not stop a worker that works.
+// message when the worker starts. While the agent runs, the runner reads
+// its event stream (workerStream), and watchCopy gives the step a status
+// line each time that the copy changed or the agent called tools (each 2
+// minutes at most), so that the stall check does not stop a worker that
+// works.
 // At the end the step gets a note with the result of the agent.
 func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
 	// A copy that an earlier attempt of this step left has work that the
@@ -624,16 +843,18 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = work, env
 	cmd.Stdin = strings.NewReader(workerTask(a, firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"])))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	stdout := &workerStream{}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	start := time.Now()
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		r.watchCopy(cmdCtx, st, name, gitDir, work)
+		r.watchCopy(cmdCtx, st, name, gitDir, work, stdout)
 	}()
 	runErr := cmd.Run()
 	endCmd()
+	stdout.end()
 	// copyDiff and keepCopy work on the copy after the last look.
 	<-watched
 	if ctx.Err() != nil {
@@ -641,10 +862,16 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	}
 	body, err := os.ReadFile(out)
 	if err != nil || len(bytes.TrimSpace(body)) == 0 {
-		// A command with no option for a result file prints the result.
-		body = stdout.Bytes()
+		// Claude Code prints its result event in the stream. A command
+		// with no option for a result file prints the result.
+		body = stdout.output()
 	}
 	res := parseWorkerResult(body)
+	// A stopped agent writes no result: the stream has the counts.
+	tools, _, turns := stdout.counts()
+	if res.Turns == 0 {
+		res.Turns = turns
+	}
 	stopped := ""
 	select {
 	case stopped = <-stopWhy:
@@ -657,10 +884,10 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	why := ""
 	switch {
 	case stopped != "":
-		why = "Magi stopped the outside worker: " + stopped
+		why = fmt.Sprintf("Magi stopped the outside worker after %d turns, %d tool calls: %s", res.Turns, tools, stopped)
 	case runErr != nil:
 		why = fmt.Sprintf("the outside worker failed after %s: %v: %s", time.Since(start).Round(time.Second), runErr,
-			tail(stderr.String()+stdout.String(), 500))
+			tail(stderr.String()+stdout.text(), 500))
 	case res.IsError:
 		why = "the outside worker reported an error: " + tail(res.Summary, 500)
 	}
@@ -679,7 +906,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		summary = why + ". The work goes to the checks."
 	}
 	outputs := map[string]string{"apprentice.summary": tail(summary, 4000), "apprentice.steps": strconv.Itoa(res.Turns),
-		"apprentice.status": "done", "apprentice.tool_calls": "0", "apprentice.worker": name,
+		"apprentice.status": "done", "apprentice.tool_calls": strconv.Itoa(tools), "apprentice.worker": name,
 		"apprentice.blocked": "", "apprentice.guard_stop": ""}
 	if why != "" {
 		// Not a guard stop: a failed check gives the worker a new round,
@@ -691,9 +918,13 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		cost = fmt.Sprintf(" (cost $%.3f)", res.Cost)
 		outputs["apprentice.cost_usd"] = fmt.Sprintf("%.3f", res.Cost)
 	}
+	calls := ""
+	if stdout.isStream() {
+		calls = fmt.Sprintf(", %d tool calls", tools)
+	}
 	files := len(numstatFiles(patch))
-	r.note(ctx, st, fmt.Sprintf("The outside worker %s ended after %s, %d turns%s, %d files changed: %s",
-		name, time.Since(start).Round(time.Second), res.Turns, cost, files, tail(summary, 600)))
+	r.note(ctx, st, fmt.Sprintf("The outside worker %s ended after %s, %d turns%s%s, %d files changed: %s",
+		name, time.Since(start).Round(time.Second), res.Turns, calls, cost, files, tail(summary, 600)))
 	return Result{Outcome: "done", Outputs: outputs}, nil
 }
 

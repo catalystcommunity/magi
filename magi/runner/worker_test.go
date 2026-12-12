@@ -81,6 +81,110 @@ func TestParseWorkerResult(t *testing.T) {
 	}
 }
 
+// claudeEvents is a stream of Claude Code (stream-json --verbose): two
+// turns with three tool calls, the blocks of a message in events of their
+// own, and the result.
+const claudeEvents = `{"type":"system","subtype":"init","session_id":"s1","tools":["Bash","Read"]}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"I look first."}]}}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"a.go"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"package a"}]}}
+{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","id":"tu_2","name":"Edit","input":{}},{"type":"tool_use","id":"tu_3","name":"Bash","input":{"command":"go test ./..."}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_3","content":"ok"}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.75,"result":"Added the flag.\nThe tests pass."}
+`
+
+// The result of Claude Code is the last result event of its stream. A
+// stopped agent has no result event: its events are not a summary. The
+// plain text of Codex in {out} stays, also with a JSON line in it.
+func TestParseWorkerResultStream(t *testing.T) {
+	if got := parseWorkerResult([]byte(claudeEvents)); got != (workerResult{Summary: "Added the flag.\nThe tests pass.", Turns: 2, Cost: 0.75}) {
+		t.Errorf("claude stream: %+v", got)
+	}
+	failed := claudeEvents + `{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":3,"result":"too many turns"}` + "\n"
+	if got := parseWorkerResult([]byte(failed)); got != (workerResult{Summary: "too many turns", Turns: 3, IsError: true}) {
+		t.Errorf("the last result event: %+v", got)
+	}
+	stopped := claudeEvents[:strings.Index(claudeEvents, `{"type":"result"`)]
+	if got := parseWorkerResult([]byte(stopped)); got != (workerResult{}) {
+		t.Errorf("a stream with no result: %+v", got)
+	}
+	text := "I added the event.\n{\"type\":\"result\"}\nThe tests pass.\n"
+	if got := parseWorkerResult([]byte(text)); got.Summary != strings.TrimSpace(text) || got.Turns != 0 {
+		t.Errorf("plain text with a JSON line: %+v", got)
+	}
+}
+
+// The stream counts the tool calls and turns of Claude Code and Codex
+// from writes that end anywhere in a line. It keeps only the last result
+// and the end of the output, and it skips a line that is too long.
+func TestWorkerStreamCounts(t *testing.T) {
+	s := &workerStream{}
+	for b := []byte(claudeEvents); len(b) > 0; {
+		n := min(len(b), 37)
+		if _, err := s.Write(b[:n]); err != nil {
+			t.Fatal(err)
+		}
+		b = b[n:]
+	}
+	if tools, last, turns := s.counts(); tools != 3 || last != "Bash" || turns != 2 {
+		t.Errorf("claude: %d tool calls, last %q, %d turns; want 3, Bash, 2", tools, last, turns)
+	}
+	if got := parseWorkerResult(s.output()); got.Summary != "Added the flag.\nThe tests pass." || got.Turns != 2 {
+		t.Errorf("the result of the stream: %+v", got)
+	}
+
+	codex := `{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"look"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"bash -lc ls","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc ls","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"a.go","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"s","tool":"search","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Done."}}
+{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}`
+	c := &workerStream{}
+	c.Write([]byte(codex))
+	// An item counts at its start, and its completion does not count again.
+	c.Write([]byte("\n" + `{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","tool":"search","status":"completed"}}` + "\n"))
+	if tools, last, turns := c.counts(); tools != 3 || last != "search" || turns != 1 {
+		t.Errorf("codex: %d tool calls, last %q, %d turns; want 3, search, 1", tools, last, turns)
+	}
+	// The last line has no newline: end reads it.
+	c.Write([]byte(`{"type":"item.completed","item":{"id":"item_5","type":"file_change","status":"completed"}}`))
+	if tools, _, _ := c.counts(); tools != 3 {
+		t.Errorf("codex before the end: %d tool calls; want 3", tools)
+	}
+	c.end()
+	if tools, last, _ := c.counts(); tools != 4 || last != "file_change" {
+		t.Errorf("codex after the end: %d tool calls, last %q; want 4, file_change", tools, last)
+	}
+	if got := parseWorkerResult(c.output()); got != (workerResult{}) {
+		t.Errorf("a codex stream is no summary: %+v", got)
+	}
+
+	// A tool call with a large file in it is longer than the limit: the
+	// stream skips it, keeps a bounded tail, and reads the next line.
+	b := &workerStream{}
+	big := `{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Write","input":{"content":"` +
+		strings.Repeat("x", streamMaxLine) + `"}}]}}` + "\n"
+	for i := 0; i < len(big); i += 1 << 16 {
+		b.Write([]byte(big[i:min(len(big), i+1<<16)]))
+	}
+	b.Write([]byte(`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Bash","input":{}}]}}` + "\n"))
+	if tools, last, turns := b.counts(); tools != 1 || last != "Bash" || turns != 1 {
+		t.Errorf("after a long line: %d tool calls, last %q, %d turns; want 1, Bash, 1", tools, last, turns)
+	}
+	if n := len(b.output()); n > streamTail || cap(b.line) > streamMaxLine+1<<16 {
+		t.Errorf("the stream keeps %d bytes of output and a line buffer of %d", n, cap(b.line))
+	}
+}
+
+// toolEvent is a shell line that prints an event of Claude Code with one
+// tool call in the message id.
+func toolEvent(id, tool string) string {
+	return `echo '{"type":"assistant","message":{"id":"` + id + `","content":[{"type":"tool_use","id":"tu_` + id + `","name":"` + tool + `","input":{}}]}}'`
+}
+
 // fakeWorker is an agent command: it keeps the task and the files that it
 // sees, runs body in its directory, and prints Claude Code JSON.
 func fakeWorker(t *testing.T, body string, exit int) ([]string, string) {
@@ -354,6 +458,222 @@ func TestOutsideWorkerWithNoChangeGivesNoStatusLine(t *testing.T) {
 	}
 }
 
+// waitStepLines waits until the fake Magi has n status lines of looks.
+func waitStepLines(t *testing.T, fake *fakeMagi, n int) []string {
+	t.Helper()
+	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		lines := stepNotes(fake)
+		if len(lines) >= n {
+			return lines
+		}
+		if time.Since(start) > time.Minute {
+			t.Fatalf("status lines: %q; want %d", lines, n)
+		}
+	}
+}
+
+// New tool calls in the event stream give a status line also with no
+// change of the copy. Looks with no new tool call and no change give no
+// line, so each line differs from the line before. A change of the copy
+// with no new tool call gives a line.
+func TestWatchCopyToolCallsGiveStatusLines(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	work, gitDir := baseCopy(t)
+	s := &workerStream{}
+	wctx, stop := context.WithCancel(context.Background())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, s)
+	}()
+	// Events with no tool call are no progress.
+	s.Write([]byte(`{"type":"system","subtype":"init"}` + "\n" + `{"type":"assistant","message":{"id":"m0","content":[{"type":"text","text":"I look."}]}}` + "\n"))
+	time.Sleep(10 * workerLookEvery)
+	if lines := stepNotes(fake); len(lines) != 0 {
+		t.Fatalf("status lines with no tool call: %q", lines)
+	}
+	s.Write([]byte(`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Read","input":{}}]}}` + "\n"))
+	waitStepLines(t, fake, 1)
+	s.Write([]byte(`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Read","input":{}},{"type":"tool_use","name":"Bash","input":{}}]}}` + "\n"))
+	waitStepLines(t, fake, 2)
+	time.Sleep(10 * workerLookEvery)
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitStepLines(t, fake, 3)
+	time.Sleep(10 * workerLookEvery)
+	stop()
+	<-watched
+	want := []string{
+		"step 1 (outside worker claude-agent): 0 files changed, +0 -0; 1 tool calls, last Read",
+		"step 2 (outside worker claude-agent): 0 files changed, +0 -0; 3 tool calls, last Bash",
+		"step 3 (outside worker claude-agent): 1 files changed, +1 -1; 3 tool calls, last Bash",
+	}
+	if lines := stepNotes(fake); !slices.Equal(lines, want) {
+		t.Errorf("status lines = %q; want %q", lines, want)
+	}
+}
+
+// A look that fails does not hide new tool calls: the line has the
+// numstat of the line before.
+func TestWatchCopyToolCallsGiveLinesWhenTheLookFails(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	work, gitDir := baseCopy(t)
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &workerStream{}
+	wctx, stop := context.WithCancel(context.Background())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, s)
+	}()
+	waitStepLines(t, fake, 1)
+	// A file with content is no placeholder: the add reads it and fails.
+	unreadable(t, filepath.Join(work, "locked.txt"), []byte("secret\n"))
+	time.Sleep(10 * workerLookEvery)
+	s.Write([]byte(`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{}}]}}` + "\n"))
+	waitStepLines(t, fake, 2)
+	time.Sleep(10 * workerLookEvery)
+	stop()
+	<-watched
+	want := []string{
+		"step 1 (outside worker claude-agent): 1 files changed, +1 -1",
+		"step 2 (outside worker claude-agent): 1 files changed, +1 -1; 1 tool calls, last Bash",
+	}
+	if lines := stepNotes(fake); !slices.Equal(lines, want) {
+		t.Errorf("status lines = %q; want %q", lines, want)
+	}
+}
+
+// An outside worker that runs tools for longer than the look interval and
+// changes no file gets status lines with rising counts, so the stall check
+// does not stop it. The end note and the outputs have the counts of the
+// stream.
+func TestOutsideWorkerToolCallsGiveStatusLines(t *testing.T) {
+	fastLooks(t)
+	r, vars, seen, fake := workerSetup(t, "here=$(dirname \"$0\")\n"+
+		toolEvent("m1", "Read")+"\n"+
+		"while [ ! -f \"$here/second\" ]; do sleep 0.02; done\n"+
+		toolEvent("m2", "Bash")+"\n"+
+		"while [ ! -f \"$here/end\" ]; do sleep 0.02; done", 0, nil)
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars}
+	type result struct {
+		res Result
+		err error
+	}
+	ended := make(chan result, 1)
+	go func() {
+		res, err := r.work(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"})
+		ended <- result{res, err}
+	}()
+	want := []string{
+		"step 1 (outside worker claude-agent): 0 files changed, +0 -0; 1 tool calls, last Read",
+		"step 2 (outside worker claude-agent): 0 files changed, +0 -0; 2 tool calls, last Bash",
+	}
+	if lines := waitStepLines(t, fake, 1); !slices.Equal(lines, want[:1]) {
+		t.Fatalf("status lines after the first tool call: %q", lines)
+	}
+	// Looks with no new tool call give no line.
+	time.Sleep(10 * workerLookEvery)
+	if lines := stepNotes(fake); len(lines) != 1 {
+		t.Fatalf("status lines with no new tool call: %q", lines)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(seen), "second"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitStepLines(t, fake, 2)
+	time.Sleep(10 * workerLookEvery)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(seen), "end"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := <-ended
+	if got.err != nil || got.res.Outcome != "done" {
+		t.Fatalf("%+v, %v", got.res, got.err)
+	}
+	if lines := stepNotes(fake); !slices.Equal(lines, want) {
+		t.Errorf("status lines = %q; want %q", lines, want)
+	}
+	// The result event of the stream gives the summary and the turns.
+	if got.res.Outputs["apprentice.tool_calls"] != "2" || got.res.Outputs["apprentice.steps"] != "7" ||
+		got.res.Outputs["apprentice.summary"] != "Wrote the greeting." {
+		t.Errorf("outputs = %v", got.res.Outputs)
+	}
+	if !hasNote(fake.notes, ", 7 turns, 2 tool calls (cost $0.500), 0 files changed: Wrote the greeting.") {
+		t.Errorf("notes = %q", fake.notes)
+	}
+}
+
+// A worker with events but no tool call and no change gives no status
+// line: a worker that hangs still meets the stall limit.
+func TestOutsideWorkerWithNoToolCallGivesNoStatusLine(t *testing.T) {
+	fastLooks(t)
+	res, err, _, _, _, fake := workWithWorker(t, `echo '{"type":"system","subtype":"init"}'`+"\nsleep 1", 0, nil)
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if lines := stepNotes(fake); len(lines) != 0 {
+		t.Errorf("status lines of a worker with no tool call: %q", lines)
+	}
+}
+
+// Magi stops an outside worker (the stall check). The stopped agent
+// writes no result, so the note and the outputs have the counts of its
+// stream, not "0 turns". With no change the error has the counts.
+func TestStoppedOutsideWorkerHasTheCountsOfTheStream(t *testing.T) {
+	for _, c := range []struct {
+		name, change string
+	}{
+		{"with a change", "printf 'hello there\\n' > greeting.txt\n"},
+		{"with no change", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, vars, seen, fake := workerSetup(t, c.change+
+				toolEvent("m1", "Read")+"\n"+toolEvent("m2", "Edit")+"\n"+toolEvent("m2", "Bash")+"\n"+
+				": > \"$(dirname \"$0\")/ready\"\nsleep 600", 0, nil)
+			ctx, asked := withStopAsk(context.Background())
+			type result struct {
+				res Result
+				err error
+			}
+			ended := make(chan result, 1)
+			go func() {
+				res, err := r.work(ctx, magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars},
+					magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"})
+				ended <- result{res, err}
+			}()
+			waitForFile(t, filepath.Join(filepath.Dir(seen), "ready"))
+			// The shell can print the events after it made the file.
+			time.Sleep(200 * time.Millisecond)
+			asked.ask("the apprentice wrote no status line for 30m15s (the limit is 30m0s)")
+			var got result
+			select {
+			case got = <-ended:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the worker did not stop")
+			}
+			stopped := "Magi stopped the outside worker after 2 turns, 3 tool calls: the apprentice wrote no status line for 30m15s"
+			if c.change == "" {
+				if got.err == nil || !strings.Contains(got.err.Error(), stopped) {
+					t.Fatalf("a stop with no change: %+v, %v", got.res, got.err)
+				}
+				return
+			}
+			out := got.res.Outputs
+			if got.err != nil || out["apprentice.status"] != "stopped" || out["apprentice.steps"] != "2" || out["apprentice.tool_calls"] != "3" ||
+				!strings.Contains(out["apprentice.summary"], stopped) {
+				t.Fatalf("%+v, %v", got.res, got.err)
+			}
+			if !hasNote(fake.notes, ", 2 turns, 3 tool calls, 1 files changed: "+stopped) {
+				t.Errorf("notes = %q", fake.notes)
+			}
+		})
+	}
+}
+
 // The looks at a copy (with no sandbox, as the agent works in it) write
 // only their own index: the index of the copy stays, and copyDiff gives
 // the change with no placeholders.
@@ -370,7 +690,7 @@ func TestWatchCopyKeepsTheIndexOfTheCopy(t *testing.T) {
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, nil)
 	}()
 	waitLines := func(n int) {
 		t.Helper()
@@ -493,7 +813,7 @@ func TestWatchCopyLeavesUnreadablePlaceholdersOut(t *testing.T) {
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, nil)
 	}()
 	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -560,7 +880,7 @@ func TestWatchCopyWarnsAtTheFirstLookError(t *testing.T) {
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, nil)
 	}()
 	for start := time.Now(); strings.Count(logs.String(), "level=DEBUG") < 3; time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > time.Minute {
