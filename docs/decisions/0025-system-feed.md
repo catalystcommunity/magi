@@ -51,12 +51,34 @@ Today each part and each role of Magi is `high`. Code uses the class for:
 - a placement incident: a role has no model and no repair;
 - an outage of the call watch.
 
+A loss that Magi repairs is not yet a loss that needs the person. Thus a
+loss notice waits for a repair that Magi runs, for no more than
+`repairWait` (5 minutes) in `magi/compose/loss.go`:
+
+- Placement: while the controller runs a load, or a load waits for its
+  host, for each role of an open incident, the first notice of the
+  incident waits. When the repair ends in time, the feed gets one entry
+  with urgency `low` that tells the incident and the repair, and no
+  notice of the end. When a load of the repair fails, when no repair is
+  possible, or when the wait ends, the notice has the loss class.
+- Health: when the health model restarts a part or starts a rollback,
+  the `unhealthy` incident gets an entry with urgency `low` that tells
+  the action. The loss notice goes only when no `recovered` incident of
+  the part comes in `repairWait` after the action. When the model selects
+  `person`, the loss notice goes at once.
+
 ## Reason
 
 Before this record, Magi posted these notices in the conversation of
 `persona:engineering`. That persona is for the work of the person, not
 for the health of Magi. Each notice of Magi about itself made noise in
 that conversation, and the persona read it as part of the conversation.
+
+On 2026-12-12 in dev, the host `lab-nas` left. Each admin got a `high`
+notice at once, but the repair load on a different host started in the
+same round, and the role was ready 22 seconds later. A notice about a
+loss that Magi repairs is noise. Thus the loss notice waits for the
+repair.
 
 One urgency for each kind of notice did not tell what is at risk. A
 restart that worked was `normal` and interrupted the person for no
@@ -71,6 +93,9 @@ entry.
   `primitives/conversation/server`.
 - The callers above post in the feed, with the urgency of the loss.
   Done: `magi/compose/loss.go`.
+- A loss notice waits for a repair that Magi runs, at most `repairWait`.
+  Done: `placeNotices` in `magi/compose/placectl.go` and
+  `healthIncidents` in `magi/compose/health.go`.
 - The web app shows the feed as its own entry next to the personas,
   read-only, the newest first, with the urgency of each notice. Done:
   `SystemFeed` in `magi/web/src/conversation.tsx`.

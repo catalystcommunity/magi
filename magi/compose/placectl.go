@@ -44,6 +44,10 @@ import (
 // part of the incident of the host, with the reason: one event gives one
 // notice. When that incident ends and the role still has no model, the
 // role gets its own incident. The loads of the controller are the repair.
+// The first notice of an incident waits while the repair runs, at most
+// repairWait: a repair that ends in time is one low entry of the system
+// feed. A repair that fails, no repair, or the end of the wait gives the
+// notice with the loss class of the incident (loss.go).
 //
 // A role on a later model of its route goes back to an earlier one: the
 // controller loads the earliest model before it that a host can load with
@@ -210,6 +214,10 @@ type placeIncident struct {
 	// roles had no loaded model at the start of the incident.
 	roles  []string
 	repair []string
+	// repairing: in the last round, each role of the incident with no
+	// loaded model had a load that runs or waits for its host, and no load
+	// for it failed. The first notice waits for the repair (repairWait).
+	repairing bool
 	// told: the admins got the notice; toldEnd: the notice of its end.
 	told, toldEnd bool
 }
@@ -1400,11 +1408,14 @@ func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, lef
 		}
 	}
 	// The loads of this round repair the open incidents; an incident ends
-	// when each of its roles has a loaded model.
+	// when each of its roles has a loaded model. A role that loads, or that
+	// waits for a host that loads a different model, has a repair that
+	// runs, unless its load of this round failed.
 	for _, inc := range pc.incidents {
 		if !inc.ended.IsZero() {
 			continue
 		}
+		failed := map[string]bool{}
 		for _, mv := range moves {
 			if !slices.Contains(inc.roles, mv.Role) {
 				continue
@@ -1412,12 +1423,17 @@ func (s *System) notePlacement(now time.Time, reports map[string]hostStatus, lef
 			line := fmt.Sprintf("load %s on %s for %s", mv.Model, mv.Host, mv.Role)
 			if mv.Error != nil {
 				line += " failed: " + *mv.Error
+				failed[mv.Role] = true
 			}
 			inc.repair = append(inc.repair, line)
 		}
 		if !slices.ContainsFunc(inc.roles, func(r string) bool { return state[r].State != "ready" }) {
 			inc.ended = now
 		}
+		inc.repairing = !slices.ContainsFunc(inc.roles, func(r string) bool {
+			st := state[r].State
+			return failed[r] || (st != "ready" && st != "loading" && st != "waiting")
+		})
 	}
 	// A role with no model now keeps the place where it was served last:
 	// the reason of its next load names it.
@@ -1491,7 +1507,8 @@ func (pc *placeState) open(inc *placeIncident) {
 	pc.incidents = keep
 }
 
-// placeNotices tells the admins each new incident and each end, and each
+// placeNotices tells the admins each new incident and each end (after
+// the wait for a repair that runs, see placeIncident.repairing), and each
 // role that runs on a later model of its route for more than laterAfter and
 // its return to its first model, one notice for each. A notice that an
 // admin did not get goes again in the next round; its key stops a second
@@ -1517,24 +1534,26 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 		}
 		id := fmt.Sprintf("%s@%d", inc.subject, inc.since.UnixMilli())
 		switch {
+		case !inc.told && inc.ended.IsZero() && inc.repairing && pc.at.Sub(inc.since) < repairWait:
+			// A loss that the loads of the controller repair is not yet a
+			// loss that needs the person: the first notice waits for the
+			// repair.
+		case !inc.told && !inc.ended.IsZero():
+			// The repair ended before the first notice: it happened. This
+			// one entry tells the incident and the repair, and no notice of
+			// the end follows.
+			ns = append(ns, notice{what: "health-placement", id: id, title: "Magi repaired a part of itself", urgency: happened,
+				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair,
+				told: func() { inc.told, inc.toldEnd = true, true }})
 		case !inc.told:
-			// A role with no model and no repair is a loss. An incident that
-			// a load repaired before its first notice happened.
-			urgency := happened
-			if inc.ended.IsZero() {
-				subjects := []string{inc.subject}
-				for _, r := range inc.roles {
-					subjects = append(subjects, "role/"+r)
-				}
-				urgency = lossUrgency(subjects...)
+			// A role with no model and no repair, a repair that failed, or a
+			// repair that did not end in repairWait is a loss.
+			subjects := []string{inc.subject}
+			for _, r := range inc.roles {
+				subjects = append(subjects, "role/"+r)
 			}
-			ns = append(ns, notice{what: "health-placement", id: id, title: incidentNotices["unhealthy"].title, urgency: urgency, text: inc.message + "\n" + repair,
-				told: func() {
-					inc.told = true
-					// An incident that ended before its first notice needs no
-					// second one: the first has the repair.
-					inc.toldEnd = !inc.ended.IsZero()
-				}})
+			ns = append(ns, notice{what: "health-placement", id: id, title: incidentNotices["unhealthy"].title, urgency: lossUrgency(subjects...), text: inc.message + "\n" + repair,
+				told: func() { inc.told = true }})
 		case !inc.ended.IsZero() && !inc.toldEnd:
 			ns = append(ns, notice{what: "health-placement-back", id: id, title: incidentNotices["recovered"].title, urgency: happened,
 				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair, told: func() { inc.toldEnd = true }})

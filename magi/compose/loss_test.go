@@ -189,12 +189,15 @@ func TestCallWatchPagesForAPagePart(t *testing.T) {
 
 // A placement incident: a role with no model and no repair has the class
 // of the role. An incident that a load repaired before its first notice
-// happened: a low entry.
+// happened: a low entry. The first notice of an incident whose repair runs
+// waits, at most repairWait.
 func TestPlacementNoticeUrgency(t *testing.T) {
 	withLossClass(t, "role/security", "page")
 	sys, _, _ := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
 	now := time.Now()
+	sys.placing.at = now
 	sys.placing.incidents = []*placeIncident{
+		{subject: "inference/c", since: now.Add(-repairWait + time.Second), roles: []string{"security"}, message: "Inference host c left.", repairing: true},
 		{subject: "role/security", since: now, roles: []string{"security"}, message: "No GPU model of the decision role security can be placed."},
 		{subject: "inference/a", since: now.Add(-time.Minute), roles: []string{"decide"}, message: "Inference host a left.", ended: now, repair: []string{"load dec on b for decide"}},
 		{subject: "role/decide.host", since: now.Add(-2 * time.Minute), roles: []string{"decide.host"}, message: "No GPU model of the decision role decide.host can be placed."},
@@ -204,7 +207,7 @@ func TestPlacementNoticeUrgency(t *testing.T) {
 		got = append(got, n)
 		return nil
 	})
-	// The oldest incident first.
+	// The oldest incident first. The incident of host c waits.
 	if len(got) != 3 {
 		t.Fatalf("notices = %+v", got)
 	}
@@ -212,5 +215,19 @@ func TestPlacementNoticeUrgency(t *testing.T) {
 		if got[i].urgency != want {
 			t.Errorf("notice %d = %+v, want urgency %s", i, got[i], want)
 		}
+	}
+	if got[1].title != "Magi repaired a part of itself" {
+		t.Errorf("entry of the repair = %+v", got[1])
+	}
+	// The wait for the repair of host c ends: the notice has the class of
+	// the role.
+	sys.placing.at = now.Add(time.Second)
+	got = nil
+	sys.placeNotices(context.Background(), func(_ context.Context, _ string, n callNotice) error {
+		got = append(got, n)
+		return nil
+	})
+	if len(got) != 1 || got[0].urgency != "page" || !strings.Contains(got[0].text, "Inference host c left.") {
+		t.Fatalf("notices after the wait = %+v", got)
 	}
 }

@@ -303,9 +303,12 @@ func TestPlacementControllerFirstPlacement(t *testing.T) {
 // A host leaves (no report for 2 minutes): its roles have no loaded model,
 // which is an incident. The controller loads the models on the other host
 // at once, one load at a time, and the incident records the repair. When
-// each role has a loaded model, the incident ends. The host comes back
-// with the models loaded: the roles go back to their home host with no
-// load.
+// each role has a loaded model, the incident ends. The first notice waits
+// for the repair: the repair ends in repairWait, so the admin gets one low
+// entry that tells the incident and the repair, and no high notice (dev,
+// 2026-12-12: lab-nas left, the repair was ready 22 s later). The host
+// comes back with the models loaded: the roles go back to their home host
+// with no load.
 func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 	a := newEngineHost(48000, eng("dec", "ready", 4000), eng("gemma", "ready", 9000))
 	b := newEngineHost(24000, eng("dec", "off", 4000), eng("gemma", "off", 9000))
@@ -340,15 +343,16 @@ func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 		strings.Join(inc.Repair, "|") != "load dec on b for decide" {
 		t.Fatalf("incident %+v", inc)
 	}
-	if len(c.notices) != 1 || c.notices[0].urgency != "high" || c.notices[0].title != "A part of Magi is not healthy" ||
-		!strings.Contains(c.notices[0].text, "Inference host a left (no report for 2 minutes)") || !strings.Contains(c.notices[0].text, "Repair: load dec on b for decide.") ||
-		!strings.HasSuffix(c.notices[0].key, "/user:admin@example.local") {
-		t.Fatalf("notices %+v", c.notices)
+	if len(c.notices) != 0 {
+		t.Fatalf("a notice while the repair runs: %+v", c.notices)
 	}
 	b.set("dec", "ready")
 	p = c.round(time.Minute)
 	if c.loads() != "a: ; b: dec,gemma" || p.Moves[0].Reason != "host a left: no report for 2 minutes" {
 		t.Fatalf("loads %s, moves %+v", c.loads(), p.Moves)
+	}
+	if len(c.notices) != 0 {
+		t.Fatalf("a notice while the repair runs: %+v", c.notices)
 	}
 	b.set("gemma", "ready")
 	p = c.round(time.Minute)
@@ -356,8 +360,10 @@ func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 	if inc.EndedMs == nil || strings.Join(inc.Repair, "|") != "load dec on b for decide|load gemma on b for persona-turn" {
 		t.Fatalf("incident after the repair %+v", inc)
 	}
-	if len(c.notices) != 2 || c.notices[1].urgency != "low" || c.notices[1].title != "A part of Magi is healthy again" ||
-		!strings.Contains(c.notices[1].text, "load gemma on b for persona-turn") {
+	if len(c.notices) != 1 || c.notices[0].urgency != "low" || c.notices[0].title != "Magi repaired a part of itself" ||
+		!strings.Contains(c.notices[0].text, "Inference host a left (no report for 2 minutes)") ||
+		!strings.Contains(c.notices[0].text, "Repair: load dec on b for decide; load gemma on b for persona-turn.") ||
+		!strings.HasSuffix(c.notices[0].key, "/user:admin@example.local") {
 		t.Fatalf("notices %+v", c.notices)
 	}
 	// The host comes back with its models loaded: the roles go back to it
@@ -376,8 +382,64 @@ func TestPlacementControllerHostLeavesAndComesBack(t *testing.T) {
 			t.Fatalf("moves %+v", p.Moves)
 		}
 	}
-	if len(p.Incidents) != 1 || len(c.notices) != 2 {
+	if len(p.Incidents) != 1 || len(c.notices) != 1 {
 		t.Fatalf("incidents %+v, notices %d", p.Incidents, len(c.notices))
+	}
+}
+
+// A repair that fails, or that does not end in repairWait, is a loss: the
+// first notice has the loss class of the incident. A role with the class
+// "page" pages when its repair fails.
+func TestPlacementControllerLossAfterTheRepair(t *testing.T) {
+	// leave lets host a leave, and runs the rounds until the incident opens.
+	leave := func(c *ctlTest, a *engineHost) magiapi.AdminPlacement {
+		t.Helper()
+		if p := c.round(0); rolesText(p) != "decide(100) ready dec@a" {
+			t.Fatalf("roles: %s", rolesText(p))
+		}
+		a.setDown(true)
+		c.round(time.Minute)
+		p := c.round(61 * time.Second)
+		if len(p.Incidents) != 1 || p.Incidents[0].Subject != "inference/a" {
+			t.Fatalf("incidents %+v", p.Incidents)
+		}
+		return p
+	}
+
+	// The load of the repair fails: the page goes at once.
+	withLossClass(t, "role/decide", "page")
+	a := newEngineHost(24000, eng("dec", "ready", 4000))
+	b := newEngineHost(24000, eng("dec", "off", 4000))
+	b.fail = "disk full on /models"
+	c := ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec"))
+	leave(c, a)
+	if len(c.notices) != 1 || c.notices[0].urgency != "page" || c.notices[0].title != "A part of Magi is not healthy" ||
+		!strings.Contains(c.notices[0].text, "Repair: load dec on b for decide failed: ") {
+		t.Fatalf("notices after a failed repair: %+v", c.notices)
+	}
+
+	// The load of the repair does not end in repairWait: the notice has the
+	// class of the role when the wait ends. The end of the incident is a low
+	// entry.
+	delete(lossClasses, "role/decide")
+	a = newEngineHost(24000, eng("dec", "ready", 4000))
+	b = newEngineHost(24000, eng("dec", "off", 4000))
+	b.polls = 1000
+	c = ctlEnv(t, map[string]*engineHost{"a": a, "b": b}, newRoleCatalog(ctlModel("dec", 4000)).role("decide", "dec"))
+	if p := leave(c, a); rolesText(p) != "decide(100) loading dec@b" || len(c.notices) != 0 {
+		t.Fatalf("roles %s, notices %+v", rolesText(p), c.notices)
+	}
+	if c.round(repairWait - time.Second); len(c.notices) != 0 {
+		t.Fatalf("a notice before the end of the wait: %+v", c.notices)
+	}
+	c.round(time.Second)
+	if len(c.notices) != 1 || c.notices[0].urgency != "high" || !strings.Contains(c.notices[0].text, "Repair: load dec on b for decide.") {
+		t.Fatalf("notices at the end of the wait: %+v", c.notices)
+	}
+	b.set("dec", "ready")
+	c.round(time.Minute)
+	if len(c.notices) != 2 || c.notices[1].urgency != "low" || c.notices[1].title != "A part of Magi is healthy again" {
+		t.Fatalf("notices after the end: %+v", c.notices)
 	}
 }
 

@@ -1,6 +1,9 @@
 package compose
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // The urgency of a notice of Magi about itself follows the risk: what is
 // lost when nobody acts now? (docs/decisions/0025-system-feed.md)
@@ -17,6 +20,11 @@ import "strings"
 //     model of a route, an app update) is an entry in the system feed with
 //     urgency "low" (happened). It is never "normal" or "high".
 //
+// A loss that Magi repairs is not yet a loss that needs the person. The
+// loss notice waits for a repair that Magi runs, at most repairWait: a
+// repair that ends in time is a low entry, and a repair that fails or does
+// not end in time gives the loss notice.
+//
 // lossClasses is the one place that gives each thing that can raise a
 // health notice its loss class: the urgency of its notice when it is lost
 // and Magi cannot repair it. A key is a subject of an incident
@@ -30,6 +38,11 @@ var lossClasses = map[string]string{
 	"inference/": "high", // an inference host that left while it served roles
 	"role/":      "high", // a model role (placement)
 }
+
+// repairWait is the longest time that a loss notice waits for a repair
+// that Magi runs: the loads of the placement controller, or the restart or
+// rollback of the health model. A variable for the tests.
+var repairWait = 5 * time.Minute
 
 // happened is the urgency of a notice about a thing that happened and
 // needs no action.

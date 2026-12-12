@@ -24,6 +24,11 @@ func (c *feedConv) ListDevices(context.Context, conversationapi.ListDevicesReque
 	return conversationapi.ListDevicesResponse{Devices: c.devices}, nil
 }
 
+// GetPersona finds no persona: the feed has none.
+func (c *feedConv) GetPersona(_ context.Context, r conversationapi.GetPersonaRequest) (conversationapi.Persona, error) {
+	return conversationapi.Persona{}, rpc.NotFound("no persona %s", r.Id)
+}
+
 func (c *feedConv) ListNotices(_ context.Context, r conversationapi.ListNoticesRequest) (conversationapi.ListNoticesResponse, error) {
 	c.mu.Lock()
 	c.listed = r.Persona

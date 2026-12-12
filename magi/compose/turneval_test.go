@@ -911,7 +911,7 @@ func TestNoticeWithKeyIsNotRepeated(t *testing.T) {
 		}
 		return len(res.Notices)
 	}
-	if err := s.incidentNotice(ctx, owner, inc, ""); err != nil || count() != 1 {
+	if err := s.incidentNotice(ctx, owner, incidentNote{inc: inc}); err != nil || count() != 1 {
 		t.Fatalf("first send: %v, %d notices", err, count())
 	}
 	res, _ := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(owner)})
@@ -929,11 +929,11 @@ func TestNoticeWithKeyIsNotRepeated(t *testing.T) {
 	repeatMargin = 50 * time.Millisecond
 	defer func() { repeatMargin = old }()
 	time.Sleep(200 * time.Millisecond)
-	if err := s.incidentNotice(ctx, owner, inc, ""); err != nil || count() != 1 {
+	if err := s.incidentNotice(ctx, owner, incidentNote{inc: inc}); err != nil || count() != 1 {
 		t.Fatalf("second send: %v, %d notices", err, count())
 	}
 	inc.Seq = 8
-	if err := s.incidentNotice(ctx, owner, inc, ""); err != nil || count() != 2 {
+	if err := s.incidentNotice(ctx, owner, incidentNote{inc: inc}); err != nil || count() != 2 {
 		t.Fatalf("another incident: %v, %d notices", err, count())
 	}
 }
