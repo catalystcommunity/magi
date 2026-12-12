@@ -27,6 +27,22 @@ Contract: `contracts/conversation.csil`. Service: `ConversationService`.
 | `claim-unclassified`, `mark-classified` | Work queue of a classifier, with a lease. |
 | `annotate`, `list-annotations` | Records about an utterance, such as an interpretation log. |
 | `import-legacy` | Copies the chats of the earlier model into streams. Needs `conversation:admin`. |
+| `notify`, `wait-notices`, `deliver-notice`, `ack-notice`, `list-notices` | Notices to the devices of a person (`docs/attention.md`). With `persona`, `list-notices` gives only the notices of that persona or of the system feed, the newest first. |
+
+## The system feed
+
+The system feed is one stream for each person, with the reserved subject
+`system:magi` in the place of the persona. Magi posts its own notices
+there (author kind `system`, author `magi`).
+
+- `post` in the feed accepts only author kind `system`. Thus no person
+  and no persona writes in it.
+- `list-personas` does not list `system:magi`. `put-persona` refuses an
+  id that starts with `system:`.
+- The schema makes the row of `system:magi` in `personas`, because a
+  stream refers to a persona. The row never shares.
+- `open-stream`, `list-utterances`, `notify`, and `list-notices` work for
+  the feed as for a persona.
 
 ## Access
 

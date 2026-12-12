@@ -3,8 +3,9 @@
 // relates to, and the view shows those links under the message.
 import { createSignal, createEffect, createRoot, onCleanup } from "solid-js";
 import { For, Show, aria } from "./flow.ts";
-import type { Message, MessageLink } from "../../../clients/typescript/magi/types.gen.ts";
-import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, store, fail, errText, time, day, shortDay, who } from "./api.ts";
+import type { Message, MessageLink, Notice } from "../../../clients/typescript/magi/types.gen.ts";
+import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, route, store, fail, errText, time, day, shortDay, who, SYSTEM_FEED } from "./api.ts";
+import { tray } from "./attention.ts";
 import { speak, speaking, word, unlock, interrupt, ack } from "./speech.ts";
 import { handsFree, hearing, startListening, stopListening } from "./listen.ts";
 
@@ -318,17 +319,63 @@ export function PersonaList() {
   return <div class="rail-inner">
     <nav class="personas" aria-label="Personas">
       <For each={personas}>{(p) =>
-        <button class={() => "persona" + (p.id === persona() ? " active" : "")} onClick={() => { go("talk"); openStream(p.id); }}>
+        <button class={() => "persona" + (p.id === persona() && route().view !== "feed" ? " active" : "")} onClick={() => { go("talk"); openStream(p.id); }}>
           <span class="persona-dot" />
           <span class="persona-name">{p.name}</span>
           {p.sharing === "public" ? <span class="persona-note">household</span> : ""}
         </button>}
       </For>
+      <button class={() => "persona feed-entry" + (route().view === "feed" ? " active" : "")} onClick={() => go("feed")}>
+        <span class="persona-dot" />
+        <span class="persona-name">{personaName(SYSTEM_FEED)}</span>
+        <span class="persona-note">read only</span>
+      </button>
     </nav>
     <form class="search" role="search" onSubmit={(e: SubmitEvent) => { e.preventDefault(); const v = q!.value.trim(); if (v) { go("talk"); search(v); } }}>
       <input ref={(el: HTMLInputElement) => (q = el)} type="search" placeholder="Search what was said" aria-label="Search what was said" />
     </form>
   </div>;
+}
+
+// The words for the urgency of a notice.
+const urgencyText: Record<string, string> = { page: "Page", high: "High", normal: "Normal", low: "Low" };
+
+// SystemFeed shows the notices of Magi about its own health, the newest
+// first, with the urgency of each. It is read-only: the person does not
+// write in it, and no persona answers in it.
+export function SystemFeed() {
+  const [items, setItems] = createSignal<Notice[] | null>(null);
+  const [error, setError] = createSignal("");
+  const load = () => magi.listNotices({ persona: SYSTEM_FEED, limit: 200 })
+    .then((r) => { setItems(r.notices); setError(""); }, (e) => setError(errText(e)));
+  // A new notice comes to the tray first: read the feed again then, and
+  // each minute for the notices that the tray did not get.
+  createEffect(() => { tray(); load(); });
+  const t = setInterval(load, 60_000);
+  onCleanup(() => clearInterval(t));
+  return <section class="page feed" aria-label="Magi system">
+    <header class="page-head">
+      <div>
+        <h1>{personaName(SYSTEM_FEED)}</h1>
+        <p class="stream-note">Magi tells about its own health here. Nobody answers here.</p>
+      </div>
+    </header>
+    <Show when={error}><p class="error">Could not read the feed: {error}</p></Show>
+    <Show when={() => items() === null && !error()}><p class="quiet">Loading.</p></Show>
+    <Show when={() => items() !== null && items()!.length === 0}><p class="empty">Magi told nothing about its health yet.</p></Show>
+    <ol class="feed-list">
+      <For each={() => items() ?? []}>{(n: Notice) =>
+        <li class={"feed-item " + n.urgency}>
+          <header class="feed-head">
+            <span class={"feed-urgency " + n.urgency}>{urgencyText[n.urgency] ?? n.urgency}</span>
+            <span class="quiet">{shortDay(n.createdMs)} {time(n.createdMs)}</span>
+          </header>
+          <h2 class="feed-title">{n.title}</h2>
+          <p class="feed-text">{n.text}</p>
+        </li>}
+      </For>
+    </ol>
+  </section>;
 }
 
 export function Conversation() {

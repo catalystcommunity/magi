@@ -424,10 +424,14 @@ for 2 minutes. A shorter break moves nothing.
 - When the incident of the host ends and the role still has no GPU
   model, the controller opens the incident `role/<task>` in the next
   round. Magi sends a notice for it.
-- Magi sends a notice to the admins for each incident ("A part of Magi
-  is not healthy", urgency high), with the repair. It sends one more
-  notice when the incident ends ("A part of Magi is healthy again",
-  urgency low).
+- Magi sends a notice to the system feed of each admin for each
+  incident ("A part of Magi is not healthy"), with the repair (decision
+  record 0025). The urgency is the highest loss class of the host and the
+  roles of the incident (`lossClasses` in `magi/compose/loss.go`). Today
+  each role is "high". An incident that a load repaired before its first
+  notice gets urgency low: it happened and needs no action.
+- Magi sends one more notice when the incident ends ("A part of Magi is
+  healthy again", urgency low).
 - The lookup of the system state (`magi_system`, topics `health` and
   `overview`) shows each open incident with its repair. Only an admin
   reads the error of a load that failed.
@@ -487,8 +491,8 @@ These rules apply:
   of its route".
 - This is not an incident: the role has a loaded model.
 - A role with an importance of 60 or more can run on a later model for
-  more than 5 minutes. Then Magi sends one notice to each admin ("A role
-  uses a later model of its route", urgency low). The notice tells the
+  more than 5 minutes. Then Magi sends one notice to the system feed of
+  each admin ("A role uses a later model of its route", urgency low). The notice tells the
   role, the model that it uses, its first model, and why it does not use
   the first model.
 - When the role is ready on its first model again, Magi sends one more

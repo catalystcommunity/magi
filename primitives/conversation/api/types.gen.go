@@ -578,9 +578,10 @@ type AckNoticeRequest struct {
 
 // ListNoticesRequest represents a structured data type
 type ListNoticesRequest struct {
-	Person *string `json:"person,omitempty" yaml:"person,omitempty"`
-	Open   *bool   `json:"open,omitempty" yaml:"open,omitempty"`
-	Limit  *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+	Person  *string `json:"person,omitempty" yaml:"person,omitempty"`
+	Open    *bool   `json:"open,omitempty" yaml:"open,omitempty"`
+	Limit   *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+	Persona *string `json:"persona,omitempty" yaml:"persona,omitempty"`
 }
 
 // ListNoticesResponse represents a structured data type

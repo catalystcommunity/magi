@@ -180,7 +180,7 @@ func TestHealthEvaluateActs(t *testing.T) {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
 	n := notices.Notices[0]
-	if n.Urgency != "high" || !strings.Contains(n.Text, "does not know the flag") || !strings.Contains(n.Text, "goes back to the images before release rel_new") {
+	if n.Persona != SystemFeed || n.Urgency != "high" || !strings.Contains(n.Text, "does not know the flag") || !strings.Contains(n.Text, "goes back to the images before release rel_new") {
 		t.Fatalf("notice = %+v", n)
 	}
 	// Magi reads the incident again after a start: no second action.

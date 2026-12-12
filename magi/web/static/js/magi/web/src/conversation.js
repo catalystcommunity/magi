@@ -4,7 +4,8 @@ import { jsx as _jsx, jsxs as _jsxs } from "solid-js/h/jsx-runtime";
 // relates to, and the view shows those links under the message.
 import { createSignal, createEffect, createRoot, onCleanup } from "solid-js";
 import { For, Show, aria } from "./flow.js";
-import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, store, fail, errText, time, day, shortDay, who } from "./api.js";
+import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, route, store, fail, errText, time, day, shortDay, who, SYSTEM_FEED } from "./api.js";
+import { tray } from "./attention.js";
 import { speak, speaking, word, unlock, interrupt, ack } from "./speech.js";
 import { handsFree, hearing, startListening, stopListening } from "./listen.js";
 const [messages, setMessages] = createSignal([]);
@@ -291,10 +292,27 @@ export function PersonaOrb(props) {
 }
 export function PersonaList() {
     let q;
-    return _jsxs("div", { class: "rail-inner", children: [_jsx("nav", { class: "personas", "aria-label": "Personas", children: _jsx(For, { each: personas, children: (p) => _jsxs("button", { class: () => "persona" + (p.id === persona() ? " active" : ""), onClick: () => { go("talk"); openStream(p.id); }, children: [_jsx("span", { class: "persona-dot" }), _jsx("span", { class: "persona-name", children: p.name }), p.sharing === "public" ? _jsx("span", { class: "persona-note", children: "household" }) : ""] }) }) }), _jsx("form", { class: "search", role: "search", onSubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) {
+    return _jsxs("div", { class: "rail-inner", children: [_jsxs("nav", { class: "personas", "aria-label": "Personas", children: [_jsx(For, { each: personas, children: (p) => _jsxs("button", { class: () => "persona" + (p.id === persona() && route().view !== "feed" ? " active" : ""), onClick: () => { go("talk"); openStream(p.id); }, children: [_jsx("span", { class: "persona-dot" }), _jsx("span", { class: "persona-name", children: p.name }), p.sharing === "public" ? _jsx("span", { class: "persona-note", children: "household" }) : ""] }) }), _jsxs("button", { class: () => "persona feed-entry" + (route().view === "feed" ? " active" : ""), onClick: () => go("feed"), children: [_jsx("span", { class: "persona-dot" }), _jsx("span", { class: "persona-name", children: personaName(SYSTEM_FEED) }), _jsx("span", { class: "persona-note", children: "read only" })] })] }), _jsx("form", { class: "search", role: "search", onSubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) {
                     go("talk");
                     search(v);
                 } }, children: _jsx("input", { ref: (el) => (q = el), type: "search", placeholder: "Search what was said", "aria-label": "Search what was said" }) })] });
+}
+// The words for the urgency of a notice.
+const urgencyText = { page: "Page", high: "High", normal: "Normal", low: "Low" };
+// SystemFeed shows the notices of Magi about its own health, the newest
+// first, with the urgency of each. It is read-only: the person does not
+// write in it, and no persona answers in it.
+export function SystemFeed() {
+    const [items, setItems] = createSignal(null);
+    const [error, setError] = createSignal("");
+    const load = () => magi.listNotices({ persona: SYSTEM_FEED, limit: 200 })
+        .then((r) => { setItems(r.notices); setError(""); }, (e) => setError(errText(e)));
+    // A new notice comes to the tray first: read the feed again then, and
+    // each minute for the notices that the tray did not get.
+    createEffect(() => { tray(); load(); });
+    const t = setInterval(load, 60_000);
+    onCleanup(() => clearInterval(t));
+    return _jsxs("section", { class: "page feed", "aria-label": "Magi system", children: [_jsx("header", { class: "page-head", children: _jsxs("div", { children: [_jsx("h1", { children: personaName(SYSTEM_FEED) }), _jsx("p", { class: "stream-note", children: "Magi tells about its own health here. Nobody answers here." })] }) }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the feed: ", error] }) }), _jsx(Show, { when: () => items() === null && !error(), children: _jsx("p", { class: "quiet", children: "Loading." }) }), _jsx(Show, { when: () => items() !== null && items().length === 0, children: _jsx("p", { class: "empty", children: "Magi told nothing about its health yet." }) }), _jsx("ol", { class: "feed-list", children: _jsx(For, { each: () => items() ?? [], children: (n) => _jsxs("li", { class: "feed-item " + n.urgency, children: [_jsxs("header", { class: "feed-head", children: [_jsx("span", { class: "feed-urgency " + n.urgency, children: urgencyText[n.urgency] ?? n.urgency }), _jsxs("span", { class: "quiet", children: [shortDay(n.createdMs), " ", time(n.createdMs)] })] }), _jsx("h2", { class: "feed-title", children: n.title }), _jsx("p", { class: "feed-text", children: n.text })] }) }) })] });
 }
 export function Conversation() {
     let input;

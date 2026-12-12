@@ -915,8 +915,14 @@ func TestNoticeWithKeyIsNotRepeated(t *testing.T) {
 		t.Fatalf("first send: %v, %d notices", err, count())
 	}
 	res, _ := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(owner)})
-	if n := res.Notices[0]; n.Title != "Database failover" || !strings.Contains(n.Text, "from db-1 to db-2") || n.Persona != Engineering {
+	// A failover happened and needs no action: a low entry of the system
+	// feed, not a notice in the conversation of persona:engineering.
+	n := res.Notices[0]
+	if n.Title != "Database failover" || !strings.Contains(n.Text, "from db-1 to db-2") || n.Persona != SystemFeed || n.Urgency != "low" {
 		t.Fatalf("notice = %+v", n)
+	}
+	if u, err := s.Conversation.GetUtterance(ctx, conversationapi.GetUtteranceRequest{Id: n.Utterance}); err != nil || u.AuthorKind != "system" || u.Author != "magi" {
+		t.Fatalf("utterance of the notice = %+v, %v", u, err)
 	}
 	// The first send is old now, as after a start of Magi.
 	old := repeatMargin

@@ -2417,6 +2417,9 @@ def _encode_list_notices_request_value(v: "ListNoticesRequest") -> Dict[Any, Any
     csil_x = v.limit
     if csil_x is not None:
         csil_m["limit"] = csil_x
+    csil_x = v.persona
+    if csil_x is not None:
+        csil_m["persona"] = csil_x
     return csil_m
 
 def _decode_list_notices_request_value(tree: Any) -> "ListNoticesRequest":
@@ -2424,6 +2427,7 @@ def _decode_list_notices_request_value(tree: Any) -> "ListNoticesRequest":
     return ListNoticesRequest(
         open=(None if tree.get("open") is None else _csil_expect_bool(tree["open"])),
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
+        persona=(None if tree.get("persona") is None else _csil_expect_text(tree["persona"])),
     )
 
 

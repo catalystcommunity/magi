@@ -100,7 +100,8 @@ export interface PutPersonaRequest {
 
 /**
  * Says something to a persona (default "persona:magi"). There are no
- * chats: each person has one stream with each persona.
+ * chats: each person has one stream with each persona. The system feed
+ * ("system:magi") is read-only: say refuses it.
  * speak_reply asks for a spoken reply in addition to text. A message
  * that starts with the name of a persona and a comma ("Computer, ...",
  * "Engineering, ...") goes to that persona (docs/attention.md).
@@ -232,7 +233,9 @@ export interface SayResponse {
  * Reads the stream of the caller with a persona (default
  * "persona:magi"). Without before_seq, returns messages after after_seq
  * and waits up to wait_ms when there are none. With before_seq, returns
- * the newest messages before it (to scroll back).
+ * the newest messages before it (to scroll back). persona
+ * "system:magi" reads the system feed of the caller: the notices of Magi
+ * about its own health (docs/attention.md).
  */
 export interface ReadRequest {
   persona?: string;
@@ -634,9 +637,14 @@ export interface AckNoticeRequest {
   device?: string;
 }
 
+/**
+ * persona: only the notices of that persona, or of the system feed
+ * ("system:magi"): the notices of Magi about itself (docs/attention.md).
+ */
 export interface ListNoticesRequest {
   open?: boolean;
   limit?: number;
+  persona?: string;
 }
 
 export interface ListNoticesResponse {

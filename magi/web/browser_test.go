@@ -274,6 +274,51 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// feedCases: the system feed is an entry next to the personas. It shows
+// the notices of the feed (list-notices with persona "system:magi") in the
+// order of the server, the newest first, with the urgency of each. It has
+// no input box.
+const feedCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi, setPersonas, route } from "/s/@/js/magi/web/src/api.js";
+import { SystemFeed, PersonaList } from "/s/@/js/magi/web/src/conversation.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const asked = [];
+const n = (id, title, urgency, ms) => ({ id, persona: "system:magi", message: "u" + id, title, text: title + " text", urgency, createdMs: ms, deliveries: [] });
+magi.listNotices = async (r) => { asked.push(r); return { notices: [
+  n("n3", "The security watch stopped", "page", 3000), n("n2", "A part of Magi is not healthy", "high", 2000), n("n1", "Database failover", "low", 1000)] }; };
+setPersonas([{ id: "persona:magi", name: "Magi", sharing: "private", members: [] }]);
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx("div", { children: [jsx(PersonaList, {}), jsx(SystemFeed, {})] }), el);
+await new Promise((r) => setTimeout(r, 100));
+check(asked.length > 0 && asked.every((r) => r.persona === "system:magi"), "requests: " + JSON.stringify(asked));
+const items = [...el.querySelectorAll(".feed-item")];
+check(items.length === 3, "items: " + items.length);
+check(items.map((i) => i.querySelector(".feed-title").textContent).join("|") === "The security watch stopped|A part of Magi is not healthy|Database failover",
+  "order: " + items.map((i) => i.querySelector(".feed-title").textContent).join("|"));
+check(items.map((i) => i.querySelector(".feed-urgency").textContent).join(",") === "Page,High,Low", "urgency: " + items.map((i) => i.querySelector(".feed-urgency").textContent).join(","));
+check(items[0].classList.contains("page") && items[2].classList.contains("low"), "classes: " + items.map((i) => i.className).join(","));
+check(!el.querySelector(".feed textarea, .feed input, .feed form, .feed button"), "the feed has an input");
+const entries = [...el.querySelectorAll(".persona")];
+check(entries.map((b) => b.querySelector(".persona-name").textContent).join(",") === "Magi,Magi system", "entries: " + entries.map((b) => b.textContent).join(","));
+entries[1].click();
+await new Promise((r) => setTimeout(r, 50));
+check(route().view === "feed" && entries[1].classList.contains("active") && !entries[0].classList.contains("active"), "after the click: " + route().view);
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
+func TestSystemFeedInBrowser(t *testing.T) {
+	if got := runInBrowser(t, feedCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("feed cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
 func TestTaskStepsInBrowser(t *testing.T) {
 	if got := runInBrowser(t, stepsCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("steps cases: %s", got)

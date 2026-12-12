@@ -105,6 +105,15 @@ func (downRelease) HealthStatus(context.Context, releaseapi.HealthStatusRequest)
 	return releaseapi.HealthStatusResponse{}, rpc.Unavailable("the controller stops")
 }
 
+// fromFeed tells if n is a notice of the system feed with the Magi
+// system as the author of its utterance.
+func (c *noticeConv) fromFeed(n conversationapi.Notice) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.utts[n.Utterance]
+	return n.Persona == SystemFeed && u.AuthorKind == "system" && u.Author == "magi"
+}
+
 // noticeConv is the conversation service of the notices. A post with a
 // key that it has gives the first utterance back, as the real service.
 type noticeConv struct {
@@ -113,6 +122,11 @@ type noticeConv struct {
 	keys    map[string]conversationapi.Utterance
 	texts   map[string]string
 	notices []conversationapi.Notice
+	// utts are the posts by id: a notice gets the stream, the persona, and
+	// the author of its utterance.
+	utts map[string]conversationapi.Utterance
+	// personas of the streams by id.
+	personas map[string]string
 }
 
 func (c *noticeConv) ListPersonas(context.Context, conversationapi.ListPersonasRequest) (conversationapi.ListPersonasResponse, error) {
@@ -120,14 +134,21 @@ func (c *noticeConv) ListPersonas(context.Context, conversationapi.ListPersonasR
 }
 
 func (c *noticeConv) OpenStream(_ context.Context, r conversationapi.OpenStreamRequest) (conversationapi.Stream, error) {
-	return conversationapi.Stream{Id: "st_" + r.Persona + "_" + deref(r.Person), Person: deref(r.Person), Persona: r.Persona}, nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := conversationapi.Stream{Id: "st_" + r.Persona + "_" + deref(r.Person), Person: deref(r.Person), Persona: r.Persona}
+	if c.personas == nil {
+		c.personas = map[string]string{}
+	}
+	c.personas[st.Id] = st.Persona
+	return st, nil
 }
 
 func (c *noticeConv) Post(_ context.Context, r conversationapi.PostRequest) (conversationapi.Utterance, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.keys == nil {
-		c.keys, c.texts = map[string]conversationapi.Utterance{}, map[string]string{}
+		c.keys, c.texts, c.utts = map[string]conversationapi.Utterance{}, map[string]string{}, map[string]conversationapi.Utterance{}
 	}
 	if u, ok := c.keys[deref(r.Key)]; ok && r.Key != nil {
 		u.CreatedMs -= uint64(time.Hour.Milliseconds())
@@ -136,6 +157,7 @@ func (c *noticeConv) Post(_ context.Context, r conversationapi.PostRequest) (con
 	u := conversationapi.Utterance{Id: fmt.Sprintf("u%d", len(c.texts)+1), Stream: r.Stream, Author: deref(r.Author), AuthorKind: deref(r.AuthorKind),
 		Modality: deref(r.Modality), Text: r.Text, Attachments: []conversationapi.Ref{}, CreatedMs: nowMs()}
 	c.texts[u.Id] = r.Text
+	c.utts[u.Id] = u
 	if r.Key != nil {
 		c.keys[*r.Key] = u
 	}
@@ -145,8 +167,9 @@ func (c *noticeConv) Post(_ context.Context, r conversationapi.PostRequest) (con
 func (c *noticeConv) Notify(_ context.Context, r conversationapi.NotifyRequest) (conversationapi.Notice, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	u := c.utts[r.Utterance]
 	n := conversationapi.Notice{Id: fmt.Sprintf("n%d", len(c.notices)+1), Utterance: r.Utterance, Title: r.Title, Text: c.texts[r.Utterance],
-		Urgency: deref(r.Urgency), Deliveries: []conversationapi.NoticeDelivery{}}
+		Urgency: deref(r.Urgency), Deliveries: []conversationapi.NoticeDelivery{}, Stream: u.Stream, Persona: c.personas[u.Stream]}
 	c.notices = append(c.notices, n)
 	return n, nil
 }
@@ -265,6 +288,9 @@ func TestCallWatchDependency(t *testing.T) {
 		t.Fatalf("third failure: %d notices, want 1: %+v", len(got), got)
 	}
 	n := got[0]
+	if !conv.fromFeed(n) {
+		t.Fatalf("the notice is not in the system feed: %+v", n)
+	}
 	if n.Title != "A part of Magi is not healthy" || n.Urgency != "high" ||
 		!strings.Contains(n.Text, "service knowledge: 3 checks in a row failed") || !strings.Contains(n.Text, "Last error: rpc 503: the index is read-only") {
 		t.Fatalf("notice = %+v", n)
@@ -288,7 +314,7 @@ func TestCallWatchDependency(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("pass: %d notices, want a recovered notice", len(got))
 	}
-	if n := got[1]; n.Title != "A part of Magi is healthy again" || n.Urgency != "low" || !strings.Contains(n.Text, "service knowledge, which failed since") {
+	if n := got[1]; !conv.fromFeed(n) || n.Title != "A part of Magi is healthy again" || n.Urgency != "low" || !strings.Contains(n.Text, "service knowledge, which failed since") {
 		t.Fatalf("recovered notice = %+v", n)
 	}
 	if got := check(7 * time.Minute); len(got) != 2 {

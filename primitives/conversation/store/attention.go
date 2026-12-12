@@ -232,10 +232,11 @@ ORDER BY created_ms, id LIMIT 50`, person, device, int64(sinceMs), int64(nowMs))
 	return db.deliveries(ctx, ns)
 }
 
-// ListNotices returns notices of person, newest first.
-func (db *DB) ListNotices(ctx context.Context, person string, open bool, limit int) ([]api.Notice, error) {
+// ListNotices returns notices of person, newest first. persona, when it is
+// not "", gives only the notices of that persona (or of the system feed).
+func (db *DB) ListNotices(ctx context.Context, person, persona string, open bool, limit int) ([]api.Notice, error) {
 	rows, err := db.pool.Query(ctx, `SELECT `+noticeCols+` FROM notices WHERE person = $1 AND (NOT $2 OR acked_ms IS NULL)
-ORDER BY created_ms DESC, id LIMIT $3`, person, open, limit)
+AND ($4 = '' OR persona = $4) ORDER BY created_ms DESC, id LIMIT $3`, person, open, limit, persona)
 	ns, err := many(rows, err, scanNotice)
 	if err != nil {
 		return nil, err

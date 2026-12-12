@@ -1518,7 +1518,17 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 		id := fmt.Sprintf("%s@%d", inc.subject, inc.since.UnixMilli())
 		switch {
 		case !inc.told:
-			ns = append(ns, notice{what: "health-placement", id: id, title: incidentNotices["unhealthy"].title, urgency: "high", text: inc.message + "\n" + repair,
+			// A role with no model and no repair is a loss. An incident that
+			// a load repaired before its first notice happened.
+			urgency := happened
+			if inc.ended.IsZero() {
+				subjects := []string{inc.subject}
+				for _, r := range inc.roles {
+					subjects = append(subjects, "role/"+r)
+				}
+				urgency = lossUrgency(subjects...)
+			}
+			ns = append(ns, notice{what: "health-placement", id: id, title: incidentNotices["unhealthy"].title, urgency: urgency, text: inc.message + "\n" + repair,
 				told: func() {
 					inc.told = true
 					// An incident that ended before its first notice needs no
@@ -1526,7 +1536,7 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 					inc.toldEnd = !inc.ended.IsZero()
 				}})
 		case !inc.ended.IsZero() && !inc.toldEnd:
-			ns = append(ns, notice{what: "health-placement-back", id: id, title: incidentNotices["recovered"].title, urgency: "low",
+			ns = append(ns, notice{what: "health-placement-back", id: id, title: incidentNotices["recovered"].title, urgency: happened,
 				text: "Each role has a loaded model again. The incident: " + inc.message + "\n" + repair, told: func() { inc.toldEnd = true }})
 		}
 	}
@@ -1536,12 +1546,12 @@ func (s *System) placeNotices(ctx context.Context, tell func(context.Context, st
 		since := l.since.In(s.zone()).Format("2 January, 15:04")
 		switch {
 		case !l.told && l.ended.IsZero() && pc.at.Sub(l.since) > laterAfter:
-			ns = append(ns, notice{what: "placement-later", id: id, title: "A role uses a later model of its route", urgency: "low",
+			ns = append(ns, notice{what: "placement-later", id: id, title: "A role uses a later model of its route", urgency: happened,
 				text: fmt.Sprintf("The role %s uses %s, a later model of its route, since %s. It does not have %s, the first model of its route. Why: %s. This is not an incident: the role has a loaded model.",
 					l.role, l.model, since, l.first, l.why),
 				told: func() { l.told = true }})
 		case l.told && !l.ended.IsZero() && !l.toldEnd:
-			ns = append(ns, notice{what: "placement-later-back", id: id, title: "A role uses its first model again", urgency: "low",
+			ns = append(ns, notice{what: "placement-later-back", id: id, title: "A role uses its first model again", urgency: happened,
 				text: fmt.Sprintf("The role %s uses %s, the first model of its route, again. From %s it used %s, a later model of its route.", l.role, l.first, since, l.model),
 				told: func() { l.toldEnd = true }})
 		}

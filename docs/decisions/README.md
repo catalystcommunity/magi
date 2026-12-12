@@ -36,6 +36,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0022](0022-operator-reads-knowledge.md) | An operator can read the knowledge of all people | accepted |
 | [0023](0023-outside-worker.md) | An outside coding agent can do the work of a code change | accepted |
 | [0024](0024-agent-models.md) | A coding agent can answer text conversations | accepted |
+| [0025](0025-system-feed.md) | Magi tells about its own health in a system feed; the urgency follows the loss | accepted |
 
 ## Who decides
 
@@ -66,6 +67,7 @@ content. A person decides what cannot be undone.
 | Which task of a project is next, and does the queue go on after a failure? | Code: the order of the project, one task at a time, and a stop at a change that fails. The model writes the instructions of one task, or says that it is no change to a known repository. A person decides after a failure | record 0019 |
 | Does a step that lost its worker fail the task? | Code: no. The step is offered again and keeps its attempts; a limit stops a step that ends its worker each time | record 0020 |
 | Does a notice interrupt the person now, or does it wait? | Code: the urgency that the sender gave it, and the quiet mode and hours of the person. The operator gives a watch its urgency | record 0017 |
+| Which urgency has a notice of Magi about its own health? | Code: the loss class of the part when Magi cannot repair it (`page` or `high`), and `low` for a thing that happened | record 0025, `lossClasses` in `magi/compose/loss.go` |
 | Is a part of the installation that is not ready restarted? | Code: the rules of the watch. Then the model, one more time, in the limits of code | record 0015 |
 | Is a release rolled back because a part broke after it? | The model selects it; code permits it only for the newest release of that part in the last 2 hours | record 0015 |
 | Is a new version of the release controller live? | Code: the controller rolls out itself last, and the old version comes back when the new one does not get ready. A person applies a change of its Role: the controller cannot change its own Role | `primitives/release/README.md` |

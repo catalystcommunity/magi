@@ -302,6 +302,6 @@ func (s *Service) ListNotices(ctx context.Context, req api.ListNoticesRequest) (
 	if err != nil {
 		return api.ListNoticesResponse{}, err
 	}
-	list, err := s.DB.ListNotices(ctx, who, deref(req.Open), limit(req.Limit))
+	list, err := s.DB.ListNotices(ctx, who, deref(req.Persona), deref(req.Open), limit(req.Limit))
 	return api.ListNoticesResponse{Notices: list}, err
 }

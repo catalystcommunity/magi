@@ -5152,12 +5152,15 @@ func csilEncListNoticesRequest(csilV ListNoticesRequest, csilDepth int) (cborVal
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 2)
+	csilEntries := make(cborMap, 0, 3)
 	if csilV.Open != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("open"), cborBool((*csilV.Open))})
 	}
 	if csilV.Limit != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("limit"), cborUint((*csilV.Limit))})
+	}
+	if csilV.Persona != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText((*csilV.Persona))})
 	}
 	return csilEntries, nil
 }
@@ -5178,6 +5181,13 @@ func csilDecListNoticesRequest(csilRoot cborValue) (ListNoticesRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Limit = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "persona"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = &csilVal
 	}
 	return csilOut, nil
 }

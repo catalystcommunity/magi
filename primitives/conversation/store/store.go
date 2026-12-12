@@ -169,8 +169,19 @@ func (db *DB) GetPersona(ctx context.Context, id string) (api.Persona, error) {
 	return one(scanPersona(db.pool.QueryRow(ctx, `SELECT `+personaCols+` FROM personas WHERE id = $1`, id)))
 }
 
+// SystemFeed is the reserved subject of the system feed: it is in the place
+// of the persona in the stream of each person where Magi posts its own
+// notices. The schema has its row, because a stream refers to a persona.
+// SystemPrefix is the start of the reserved subjects.
+const (
+	SystemFeed   = "system:magi"
+	SystemPrefix = "system:"
+)
+
+// ListPersonas returns the personas. The row of the system feed is not a
+// persona, so it is not in the list.
 func (db *DB) ListPersonas(ctx context.Context) ([]api.Persona, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+personaCols+` FROM personas ORDER BY id`)
+	rows, err := db.pool.Query(ctx, `SELECT `+personaCols+` FROM personas WHERE id NOT LIKE 'system:%' ORDER BY id`)
 	return many(rows, err, scanPersona)
 }
 

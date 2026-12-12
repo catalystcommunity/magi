@@ -1919,12 +1919,15 @@ export function toListNoticesRequestCborValue(v) {
         csilMap.set("open", v.open);
     if (v.limit !== undefined)
         csilMap.set("limit", v.limit);
+    if (v.persona !== undefined)
+        csilMap.set("persona", v.persona);
     return csilMap;
 }
 export function fromListNoticesRequestCborValue(value) {
     return {
         open: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "open")),
         limit: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
+        persona: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "persona")),
     };
 }
 export function toListNoticesRequestCbor(v) {
