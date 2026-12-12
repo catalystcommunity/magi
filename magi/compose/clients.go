@@ -320,6 +320,9 @@ type System struct {
 	egressReviews *egressReviews
 	// healthLimit counts the actions of Magi on its own installation.
 	healthLimit healthLimiter
+	// healthWaits are the incidents that wait for a recovery before their
+	// loss notice (health.go).
+	healthWaits healthWaits
 	// calls keeps the failures of Magi's own calls to its services
 	// (depwatch.go).
 	calls callWatch

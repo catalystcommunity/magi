@@ -124,6 +124,19 @@ key, so an incident gives one notice. The urgency follows the loss:
 - `unhealthy` (the rules did not repair the part): the loss class of
   the part. Today each part is "high". A part with the class "page"
   sends a page.
+- When the model of level 3 restarts the part or starts a rollback, the
+  `unhealthy` incident gets an entry with urgency "low" ("Magi acted on
+  a part of itself"). The entry tells the action. The loss notice waits
+  for 5 minutes after the action (`repairWait` in
+  `magi/compose/loss.go`). A `recovered` incident of the part in that
+  time stops the loss notice. Else the loss notice goes with the loss
+  class of the part.
+- When the model selects `person`, or Magi cannot act, the loss notice
+  goes at once.
+- After a start, Magi reads the incidents again and does not know its
+  earlier actions. Then the loss notice of an `unhealthy` incident waits
+  until 5 minutes after the incident, and a `recovered` incident of the
+  part stops it. The key of the notice stops a second notice.
 - `failover`, `restarted`, `recovered`: these happened and need no
   action. Their urgency is "low".
 
