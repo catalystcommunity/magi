@@ -893,7 +893,7 @@ models is then free for evals.
   "claude-opus-5-5-agent": {
     "command": ["claude", "-p", "--model", "claude-opus-5-5", "--effort", "high",
       "--tools", "Read,Grep,Glob,Bash,Write,Edit", "--allowedTools", "Read,Grep,Glob,Write,Edit,Bash",
-      "--settings", "SETTINGS", "--output-format", "json"],
+      "--settings", "SETTINGS", "--output-format", "stream-json", "--verbose"],
     "timeout_minutes": 90,
     "read_only": ["~/.local/bin/claude", "SETTINGS", "~/.cache/gomod"],
     "env": {"PATH": "~/.local/bin:/usr/bin:/bin"},
@@ -901,7 +901,7 @@ models is then free for evals.
   },
   "codex-agent": {
     "command": ["codex", "exec", "-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=\"high\"", "-s", "workspace-write",
-      "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", "{out}", "-"],
+      "--skip-git-repo-check", "--ephemeral", "--color", "never", "--json", "-o", "{out}", "-"],
     "public_only": true,
     "timeout_minutes": 90,
     "writable": ["~/.codex"]
@@ -939,7 +939,20 @@ models is then free for evals.
 - The task, the review comment, the output of a failed check, and the
   lessons come on standard input (`runner/worker-prompt.md`). `{dir}` is
   the copy and `{out}` a file for the last message. The runner reads
-  `{out}`, or the printed text, or the JSON object of Claude Code.
+  `{out}`, or the last `result` event of Claude Code, or the printed text.
+- Give each worker a command that prints its events on standard output,
+  one JSON object on each line: Claude Code with `--output-format
+  stream-json --verbose`, Codex with `exec --json`. The runner reads the
+  events while the worker runs, and counts the tool calls and the turns.
+  It keeps only the last `result` event and the end of the output.
+- Each 2 minutes the runner looks at the copy. When the copy changed or
+  the worker called tools since the last status line, the step gets a
+  status line, for example "step 4 (outside worker claude-opus-5-5-agent):
+  21 files changed, +459 -31; 57 tool calls, last Bash". So the stall
+  check does not stop a worker that runs a slow check and changes no
+  file. A worker with no new tool call and no change gets no line, and the
+  stall check stops it after its time limit. When Magi stops a worker, the
+  last note has the turns and the tool calls of the stream.
 - Then the steps are the same as after a round of the apprentice. A failed
   check gives the worker a new round. The local review model does not
   review the work of a worker: the checker does.
