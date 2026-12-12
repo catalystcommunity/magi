@@ -654,7 +654,8 @@ data class AckNoticeRequest(
 /** ListNoticesRequest record. */
 data class ListNoticesRequest(
     val open: Boolean? = null,
-    val limit: ULong? = null
+    val limit: ULong? = null,
+    val persona: String? = null
 )
 
 /** ListNoticesResponse record. */

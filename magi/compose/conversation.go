@@ -47,6 +47,11 @@ func (m *Service) Say(ctx context.Context, req magiapi.SayRequest) (magiapi.SayR
 	if err != nil {
 		return magiapi.SayResponse{}, err
 	}
+	// The system feed is Magi's own record: no person writes in it, and
+	// no persona answers in it. Refuse it before Magi reads the audio.
+	if personaOr(req.Persona) == SystemFeed {
+		return magiapi.SayResponse{}, rpc.Invalid("the system feed is read-only")
+	}
 	s, uctx := m.S, AsCaller(ctx)
 	text, modality := strings.TrimSpace(deref(req.Text)), "text"
 	var audioDigest *string

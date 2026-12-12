@@ -120,6 +120,8 @@ A person sets them in three ways:
   | Checks failed and the task stopped, merge failed, push failed, release failed | normal |
   | Merged, rejected, released, done, stopped by the person | low |
 
+- Magi itself, about its own health, in the system feed (section 3.2).
+
 ### 3.1 Watches
 
 Magi looks at the sites that the installation names in the file of
@@ -146,6 +148,37 @@ with `WATCHES=true`):
   (`normal`).
 - The state is in memory. After a start of Magi, a site that is still
   down gives its notice one more time.
+- The sites are systems of the person. Their notices stay in the
+  conversation of `persona:engineering`.
+
+### 3.2 The system feed
+
+Magi tells about its own health in the system feed
+(`docs/decisions/0025-system-feed.md`). The feed is one stream for each
+person, with the reserved subject `system:magi` in the place of the
+persona. The author of each entry is the Magi system (author kind
+`system`, author `magi`).
+
+- The feed is not the conversation of a persona. No persona answers in
+  it, and the person does not write in it: `say` refuses it, and the
+  conversation service accepts only posts of the system in it.
+- These notices go to the feed: the incidents of the release watch, the
+  incidents of the placement, the outages of the call watch, and the
+  notices of an app update (section 7).
+- The notices of the feed go to the devices with their urgency and the
+  attention settings of the person, as other notices do.
+- The urgency follows the risk of no action now. The loss class of the
+  part (`lossClasses` in `magi/compose/loss.go`) gives the urgency of a
+  loss that Magi cannot repair: `page` or `high`. Today each part is
+  `high`. A thing that happened and needs no action (a repair that
+  worked, a restart, a failover, a recovery, a later model of a route, an
+  app update) has urgency `low`.
+- `read` with persona `system:magi` reads the feed. `list-notices` with
+  persona `system:magi` gives only the notices of the feed, the newest
+  first.
+- The web client shows the feed as the entry "Magi system" below the
+  personas. The entry is read-only: it has no input box. It shows the
+  notices, the newest first, each with its urgency.
 
 ## 4. The engineering manager
 
@@ -344,7 +377,7 @@ A client app tells its version with `put-device` (`app_version`,
 `app_build`) and why its last update did not install (`update_error`).
 
 - `put-app-release` sends a notice to each phone that told an older
-  build. The answer of `wait-notices` has the newest build
+  build, in the system feed of its person, with urgency low. The answer of `wait-notices` has the newest build
   (`app_build`), so the app downloads the build when the notice comes.
   The app installs it only when the person says so.
 - A release can name the task that made it (`task`). When a device of the

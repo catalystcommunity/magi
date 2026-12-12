@@ -2029,6 +2029,7 @@ fun ListNoticesRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     this.open?.let { csilV -> csilEntries.add(CborValue.CText("open") to CborValue.CBool(csilV)) }
     this.limit?.let { csilV -> csilEntries.add(CborValue.CText("limit") to CborValue.CUint(csilV)) }
+    this.persona?.let { csilV -> csilEntries.add(CborValue.CText("persona") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -2039,7 +2040,8 @@ fun ListNoticesRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
 fun listNoticesRequestFromCborValue(cbor: CborValue): ListNoticesRequest {
     val open = CsilCbor.mapGet(cbor, "open")?.let { csilV -> CsilCbor.asBoolean(csilV) }
     val limit = CsilCbor.mapGet(cbor, "limit")?.let { csilV -> CsilCbor.asULong(csilV) }
-    return ListNoticesRequest(open = open, limit = limit)
+    val persona = CsilCbor.mapGet(cbor, "persona")?.let { csilV -> CsilCbor.asText(csilV) }
+    return ListNoticesRequest(open = open, limit = limit, persona = persona)
 }
 
 /** Decode CSIL CBOR bytes into a ListNoticesRequest. */

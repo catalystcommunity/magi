@@ -87,8 +87,8 @@ person can make such a list with no Magi.
       selected, with the adapter as the fallback ("Live test").
 
 Not tested live: a host leaves, and a role then has no loaded model. This
-is the incident path, and Magi sends a notice with the urgency high to the
-admins. The tests in `magi/compose/placectl_test.go` cover it.
+is the incident path, and Magi sends a notice with the loss class of the
+roles (today "high") to the system feed of each admin (record 0025). The tests in `magi/compose/placectl_test.go` cover it.
 
 ## Live test
 

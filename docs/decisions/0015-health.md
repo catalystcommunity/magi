@@ -66,8 +66,11 @@ call. The watch of the release controller does not see this.
   3 checks in a row (about 3 minutes) is an incident.
 - The workers of Magi count their failed claims. The claims of a queue
   fail without a break for 3 minutes: that is an incident.
-- Magi sends one notice to the admins, with the title "A part of Magi is
-  not healthy" and urgency high. The notice names each service or queue
+- Magi sends one notice to the system feed of each admin (record 0025),
+  with the title "A part of Magi is not healthy". The urgency is the
+  highest loss class of the parts (`lossClasses` in
+  `magi/compose/loss.go`). Today each part is "high". The notice names
+  each service or queue
   and its last error. One notice holds all the new incidents of one
   check, so many queues that fail give one notice.
 - When the workflow service fails, its notice also covers the queues.
@@ -114,9 +117,15 @@ The watch is in the release controller. That controller has the access to
 the cluster, and it keeps its records in a file. Thus levels 1 and 2 work
 while the database, the queue, or Magi itself does not.
 
-Magi sends each incident to the admins as a notice, with the cause and
-the action of level 3. A notice has a key, so an incident gives one
-notice.
+Magi sends each incident to the system feed of each admin as a notice,
+with the cause and the action of level 3 (record 0025). A notice has a
+key, so an incident gives one notice. The urgency follows the loss:
+
+- `unhealthy` (the rules did not repair the part): the loss class of
+  the part. Today each part is "high". A part with the class "page"
+  sends a page.
+- `failover`, `restarted`, `recovered`: these happened and need no
+  action. Their urgency is "low".
 
 A person decides everything else: data that can be lost (a volume, a
 restore from a backup), a change of the size of the installation, and

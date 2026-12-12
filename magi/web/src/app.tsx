@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
 import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, personaName, operator, setOperator, type View } from "./api.ts";
-import { Conversation, PersonaList, PersonaOrb, startConversation } from "./conversation.tsx";
+import { Conversation, PersonaList, PersonaOrb, SystemFeed, startConversation } from "./conversation.tsx";
 import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
 import { PageView } from "./page.tsx";
@@ -121,8 +121,10 @@ const tabs: Tab[] = [
 ];
 
 function Shell() {
-  // The Admin tab stays active in the admin views, as the Tasks tab does for a task.
+  // The Admin tab stays active in the admin views, as the Tasks tab does for
+  // a task, and the Talk tab for the system feed.
   const active = (v: View) => route().view === v || (v === "tasks" && (route().view === "task" || route().view === "terminal")) ||
+    (v === "talk" && route().view === "feed") ||
     (v === "admin" && route().view.startsWith("admin"));
   return <div class={() => "shell" + (route().view === "terminal" ? " terminal-mode" : "")}>
     <header class="top">
@@ -141,6 +143,7 @@ function Shell() {
       <aside class="rail"><PersonaList /></aside>
       <main class="main">
         <Switch>
+          <Match when={() => route().view === "feed"}><SystemFeed /></Match>
           <Match when={() => route().view === "questions"}><Questions /></Match>
           <Match when={() => route().view === "network"}><Network /></Match>
           <Match when={() => route().view === "tasks"}><Tasks /></Match>

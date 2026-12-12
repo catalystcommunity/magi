@@ -25,7 +25,9 @@ are not a person:
 
 - A watch of a site (a production system) has the urgency that the
   operator gave it. A site whose failure customers feel is a `page`.
-- An incident of Magi itself has the urgency of its kind (record 0015).
+- A notice of Magi about itself has the urgency of the loss: the loss
+  class of the part when Magi cannot repair it ("page" or "high"), and
+  "low" for a thing that happened (record 0025).
 - A persona cannot send a page with `send_notice`.
 
 A persona can set quiet mode for the person who asks ("no interruptions

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -193,6 +194,8 @@ func (s *Service) PutPersona(ctx context.Context, req api.PutPersonaRequest) (ap
 	switch {
 	case req.Id == "" || req.Name == "":
 		return api.Persona{}, rpc.Invalid("id and name are required")
+	case strings.HasPrefix(req.Id, store.SystemPrefix):
+		return api.Persona{}, rpc.Invalid("an id that starts with %s is reserved for the system feed", store.SystemPrefix)
 	case !slices.Contains([]string{"never", "private", "public"}, req.Sharing):
 		return api.Persona{}, rpc.Invalid("sharing must be never, private, or public")
 	case len(req.Members) > maxMembers:
@@ -397,6 +400,10 @@ func (s *Service) Post(ctx context.Context, req api.PostRequest) (api.Utterance,
 		return api.Utterance{}, rpc.Invalid("modality must be text, voice, or notice")
 	case u.Modality == "notice" && u.AuthorKind == "human":
 		return api.Utterance{}, rpc.Invalid("a person does not post a notice")
+	// The system feed is Magi's own record, not a conversation: no person
+	// and no persona writes in it.
+	case st.Persona == store.SystemFeed && u.AuthorKind != "system":
+		return api.Utterance{}, rpc.Invalid("the system feed takes only posts of the system")
 	case u.Text == "" && (u.Audio == nil || *u.Audio == ""):
 		return api.Utterance{}, rpc.Invalid("text or audio is required")
 	case len(u.Text) > maxText:

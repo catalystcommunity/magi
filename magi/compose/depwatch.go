@@ -225,7 +225,11 @@ func (s *System) callRound(ctx context.Context, tell func(context.Context, strin
 		for _, o := range news {
 			b.WriteString("\n- " + s.describeOutage(o, true))
 		}
-		if s.sendCalls(ctx, tell, incidentNotices["unhealthy"].title, "high", "health-calls", b.String(), news) {
+		subjects := make([]string, len(news))
+		for i, o := range news {
+			subjects[i] = o.subject
+		}
+		if s.sendCalls(ctx, tell, incidentNotices["unhealthy"].title, lossUrgency(subjects...), "health-calls", b.String(), news) {
 			s.markCalls(news, func(o *callOutage) {
 				if !o.back {
 					o.told = true
@@ -239,7 +243,7 @@ func (s *System) callRound(ctx context.Context, tell func(context.Context, strin
 		for _, o := range backs {
 			fmt.Fprintf(&b, "\n- %s, which failed since %s", strings.Replace(o.subject, "/", " ", 1), o.since.In(s.zone()).Format("2 January, 15:04"))
 		}
-		if s.sendCalls(ctx, tell, incidentNotices["recovered"].title, "low", "health-calls-back", b.String(), backs) {
+		if s.sendCalls(ctx, tell, incidentNotices["recovered"].title, happened, "health-calls-back", b.String(), backs) {
 			s.markCalls(backs, func(o *callOutage) {
 				if o.back {
 					delete(w.outages, o.subject)
@@ -330,9 +334,10 @@ func (s *System) markCalls(outs []callOutage, f func(*callOutage)) {
 	}
 }
 
-// callNotice sends one notice about calls to one admin.
+// callNotice sends one notice of the health of Magi to the system feed of
+// one admin.
 func (s *System) callNotice(ctx context.Context, admin string, n callNotice) error {
-	_, err := s.sendNotice(ctx, noticeReq{owner: admin, persona: Engineering, system: true, urgency: n.urgency, title: n.title, text: n.text, key: n.key})
+	_, err := s.sendNotice(ctx, noticeReq{owner: admin, persona: SystemFeed, urgency: n.urgency, title: n.title, text: n.text, key: n.key})
 	return err
 }
 

@@ -3,11 +3,14 @@ package server_test
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	api "github.com/catalystcommunity/magi/primitives/conversation/api"
 	"github.com/catalystcommunity/magi/primitives/conversation/server"
+	"github.com/catalystcommunity/magi/primitives/conversation/store"
 )
 
 func TestDevicesAndNotices(t *testing.T) {
@@ -363,5 +366,65 @@ func TestAttentionSettingsHoldNotices(t *testing.T) {
 	// A service with act-as sets quiet mode for the person (the persona tool).
 	if s := must[api.Attention](t)(svc.PutAttention(ctx, api.PutAttentionRequest{Person: ptr(alice), QuietUntilMs: &until})); deref(s.QuietUntilMs) != until || s.Person != alice {
 		t.Fatalf("by a service = %+v", s)
+	}
+}
+
+// The system feed is a stream of each person with the reserved subject
+// system:magi. Only the system posts in it, and its notices go to devices
+// with their urgency. list-notices with persona gives the feed alone.
+func TestSystemFeed(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	for _, p := range must[api.ListPersonasResponse](t)(w.alice.ListPersonas(ctx, api.ListPersonasRequest{})).Personas {
+		if strings.HasPrefix(p.Id, "system:") {
+			t.Fatalf("list-personas lists the system feed: %+v", p)
+		}
+	}
+	_, err := w.admin.PutPersona(ctx, api.PutPersonaRequest{Id: "system:other", Name: "X", Sharing: "private"})
+	wantCode(t, err, http.StatusBadRequest)
+
+	feed := w.stream(w.alice, store.SystemFeed)
+	if feed.Person != alice || feed.Persona != store.SystemFeed {
+		t.Fatalf("feed = %+v", feed)
+	}
+	// No person and no persona writes in the feed.
+	_, err = w.alice.Post(ctx, api.PostRequest{Stream: feed.Id, Text: "hello"})
+	wantCode(t, err, http.StatusBadRequest)
+	_, err = w.librarian.Post(ctx, api.PostRequest{Stream: feed.Id, Text: "I can answer", Author: ptr(magi), AuthorKind: ptr("persona")})
+	wantCode(t, err, http.StatusBadRequest)
+
+	u := must[api.Utterance](t)(w.librarian.Post(ctx, api.PostRequest{Stream: feed.Id, Text: "The security watch stopped.",
+		Author: ptr("magi"), AuthorKind: ptr("system"), Modality: ptr("notice")}))
+	page := must[api.Notice](t)(w.librarian.Notify(ctx, api.NotifyRequest{Utterance: u.Id, Title: "A part of Magi is lost", Urgency: ptr("page")}))
+	if page.Persona != store.SystemFeed || page.Stream != feed.Id || page.Urgency != "page" {
+		t.Fatalf("notice of the feed = %+v", page)
+	}
+	chat := w.stream(w.alice, magi)
+	cu := must[api.Utterance](t)(w.librarian.Post(ctx, api.PostRequest{Stream: chat.Id, Text: "The report is ready.", Author: ptr(magi), AuthorKind: ptr("persona")}))
+	must[api.Notice](t)(w.librarian.Notify(ctx, api.NotifyRequest{Utterance: cu.Id, Title: "Report"}))
+
+	// The device of the person gets the page of the feed.
+	must[api.Device](t)(w.alice.PutDevice(ctx, api.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel", Can: []string{"notify"}}))
+	got := must[api.WaitNoticesResponse](t)(w.alice.WaitNotices(ctx, api.WaitNoticesRequest{Device: "phone-0001"}))
+	if !slices.ContainsFunc(got.Notices, func(n api.Notice) bool { return n.Id == page.Id && n.Urgency == "page" }) {
+		t.Fatalf("the device did not get the page of the feed: %+v", got.Notices)
+	}
+
+	only := must[api.ListNoticesResponse](t)(w.alice.ListNotices(ctx, api.ListNoticesRequest{Persona: ptr(store.SystemFeed)})).Notices
+	if len(only) != 1 || only[0].Id != page.Id {
+		t.Fatalf("notices of the feed = %+v", only)
+	}
+	if all := must[api.ListNoticesResponse](t)(w.alice.ListNotices(ctx, api.ListNoticesRequest{})).Notices; len(all) != 2 {
+		t.Fatalf("all notices = %+v", all)
+	}
+	if l := must[api.ListNoticesResponse](t)(w.alice.ListNotices(ctx, api.ListNoticesRequest{Persona: ptr(magi)})).Notices; len(l) != 1 || l[0].Persona != magi {
+		t.Fatalf("notices of persona magi = %+v", l)
+	}
+	// The person reads the feed; a different person does not.
+	if l := must[api.ListUtterancesResponse](t)(w.alice.ListUtterances(ctx, api.ListUtterancesRequest{Stream: feed.Id})); len(l.Utterances) != 1 || l.Utterances[0].AuthorKind != "system" {
+		t.Fatalf("feed = %+v", l)
+	}
+	if l, err := w.bob.ListUtterances(ctx, api.ListUtterancesRequest{Stream: feed.Id}); err == nil && len(l.Utterances) != 0 {
+		t.Fatalf("bob reads the feed of alice: %+v", l)
 	}
 }

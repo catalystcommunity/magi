@@ -2023,6 +2023,7 @@ class AckNoticeRequest:
 class ListNoticesRequest:
     open: Optional[bool] = None
     limit: Optional[int] = None
+    persona: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2030,12 +2031,14 @@ class ListNoticesRequest:
             result['open'] = self.open
         if hasattr(self, 'limit') and self.limit is not None:
             result['limit'] = self.limit
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ListNoticesRequest':
         """Create instance from dictionary."""
-        return cls(open=data.get('open'), limit=data.get('limit'))
+        return cls(open=data.get('open'), limit=data.get('limit'), persona=data.get('persona'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

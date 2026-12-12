@@ -6,6 +6,15 @@ options {
 ;;; utterances, and from utterances to records in other systems. A stream
 ;;; orders the utterances of one person and one persona.
 ;;;
+;;; The system feed: the stream of a person with the reserved subject
+;;; "system:magi" in the place of the persona. Magi posts its own notices
+;;; there (author_kind "system", author "magi"). It is not the conversation
+;;; of a persona: post accepts only author_kind "system" in it, so no
+;;; person and no persona writes in it. list-personas does not list
+;;; "system:magi", and put-persona refuses an id that starts with
+;;; "system:". open-stream, list-utterances, notify, and list-notices work
+;;; for the feed as for a persona.
+;;;
 ;;; Access: every call uses the identity of its token. A call returns only
 ;;; the records that the identity can read. A caller with the scope
 ;;; "conversation:act-as" reads all records, or reads as one person
@@ -460,8 +469,9 @@ DeliverNoticeRequest = { id: text, device: text, how: text }
 ;;; The person saw or heard the notice.
 AckNoticeRequest = { id: text, ? device: text }
 ;;; Notices of the caller (or of person, with act-as), newest first. open
-;;; gives only the notices that are not acknowledged.
-ListNoticesRequest = { ? person: text, ? open: bool, ? limit: uint }
+;;; gives only the notices that are not acknowledged. persona gives only the
+;;; notices of that persona, or of the system feed ("system:magi").
+ListNoticesRequest = { ? person: text, ? open: bool, ? limit: uint, ? persona: text }
 ListNoticesResponse = { notices: [* Notice] }
 
 service ConversationService {

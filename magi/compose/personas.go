@@ -23,6 +23,14 @@ import (
 
 const Engineering = "persona:engineering"
 
+// SystemFeed is the reserved subject of the system feed: a stream of each
+// person where Magi (author kind "system", author "magi") tells about its
+// own health (docs/decisions/0025-system-feed.md). It is not a persona: no
+// persona answers in it, and the person does not write in it.
+// persona:engineering is the persona that the person uses to manage coding
+// and other systems; it does not get Magi's notices about Magi.
+const SystemFeed = "system:magi"
+
 // Assistant is the executive assistant: the plans, to-dos, reminders,
 // and the facts of the person's life and work.
 const Assistant = "persona:assistant"

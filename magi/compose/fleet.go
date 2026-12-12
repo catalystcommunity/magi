@@ -549,7 +549,8 @@ func (s *System) putAppRelease(ctx context.Context, req magiapi.PutAppReleaseReq
 }
 
 // announceAppRelease sends a notice to each phone that reported an older
-// build. The notice wakes the phone, and the answer of wait-notices has the
+// build, in the system feed of its person: an app update needs no action.
+// The notice wakes the phone, and the answer of wait-notices has the
 // new build, so the app downloads it at once. A phone that never reported a
 // build gets no notice: it can be a client that is not this app. The app
 // installs the build only when the person says so.
@@ -563,7 +564,7 @@ func (s *System) announceAppRelease(ctx context.Context, rel magiapi.AppRelease)
 		if d.Kind != "phone" || deref(d.AppBuild) == 0 || deref(d.AppBuild) >= rel.VersionCode {
 			continue
 		}
-		_, err := s.sendNotice(ctx, noticeReq{owner: d.Person, persona: Engineering, urgency: "low", device: d.Id,
+		_, err := s.sendNotice(ctx, noticeReq{owner: d.Person, persona: SystemFeed, urgency: happened, device: d.Id,
 			title: "App update",
 			text:  fmt.Sprintf("A new build of the Magi app is ready (%s). Your phone %q downloads it and then asks you to install it.", rel.VersionName, d.Name),
 			key:   fmt.Sprintf("app-release:%d/%s/%s", rel.VersionCode, d.Person, d.Id)})

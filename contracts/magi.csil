@@ -67,7 +67,8 @@ ListPersonasResponse = { personas: [* PersonaInfo] }
 PutPersonaRequest = { id: text, name: text, sharing: text, ? members: [* text], ? voice: text }
 
 ;;; Says something to a persona (default "persona:magi"). There are no
-;;; chats: each person has one stream with each persona.
+;;; chats: each person has one stream with each persona. The system feed
+;;; ("system:magi") is read-only: say refuses it.
 ;;; speak_reply asks for a spoken reply in addition to text. A message
 ;;; that starts with the name of a persona and a comma ("Computer, ...",
 ;;; "Engineering, ...") goes to that persona (docs/attention.md).
@@ -155,7 +156,9 @@ SayResponse = { message: Message, ? ignored: bool, ? ended: bool }
 ;;; Reads the stream of the caller with a persona (default
 ;;; "persona:magi"). Without before_seq, returns messages after after_seq
 ;;; and waits up to wait_ms when there are none. With before_seq, returns
-;;; the newest messages before it (to scroll back).
+;;; the newest messages before it (to scroll back). persona
+;;; "system:magi" reads the system feed of the caller: the notices of Magi
+;;; about its own health (docs/attention.md).
 ReadRequest = {
   ? persona: text,
   ? after_seq: uint,
@@ -394,7 +397,9 @@ WaitNoticesRequest = { device: text, ? wait_ms: uint, ? closed_after: uint }
 WaitNoticesResponse = { notices: [* Notice], closed: [* text], now_ms: uint, ? app_build: uint }
 DeliverNoticeRequest = { id: text, device: text, how: text }
 AckNoticeRequest = { id: text, ? device: text }
-ListNoticesRequest = { ? open: bool, ? limit: uint }
+;;; persona: only the notices of that persona, or of the system feed
+;;; ("system:magi"): the notices of Magi about itself (docs/attention.md).
+ListNoticesRequest = { ? open: bool, ? limit: uint, ? persona: text }
 ListNoticesResponse = { notices: [* Notice] }
 
 ;;; output: the output of a failed step, when the step has one (the build

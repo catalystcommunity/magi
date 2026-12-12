@@ -2343,6 +2343,7 @@ export function toListNoticesRequestCborValue(v: ListNoticesRequest): CborValue 
   if (v.open !== undefined) csilMap.set("open", v.open);
   if (v.limit !== undefined) csilMap.set("limit", v.limit);
   if (v.person !== undefined) csilMap.set("person", v.person);
+  if (v.persona !== undefined) csilMap.set("persona", v.persona);
   return csilMap;
 }
 
@@ -2351,6 +2352,7 @@ export function fromListNoticesRequestCborValue(value: CborValue): ListNoticesRe
     person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
     open: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "open")),
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
+    persona: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "persona")),
   };
 }
 

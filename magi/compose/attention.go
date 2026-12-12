@@ -215,7 +215,7 @@ func (m *Service) PutAttention(ctx context.Context, req magiapi.PutAttentionRequ
 }
 
 func (m *Service) ListNotices(ctx context.Context, req magiapi.ListNoticesRequest) (magiapi.ListNoticesResponse, error) {
-	res, err := m.S.Conversation.ListNotices(AsCaller(ctx), conversationapi.ListNoticesRequest{Open: req.Open, Limit: req.Limit})
+	res, err := m.S.Conversation.ListNotices(AsCaller(ctx), conversationapi.ListNoticesRequest{Open: req.Open, Limit: req.Limit, Persona: req.Persona})
 	return magiapi.ListNoticesResponse{Notices: notices(res.Notices)}, err
 }
 
@@ -224,12 +224,14 @@ type noticeReq struct {
 	owner, persona string
 	stream         string // optional: the stream of owner and persona
 	title, text    string
-	urgency        string // low, normal, high
+	urgency        string // low, normal, high, page
 	device         string // optional: a device id
 	refs           []conversationapi.Ref
 	voice          string
 	// system: the author is the Magi system, not the persona. The notice
 	// is in the conversation of the persona, where the person looks for it.
+	// A notice in the system feed (persona SystemFeed) always has the
+	// system as its author.
 	system bool
 	// key, when set, makes the notice safe to send again: a second send
 	// with the key posts nothing new.
@@ -257,7 +259,7 @@ func (s *System) sendNotice(ctx context.Context, r noticeReq) (conversationapi.N
 	}
 	post := conversationapi.PostRequest{Stream: r.stream, Text: r.text, Author: ptr(r.persona), AuthorKind: ptr("persona"),
 		Modality: ptr("notice"), Attachments: r.refs, Key: optional(r.key)}
-	if r.system {
+	if r.system || r.persona == SystemFeed {
 		post.Author, post.AuthorKind = ptr("magi"), ptr("system")
 	}
 	for _, ref := range r.refs {

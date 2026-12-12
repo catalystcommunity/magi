@@ -68,10 +68,10 @@ export const [operator, setOperator] = createSignal(false);
 
 // --- Views ----------------------------------------------------------------
 // The view is in the URL hash, so the back button and links work.
-export type View = "talk" | "questions" | "network" | "tasks" | "task" | "knowledge" | "words" | "page" | "terminal" | "admin" | "admin-runs" | "admin-run" | "admin-knowledge" | "admin-entity" | "admin-hosts" | "injections";
+export type View = "talk" | "feed" | "questions" | "network" | "tasks" | "task" | "knowledge" | "words" | "page" | "terminal" | "admin" | "admin-runs" | "admin-run" | "admin-knowledge" | "admin-entity" | "admin-hosts" | "injections";
 function parse(): { view: View; arg: string } {
   const [v, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
-  const views: View[] = ["talk", "questions", "network", "tasks", "task", "knowledge", "words", "page", "terminal", "admin", "admin-runs", "admin-run", "admin-knowledge", "admin-entity", "admin-hosts", "injections"];
+  const views: View[] = ["talk", "feed", "questions", "network", "tasks", "task", "knowledge", "words", "page", "terminal", "admin", "admin-runs", "admin-run", "admin-knowledge", "admin-entity", "admin-hosts", "injections"];
   return { view: views.includes(v as View) ? (v as View) : "talk", arg: decodeURIComponent(rest.join("/")) };
 }
 export const [route, setRoute] = createSignal(parse());
@@ -81,7 +81,10 @@ export function go(view: View, arg = "") { location.hash = "/" + view + (arg ? "
 // --- Personas ---------------------------------------------------------------
 export const [personas, setPersonas] = createSignal<PersonaInfo[]>([]);
 export const [persona, setPersona] = createSignal(store.get("magi.persona") ?? "persona:magi");
-export const personaName = (id: string) => personas().find((p) => p.id === id)?.name ?? id.replace(/^persona:/, "");
+// The system feed is not a persona: Magi tells about its own health there
+// (docs/decisions/0025-system-feed.md).
+export const SYSTEM_FEED = "system:magi";
+export const personaName = (id: string) => id === SYSTEM_FEED ? "Magi system" : personas().find((p) => p.id === id)?.name ?? id.replace(/^persona:/, "");
 export async function loadPersonas() {
   try { setPersonas((await magi.listPersonas({})).personas); } catch { setPersonas([]); }
 }

@@ -32,17 +32,31 @@ const incidentAge = 7 * 24 * time.Hour
 // Magi reads after a start gets its notice with no action.
 const evaluateAge = 20 * time.Minute
 
-// incidentNotices has the title and the urgency of the notice for each
-// kind of incident.
-var incidentNotices = map[string]struct{ title, urgency string }{
-	"failover":  {"Database failover", "normal"},
-	"restarted": {"Magi restarted a part of itself", "normal"},
-	"unhealthy": {"A part of Magi is not healthy", "high"},
-	"recovered": {"A part of Magi is healthy again", "low"},
+// incidentNotices has the title of the notice for each kind of incident,
+// and lost is true for a kind that tells a loss that the rules did not
+// repair. The urgency of a loss is the loss class of its subject
+// (lossClasses); the other kinds happened and need no action (happened).
+var incidentNotices = map[string]struct {
+	title string
+	lost  bool
+}{
+	"failover":  {"Database failover", false},
+	"restarted": {"Magi restarted a part of itself", false},
+	"unhealthy": {"A part of Magi is not healthy", true},
+	"recovered": {"A part of Magi is healthy again", false},
 }
 
-// HealthWatch tells the admins each incident of the watch, and acts on an
-// incident that the rules did not repair.
+// incidentUrgency is the urgency of the notice of inc.
+func incidentUrgency(inc releaseapi.Incident) string {
+	n, ok := incidentNotices[inc.Kind]
+	if ok && !n.lost {
+		return happened
+	}
+	return lossUrgency(inc.Subject)
+}
+
+// HealthWatch tells the admins each incident of the watch in their system
+// feed, and acts on an incident that the rules did not repair.
 func (s *System) HealthWatch(ctx context.Context) {
 	if s.Release == nil || len(s.Cfg.Admins) == 0 {
 		return
@@ -98,8 +112,8 @@ func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ct
 	}
 }
 
-// incidentNotice sends the notice of one incident to one admin. more is
-// what Magi found and did about it.
+// incidentNotice sends the notice of one incident to the system feed of
+// one admin. more is what Magi found and did about it.
 func (s *System) incidentNotice(ctx context.Context, admin string, inc releaseapi.Incident, more string) error {
 	n, ok := incidentNotices[inc.Kind]
 	if !ok {
@@ -110,7 +124,7 @@ func (s *System) incidentNotice(ctx context.Context, admin string, inc releaseap
 	if more != "" {
 		text += "\n\n" + more
 	}
-	_, err := s.sendNotice(ctx, noticeReq{owner: admin, persona: Engineering, system: true, urgency: n.urgency, title: n.title,
+	_, err := s.sendNotice(ctx, noticeReq{owner: admin, persona: SystemFeed, urgency: incidentUrgency(inc), title: n.title,
 		text: text, key: incidentKey("incident", inc) + "/" + admin})
 	return err
 }
@@ -259,7 +273,7 @@ func rollbackTarget(inc releaseapi.Incident, rels []releaseapi.Release) (release
 func (s *System) healthEvaluate(ctx context.Context, inc releaseapi.Incident) (string, error) {
 	sctx := s.AsService(ctx)
 	// One evaluation for one incident, also after a start of Magi: the
-	// record is a post with a key in the conversation of the first admin.
+	// record is a post with a key in the system feed of the first admin.
 	first, err := s.firstPost(sctx, s.Cfg.Admins[0], incidentKey("evaluation", inc), "Magi looks at this incident: "+clip(neutralize(inc.Message), 300))
 	if err != nil {
 		return "", err
@@ -353,11 +367,11 @@ func (s *System) healthAct(ctx context.Context, inc releaseapi.Incident, v healt
 	return "Magi restarted it one more time. A person must look at it if it does not recover.", nil
 }
 
-// firstPost posts text as the Magi system in the engineering conversation
-// of owner, with a key. It returns false when a post with the key was there
+// firstPost posts text as the Magi system in the system feed of owner,
+// with a key. It returns false when a post with the key was there
 // before.
 func (s *System) firstPost(ctx context.Context, owner, key, text string) (bool, error) {
-	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: ptr(owner)})
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: SystemFeed, Person: ptr(owner)})
 	if err != nil {
 		return false, err
 	}

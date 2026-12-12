@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS personas (
 
 ALTER TABLE personas ADD COLUMN IF NOT EXISTS voice text NOT NULL DEFAULT '';
 
+-- The system feed (store.SystemFeed) is not a persona. A stream refers to a
+-- row of personas, so the feed has a row. It never shares.
+INSERT INTO personas (id, name, sharing, updated_ms) VALUES ('system:magi', 'Magi system', 'never', 0)
+ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS streams (
   id         text   PRIMARY KEY,
   person     text   NOT NULL,

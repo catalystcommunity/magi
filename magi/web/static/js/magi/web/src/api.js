@@ -79,7 +79,7 @@ export function signOut() { setToken(null); setMe(null); }
 export const [operator, setOperator] = createSignal(false);
 function parse() {
     const [v, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
-    const views = ["talk", "questions", "network", "tasks", "task", "knowledge", "words", "page", "terminal", "admin", "admin-runs", "admin-run", "admin-knowledge", "admin-entity", "admin-hosts", "injections"];
+    const views = ["talk", "feed", "questions", "network", "tasks", "task", "knowledge", "words", "page", "terminal", "admin", "admin-runs", "admin-run", "admin-knowledge", "admin-entity", "admin-hosts", "injections"];
     return { view: views.includes(v) ? v : "talk", arg: decodeURIComponent(rest.join("/")) };
 }
 export const [route, setRoute] = createSignal(parse());
@@ -88,7 +88,10 @@ export function go(view, arg = "") { location.hash = "/" + view + (arg ? "/" + e
 // --- Personas ---------------------------------------------------------------
 export const [personas, setPersonas] = createSignal([]);
 export const [persona, setPersona] = createSignal(store.get("magi.persona") ?? "persona:magi");
-export const personaName = (id) => personas().find((p) => p.id === id)?.name ?? id.replace(/^persona:/, "");
+// The system feed is not a persona: Magi tells about its own health there
+// (docs/decisions/0025-system-feed.md).
+export const SYSTEM_FEED = "system:magi";
+export const personaName = (id) => id === SYSTEM_FEED ? "Magi system" : personas().find((p) => p.id === id)?.name ?? id.replace(/^persona:/, "");
 export async function loadPersonas() {
     try {
         setPersonas((await magi.listPersonas({})).personas);

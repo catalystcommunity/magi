@@ -730,12 +730,14 @@ export interface AckNoticeRequest {
 
 /**
  * Notices of the caller (or of person, with act-as), newest first. open
- * gives only the notices that are not acknowledged.
+ * gives only the notices that are not acknowledged. persona gives only the
+ * notices of that persona, or of the system feed ("system:magi").
  */
 export interface ListNoticesRequest {
   person?: string;
   open?: boolean;
   limit?: number;
+  persona?: string;
 }
 
 export interface ListNoticesResponse {
