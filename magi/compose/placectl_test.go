@@ -165,7 +165,7 @@ func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTe
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &ctlTest{cat: cat, hosts: hosts, now: time.UnixMilli(1_800_000_000_000)}
 	cat.now = c.clock
-	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	pool, key, _ := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		rs := &rpc.Server{Verifier: ver, Log: quiet}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(hosts[name]))
 		return rpc.Mux(rs, nil)

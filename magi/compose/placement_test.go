@@ -320,6 +320,8 @@ type placeTest struct {
 	router      *ModelRouter
 	cat         *proxyCatalog
 	key         string
+	// connect connects one more host and does not wait for it.
+	connect func(name string, f *engineHost)
 }
 
 // freeModel is a model of the inference hosts with no host.
@@ -334,7 +336,7 @@ func freeModel(name string, need uint64) modelsapi.Model {
 func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...modelsapi.Model) *placeTest {
 	t.Helper()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	pool, key, later := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		f := hosts[name]
 		rs := &rpc.Server{Verifier: ver, Log: quiet}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(f))
@@ -377,7 +379,11 @@ func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...
 	proxy := httptest.NewServer(pm)
 	t.Cleanup(proxy.Close)
 	runner, _ := iss.Issue(authn.Principal{Subject: "runner:ht0", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
-	return &placeTest{url: proxy.URL + "/runner/v1", runner: runner, ih: ih, router: router, cat: cat, key: key}
+	connect := func(name string, f *engineHost) {
+		hosts[name] = f
+		later(name)
+	}
+	return &placeTest{url: proxy.URL + "/runner/v1", runner: runner, ih: ih, router: router, cat: cat, key: key, connect: connect}
 }
 
 // round runs one round of the placement controller on the hosts and the

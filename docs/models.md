@@ -209,6 +209,11 @@ inference hosts, Magi selects the host of each request
    no request for a model of its engines (a GPU model). It still gets the
    requests for its agents.
 6. A model with `inference.host` goes only to that host.
+7. After a restart, the hosts connect again some seconds later. In the
+   first 90 seconds after the start of Magi (`StartWait` of the model
+   router), a call of the model router that finds no connected host
+   waits for the first host. Then it selects again. A host that is busy
+   or that has no room is connected: the call does not wait for it.
 
 "Room" is free GPU memory for `need_mib`. Only the first model of a code
 change can make a host stop its idle engines: the model that the run

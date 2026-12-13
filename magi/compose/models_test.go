@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -344,5 +345,140 @@ func TestModelClientSampling(t *testing.T) {
 	m.Attributes = nil
 	if c, ok := r.client(m); !ok || c.Sampling.Temperature != nil || c.KeepReasoning {
 		t.Fatalf("no attributes: %+v", c)
+	}
+}
+
+// startEnv is a model router that Magi started ago, with a start wait of
+// limit, and a persona turn on the model gemma-4-12b of the inference
+// hosts. No host is connected. log gets the log of the router.
+func startEnv(t *testing.T, ago, limit time.Duration) (p *placeTest, log *bytes.Buffer, turn func(ctx context.Context) (model.Message, error)) {
+	t.Helper()
+	p = placeEnv(t, map[string]*engineHost{}, "gemma-4-12b", freeModel("gemma-4-12b", 9000))
+	p.cat.tasks["persona-turn"] = modelsapi.Selector{Name: ptr("gemma-4-12b")}
+	log = &bytes.Buffer{}
+	p.router.Log = slog.New(slog.NewTextHandler(log, nil))
+	p.router.Started, p.router.StartWait = time.Now().Add(-ago), limit
+	static := model.Chain{{BaseURL: "http://static.invalid", Model: "static", HTTP: &http.Client{}}}
+	turn = func(ctx context.Context) (model.Message, error) {
+		return p.router.For("persona-turn", static).Chat(ctx, []model.Message{{Role: "user", Content: "hello"}}, nil, 10)
+	}
+	return p, log, turn
+}
+
+// noHostText is the error of a model of the inference hosts when no host
+// is connected.
+const noHostText = "gemma-4-12b: no host has it loaded or room to load it (no host is connected)"
+
+// Right after a start of Magi, a call that finds no host connected waits
+// for the first host, then selects again, and the host answers. The log
+// has one line when the call waits and one when it goes on.
+func TestModelRouterWaitsForAHostAfterTheStart(t *testing.T) {
+	p, log, turn := startEnv(t, 0, 10*time.Second)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		p.connect("a", newEngineHost(24000, eng("gemma-4-12b", "ready", 9000)))
+	}()
+	start := time.Now()
+	msg, err := turn(context.Background())
+	if err != nil || msg.Served != "gemma-4-12b" || msg.Content != "ok" {
+		t.Fatalf("turn: %+v %v", msg, err)
+	}
+	if waited := time.Since(start); waited < 300*time.Millisecond || waited > 5*time.Second {
+		t.Fatalf("the call took %v", waited)
+	}
+	out := log.String()
+	if strings.Count(out, "model call waits for an inference host to connect") != 1 ||
+		strings.Count(out, "model call goes on") != 1 || !strings.Contains(out, `reason="a host connected"`) {
+		t.Fatalf("log:\n%s", out)
+	}
+}
+
+// With no host for the whole start wait, the call waits until the end of
+// the limit and then fails as with no wait.
+func TestModelRouterNoHostForTheWholeStartWait(t *testing.T) {
+	_, log, turn := startEnv(t, 0, 500*time.Millisecond)
+	start := time.Now()
+	_, err := turn(context.Background())
+	if err == nil || err.Error() != "no model answered: gemma-4-12b: "+noHostText {
+		t.Fatalf("turn: %v", err)
+	}
+	if waited := time.Since(start); waited < 400*time.Millisecond || waited > 5*time.Second {
+		t.Fatalf("the call took %v, want the end of the limit", waited)
+	}
+	if out := log.String(); strings.Count(out, "model call waits") != 1 || !strings.Contains(out, `reason="no host connected after the start"`) {
+		t.Fatalf("log:\n%s", out)
+	}
+}
+
+// At the end of the start wait and after it, a call does not wait: it
+// fails at once, as before.
+func TestModelRouterNoWaitAfterTheStartWait(t *testing.T) {
+	for _, ago := range []time.Duration{10 * time.Second, 20 * time.Second} {
+		_, log, turn := startEnv(t, ago, 10*time.Second)
+		start := time.Now()
+		_, err := turn(context.Background())
+		if err == nil || err.Error() != "no model answered: gemma-4-12b: "+noHostText {
+			t.Fatalf("started %v ago: %v", ago, err)
+		}
+		if waited := time.Since(start); waited > time.Second {
+			t.Fatalf("started %v ago: the call took %v", ago, waited)
+		}
+		if out := log.String(); strings.Contains(out, "model call waits") {
+			t.Fatalf("started %v ago: log:\n%s", ago, out)
+		}
+	}
+}
+
+// A context that ends ends the wait.
+func TestModelRouterStartWaitEndsWithTheContext(t *testing.T) {
+	_, log, turn := startEnv(t, 0, 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := turn(ctx)
+	if err == nil || !strings.Contains(err.Error(), noHostText) {
+		t.Fatalf("turn: %v", err)
+	}
+	if waited := time.Since(start); waited < 250*time.Millisecond || waited > 5*time.Second {
+		t.Fatalf("the call took %v", waited)
+	}
+	if out := log.String(); !strings.Contains(out, `reason="the call ended"`) {
+		t.Fatalf("log:\n%s", out)
+	}
+}
+
+// With no start time, a call does not wait.
+func TestModelRouterNoStartTimeNoWait(t *testing.T) {
+	p, log, turn := startEnv(t, 0, 10*time.Second)
+	p.router.Started = time.Time{}
+	start := time.Now()
+	if _, err := turn(context.Background()); err == nil || err.Error() != "no model answered: gemma-4-12b: "+noHostText {
+		t.Fatalf("turn: %v", err)
+	}
+	if waited := time.Since(start); waited > time.Second || strings.Contains(log.String(), "model call waits") {
+		t.Fatalf("the call took %v; log:\n%s", waited, log.String())
+	}
+}
+
+// A connected host that is busy is not "no host": the call does not wait,
+// also right after the start.
+func TestModelRouterNoStartWaitWithABusyHost(t *testing.T) {
+	p, log, turn := startEnv(t, 0, 10*time.Second)
+	busy := newEngineHost(24000, eng("gemma-4-12b", "ready", 9000))
+	busy.busy = "a game"
+	p.connect("a", busy)
+	for i := 0; !p.ih.anyConnected(); i++ {
+		if i == 500 {
+			t.Fatal("the host did not connect")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	start := time.Now()
+	_, err := turn(context.Background())
+	if err == nil || err.Error() != "no model answered: gemma-4-12b: gemma-4-12b: no host has it loaded or room to load it (a: busy)" {
+		t.Fatalf("turn: %v", err)
+	}
+	if waited := time.Since(start); waited > time.Second || strings.Contains(log.String(), "model call waits") {
+		t.Fatalf("the call took %v; log:\n%s", waited, log.String())
 	}
 }

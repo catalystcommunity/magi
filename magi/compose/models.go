@@ -97,6 +97,12 @@ type ModelRouter struct {
 	Log   *slog.Logger
 	// TTL is how long a selection stays in the cache (default 30 s).
 	TTL time.Duration
+	// Started is when Magi started; zero: a call never waits for a host.
+	// After a restart, the inference hosts connect again some seconds
+	// later. Until StartWait after Started, a call that finds no host
+	// connected waits for the first host (default 90 s).
+	Started   time.Time
+	StartWait time.Duration
 
 	mu     sync.Mutex
 	chains map[string]routedEntry
@@ -278,10 +284,56 @@ func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 		// a host: it loads only where the GPU memory is free.
 		c.Place = func(ctx context.Context) (string, func(int), error) {
 			root, done, err := r.Hosts.route(ctx, *pm, false)
+			if err != nil && r.waitForHost(ctx, pm.Name) {
+				root, done, err = r.Hosts.route(ctx, *pm, false)
+			}
 			return root + "/v1", done, err
 		}
 	}
 	return c, true
+}
+
+// hostPoll is the time between two looks at the pool while a call waits
+// for a host: the pool tells no connection.
+const hostPoll = 100 * time.Millisecond
+
+// waitForHost waits for the first inference host to connect when no host
+// is connected and Magi started less than StartWait ago. It tells if a
+// host connected. A busy host or a host with no room is connected: then
+// the call does not wait.
+func (r *ModelRouter) waitForHost(ctx context.Context, name string) bool {
+	if r.Started.IsZero() || r.Hosts.anyConnected() {
+		return false
+	}
+	limit := r.StartWait
+	if limit <= 0 {
+		limit = 90 * time.Second
+	}
+	end := r.Started.Add(limit)
+	if !time.Now().Before(end) {
+		return false
+	}
+	start := time.Now()
+	r.log().Info("model call waits for an inference host to connect", "model", name, "for", time.Until(end).Round(time.Millisecond))
+	until := time.NewTimer(time.Until(end))
+	defer until.Stop()
+	tick := time.NewTicker(hostPoll)
+	defer tick.Stop()
+	connected, why := false, ""
+	for why == "" {
+		select {
+		case <-ctx.Done():
+			why = "the call ended"
+		case <-until.C:
+			why = "no host connected after the start"
+		case <-tick.C:
+			if connected = r.Hosts.anyConnected(); connected {
+				why = "a host connected"
+			}
+		}
+	}
+	r.log().Info("model call goes on", "model", name, "waited", time.Since(start).Round(time.Millisecond), "reason", why)
+	return connected
 }
 
 func (r *ModelRouter) log() *slog.Logger {
