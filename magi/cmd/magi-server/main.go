@@ -178,7 +178,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 		sort.Strings(names)
 		log.Info("model keys", "key_refs", strings.Join(names, ","))
 		router := &compose.ModelRouter{Catalog: sys.Models, Token: cfg.ServiceToken, Keys: keys,
-			Transport: hosts.Transport(modelTransport), Hosts: sys.InferenceHosts, Log: log}
+			Transport: hosts.Transport(modelTransport), Hosts: sys.InferenceHosts, Log: log, Started: time.Now()}
 		sys.Model = router.For("persona-turn", sys.Model)
 		sys.LibrarianModel = router.For("librarian", sys.LibrarianModel)
 		sys.ReviewModel = router.For("egress-review", sys.ReviewModel)

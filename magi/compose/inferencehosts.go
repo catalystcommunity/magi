@@ -217,6 +217,16 @@ func (ih *InferenceHosts) current(ctx context.Context) map[string]hostStatus {
 	return out
 }
 
+// anyConnected tells if at least one host is connected.
+func (ih *InferenceHosts) anyConnected() bool {
+	for _, a := range ih.Pool.Agents() {
+		if a.Connected {
+			return true
+		}
+	}
+	return false
+}
+
 // Watch asks each connected host for its report until ctx ends, so that
 // the placement of a request has a report of each host. A host that
 // connects or whose connection ends starts the placement controller.

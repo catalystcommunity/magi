@@ -71,7 +71,7 @@ func (f *reportHost) seen() (int, []string) {
 func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pool, key := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	pool, key, _ := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		h := hosts[name]
 		rs := &rpc.Server{Verifier: ver, Log: log}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(h))
@@ -107,8 +107,9 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 
 // connectHosts connects a host with the handler of serve for each name to
 // a pool, as inference hosts connect out to Magi (lib/revconn). ver checks
-// the token of Magi, which connectHosts gives.
-func connectHosts(t *testing.T, names []string, serve func(name string, ver *authn.Verifier) http.Handler) (*revconn.Pool, string) {
+// the token of Magi, which connectHosts gives. later connects one more
+// host and does not wait for it, as a host after a restart of Magi.
+func connectHosts(t *testing.T, names []string, serve func(name string, ver *authn.Verifier) http.Handler) (pool *revconn.Pool, key string, later func(name string)) {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "hosts", KeyID: "h1", Key: priv}
@@ -117,7 +118,7 @@ func connectHosts(t *testing.T, names []string, serve func(name string, ver *aut
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := &revconn.Pool{}
+	pool = &revconn.Pool{}
 	srv := httptest.NewUnstartedServer(pool.Handler(func(r *http.Request) (string, error) {
 		name, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer host:")
 		if !ok {
@@ -130,7 +131,7 @@ func connectHosts(t *testing.T, names []string, serve func(name string, ver *aut
 	srv.Config.ErrorLog = stdlog.New(io.Discard, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	for _, name := range names {
+	later = func(name string) {
 		a := &revconn.Agent{URL: srv.URL + "/connect", Token: func() string { return "host:" + name }, Idle: 2, HTTP: srv.Client()}
 		h := serve(name, ver)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -140,6 +141,9 @@ func connectHosts(t *testing.T, names []string, serve func(name string, ver *aut
 			cancel()
 			<-done
 		})
+	}
+	for _, name := range names {
+		later(name)
 	}
 	for i := 0; ; i++ {
 		n := 0
@@ -156,7 +160,7 @@ func connectHosts(t *testing.T, names []string, serve func(name string, ver *aut
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return pool, key
+	return pool, key, later
 }
 
 // An admin gets the report of each host. Magi asks the hosts at the same
