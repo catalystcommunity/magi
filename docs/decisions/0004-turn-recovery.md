@@ -82,6 +82,10 @@ restart after the deploy: delete the pod, and kill the process during
   - A look-up fails because the external system does not answer at the
     restart. Magi keeps the action in doubt: the gate does not run it
     again in the turn, and the model tells the person.
+  - A look-up of Longhouse reads one page of 500 records. Longhouse pages
+    with an offset, and a delete between two pages can hide a record.
+    When the page is full and does not have the effect, Magi keeps the
+    action in doubt.
   - A look-up finds an action of the person that is the same as the
     action of Magi (the same title in the same minutes). Magi then counts
     the task of the person as its own.

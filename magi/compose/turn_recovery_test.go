@@ -744,7 +744,11 @@ func (l *lhWorld) answer(op string, in []byte) (string, []byte, error) {
 		b, err := lh.EncodeMemberListMembersResponse(lh.MemberItems{{MemberId: lhTestMember, HouseId: lhTestHouse, LinkkeysDomain: "example.local", LinkkeysUserId: "a", DisplayName: ptr("A")}})
 		return "MemberItems", b, err
 	case "list-tasks":
-		b, err := lh.EncodeTaskList(lh.TaskList{Tasks: slices.Clone(l.tasks)})
+		req, err := lh.DecodeTaskListRequest(in)
+		if err != nil {
+			return "", nil, err
+		}
+		b, err := lh.EncodeTaskList(lh.TaskList{Tasks: lhLimit(l.tasks, req.Limit)})
 		return "TaskList", b, err
 	case "get-task":
 		id, err := lh.DecodeTaskGetTaskRequest(in)
@@ -823,10 +827,18 @@ func (l *lhWorld) answer(op string, in []byte) (string, []byte, error) {
 				cs = append(cs, c)
 			}
 		}
-		b, err := lh.EncodeCommentListCommentsResponse(cs)
+		b, err := lh.EncodeCommentListCommentsResponse(lhLimit(cs, req.Limit))
 		return "CommentItems", b, err
 	}
 	return "", nil, fmt.Errorf("the test Longhouse has no %s", op)
+}
+
+// lhLimit gives the first page of xs, as Longhouse does: the oldest first.
+func lhLimit[T any](xs []T, lim *uint64) []T {
+	if lim != nil && uint64(len(xs)) > *lim {
+		xs = xs[:*lim]
+	}
+	return slices.Clone(xs)
 }
 
 func (l *lhWorld) count() (tasks, projects, comments int) {
@@ -950,6 +962,49 @@ func TestRestartWithNoLookUpKeepsTheActionInDoubt(t *testing.T) {
 	}
 	if !told || !refused || len(w.effectsOf("add_longhouse_task")) != 0 {
 		t.Fatalf("told=%v refused=%v effects %+v", told, refused, w.effectsOf("add_longhouse_task"))
+	}
+}
+
+// The house has a full page of other tasks, and the new task is not on the
+// first page of the look-up. The look-up cannot tell that the task is not
+// there: the action is in doubt, and Magi does not make a second task.
+func TestRestartWithAFullPageOfTasksKeepsTheActionInDoubt(t *testing.T) {
+	ctx1, stop := context.WithCancel(context.Background())
+	m := restartModel("add_longhouse_task", `{"title":"Fix the gate"}`)
+	sys, w, a, l := lhEnv(t, "Add a task to fix the gate.", m)
+	for i := range lhPage {
+		l.tasks = append(l.tasks, lh.Task{TaskId: lh.TaskID(fmt.Sprintf("tsk_old_%d", i)), HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: fmt.Sprintf("Old task %d", i), Assignees: []lh.MemberID{}})
+	}
+	l.lose = map[string]func(context.Context){"create-task": loseAnswer(stop)}
+	twoStarts(t, sys, w, a, ctx1)
+	if tasks, _, _ := l.count(); tasks != lhPage+1 {
+		t.Fatalf("%d tasks, want %d", tasks, lhPage+1)
+	}
+	refused := false
+	for _, msg := range m.seen[3] {
+		refused = refused || (msg.Role == "tool" && strings.Contains(msg.Content, refusalMark) && strings.Contains(msg.Content, doubtText))
+	}
+	if !refused || len(w.effectsOf("add_longhouse_task")) != 0 || w.kinds(annIntentGone) != 0 {
+		t.Fatalf("refused=%v effects %+v intents removed %d", refused, w.effectsOf("add_longhouse_task"), w.kinds(annIntentGone))
+	}
+}
+
+// The same for a comment: the task has a full page of other comments.
+func TestRestartWithAFullPageOfCommentsKeepsTheActionInDoubt(t *testing.T) {
+	ctx1, stop := context.WithCancel(context.Background())
+	m := restartModel("update_longhouse_task", `{"task":"tsk_1","comment":"The paint is bought."}`)
+	sys, w, a, l := lhEnv(t, "Note on the gate task that the paint is bought.", m)
+	l.tasks = []lh.Task{{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Paint the gate", Assignees: []lh.MemberID{}}}
+	for i := range lhPage {
+		l.comments = append(l.comments, lh.Comment{CommentId: lh.CommentID(fmt.Sprintf("cmt_old_%d", i)), TargetType: "task", TargetId: "tsk_1", MemberId: lhTestMember, Body: fmt.Sprintf("Old comment %d", i)})
+	}
+	l.lose = map[string]func(context.Context){"create-comment": loseAnswer(stop)}
+	twoStarts(t, sys, w, a, ctx1)
+	if _, _, comments := l.count(); comments != lhPage+1 {
+		t.Fatalf("%d comments, want %d", comments, lhPage+1)
+	}
+	if len(w.effectsOf("update_longhouse_task")) != 0 || w.kinds(annIntentGone) != 0 {
+		t.Fatalf("effects %+v intents removed %d", w.effectsOf("update_longhouse_task"), w.kinds(annIntentGone))
 	}
 }
 

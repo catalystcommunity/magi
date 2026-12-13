@@ -122,6 +122,17 @@ func (in intent) since() time.Time {
 	return time.UnixMilli(int64(in.StartedMs)).Add(-repeatMargin)
 }
 
+// lhPage is the size of one page of a Longhouse list in a look-up.
+// Longhouse pages with an offset and no cursor, and a task that someone
+// deletes between two pages moves the others up: a later page can then
+// miss the effect. So a look-up reads one page only.
+const lhPage = 500
+
+// errFullPage: the look-up read a full page and did not find the effect on
+// it. The effect can be on a later page, so the action is in doubt. It is
+// not "not done": then the model can make it again.
+var errFullPage = errors.New("the first page of the Longhouse list is full and does not have the effect")
+
 // settleLonghouseTask finds the task that add_longhouse_task made: the same
 // title, made by the member of the person after the intent. When Magi
 // stopped between the task and its project, it adds the task to the
@@ -135,7 +146,7 @@ func (s *System) settleLonghouseTask(ctx context.Context, t *toolTurn, in intent
 	if err != nil {
 		return "", false, err
 	}
-	lim := uint64(500)
+	lim := uint64(lhPage)
 	l, err := lh.NewTaskClient(tr).ListTasks(ctx, lh.TaskListRequest{HouseId: lh.HouseID(h.id), Limit: &lim})
 	if err != nil {
 		return "", false, err
@@ -173,6 +184,9 @@ func (s *System) settleLonghouseTask(ctx context.Context, t *toolTurn, in intent
 		}
 		return "Created: " + s.describeTask(task, h, projects), true, nil
 	}
+	if len(l.Tasks) >= lhPage {
+		return "", false, errFullPage
+	}
 	return "", false, nil
 }
 
@@ -197,6 +211,9 @@ func (s *System) settleLonghouseProject(ctx context.Context, t *toolTurn, in int
 			continue
 		}
 		return "Created project " + p.Name + " in " + h.name + " id " + string(p.ProjectId), true, nil
+	}
+	if len(ps) >= lhPage {
+		return "", false, errFullPage
 	}
 	return "", false, nil
 }
@@ -246,7 +263,7 @@ func (s *System) settleLonghouseUpdate(ctx context.Context, t *toolTurn, in inte
 		out = "Complete: " + s.describeTask(task, h, nil)
 	}
 	if c := strings.TrimSpace(in.Args["comment"]); c != "" {
-		lim := uint64(500)
+		lim := uint64(lhPage)
 		cs, err := lh.NewCommentClient(tr).ListComments(ctx, lh.CommentListRequest{TargetType: "task", TargetId: string(id), Limit: &lim})
 		if err != nil {
 			return "", false, err
@@ -254,6 +271,9 @@ func (s *System) settleLonghouseUpdate(ctx context.Context, t *toolTurn, in inte
 		found := false
 		for _, x := range cs {
 			found = found || (x.Body == clip(c, 4000) && x.MemberId == lh.MemberID(h.member) && !x.CreatedAt.Before(in.since()))
+		}
+		if !found && len(cs) >= lhPage {
+			return "", false, errFullPage
 		}
 		if !found {
 			return "", false, nil
