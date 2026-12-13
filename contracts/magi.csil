@@ -388,6 +388,34 @@ PutAttentionRequest = {
   ? zone: text,
   ? hours: [* AttentionHours],
 }
+;;; The model choice for the turns of a persona (docs/models.md, "Model
+;;; choice for a persona"). model: a model of the model catalog by name;
+;;; the endpoint of the model names its provider. thinking: "low",
+;;; "medium", or "high"; absent: the default of the model. by: the
+;;; subject that set the choice.
+PersonaModelChoice = { model: text, ? thinking: text, by: text, updated_ms: uint }
+;;; A model that a choice can name: an enabled model of the catalog.
+;;; provider: the host of the base URL of the endpoint, or "inference
+;;; hosts" for a model of the inference hosts.
+ChoosableModel = { name: text, description: text, provider: text, tags: [* text] }
+;;; mine: the choice of the caller. all: the choice of an admin for all
+;;; users of the persona. An absent field: no such choice. A turn uses
+;;; mine, then all, then the default selection of the task persona-turn.
+;;; models: the models that a choice can name. admin: the caller can set
+;;; the choice for all users.
+PersonaModelInfo = {
+  persona: text,
+  ? mine: PersonaModelChoice,
+  ? all: PersonaModelChoice,
+  models: [* ChoosableModel],
+  admin: bool,
+}
+GetPersonaModelRequest = { persona: text }
+;;; all: the choice for all users of the persona (an admin call). model
+;;; must be an enabled model of the catalog.
+SetPersonaModelRequest = { persona: text, model: text, ? thinking: text, ? all: bool }
+;;; all: clear the choice for all users of the persona (an admin call).
+ClearPersonaModelRequest = { persona: text, ? all: bool }
 WaitNoticesRequest = { device: text, ? wait_ms: uint, ? closed_after: uint }
 ;;; closed has the ids of notices that this device got and that were
 ;;; acknowledged after closed_after (ms): remove them. Send now_ms as
@@ -1120,6 +1148,9 @@ service MagiService {
   list-notices: ListNoticesRequest -> ListNoticesResponse,
   get-attention: GetAttentionRequest -> Attention,
   put-attention: PutAttentionRequest -> Attention,
+  get-persona-model: GetPersonaModelRequest -> PersonaModelInfo,
+  set-persona-model: SetPersonaModelRequest -> PersonaModelInfo,
+  clear-persona-model: ClearPersonaModelRequest -> PersonaModelInfo,
   start-task: StartTaskRequest -> Task,
   get-task: GetTaskRequest -> Task,
   list-tasks: ListTasksRequest -> ListTasksResponse,

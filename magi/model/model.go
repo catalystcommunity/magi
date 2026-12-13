@@ -171,8 +171,9 @@ type Client struct {
 	// to the model (Qwen4 "preserve_thinking"). Without it, Magi drops it.
 	KeepReasoning bool
 	// ReasoningEffort is sent as "reasoning_effort" ("low", "medium",
-	// "high"): the thinking level of a provider such as Gemini. Empty sends
-	// nothing.
+	// "high"): the thinking level of a provider such as Gemini, or the one
+	// that a person chose for the turns of a persona (docs/models.md,
+	// "Model choice for a persona"). Empty sends nothing.
 	ReasoningEffort string
 	// Place gives the base URL of each attempt of a model with no fixed
 	// host (decision record 0016), in place of BaseURL. done tells the end

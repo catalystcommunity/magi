@@ -270,6 +270,40 @@ PutAttentionRequest = {
 ;;; how is "spoken", "shown", or "notified" (a system notification).
 NoticeDelivery = { device: text, how: text, at_ms: uint }
 
+;;; The model choice for the turns of a persona (docs/models.md, "Model
+;;; choice for a persona"). person is the person whose turns use the
+;;; choice, or "*" for the choice for all users of the persona. model is
+;;; the name of a model of the model catalog: this service does not read
+;;; the catalog, so Magi checks the name. thinking is "low", "medium", or
+;;; "high"; absent: the default of the model. by is the subject that set
+;;; the choice.
+PersonaModel = {
+  persona: text,
+  person: text,
+  model: text,
+  ? thinking: text,
+  by: text,
+  updated_ms: uint,
+}
+;;; person defaults to the caller; another person needs act-as.
+GetPersonaModelRequest = { persona: text, ? person: text }
+;;; mine: the choice of the person. all: the choice for all users of the
+;;; persona. An absent field: no such choice.
+PersonaModels = { ? mine: PersonaModel, ? all: PersonaModel }
+;;; all: the choice for all users of the persona (scope
+;;; conversation:admin); do not set person with all. by defaults to the
+;;; caller; another subject needs act-as or admin (Magi names the admin
+;;; who set it).
+SetPersonaModelRequest = {
+  persona: text,
+  ? person: text,
+  ? all: bool,
+  model: text,
+  ? thinking: text,
+  ? by: text,
+}
+ClearPersonaModelRequest = { persona: text, ? person: text, ? all: bool }
+
 ;;; Operator call (scope "conversation:admin").
 ;;; voice absent: the persona keeps its voice. voice "": the default voice.
 PutPersonaRequest = { id: text, name: text, sharing: text, ? members: [* text], ? voice: text }
@@ -512,4 +546,7 @@ service ConversationService {
   list-notices: ListNoticesRequest -> ListNoticesResponse,
   get-attention: GetAttentionRequest -> Attention,
   put-attention: PutAttentionRequest -> Attention,
+  get-persona-model: GetPersonaModelRequest -> PersonaModels,
+  set-persona-model: SetPersonaModelRequest -> PersonaModels,
+  clear-persona-model: ClearPersonaModelRequest -> PersonaModels,
 }

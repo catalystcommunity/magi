@@ -459,6 +459,45 @@ func (c *MagiClient) PutAttention(ctx context.Context, req PutAttentionRequest) 
 	return DecodeAttention(csilResp)
 }
 
+func (c *MagiClient) GetPersonaModel(ctx context.Context, req GetPersonaModelRequest) (PersonaModelInfo, error) {
+	var csilZero PersonaModelInfo
+	csilReq, csilErr := EncodeGetPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "get-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModelInfo(csilResp)
+}
+
+func (c *MagiClient) SetPersonaModel(ctx context.Context, req SetPersonaModelRequest) (PersonaModelInfo, error) {
+	var csilZero PersonaModelInfo
+	csilReq, csilErr := EncodeSetPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "set-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModelInfo(csilResp)
+}
+
+func (c *MagiClient) ClearPersonaModel(ctx context.Context, req ClearPersonaModelRequest) (PersonaModelInfo, error) {
+	var csilZero PersonaModelInfo
+	csilReq, csilErr := EncodeClearPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "clear-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModelInfo(csilResp)
+}
+
 func (c *MagiClient) StartTask(ctx context.Context, req StartTaskRequest) (Task, error) {
 	var csilZero Task
 	csilReq, csilErr := EncodeStartTaskRequest(req)

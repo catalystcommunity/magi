@@ -1896,6 +1896,198 @@ class PutAttentionRequest:
 
 
 @dataclass
+class PersonaModelChoice:
+    model: str
+    by: str
+    updated_ms: int
+    thinking: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'thinking') and self.thinking is not None:
+            result['thinking'] = self.thinking
+        if hasattr(self, 'by') and self.by is not None:
+            result['by'] = self.by
+        if hasattr(self, 'updated_ms') and self.updated_ms is not None:
+            result['updated_ms'] = self.updated_ms
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PersonaModelChoice':
+        """Create instance from dictionary."""
+        return cls(model=data.get('model'), thinking=data.get('thinking'), by=data.get('by'), updated_ms=data.get('updated_ms'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PersonaModelChoice':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ChoosableModel:
+    name: str
+    description: str
+    provider: str
+    tags: List[str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'name') and self.name is not None:
+            result['name'] = self.name
+        if hasattr(self, 'description') and self.description is not None:
+            result['description'] = self.description
+        if hasattr(self, 'provider') and self.provider is not None:
+            result['provider'] = self.provider
+        if hasattr(self, 'tags') and self.tags is not None:
+            result['tags'] = self.tags
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ChoosableModel':
+        """Create instance from dictionary."""
+        return cls(name=data.get('name'), description=data.get('description'), provider=data.get('provider'), tags=data.get('tags'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ChoosableModel':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class PersonaModelInfo:
+    persona: str
+    models: List[ChoosableModel]
+    admin: bool
+    mine: Optional[PersonaModelChoice] = None
+    all: Optional[PersonaModelChoice] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        if hasattr(self, 'mine') and self.mine is not None:
+            result['mine'] = self.mine.to_dict()
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all.to_dict()
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = [item0.to_dict() for item0 in self.models]
+        if hasattr(self, 'admin') and self.admin is not None:
+            result['admin'] = self.admin
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PersonaModelInfo':
+        """Create instance from dictionary."""
+        return cls(persona=data.get('persona'), mine=(None if data.get('mine') is None else PersonaModelChoice.from_dict(data['mine'])), all=(None if data.get('all') is None else PersonaModelChoice.from_dict(data['all'])), models=(None if data.get('models') is None else [ChoosableModel.from_dict(item0) for item0 in data['models']]), admin=data.get('admin'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PersonaModelInfo':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class GetPersonaModelRequest:
+    persona: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'GetPersonaModelRequest':
+        """Create instance from dictionary."""
+        return cls(persona=data.get('persona'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'GetPersonaModelRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class SetPersonaModelRequest:
+    persona: str
+    model: str
+    thinking: Optional[str] = None
+    all: Optional[bool] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        if hasattr(self, 'model') and self.model is not None:
+            result['model'] = self.model
+        if hasattr(self, 'thinking') and self.thinking is not None:
+            result['thinking'] = self.thinking
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'SetPersonaModelRequest':
+        """Create instance from dictionary."""
+        return cls(persona=data.get('persona'), model=data.get('model'), thinking=data.get('thinking'), all=data.get('all'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'SetPersonaModelRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ClearPersonaModelRequest:
+    persona: str
+    all: Optional[bool] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ClearPersonaModelRequest':
+        """Create instance from dictionary."""
+        return cls(persona=data.get('persona'), all=data.get('all'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ClearPersonaModelRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class WaitNoticesRequest:
     device: str
     wait_ms: Optional[int] = None

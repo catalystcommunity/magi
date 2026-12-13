@@ -140,6 +140,13 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	// The model calls of the turn: the default of this persona, then of all
 	// persona turns, refined by the model of the request (models.go).
 	ctx = modelVars(WithModelTask(ctx, personaTask(persona)), a.Vars)
+	// The model choice of the person, then of an admin for all users,
+	// comes before that selection (personamodel.go). A request that names
+	// its own model keeps it.
+	var choice *choiceUse
+	if a.Vars["model"] == "" {
+		ctx, choice = s.personaModelChoices(ctx, a.Owner, persona)
+	}
 	ph := newPhases()
 	// The turns of one stream run in order: a reply sees the replies
 	// before it. Turns of other streams run at the same time.
@@ -545,7 +552,6 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	if ch := unsaid(reply, log.Calls); len(ch) > 0 {
 		reply += alsoDone(ch)
 	}
-	log.Reply = reply
 	served, ms := "", int64(0)
 	for _, c := range log.Models {
 		ms += c.Ms
@@ -553,6 +559,10 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			served = c.Served
 		}
 	}
+	// The chosen model did not write the reply: the person learns once
+	// which model answered.
+	reply += s.choiceNote(a.Owner, persona, choice, served)
+	log.Reply = reply
 	ph.mark("tools")
 	log.Phases = ph.ms
 	notesModel := ""

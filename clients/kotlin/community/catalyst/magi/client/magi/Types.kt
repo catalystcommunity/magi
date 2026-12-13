@@ -619,6 +619,51 @@ data class PutAttentionRequest(
     val hours: List<AttentionHours>? = null
 )
 
+/** PersonaModelChoice record. */
+data class PersonaModelChoice(
+    val model: String,
+    val thinking: String? = null,
+    val by: String,
+    // wire key: updated_ms
+    val updatedMs: ULong
+)
+
+/** ChoosableModel record. */
+data class ChoosableModel(
+    val name: String,
+    val description: String,
+    val provider: String,
+    val tags: List<String>
+)
+
+/** PersonaModelInfo record. */
+data class PersonaModelInfo(
+    val persona: String,
+    val mine: PersonaModelChoice? = null,
+    val all: PersonaModelChoice? = null,
+    val models: List<ChoosableModel>,
+    val admin: Boolean
+)
+
+/** GetPersonaModelRequest record. */
+data class GetPersonaModelRequest(
+    val persona: String
+)
+
+/** SetPersonaModelRequest record. */
+data class SetPersonaModelRequest(
+    val persona: String,
+    val model: String,
+    val thinking: String? = null,
+    val all: Boolean? = null
+)
+
+/** ClearPersonaModelRequest record. */
+data class ClearPersonaModelRequest(
+    val persona: String,
+    val all: Boolean? = null
+)
+
 /** WaitNoticesRequest record. */
 data class WaitNoticesRequest(
     val device: String,

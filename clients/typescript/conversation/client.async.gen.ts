@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Attention, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, DeliverNoticeRequest, Device, GetAttentionRequest, GetCalibrationRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, Notice, NotifyRequest, OpenStreamRequest, Persona, PostRequest, PutAttentionRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, RemoveDeviceRequest, RetractLinkRequest, Review, SearchRequest, SearchResponse, SetAudioRequest, SetVisibilityRequest, SetVisibilityResponse, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
-import { fromAnnotationCbor, fromAttentionCbor, fromCalibrationCbor, fromClaimUnclassifiedResponseCbor, fromDeviceCbor, fromGetUtterancesResponseCbor, fromImportLegacyResponseCbor, fromLinkCbor, fromListAnnotationsResponseCbor, fromListDeviceReportsResponseCbor, fromListDevicesResponseCbor, fromListExamplesResponseCbor, fromListLinksResponseCbor, fromListNoticesResponseCbor, fromListPersonasResponseCbor, fromListReviewsResponseCbor, fromListStreamsResponseCbor, fromListUtterancesResponseCbor, fromNoticeCbor, fromPersonaCbor, fromPutLinkResponseCbor, fromReviewCbor, fromSearchResponseCbor, fromSetVisibilityResponseCbor, fromStreamCbor, fromTraceResponseCbor, fromUtteranceCbor, fromWaitNoticesResponseCbor, toAckNoticeRequestCbor, toAnnotateRequestCbor, toAnswerReviewRequestCbor, toClaimUnclassifiedRequestCbor, toDeliverNoticeRequestCbor, toGetAttentionRequestCbor, toGetCalibrationRequestCbor, toGetPersonaRequestCbor, toGetStreamRequestCbor, toGetUtteranceRequestCbor, toGetUtterancesRequestCbor, toImportLegacyRequestCbor, toListAnnotationsRequestCbor, toListDeviceReportsRequestCbor, toListDevicesRequestCbor, toListExamplesRequestCbor, toListLinksRequestCbor, toListNoticesRequestCbor, toListPersonasRequestCbor, toListReviewsRequestCbor, toListStreamsRequestCbor, toListUtterancesRequestCbor, toMarkClassifiedRequestCbor, toNotifyRequestCbor, toOpenStreamRequestCbor, toPostRequestCbor, toPutAttentionRequestCbor, toPutDeviceRequestCbor, toPutLinkRequestCbor, toPutPersonaRequestCbor, toRemoveDeviceRequestCbor, toRetractLinkRequestCbor, toSearchRequestCbor, toSetAudioRequestCbor, toSetVisibilityRequestCbor, toTraceRequestCbor, toWaitNoticesRequestCbor } from "./codec.gen.ts";
+import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Attention, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, ClearPersonaModelRequest, DeliverNoticeRequest, Device, GetAttentionRequest, GetCalibrationRequest, GetPersonaModelRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, Notice, NotifyRequest, OpenStreamRequest, Persona, PersonaModels, PostRequest, PutAttentionRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, RemoveDeviceRequest, RetractLinkRequest, Review, SearchRequest, SearchResponse, SetAudioRequest, SetPersonaModelRequest, SetVisibilityRequest, SetVisibilityResponse, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
+import { fromAnnotationCbor, fromAttentionCbor, fromCalibrationCbor, fromClaimUnclassifiedResponseCbor, fromDeviceCbor, fromGetUtterancesResponseCbor, fromImportLegacyResponseCbor, fromLinkCbor, fromListAnnotationsResponseCbor, fromListDeviceReportsResponseCbor, fromListDevicesResponseCbor, fromListExamplesResponseCbor, fromListLinksResponseCbor, fromListNoticesResponseCbor, fromListPersonasResponseCbor, fromListReviewsResponseCbor, fromListStreamsResponseCbor, fromListUtterancesResponseCbor, fromNoticeCbor, fromPersonaCbor, fromPersonaModelsCbor, fromPutLinkResponseCbor, fromReviewCbor, fromSearchResponseCbor, fromSetVisibilityResponseCbor, fromStreamCbor, fromTraceResponseCbor, fromUtteranceCbor, fromWaitNoticesResponseCbor, toAckNoticeRequestCbor, toAnnotateRequestCbor, toAnswerReviewRequestCbor, toClaimUnclassifiedRequestCbor, toClearPersonaModelRequestCbor, toDeliverNoticeRequestCbor, toGetAttentionRequestCbor, toGetCalibrationRequestCbor, toGetPersonaModelRequestCbor, toGetPersonaRequestCbor, toGetStreamRequestCbor, toGetUtteranceRequestCbor, toGetUtterancesRequestCbor, toImportLegacyRequestCbor, toListAnnotationsRequestCbor, toListDeviceReportsRequestCbor, toListDevicesRequestCbor, toListExamplesRequestCbor, toListLinksRequestCbor, toListNoticesRequestCbor, toListPersonasRequestCbor, toListReviewsRequestCbor, toListStreamsRequestCbor, toListUtterancesRequestCbor, toMarkClassifiedRequestCbor, toNotifyRequestCbor, toOpenStreamRequestCbor, toPostRequestCbor, toPutAttentionRequestCbor, toPutDeviceRequestCbor, toPutLinkRequestCbor, toPutPersonaRequestCbor, toRemoveDeviceRequestCbor, toRetractLinkRequestCbor, toSearchRequestCbor, toSetAudioRequestCbor, toSetPersonaModelRequestCbor, toSetVisibilityRequestCbor, toTraceRequestCbor, toWaitNoticesRequestCbor } from "./codec.gen.ts";
 
 export interface AsyncServiceTransport {
   call(service: string, op: string, req: Uint8Array): Promise<Uint8Array>;
@@ -347,6 +347,33 @@ export class ConversationAsyncClient {
   async putAttention(req: PutAttentionRequest): Promise<Attention> {
     const csilResp = await this.t.call("ConversationService", "put-attention", toPutAttentionRequestCbor(req));
     return fromAttentionCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async getPersonaModel(req: GetPersonaModelRequest): Promise<PersonaModels> {
+    const csilResp = await this.t.call("ConversationService", "get-persona-model", toGetPersonaModelRequestCbor(req));
+    return fromPersonaModelsCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async setPersonaModel(req: SetPersonaModelRequest): Promise<PersonaModels> {
+    const csilResp = await this.t.call("ConversationService", "set-persona-model", toSetPersonaModelRequestCbor(req));
+    return fromPersonaModelsCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async clearPersonaModel(req: ClearPersonaModelRequest): Promise<PersonaModels> {
+    const csilResp = await this.t.call("ConversationService", "clear-persona-model", toClearPersonaModelRequestCbor(req));
+    return fromPersonaModelsCbor(csilResp);
   }
 }
 

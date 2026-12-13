@@ -606,6 +606,70 @@ export interface PutAttentionRequest {
   hours?: AttentionHours[];
 }
 
+/**
+ * The model choice for the turns of a persona (docs/models.md, "Model
+ * choice for a persona"). model: a model of the model catalog by name;
+ * the endpoint of the model names its provider. thinking: "low",
+ * "medium", or "high"; absent: the default of the model. by: the
+ * subject that set the choice.
+ */
+export interface PersonaModelChoice {
+  model: string;
+  thinking?: string;
+  by: string;
+  updatedMs: number;
+}
+
+/**
+ * A model that a choice can name: an enabled model of the catalog.
+ * provider: the host of the base URL of the endpoint, or "inference
+ * hosts" for a model of the inference hosts.
+ */
+export interface ChoosableModel {
+  name: string;
+  description: string;
+  provider: string;
+  tags: string[];
+}
+
+/**
+ * mine: the choice of the caller. all: the choice of an admin for all
+ * users of the persona. An absent field: no such choice. A turn uses
+ * mine, then all, then the default selection of the task persona-turn.
+ * models: the models that a choice can name. admin: the caller can set
+ * the choice for all users.
+ */
+export interface PersonaModelInfo {
+  persona: string;
+  mine?: PersonaModelChoice;
+  all?: PersonaModelChoice;
+  models: ChoosableModel[];
+  admin: boolean;
+}
+
+export interface GetPersonaModelRequest {
+  persona: string;
+}
+
+/**
+ * all: the choice for all users of the persona (an admin call). model
+ * must be an enabled model of the catalog.
+ */
+export interface SetPersonaModelRequest {
+  persona: string;
+  model: string;
+  thinking?: string;
+  all?: boolean;
+}
+
+/**
+ * all: clear the choice for all users of the persona (an admin call).
+ */
+export interface ClearPersonaModelRequest {
+  persona: string;
+  all?: boolean;
+}
+
 export interface WaitNoticesRequest {
   device: string;
   waitMs?: number;

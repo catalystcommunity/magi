@@ -51,6 +51,12 @@ var usage = `usage: magi [--server URL] <command> [args]
   answer REVIEW ANSWER [-m NOTE]   answer one (a choice, a link kind, or dismiss)
   personas                   list personas
   persona ID NAME never|private|public [MEMBER...]   operator: make or change a persona
+  persona-model PERSONA [MODEL] [-thinking LEVEL] [-all] [-clear]
+                             the model of the turns of a persona for you: a
+                             model of the catalog, and a thinking level (low,
+                             medium, high). No MODEL: show the choice and the
+                             models that you can choose. -all: for all users
+                             (an admin). -clear: remove the choice
   tasks                      list tasks
   connect calendar|longhouse      get a link that lets Magi act for you there
   import-history [-persona P] [-from N] FILE   import your earlier messages with their times
@@ -394,6 +400,8 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		fmt.Printf("%s %s %s %s\n", p.Id, p.Name, p.Sharing, strings.Join(p.Members, ","))
+	case "persona-model":
+		return c.personaModel(args)
 	case "runners":
 		res, err := c.magi.ListRunners(c.ctx, magiapi.ListRunnersRequest{})
 		if err != nil {

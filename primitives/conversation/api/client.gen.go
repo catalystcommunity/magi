@@ -523,3 +523,42 @@ func (c *ConversationClient) PutAttention(ctx context.Context, req PutAttentionR
 	}
 	return DecodeAttention(csilResp)
 }
+
+func (c *ConversationClient) GetPersonaModel(ctx context.Context, req GetPersonaModelRequest) (PersonaModels, error) {
+	var csilZero PersonaModels
+	csilReq, csilErr := EncodeGetPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ConversationService", "get-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModels(csilResp)
+}
+
+func (c *ConversationClient) SetPersonaModel(ctx context.Context, req SetPersonaModelRequest) (PersonaModels, error) {
+	var csilZero PersonaModels
+	csilReq, csilErr := EncodeSetPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ConversationService", "set-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModels(csilResp)
+}
+
+func (c *ConversationClient) ClearPersonaModel(ctx context.Context, req ClearPersonaModelRequest) (PersonaModels, error) {
+	var csilZero PersonaModels
+	csilReq, csilErr := EncodeClearPersonaModelRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "ConversationService", "clear-persona-model", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodePersonaModels(csilResp)
+}

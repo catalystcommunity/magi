@@ -112,6 +112,15 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun putAttention(request: PutAttentionRequest): Attention {
         return decode<Attention>(transport.call("MagiService", "put-attention", encode(request)))
     }
+    suspend fun getPersonaModel(request: GetPersonaModelRequest): PersonaModelInfo {
+        return decode<PersonaModelInfo>(transport.call("MagiService", "get-persona-model", encode(request)))
+    }
+    suspend fun setPersonaModel(request: SetPersonaModelRequest): PersonaModelInfo {
+        return decode<PersonaModelInfo>(transport.call("MagiService", "set-persona-model", encode(request)))
+    }
+    suspend fun clearPersonaModel(request: ClearPersonaModelRequest): PersonaModelInfo {
+        return decode<PersonaModelInfo>(transport.call("MagiService", "clear-persona-model", encode(request)))
+    }
     suspend fun startTask(request: StartTaskRequest): Task {
         return decode<Task>(transport.call("MagiService", "start-task", encode(request)))
     }

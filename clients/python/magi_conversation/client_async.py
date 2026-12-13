@@ -179,3 +179,15 @@ class ConversationAsyncClient:
         """put-attention"""
         return Attention.from_cbor(await self._transport.call("ConversationService", "put-attention", req.to_cbor()))
 
+    async def get_persona_model(self, req: GetPersonaModelRequest) -> PersonaModels:
+        """get-persona-model"""
+        return PersonaModels.from_cbor(await self._transport.call("ConversationService", "get-persona-model", req.to_cbor()))
+
+    async def set_persona_model(self, req: SetPersonaModelRequest) -> PersonaModels:
+        """set-persona-model"""
+        return PersonaModels.from_cbor(await self._transport.call("ConversationService", "set-persona-model", req.to_cbor()))
+
+    async def clear_persona_model(self, req: ClearPersonaModelRequest) -> PersonaModels:
+        """clear-persona-model"""
+        return PersonaModels.from_cbor(await self._transport.call("ConversationService", "clear-persona-model", req.to_cbor()))
+

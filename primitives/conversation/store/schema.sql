@@ -219,6 +219,19 @@ CREATE TABLE IF NOT EXISTS attention (
   updated_ms     bigint NOT NULL
 );
 
+-- The model choice for the turns of a persona: of one person, or of an
+-- admin for all users of the persona (person '*'). Magi checks the model
+-- name against the model catalog.
+CREATE TABLE IF NOT EXISTS persona_models (
+  persona    text   NOT NULL,
+  person     text   NOT NULL,
+  model      text   NOT NULL,
+  thinking   text   NOT NULL DEFAULT '',
+  set_by     text   NOT NULL,
+  updated_ms bigint NOT NULL,
+  PRIMARY KEY (persona, person)
+);
+
 CREATE TABLE IF NOT EXISTS notice_deliveries (
   notice text   NOT NULL,
   device text   NOT NULL,

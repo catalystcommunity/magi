@@ -308,6 +308,62 @@ export interface NoticeDelivery {
 }
 
 /**
+ * The model choice for the turns of a persona (docs/models.md, "Model
+ * choice for a persona"). person is the person whose turns use the
+ * choice, or "*" for the choice for all users of the persona. model is
+ * the name of a model of the model catalog: this service does not read
+ * the catalog, so Magi checks the name. thinking is "low", "medium", or
+ * "high"; absent: the default of the model. by is the subject that set
+ * the choice.
+ */
+export interface PersonaModel {
+  persona: string;
+  person: string;
+  model: string;
+  thinking?: string;
+  by: string;
+  updatedMs: number;
+}
+
+/**
+ * person defaults to the caller; another person needs act-as.
+ */
+export interface GetPersonaModelRequest {
+  persona: string;
+  person?: string;
+}
+
+/**
+ * mine: the choice of the person. all: the choice for all users of the
+ * persona. An absent field: no such choice.
+ */
+export interface PersonaModels {
+  mine?: PersonaModel;
+  all?: PersonaModel;
+}
+
+/**
+ * all: the choice for all users of the persona (scope
+ * conversation:admin); do not set person with all. by defaults to the
+ * caller; another subject needs act-as or admin (Magi names the admin
+ * who set it).
+ */
+export interface SetPersonaModelRequest {
+  persona: string;
+  person?: string;
+  all?: boolean;
+  model: string;
+  thinking?: string;
+  by?: string;
+}
+
+export interface ClearPersonaModelRequest {
+  persona: string;
+  person?: string;
+  all?: boolean;
+}
+
+/**
  * Operator call (scope "conversation:admin").
  * voice absent: the persona keeps its voice. voice "": the default voice.
  */

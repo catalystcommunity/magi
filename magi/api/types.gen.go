@@ -462,6 +462,50 @@ type PutAttentionRequest struct {
 	Hours        []AttentionHours `json:"hours,omitempty" yaml:"hours,omitempty"`
 }
 
+// PersonaModelChoice represents a structured data type
+type PersonaModelChoice struct {
+	Model     string  `json:"model" yaml:"model"`
+	Thinking  *string `json:"thinking,omitempty" yaml:"thinking,omitempty"`
+	By        string  `json:"by" yaml:"by"`
+	UpdatedMs uint64  `json:"updated_ms" yaml:"updated_ms"`
+}
+
+// ChoosableModel represents a structured data type
+type ChoosableModel struct {
+	Name        string   `json:"name" yaml:"name"`
+	Description string   `json:"description" yaml:"description"`
+	Provider    string   `json:"provider" yaml:"provider"`
+	Tags        []string `json:"tags" yaml:"tags"`
+}
+
+// PersonaModelInfo represents a structured data type
+type PersonaModelInfo struct {
+	Persona string              `json:"persona" yaml:"persona"`
+	Mine    *PersonaModelChoice `json:"mine,omitempty" yaml:"mine,omitempty"`
+	All     *PersonaModelChoice `json:"all,omitempty" yaml:"all,omitempty"`
+	Models  []ChoosableModel    `json:"models" yaml:"models"`
+	Admin   bool                `json:"admin" yaml:"admin"`
+}
+
+// GetPersonaModelRequest represents a structured data type
+type GetPersonaModelRequest struct {
+	Persona string `json:"persona" yaml:"persona"`
+}
+
+// SetPersonaModelRequest represents a structured data type
+type SetPersonaModelRequest struct {
+	Persona  string  `json:"persona" yaml:"persona"`
+	Model    string  `json:"model" yaml:"model"`
+	Thinking *string `json:"thinking,omitempty" yaml:"thinking,omitempty"`
+	All      *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
+// ClearPersonaModelRequest represents a structured data type
+type ClearPersonaModelRequest struct {
+	Persona string `json:"persona" yaml:"persona"`
+	All     *bool  `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
 // WaitNoticesRequest represents a structured data type
 type WaitNoticesRequest struct {
 	Device      string  `json:"device" yaml:"device"`

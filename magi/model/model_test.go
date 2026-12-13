@@ -105,6 +105,43 @@ func TestSamplingAndReasoning(t *testing.T) {
 	}
 }
 
+// The thinking level of a client goes to the model as reasoning_effort; a
+// client with no level sends no field, so the model keeps its default.
+func TestReasoningEffort(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	for _, c := range []*Client{
+		{BaseURL: srv.URL, Model: "m", HTTP: srv.Client(), ReasoningEffort: "high"},
+		{BaseURL: srv.URL, Model: "m", HTTP: srv.Client()},
+	} {
+		if _, err := c.Chat(context.Background(), msgs, nil, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (&Client{BaseURL: srv.URL, Model: "m", HTTP: srv.Client(), ReasoningEffort: "low"}).ChatSchema(context.Background(), msgs, map[string]any{"type": "object"}, 100); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d requests, want 3", len(got))
+	}
+	if got[0]["reasoning_effort"] != "high" {
+		t.Fatalf("request with a level: %v", got[0])
+	}
+	if _, ok := got[1]["reasoning_effort"]; ok {
+		t.Fatalf("request with no level has reasoning_effort: %v", got[1])
+	}
+	if got[2]["reasoning_effort"] != "low" {
+		t.Fatalf("schema request with a level: %v", got[2])
+	}
+}
+
 // A client with Place asks for the base URL of each attempt and tells the
 // end of each attempt with its status. A refused attempt goes again to the
 // endpoint of a new Place. An error of Place ends the call with no retry,

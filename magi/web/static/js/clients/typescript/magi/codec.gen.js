@@ -1829,6 +1829,136 @@ export function toPutAttentionRequestCbor(v) {
 export function fromPutAttentionRequestCbor(bytes) {
     return fromPutAttentionRequestCborValue(decode(bytes));
 }
+export function toPersonaModelChoiceCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("by", v.by);
+    csilMap.set("model", v.model);
+    if (v.thinking !== undefined)
+        csilMap.set("thinking", v.thinking);
+    csilMap.set("updated_ms", v.updatedMs);
+    return csilMap;
+}
+export function fromPersonaModelChoiceCborValue(value) {
+    return {
+        model: asString(requireKey(value, "model")),
+        thinking: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+        by: asString(requireKey(value, "by")),
+        updatedMs: asNumber(requireKey(value, "updated_ms")),
+    };
+}
+export function toPersonaModelChoiceCbor(v) {
+    return encodeValue(toPersonaModelChoiceCborValue(v));
+}
+export function fromPersonaModelChoiceCbor(bytes) {
+    return fromPersonaModelChoiceCborValue(decode(bytes));
+}
+export function toChoosableModelCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("name", v.name);
+    csilMap.set("tags", v.tags);
+    csilMap.set("provider", v.provider);
+    csilMap.set("description", v.description);
+    return csilMap;
+}
+export function fromChoosableModelCborValue(value) {
+    return {
+        name: asString(requireKey(value, "name")),
+        description: asString(requireKey(value, "description")),
+        provider: asString(requireKey(value, "provider")),
+        tags: asArray(requireKey(value, "tags")).map((csilE) => asString(csilE)),
+    };
+}
+export function toChoosableModelCbor(v) {
+    return encodeValue(toChoosableModelCborValue(v));
+}
+export function fromChoosableModelCbor(bytes) {
+    return fromChoosableModelCborValue(decode(bytes));
+}
+export function toPersonaModelInfoCborValue(v) {
+    const csilMap = new Map();
+    if (v.all !== undefined)
+        csilMap.set("all", toPersonaModelChoiceCborValue(v.all));
+    if (v.mine !== undefined)
+        csilMap.set("mine", toPersonaModelChoiceCborValue(v.mine));
+    csilMap.set("admin", v.admin);
+    csilMap.set("models", v.models.map((csilE) => toChoosableModelCborValue(csilE)));
+    csilMap.set("persona", v.persona);
+    return csilMap;
+}
+export function fromPersonaModelInfoCborValue(value) {
+    return {
+        persona: asString(requireKey(value, "persona")),
+        mine: ((csilV) => csilV === undefined ? undefined : fromPersonaModelChoiceCborValue(csilV))(mapGet(value, "mine")),
+        all: ((csilV) => csilV === undefined ? undefined : fromPersonaModelChoiceCborValue(csilV))(mapGet(value, "all")),
+        models: asArray(requireKey(value, "models")).map((csilE) => fromChoosableModelCborValue(csilE)),
+        admin: asBool(requireKey(value, "admin")),
+    };
+}
+export function toPersonaModelInfoCbor(v) {
+    return encodeValue(toPersonaModelInfoCborValue(v));
+}
+export function fromPersonaModelInfoCbor(bytes) {
+    return fromPersonaModelInfoCborValue(decode(bytes));
+}
+export function toGetPersonaModelRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("persona", v.persona);
+    return csilMap;
+}
+export function fromGetPersonaModelRequestCborValue(value) {
+    return {
+        persona: asString(requireKey(value, "persona")),
+    };
+}
+export function toGetPersonaModelRequestCbor(v) {
+    return encodeValue(toGetPersonaModelRequestCborValue(v));
+}
+export function fromGetPersonaModelRequestCbor(bytes) {
+    return fromGetPersonaModelRequestCborValue(decode(bytes));
+}
+export function toSetPersonaModelRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.all !== undefined)
+        csilMap.set("all", v.all);
+    csilMap.set("model", v.model);
+    csilMap.set("persona", v.persona);
+    if (v.thinking !== undefined)
+        csilMap.set("thinking", v.thinking);
+    return csilMap;
+}
+export function fromSetPersonaModelRequestCborValue(value) {
+    return {
+        persona: asString(requireKey(value, "persona")),
+        model: asString(requireKey(value, "model")),
+        thinking: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+        all: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    };
+}
+export function toSetPersonaModelRequestCbor(v) {
+    return encodeValue(toSetPersonaModelRequestCborValue(v));
+}
+export function fromSetPersonaModelRequestCbor(bytes) {
+    return fromSetPersonaModelRequestCborValue(decode(bytes));
+}
+export function toClearPersonaModelRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.all !== undefined)
+        csilMap.set("all", v.all);
+    csilMap.set("persona", v.persona);
+    return csilMap;
+}
+export function fromClearPersonaModelRequestCborValue(value) {
+    return {
+        persona: asString(requireKey(value, "persona")),
+        all: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    };
+}
+export function toClearPersonaModelRequestCbor(v) {
+    return encodeValue(toClearPersonaModelRequestCborValue(v));
+}
+export function fromClearPersonaModelRequestCbor(bytes) {
+    return fromClearPersonaModelRequestCborValue(decode(bytes));
+}
 export function toWaitNoticesRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("device", v.device);

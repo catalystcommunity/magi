@@ -314,6 +314,50 @@ export function SystemFeed() {
     onCleanup(() => clearInterval(t));
     return _jsxs("section", { class: "page feed", "aria-label": "Magi system", children: [_jsx("header", { class: "page-head", children: _jsxs("div", { children: [_jsx("h1", { children: personaName(SYSTEM_FEED) }), _jsx("p", { class: "stream-note", children: "Magi tells about its own health here. Nobody answers here." })] }) }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the feed: ", error] }) }), _jsx(Show, { when: () => items() === null && !error(), children: _jsx("p", { class: "quiet", children: "Loading." }) }), _jsx(Show, { when: () => items() !== null && items().length === 0, children: _jsx("p", { class: "empty", children: "Magi told nothing about its health yet." }) }), _jsx("ol", { class: "feed-list", children: _jsx(For, { each: () => items() ?? [], children: (n) => _jsxs("li", { class: "feed-item " + n.urgency, children: [_jsxs("header", { class: "feed-head", children: [_jsx("span", { class: "feed-urgency " + n.urgency, children: urgencyText[n.urgency] ?? n.urgency }), _jsxs("span", { class: "quiet", children: [shortDay(n.createdMs), " ", time(n.createdMs)] })] }), _jsx("h2", { class: "feed-title", children: n.title }), _jsx("p", { class: "feed-text", children: n.text })] }) }) })] });
 }
+// --- The menu of a persona -------------------------------------------------
+// "Model for me": the model and the thinking level of the turns of this
+// person with the persona. Other people of the persona keep their own.
+// An admin also gets "Model for everyone": the choice for all users. A
+// turn uses the choice of the person, then the choice for everyone, then
+// the default selection, with local models first (docs/models.md, "Model
+// choice for a persona").
+const thinkingLevels = [["", "Default of the model"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
+function choiceText(c, none) {
+    if (!c)
+        return none;
+    return c.model + (c.thinking ? ", thinking " + c.thinking : "");
+}
+function ModelChoice(props) {
+    const info = props.info;
+    const now = props.all ? info.all : info.mine;
+    const [model, setModel] = createSignal(now?.model ?? "");
+    const [thinking, setThinking] = createSignal(now?.thinking ?? "");
+    const [busy, setBusy] = createSignal(false);
+    const name = props.all ? "Model for everyone" : "Model for me";
+    const save = async () => {
+        setBusy(true);
+        try {
+            const all = props.all || undefined;
+            props.done(model()
+                ? await magi.setPersonaModel({ persona: info.persona, model: model(), thinking: thinking() || undefined, all })
+                : await magi.clearPersonaModel({ persona: info.persona, all }));
+        }
+        catch (e) {
+            fail("Could not set the " + name.toLowerCase())(e);
+        }
+        setBusy(false);
+    };
+    return _jsxs("fieldset", { class: "model-choice " + (props.all ? "for-all" : "for-me"), children: [_jsx("legend", { children: name }), _jsxs("p", { class: "quiet choice-now", children: ["Now: ", props.all
+                        ? choiceText(info.all, "no choice for everyone. Each person gets the default (local models first).")
+                        : choiceText(info.mine, info.all ? "no choice of yours. You get the choice for everyone: " + choiceText(info.all, "") + "." : "no choice of yours. You get the default (local models first).")] }), _jsxs("label", { children: ["Model ", _jsxs("select", { class: "choice-model", value: model(), onChange: (e) => setModel(e.currentTarget.value), children: [_jsx("option", { value: "", selected: !now, children: props.all ? "No choice for everyone" : "No choice (default)" }), _jsx(For, { each: info.models, children: (m) => _jsxs("option", { value: m.name, selected: now?.model === m.name, title: m.description, children: [m.name, " \u00B7 ", m.provider] }) })] })] }), _jsxs("label", { children: ["Thinking ", _jsx("select", { class: "choice-thinking", value: thinking(), onChange: (e) => setThinking(e.currentTarget.value), children: _jsx(For, { each: thinkingLevels, children: ([v, t]) => _jsx("option", { value: v, selected: (now?.thinking ?? "") === v, children: t }) }) })] }), _jsx("button", { class: "choice-save", type: "button", disabled: busy, onClick: save, children: "Save" })] });
+}
+export function PersonaMenu(props) {
+    const [info, setInfo] = createSignal(null);
+    const [error, setError] = createSignal("");
+    magi.getPersonaModel({ persona: props.persona }).then(setInfo, (e) => setError(errText(e)));
+    // A new answer makes the fields again with the new choices.
+    return _jsxs("div", { class: "persona-menu", "aria-label": "Menu of " + personaName(props.persona), children: [_jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the model choice: ", error] }) }), _jsx(Show, { when: () => info() === null && !error(), children: _jsx("p", { class: "quiet", children: "Loading." }) }), _jsx(For, { each: () => (info() ? [info()] : []), children: (i) => _jsxs("div", { class: "persona-menu-body", children: [_jsx(ModelChoice, { info: i, all: false, done: setInfo }), i.admin ? _jsx(ModelChoice, { info: i, all: true, done: setInfo }) : ""] }) })] });
+}
 export function Conversation() {
     let input;
     const grow = () => { if (input) {
@@ -338,7 +382,10 @@ export function Conversation() {
         }
     };
     const current = () => personas().find((p) => p.id === persona());
-    return _jsxs("div", { class: "talk", children: [_jsxs("section", { class: "stream", "aria-label": "Conversation", children: [_jsxs("header", { class: "stream-head", children: [_jsx(PersonaOrb, { size: "large" }), _jsxs("div", { children: [_jsx("h1", { class: "stream-name", children: () => personaName(persona()) }), _jsx("p", { class: "stream-note", children: () => current()?.sharing === "public" ? "The household talks with this persona. Magi asks before it shares a message." : "Only you talk with this persona." })] })] }), _jsxs("div", { class: "scroller", ref: (el) => (scroller = el), children: [_jsx(Show, { when: hasEarlier, children: _jsx("button", { class: "earlier", onClick: loadEarlier, children: "Show earlier messages" }) }), _jsx(Show, { when: loadError, children: _jsxs("p", { class: "error", children: ["Could not read the conversation: ", loadError] }) }), _jsx(Show, { when: () => !loadError() && messages().length === 0, children: _jsxs("p", { class: "empty", children: ["Say hello to ", () => personaName(persona()), ". Type below, or hold a conversation with the microphone."] }) }), _jsxs("div", { class: "turns", children: [_jsx(For, { each: messages, children: (m, i) => _jsxs("div", { class: "turn " + (m.authorKind === "human" ? "mine" : "theirs"), children: [_jsx(Show, { when: () => { const prev = messages()[i() - 1]; return !prev || day(prev.createdMs) !== day(m.createdMs); }, children: _jsx("div", { class: "day", children: _jsx("span", { children: day(m.createdMs) }) }) }), _jsx(MessageView, { m: m })] }) }), _jsx(Show, { when: working, children: _jsx("div", { class: "turn theirs", children: _jsxs("p", { class: "working", role: "status", children: [_jsx(PersonaOrb, { size: "small" }), " ", () => personaName(persona()), " is ", workingText] }) }) })] })] }), _jsxs("form", { class: "composer", onSubmit: submit, children: [_jsx("textarea", { ref: (el) => (input = el), rows: "1", "aria-label": "Message", placeholder: () => "Message " + personaName(persona()), onInput: () => { grow(); interrupt("typing"); }, onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey)
+    // The menu is open for one persona; another persona closes it.
+    const [menu, setMenu] = createSignal("");
+    const menuOpen = () => menu() === persona();
+    return _jsxs("div", { class: "talk", children: [_jsxs("section", { class: "stream", "aria-label": "Conversation", children: [_jsxs("header", { class: "stream-head", children: [_jsx(PersonaOrb, { size: "large" }), _jsxs("div", { children: [_jsx("h1", { class: "stream-name", children: () => personaName(persona()) }), _jsx("p", { class: "stream-note", children: () => current()?.sharing === "public" ? "The household talks with this persona. Magi asks before it shares a message." : "Only you talk with this persona." })] }), _jsx("button", { class: "text-button persona-menu-button", type: "button", ...aria("expanded", () => String(menuOpen())), onClick: () => setMenu(menuOpen() ? "" : persona()), children: "Menu" })] }), _jsx(For, { each: () => (menuOpen() ? [persona()] : []), children: (id) => _jsx(PersonaMenu, { persona: id }) }), _jsxs("div", { class: "scroller", ref: (el) => (scroller = el), children: [_jsx(Show, { when: hasEarlier, children: _jsx("button", { class: "earlier", onClick: loadEarlier, children: "Show earlier messages" }) }), _jsx(Show, { when: loadError, children: _jsxs("p", { class: "error", children: ["Could not read the conversation: ", loadError] }) }), _jsx(Show, { when: () => !loadError() && messages().length === 0, children: _jsxs("p", { class: "empty", children: ["Say hello to ", () => personaName(persona()), ". Type below, or hold a conversation with the microphone."] }) }), _jsxs("div", { class: "turns", children: [_jsx(For, { each: messages, children: (m, i) => _jsxs("div", { class: "turn " + (m.authorKind === "human" ? "mine" : "theirs"), children: [_jsx(Show, { when: () => { const prev = messages()[i() - 1]; return !prev || day(prev.createdMs) !== day(m.createdMs); }, children: _jsx("div", { class: "day", children: _jsx("span", { children: day(m.createdMs) }) }) }), _jsx(MessageView, { m: m })] }) }), _jsx(Show, { when: working, children: _jsx("div", { class: "turn theirs", children: _jsxs("p", { class: "working", role: "status", children: [_jsx(PersonaOrb, { size: "small" }), " ", () => personaName(persona()), " is ", workingText] }) }) })] })] }), _jsxs("form", { class: "composer", onSubmit: submit, children: [_jsx("textarea", { ref: (el) => (input = el), rows: "1", "aria-label": "Message", placeholder: () => "Message " + personaName(persona()), onInput: () => { grow(); interrupt("typing"); }, onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey)
                                     submit(e); } }), _jsx("button", { class: () => "mic" + (recording() ? " on" : ""), type: "button", onClick: toggleMic, ...aria("pressed", () => String(recording())), children: () => (handsFree() ? (hearing() ? "Hearing you" : "Listening") : "Talk") }), _jsx("button", { class: "send", children: "Send" }), _jsx(Show, { when: handsFree, children: _jsxs("label", { class: "speak-toggle", title: "Magi takes only what starts with a name, such as \u201CComputer, \u2026\u201D", children: [_jsx("input", { type: "checkbox", checked: wakeWord(), onChange: (e) => { const v = e.target.checked; setWakeWord(v); store.set("magi.wake", v ? "1" : "0"); } }), "Wake word"] }) }), _jsxs("label", { class: "speak-toggle", children: [_jsx("input", { type: "checkbox", checked: speakReplies(), onChange: (e) => { const v = e.target.checked; unlock(); setSpeakReplies(v); store.set("magi.speak", v ? "1" : "0"); } }), "Speak replies"] })] })] }), _jsx(Show, { when: context, children: _jsxs("aside", { class: "context", "aria-label": "Context", children: [_jsxs("header", { class: "context-head", children: [_jsx("h2", { children: () => context().title }), _jsx("button", { class: "text-button", onClick: () => setContext(null), children: "Close" })] }), _jsx(Show, { when: () => context().loading, children: _jsx("p", { class: "quiet", children: "Loading." }) }), _jsx(Show, { when: () => context().error, children: _jsx("p", { class: "error", children: () => context().error }) }), _jsx(For, { each: () => context().messages, children: (m) => _jsx(MessageView, { m: m, compact: true, pick: (id) => goTo(id) }) })] }) })] });
 }
 export async function startConversation() {
