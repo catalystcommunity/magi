@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
@@ -559,14 +561,19 @@ func (r *Runner) prCheckState(ctx context.Context, url string) (Result, error) {
 }
 
 func prTitle(vars map[string]string) string {
-	t := strings.TrimSpace(vars["title"])
-	if t == "" {
-		t = "Change by Magi"
+	// The escapes make a title longer. A cut after sanitize could break a
+	// code span or an escape: a shorter cut of the title is sanitized
+	// again.
+	t := []rune(strings.TrimSpace(vars["title"]))
+	n := min(len(t), 100)
+	for len([]rune(sanitize(string(t[:n])))) > 100 {
+		n--
 	}
-	if len([]rune(t)) > 100 {
-		t = string([]rune(t)[:100])
+	// A title of an image only is empty after sanitize.
+	if s := strings.TrimSpace(sanitize(string(t[:n]))); s != "" {
+		return s
 	}
-	return t
+	return "Change by Magi"
 }
 
 func prBody(vars map[string]string, run, commit string) string {
@@ -582,15 +589,157 @@ func prBody(vars map[string]string, run, commit string) string {
 	default:
 		b.WriteString("A change by a Magi apprentice. A person reviewed it in Magi, it passed the checks, and its release stayed healthy.\n\n")
 	}
-	if v := strings.TrimSpace(vars["instructions"]); v != "" {
+	if v := sanitize(strings.TrimSpace(vars["instructions"])); v != "" {
 		fmt.Fprintf(&b, "## Instructions\n\n%s\n\n", v)
 	}
-	if v := strings.TrimSpace(vars["apprentice.summary"]); v != "" {
+	if v := sanitize(strings.TrimSpace(vars["apprentice.summary"])); v != "" {
 		fmt.Fprintf(&b, "## Summary of the apprentice\n\n%s\n\n", v)
 	}
-	if v := strings.TrimSpace(vars["gate.findings"]); v != "" && vars["gate"] != GateTask && vars["gate"] != "" {
+	if v := sanitize(strings.TrimSpace(vars["gate.findings"])); v != "" && vars["gate"] != GateTask && vars["gate"] != "" {
 		fmt.Fprintf(&b, "## Checker\n\n%s\n\n", v)
 	}
 	fmt.Fprintf(&b, "Magi task: `%s`. Commit: `%.12s`.\n", run, commit)
 	return b.String()
+}
+
+// zwsp, a zero-width space after "@", breaks a mention: the forge does
+// not notify the name after it.
+const zwsp = "\u200b"
+
+var (
+	// fenceOpen is the first line of a code fence at the start of a line.
+	// The info string of a backtick fence has no backtick.
+	fenceOpen = regexp.MustCompile("^(?:(`{3,})[^`]*|(~{3,}).*)$")
+	// mdImage is an inline image or a reference image.
+	mdImage = regexp.MustCompile(`^!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])`)
+	imgTag  = regexp.MustCompile(`(?i)^<img\b[^>]*>`)
+	// mdLink is an inline link whose address has no character that can
+	// end it early or start a different construct. The title goes away.
+	mdLink  = regexp.MustCompile("^\\[([^\\]]*)\\]\\(([^\\s()<>\\[\\]`\\\\]+)(?:\\s+\"[^\"`\\\\]*\")?\\)")
+	bareURL = regexp.MustCompile("^https?://[^\\s<>\\[\\]`\\\\]+")
+)
+
+// sanitize makes a text of a task safe for the title and the body of a
+// pull request. A person, the apprentice, or the checker wrote it, and the
+// apprentice can repeat a text of the repository or of a web page. The
+// result shows no image (an image can be a tracker), has no HTML, and
+// notifies nobody. Code spans and code fences stay as they are. A link
+// stays, and its text shows its full address.
+func sanitize(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		// Only a fence at column 0 is surely at the top level: a fence in
+		// a list item ends at the first line with less indentation, and
+		// its text would be HTML after it.
+		if m := fenceOpen.FindStringSubmatch(lines[i]); m != nil {
+			marker := m[1] + m[2]
+			end := -1
+			for j := i + 1; j < len(lines) && end < 0; j++ {
+				t := strings.TrimLeft(lines[j], " ")
+				rest := strings.TrimLeft(t, marker[:1])
+				if len(lines[j])-len(t) <= 3 && len(t)-len(rest) >= len(marker) && strings.TrimRight(rest, " \t") == "" {
+					end = j
+				}
+			}
+			if end >= 0 {
+				out = append(out, lines[i:end+1]...)
+				i = end
+				continue
+			}
+			// A fence with no end would make the next parts of the body
+			// code: the backslash stops it.
+			lines[i] = `\` + lines[i]
+		}
+		out = append(out, sanitizeLine(lines[i]))
+	}
+	return strings.Join(out, "\n")
+}
+
+// sanitizeLine sanitizes one line out of a code fence. A code span ends
+// on its line here: a span over lines can end at a block that Markdown
+// starts on the next line. A "[" that starts no link that this function
+// knows is escaped: then Markdown makes no link, reference, or definition
+// that it did not check. A ">" stays: it starts no tag alone, and a quote
+// needs it.
+func sanitizeLine(s string) string {
+	var b strings.Builder
+	prev := ' '
+	for i := 0; i < len(s); {
+		rest, n := s[i:], 0
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s) && strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", s[i+1]) >= 0:
+			n = 2
+			b.WriteString(rest[:n])
+			if s[i+1] == '@' && mentionName(rest[n:]) {
+				b.WriteString(zwsp)
+			}
+		case c == '`':
+			run := len(rest) - len(strings.TrimLeft(rest, "`"))
+			n = run
+			if end := closingRun(rest[run:], run); end >= 0 {
+				n = run + end + run
+			}
+			b.WriteString(rest[:n])
+		case c == '!' && mdImage.MatchString(rest):
+			n = len(mdImage.FindString(rest))
+		case c == '<' && imgTag.MatchString(rest):
+			n = len(imgTag.FindString(rest))
+		case c == '[':
+			if m := mdLink.FindStringSubmatch(rest); m != nil {
+				n = len(m[0])
+				fmt.Fprintf(&b, "[%s (%s)](%s)", sanitizeLine(m[1]), m[2], m[2])
+			} else {
+				n = 1
+				b.WriteString(`\[`)
+			}
+		case c == 'h' && strings.ContainsRune(" \t*_~(", prev) && bareURL.MatchString(rest):
+			n = len(bareURL.FindString(rest))
+			b.WriteString(rest[:n])
+		case c == '&':
+			n = 1
+			b.WriteString("&amp;")
+		case c == '<':
+			n = 1
+			b.WriteString("&lt;")
+		case c == '@':
+			n = 1
+			b.WriteByte('@')
+			if !unicode.IsLetter(prev) && !unicode.IsDigit(prev) && prev != '_' && mentionName(rest[n:]) {
+				b.WriteString(zwsp)
+			}
+		default:
+			_, n = utf8.DecodeRuneInString(rest)
+			b.WriteString(rest[:n])
+		}
+		prev, _ = utf8.DecodeLastRuneInString(rest[:n])
+		i += n
+	}
+	return b.String()
+}
+
+// closingRun gives the index in s of the first run of exactly n
+// backticks, or -1.
+func closingRun(s string, n int) int {
+	for j := 0; j < len(s); {
+		if s[j] != '`' {
+			j++
+			continue
+		}
+		k := j
+		for k < len(s) && s[k] == '`' {
+			k++
+		}
+		if k-j == n {
+			return j
+		}
+		j = k
+	}
+	return -1
+}
+
+// mentionName tells if s starts with a name that an "@" before it would
+// mention: an account, or an organization and a team.
+func mentionName(s string) bool {
+	return s != "" && (s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z' || s[0] >= '0' && s[0] <= '9')
 }
