@@ -283,8 +283,10 @@ button.about:hover { color: var(--harbor); }
 .notice.bad { background: var(--rose); color: #fff; }
 
 /* Notices of the personas: a stack at the right. The warm edge is the
-   persona; "high" has a stronger edge, "low" is quiet. */
-.tray { position: fixed; right: 1rem; bottom: 1rem; width: min(22rem, calc(100% - 2rem)); display: grid; gap: 0.5rem; z-index: 9; max-height: 70vh; overflow-y: auto; }
+   persona; "high" has a stronger edge, "low" is quiet. The tray keeps out
+   of the page banner: --pages-height is its height (notices.tsx). */
+.tray { position: fixed; right: 1rem; bottom: 1rem; width: min(22rem, calc(100% - 2rem)); display: grid; gap: 0.5rem; z-index: 9;
+  max-height: min(70vh, calc(100dvh - 2rem - var(--pages-height, 0px))); overflow-y: auto; }
 .tray-item { background: var(--cloud); border: 1px solid var(--peach-line); border-left: 4px solid var(--apricot); border-radius: 14px;
   padding: 0.6rem 0.85rem; box-shadow: 0 8px 24px color-mix(in srgb, var(--harbor) 18%, transparent); }
 .tray-item.high { border-left-width: 6px; border-color: var(--apricot); background: var(--peach); }
@@ -326,7 +328,8 @@ button.about:hover { color: var(--harbor); }
 
 /* --- Phones --- */
 @media (max-width: 760px) {
-  .tray { top: 6.5rem; bottom: auto; right: 1rem; max-height: 50vh; }
+  .tray { top: calc(6.5rem + var(--pages-height, 0px)); bottom: auto; right: 1rem;
+    max-height: min(50vh, calc(100dvh - 7.5rem - var(--pages-height, 0px))); }
   .page-banner { flex-direction: column; align-items: stretch; gap: 0.5rem; padding: 0.6rem 1rem; }
   .page-banner-ack { align-self: flex-end; }
   .top { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 1rem; }
