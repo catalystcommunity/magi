@@ -1304,7 +1304,9 @@ decision model knows (`model`; `limit` is the least probability, default
 
 The environment has only the placeholder (for example
 `Authorization: Bearer magi-secret-gh`). The proxy puts the value in, only
-for the hosts that its policy permits for that secret.
+for the hosts that its policy permits for that secret. The `hosts` of a
+secret rule must be exact host names: Magi refuses `*` and `*.x` there. A
+review rule can have patterns.
 
 A secret rule can have:
 

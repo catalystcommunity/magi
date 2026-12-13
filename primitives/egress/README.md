@@ -183,6 +183,9 @@ the hosts in `ssh_hosts`:
 
 - `host` patterns: `api.example.local`, `*.example.local` (each name below
   it, not the name itself), or `*`.
+- `secrets[].hosts` and `passthrough[].host` must be exact host names. A
+  destination with the host `*` must have `environments`, and `*` must not
+  be in them. The proxy refuses a policy that breaks these rules.
 - Empty `ports` permits 80 and 443.
 - `passthrough` destinations are layer 4 only: the proxy copies the bytes
   and does not inspect them. Use them only for protocols that are not HTTP.
