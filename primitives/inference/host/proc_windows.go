@@ -80,6 +80,12 @@ func cpuLoad() float64 {
 	return 1 - float64(di)/float64(dt)
 }
 
+// cpuAndProcesses gives cpuLoad and processes. Windows has no cgroups:
+// IgnoreUnits does not apply.
+func (*System) cpuAndProcesses(ctx context.Context) (float64, []string) {
+	return cpuLoad(), processes(ctx)
+}
+
 // processes gives the image names of all processes, in lower case and
 // without ".exe".
 func processes(ctx context.Context) []string {

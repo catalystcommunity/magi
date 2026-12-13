@@ -402,15 +402,40 @@ these is true:
 - A process with a listed name runs. The default list has compilers and
   linkers (`cc1`, `cc1plus`, `rustc`, `compile`, `ld`, `ld.lld`, `mold`,
   `javac`) and game processes (`gamescope`, `reaper`, `wineserver`).
-- The CPU load is more than `cpu_load` (0.6). On Linux, this is the
-  1-minute load average per CPU. On Windows, it is the CPU use (0 to 1)
-  since the last sample.
+- The CPU load is more than `cpu_load` (0.6). On Linux with cgroup v2,
+  this is the CPU use of all CPUs (0 to 1) since the last sample, less the
+  CPU use of the ignored units (see below). The first sample gives 0. On
+  Linux without cgroup v2, this is the 1-minute load average per CPU. On
+  Windows, it is the CPU use (0 to 1) since the last sample.
 - The GPU use is more than `gpu_util` percent (40) while no engine
   answers a request.
 - No engine runs, and the free GPU memory is less than `need_mib` of
   `rules` (7000). This is not `need_mib` of an engine.
 - Without `nvidia-smi` the host does not know the free GPU memory. Then
   each engine runs alone ("More than one engine").
+
+The busy rules protect the work of the owner of the machine. The work of
+Magi on the same machine is not the work of the owner. An example is a
+Magi runner: its check steps compile code. On Linux, `ignore_units` gives
+the names or glob patterns of the systemd units of this work. The default
+is `["magi-runner@*.service"]`. An empty list turns this off:
+
+- The process rule does not count a process in the cgroup of an ignored
+  unit, or in a cgroup below it. The host reads the cgroup of each
+  process in `/proc/<pid>/cgroup`. A process of the owner with a listed
+  name still makes the machine busy.
+- With cgroup v2, the CPU rule subtracts the CPU use of the ignored units.
+  The host reads `usage_usec` in `cpu.stat` of the root cgroup and of the
+  cgroup of each ignored unit, and the uptime in `/proc/uptime`. It uses
+  the difference between two samples. The load average has the work of
+  all cgroups together, and the host cannot split it. Thus with cgroup v2
+  the CPU rule uses the CPU use and not the load average.
+- Without cgroup v2 (no `usage_usec` in `/sys/fs/cgroup/cpu.stat`), the
+  CPU rule does not change: it counts the work of the ignored units.
+- The GPU rules do not change.
+
+On Windows and macOS, `ignore_units` does nothing, and the busy rules do
+not change.
 
 On Windows, the process names are the image names in lower case, without
 `.exe`. The default list is `cl`, `link`, `rustc`, `compile`, `javac`,
@@ -446,7 +471,8 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   "model_dirs": ["/path/to/models"],
   "state_dir": "/path/to/state",
   "rules": {"cpu_load": 0.6, "gpu_util": 40, "need_mib": 7000, "quiet_for": "60s",
-            "processes": ["cc1plus", "rustc", "gamescope"]}
+            "processes": ["cc1plus", "rustc", "gamescope"]},
+  "ignore_units": ["magi-runner@*.service"]
 }
 ```
 
@@ -463,6 +489,10 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
   an engine with no hold stops. An engine that a load holds stops when
   its hold ends ("More than one engine").
 - `rules` replaces all default rules when it is given.
+- `ignore_units` (default `["magi-runner@*.service"]`) are the systemd
+  units of the work of Magi on the machine. On Linux, the busy rules do
+  not count their processes and their CPU use ("Busy rules"). A bad glob
+  pattern stops the start of the host with an error.
 - `need_mib` of an engine, `gpu_margin_mib`: the GPU memory of each engine
   ("More than one engine").
 - `file` of an engine, `min_free_disk_mib`: the model file of a download

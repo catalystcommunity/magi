@@ -52,11 +52,14 @@ type config struct {
 	MinFreeDiskMiB *int `json:"min_free_disk_mib"`
 	// Agents are model names that a command-line coding agent answers
 	// (README, "Agents").
-	Agents    []host.Agent  `json:"agents"`
-	Rules     *host.Rules   `json:"rules"`
-	IdleStop  host.Duration `json:"idle_stop"`
-	StartWait host.Duration `json:"start_wait"`
-	LogFile   string        `json:"engine_log"`
+	Agents []host.Agent `json:"agents"`
+	Rules  *host.Rules  `json:"rules"`
+	// IgnoreUnits are the systemd units of Magi's own work on the machine
+	// (README, "Busy rules"). Default: the units of a Magi runner.
+	IgnoreUnits []string      `json:"ignore_units"`
+	IdleStop    host.Duration `json:"idle_stop"`
+	StartWait   host.Duration `json:"start_wait"`
+	LogFile     string        `json:"engine_log"`
 	// ModelDirs are more directories with model files (README, "Model
 	// files").
 	ModelDirs []string `json:"model_dirs"`
@@ -136,9 +139,15 @@ func load(path string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	cfg := config{IdleStop: host.Duration(15 * time.Minute)}
+	cfg := config{IdleStop: host.Duration(15 * time.Minute), IgnoreUnits: []string{"magi-runner@*.service"}}
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return config{}, err
+	}
+	for _, u := range cfg.IgnoreUnits {
+		// A bad pattern matches no unit, and the host would count that work.
+		if _, err := filepath.Match(u, ""); err != nil {
+			return config{}, fmt.Errorf("ignore_units: %q: %w", u, err)
+		}
 	}
 	if len(cfg.AuthKeys) == 0 || len(cfg.Engine.Command) == 0 || cfg.Engine.Port == 0 {
 		return config{}, errors.New("auth_keys, engine.command, and engine.port are required")
@@ -213,7 +222,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		magi = api.NewInferenceReleaseClient(rpc.NewClient(origin, token))
 		hcfg.Artifacts = magi
 	}
-	h := host.New(hcfg, host.System{}, ver, log)
+	h := host.New(hcfg, &host.System{IgnoreUnits: cfg.IgnoreUnits}, ver, log)
 	done := make(chan struct{})
 	go func() { h.Run(ctx); close(done) }()
 

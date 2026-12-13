@@ -8,18 +8,25 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Sample is one look at the machine. A GPU value below zero is unknown.
 type Sample struct {
-	CPULoad     float64 // Linux: 1-minute load average divided by the CPU count; Windows: CPU use, 0 to 1
-	GPUUtil     int     // percent
-	GPUUsedMiB  int     // all processes, also the engine
+	// CPULoad on Linux with cgroup v2: the CPU use (0 to 1) since the last
+	// sample, less the use of the ignored units; on other Linux: the
+	// 1-minute load average divided by the CPU count; on Windows: the CPU
+	// use (0 to 1) since the last sample.
+	CPULoad     float64
+	GPUUtil     int // percent
+	GPUUsedMiB  int // all processes, also the engine
 	GPUTotalMiB int
 	// EngineMiB is the GPU memory of each engine process, by its pid.
 	EngineMiB map[int]int
-	Processes []string // command names (/proc/<pid>/comm; on Windows the image name without ".exe")
+	// Processes are command names (/proc/<pid>/comm, not of the processes
+	// of an ignored unit; on Windows the image name without ".exe").
+	Processes []string
 	// GPUs has all GPUs of the machine, for the report of the host. The
 	// busy rules use the values above, which are of the first NVIDIA GPU.
 	GPUs []GPU
@@ -106,17 +113,39 @@ func (r Rules) busyReason(s Sample, engineRunning, engineActive bool) string {
 	return ""
 }
 
-// System samples the machine (sample_unix.go: Linux /proc;
-// sample_windows.go: Windows) and nvidia-smi. It works in a VM with a
+// System samples the machine (proc_unix.go: Linux /proc;
+// proc_windows.go: Windows) and nvidia-smi. It works in a VM with a
 // passed-through GPU in the same way. Without nvidia-smi, GPU values are
 // unknown. DRM is the directory of the other graphics cards (default: the
 // directory of Linux); a test gives a different one.
-type System struct{ NvidiaSMI, DRM string }
+type System struct {
+	NvidiaSMI, DRM string
+	// IgnoreUnits are the names or glob patterns of the systemd units of
+	// Magi's own work on the machine, such as a runner. On Linux, their
+	// processes and their CPU use do not make the machine busy (README,
+	// "Busy rules"). Proc and Cgroup are the roots of /proc and
+	// /sys/fs/cgroup (default: those of Linux); a test gives others.
+	IgnoreUnits  []string
+	Proc, Cgroup string
 
-func (sys System) Sample(ctx context.Context, enginePIDs []int) Sample {
+	mu sync.Mutex
+	// last is the CPU use at the last sample (Linux with cgroup v2): the
+	// CPU rule uses the difference between two samples.
+	last cpuMark
+}
+
+// cpuMark is the CPU use since the start of the machine: the uptime in
+// seconds, and the usage_usec of the root cgroup and of each cgroup of an
+// ignored unit.
+type cpuMark struct {
+	uptime float64
+	total  uint64
+	units  map[string]uint64
+}
+
+func (sys *System) Sample(ctx context.Context, enginePIDs []int) Sample {
 	s := Sample{GPUUtil: -1, GPUUsedMiB: -1, GPUTotalMiB: -1}
-	s.CPULoad = cpuLoad()
-	s.Processes = processes(ctx)
+	s.CPULoad, s.Processes = sys.cpuAndProcesses(ctx)
 	smi := sys.NvidiaSMI
 	if smi == "" {
 		smi = "nvidia-smi"
