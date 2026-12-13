@@ -269,15 +269,20 @@ func (s *System) sendNotice(ctx context.Context, r noticeReq) (conversationapi.N
 		}
 		post.Links = append(post.Links, conversationapi.NewLink{Target: ref, Kind: kind})
 	}
-	start := time.Now()
 	u, err := s.Conversation.Post(sctx, post)
 	if err != nil {
 		return conversationapi.Notice{}, fmt.Errorf("post: %w", err)
 	}
 	// A post with a key that was sent before gives the first utterance
-	// back. Its notice was sent then: a second notice is a repeat.
-	if r.key != "" && time.UnixMilli(int64(u.CreatedMs)).Before(start.Add(-repeatMargin)) {
-		return conversationapi.Notice{Utterance: u.Id, Stream: u.Stream}, nil
+	// back. When its notice was sent then, a second notice is a repeat: the
+	// answer has no id. When Magi stopped between the post and the notice,
+	// the notice is sent now.
+	if r.key != "" {
+		if _, ok, err := s.noticeOf(sctx, r.owner, r.persona, u.Id); err != nil {
+			return conversationapi.Notice{}, fmt.Errorf("look for the notice: %w", err)
+		} else if ok {
+			return conversationapi.Notice{Utterance: u.Id, Stream: u.Stream}, nil
+		}
 	}
 	n, err := s.Conversation.Notify(sctx, conversationapi.NotifyRequest{Utterance: u.Id, Title: r.title, Urgency: optional(r.urgency), Device: optional(r.device)})
 	if err != nil {
@@ -294,6 +299,25 @@ func (s *System) sendNotice(ctx context.Context, r noticeReq) (conversationapi.N
 		}()
 	}
 	return n, nil
+}
+
+// noticeLook is the number of the newest notices of a persona in which
+// noticeOf looks.
+const noticeLook = 200
+
+// noticeOf finds the notice of the utterance utt among the newest notices
+// of owner in the conversation of persona.
+func (s *System) noticeOf(ctx context.Context, owner, persona, utt string) (conversationapi.Notice, bool, error) {
+	res, err := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(owner), Persona: ptr(persona), Limit: ptr(uint64(noticeLook))})
+	if err != nil {
+		return conversationapi.Notice{}, false, err
+	}
+	for _, n := range res.Notices {
+		if n.Utterance == utt {
+			return n, true, nil
+		}
+	}
+	return conversationapi.Notice{}, false, nil
 }
 
 // findDevice finds the device of owner that a persona names: an id, a

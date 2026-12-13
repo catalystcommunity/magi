@@ -163,11 +163,14 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	ph.ms["queue"] = max(0, ph.at.UnixMilli()-int64(utt.CreatedMs))
 	// What an earlier start of this turn did. A turn that posted its reply
 	// is complete: only the report to the workflow was lost.
-	effects, replied := s.loadEffects(ctx, uttID)
+	effects, open, replied := s.loadEffects(ctx, uttID)
 	if replied {
 		s.Log.Info("persona turn: the reply is there from an earlier start", "run", a.Run)
 		return Result{Outcome: "done", Outputs: map[string]string{"reply.earlier_start": "true"}}, nil
 	}
+	// The actions that an earlier start began and did not record: Magi
+	// finds their result before the model runs (settle.go).
+	doubt := s.settle(ctx, &toolTurn{a: a, as: as, utt: utt, ts: &turnState{pages: map[string]bool{}, effects: effects}}, open)
 	hist, err := s.Conversation.ListUtterances(ctx, conversationapi.ListUtterancesRequest{Stream: streamID, BeforeSeq: ptr(utt.Seq + 1),
 		Limit: ptr(uint64(30)), Person: as.p(), Persona: as.v()})
 	if err != nil {
@@ -343,12 +346,22 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		last := msgs[len(msgs)-1]
 		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: "Magi already did this for the newest message. Do not do it again. You can tell the person what was recorded or changed:\n- " + neutralize(strings.Join(done, "\n- "))}, last)
 	}
+	if len(doubt) > 0 {
+		var lines []string
+		for _, in := range doubt {
+			lines = append(lines, fmt.Sprintf("%s %v", in.Tool, in.Args))
+		}
+		slices.Sort(lines)
+		last := msgs[len(msgs)-1]
+		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: "Magi stopped during these actions in an earlier start of this turn. " + doubtText +
+			" Do not do them again in this turn:\n- " + neutralize(strings.Join(lines, "\n- "))}, last)
+	}
 	if missed {
 		last := msgs[len(msgs)-1]
 		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: notesMissed}, last)
 	}
 	var reply string
-	tools, ts := prof.toolList(), &turnState{hist: hist.Utterances, pages: map[string]bool{}, effects: effects, readTask: answered}
+	tools, ts := prof.toolList(), &turnState{hist: hist.Utterances, pages: map[string]bool{}, effects: effects, doubt: doubt, readTask: answered}
 	if s.Search == nil {
 		// Without a search service the persona has no web tools.
 		tools = slices.DeleteFunc(tools, func(t model.Tool) bool { return t.Name == "web_search" || t.Name == "read_page" })
@@ -677,7 +690,7 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		return done + ".", nil
 	case "record_event":
 		// Only the note taker gives this (an "event" item).
-		return s.recordEvent(ctx, a.Owner, displayName(a), args["subject"], args["title"], &utt.Id), nil
+		return s.recordEvent(ctx, a.Owner, displayName(a), args["subject"], args["title"], &utt.Id, "turn/"+utt.Id+"/"+effectKey(name, args)), nil
 	case "start_code_change":
 		// The key makes the start safe when Magi stops between the start
 		// and the record of the effect: the next start of the turn gets

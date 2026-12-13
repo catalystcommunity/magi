@@ -1067,6 +1067,7 @@ export function fromUnmergeRequestCbor(bytes: Uint8Array): UnmergeRequest {
 export function toRecordEpisodeRequestCborValue(v: RecordEpisodeRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.id !== undefined) csilMap.set("id", v.id);
+  if (v.key !== undefined) csilMap.set("key", v.key);
   csilMap.set("kind", v.kind);
   if (v.refs !== undefined) csilMap.set("refs", v.refs.map((csilE): CborValue => toRefCborValue(csilE)));
   csilMap.set("title", v.title);
@@ -1086,6 +1087,7 @@ export function toRecordEpisodeRequestCborValue(v: RecordEpisodeRequest): CborVa
 export function fromRecordEpisodeRequestCborValue(value: CborValue): RecordEpisodeRequest {
   return {
     id: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "id")),
+    key: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "key")),
     kind: asString(requireKey(value, "kind")),
     title: asString(requireKey(value, "title")),
     summary: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "summary")),

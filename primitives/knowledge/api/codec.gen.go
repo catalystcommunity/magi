@@ -2710,9 +2710,12 @@ func csilEncRecordEpisodeRequest(csilV RecordEpisodeRequest, csilDepth int) (cbo
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 14)
+	csilEntries := make(cborMap, 0, 15)
 	if csilV.Id != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText((*csilV.Id))})
+	}
+	if csilV.Key != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("key"), cborText((*csilV.Key))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	if csilV.Refs != nil {
@@ -2761,6 +2764,13 @@ func csilDecRecordEpisodeRequest(csilRoot cborValue) (RecordEpisodeRequest, erro
 			return csilOut, csilErr
 		}
 		csilOut.Id = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "key"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Key = &csilVal
 	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "kind")

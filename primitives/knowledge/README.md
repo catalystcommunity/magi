@@ -28,7 +28,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `assert` | Returns the current claim with the same owners, subject, relation, and object or value, and adds the evidence. Otherwise it makes a claim. |
 | `change` | `fix`, `update`, or `retract` of a record (see "Changes"). |
 | `merge`, `unmerge` | Moves the claims, episodes, procedures, and evidence of one entity to another. The label becomes an alias. `unmerge` reverts it. |
-| `record-episode` | Makes an episode. With `id`, changes it and adds to its lists. |
+| `record-episode` | Makes an episode. With `id`, changes it and adds to its lists. With `key`, a second request with the same key makes nothing and gives the first episode. |
 | `put-procedure` | Adds the next revision of a procedure. |
 | `link-evidence` | Adds or changes evidence of a record. |
 | `dispute`, `resolve-dispute`, `list-disputes` | A reader disputes a record. An owner accepts or rejects it. |

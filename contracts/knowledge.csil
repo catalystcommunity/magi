@@ -227,8 +227,11 @@ ChangeResponse = { change: Change, ? entity: Entity, ? claim: Claim, ? episode: 
 MergeRequest = { keep: text, merge: text, ? reason: text, ? act_for: text, ? utterance: text }
 UnmergeRequest = { change: text, ? act_for: text }
 
+;;; key, on a new episode, makes the request safe to send again: a second
+;;; request with the same key records nothing and gives the first episode.
 RecordEpisodeRequest = {
   ? id: text,
+  ? key: text,
   kind: text,
   title: text,
   ? summary: text,

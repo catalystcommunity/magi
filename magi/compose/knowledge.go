@@ -726,8 +726,9 @@ func hasRecordRefs(u conversationapi.Utterance) bool {
 }
 
 // recordEvent keeps a one-time happening as an episode at the time of the
-// message (or of an imported message), with the entity it is about.
-func (s *System) recordEvent(ctx context.Context, owner, ownerName, subject, title string, utt *string) string {
+// message (or of an imported message), with the entity it is about. key,
+// when set, makes a second record with the key give the first episode.
+func (s *System) recordEvent(ctx context.Context, owner, ownerName, subject, title string, utt *string, key string) string {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return "error: an event needs a title"
@@ -736,7 +737,7 @@ func (s *System) recordEvent(ctx context.Context, owner, ownerName, subject, tit
 	if t, ok := historyTime(ctx); ok {
 		at = t
 	}
-	req := knowledgeapi.RecordEpisodeRequest{Kind: "event", Title: clip(title, 200), StartedMs: ptr(uint64(at.UnixMilli())), Owners: []string{owner}, ActFor: &owner}
+	req := knowledgeapi.RecordEpisodeRequest{Kind: "event", Title: clip(title, 200), StartedMs: ptr(uint64(at.UnixMilli())), Owners: []string{owner}, ActFor: &owner, Key: optional(key)}
 	if subject = strings.TrimSpace(subject); subject != "" {
 		if e, err := s.entityFor(ctx, owner, ownerName, subject, "", utt); err == nil {
 			req.Entities = []string{e.Id}

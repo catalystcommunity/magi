@@ -272,8 +272,13 @@ export interface UnmergeRequest {
   actFor?: string;
 }
 
+/**
+ * key, on a new episode, makes the request safe to send again: a second
+ * request with the same key records nothing and gives the first episode.
+ */
 export interface RecordEpisodeRequest {
   id?: string;
+  key?: string;
   kind: string;
   title: string;
   summary?: string;

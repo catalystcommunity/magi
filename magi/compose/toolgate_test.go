@@ -45,13 +45,16 @@ func TestEachToolHasAGateRule(t *testing.T) {
 func TestOnlyTheGateCallsToolHandlers(t *testing.T) {
 	// handler -> the functions that can call it.
 	callers := map[string][]string{
-		"webTool":     {"gated"},
-		"extraTool":   {"gated"},
-		"personaTool": {"gated"},
-		"planTool":    {"extraTool"},
-		"workTool":    {"extraTool"},
-		"makePage":    {"extraTool"},
-		"gated":       {"toolGate"},
+		"webTool":     {"runTool"},
+		"extraTool":   {"runTool"},
+		"personaTool": {"runTool"},
+		// The settle of a turn that starts again runs a keyed handler
+		// again with the arguments that went through the gate (settle.go).
+		"runTool":  {"gated", "settleOne"},
+		"planTool": {"extraTool"},
+		"workTool": {"extraTool"},
+		"makePage": {"extraTool"},
+		"gated":    {"toolGate"},
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

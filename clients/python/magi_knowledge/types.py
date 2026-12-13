@@ -814,6 +814,7 @@ class RecordEpisodeRequest:
     kind: str
     title: str
     id: Optional[str] = None
+    key: Optional[str] = None
     summary: Optional[str] = None
     started_ms: Optional[int] = None
     ended_ms: Optional[int] = None
@@ -830,6 +831,8 @@ class RecordEpisodeRequest:
         result = {}
         if hasattr(self, 'id') and self.id is not None:
             result['id'] = self.id
+        if hasattr(self, 'key') and self.key is not None:
+            result['key'] = self.key
         if hasattr(self, 'kind') and self.kind is not None:
             result['kind'] = self.kind
         if hasattr(self, 'title') and self.title is not None:
@@ -861,7 +864,7 @@ class RecordEpisodeRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RecordEpisodeRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), key=data.get('key'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

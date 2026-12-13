@@ -81,6 +81,9 @@ CREATE INDEX IF NOT EXISTS episodes_owners ON episodes USING gin (owners);
 CREATE INDEX IF NOT EXISTS episodes_entities ON episodes USING gin (entities);
 CREATE INDEX IF NOT EXISTS episodes_started ON episodes (started_ms);
 CREATE INDEX IF NOT EXISTS episodes_search ON episodes USING gin (search);
+-- key: a second record-episode with the same key gives the first episode.
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS key text;
+CREATE UNIQUE INDEX IF NOT EXISTS episodes_key ON episodes (key) WHERE key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS procedures (
   id          text PRIMARY KEY,

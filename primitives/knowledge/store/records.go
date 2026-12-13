@@ -376,9 +376,10 @@ func (s *Store) LinkEvidence(ctx context.Context, w Who, subject string, r api.R
 
 // EpisodeInput is a validated record-episode request. With ID, the episode
 // is changed: the given fields replace the stored ones, and lists are
-// added.
+// added. With Key, a new episode is recorded one time: a second request
+// with the key gives the first episode.
 type EpisodeInput struct {
-	ID                     string
+	ID, Key                string
 	Kind, Title            string
 	Summary                *string
 	Started, Ended         *uint64
@@ -411,6 +412,18 @@ func (s *Store) RecordEpisode(ctx context.Context, w Who, in EpisodeInput) (api.
 			}
 			return err
 		}
+		if in.Key != "" {
+			// A caller that stopped before it got the answer sends the
+			// request again. The second request records nothing.
+			args := []any{in.Key}
+			err := tx.QueryRow(ctx, `SELECT p.id FROM episodes p WHERE p.key = $1 AND p.status = 'current' AND `+access(w, "p", false, &args), args...).Scan(&id)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		id = NewID("epi_")
 		started := now
 		if in.Started != nil {
@@ -420,9 +433,9 @@ func (s *Store) RecordEpisode(ctx context.Context, w Who, in EpisodeInput) (api.
 		if in.Summary != nil {
 			summary = *in.Summary
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO episodes (id, kind, title, summary, started_ms, ended_ms, participants, entities, refs, procedure, outcome, owners, readers, created_ms, updated_ms, search_text)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, concat_ws(' ', $2::text, $3::text, $4::text))`,
-			id, in.Kind, in.Title, summary, started, in.Ended, Set(in.Participants), Set(in.Entities), rb, in.Procedure, in.Outcome, in.Owners, in.Readers, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO episodes (id, kind, title, summary, started_ms, ended_ms, participants, entities, refs, procedure, outcome, owners, readers, created_ms, updated_ms, search_text, key)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, concat_ws(' ', $2::text, $3::text, $4::text), nullif($15, ''))`,
+			id, in.Kind, in.Title, summary, started, in.Ended, Set(in.Participants), Set(in.Entities), rb, in.Procedure, in.Outcome, in.Owners, in.Readers, now, in.Key); err != nil {
 			return err
 		}
 		_, _, err := s.change(ctx, tx, id, "create", w, in.Owners, nil, nil, nil, map[string]any{"kind": in.Kind, "title": in.Title})
