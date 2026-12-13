@@ -7,7 +7,9 @@
 //     (no persona speaks and the person does not speak);
 //   - a system notification when the page is hidden (if the person
 //     allowed notifications);
-//   - always in the tray, until the person dismisses it on any device.
+//   - always in the tray, until the person dismisses it on any device; a
+//     page is in a banner above the views instead (notices.tsx), until the
+//     person acknowledges it.
 import { createSignal, createEffect, createRoot } from "solid-js";
 import type { Notice } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, store } from "./api.ts";
@@ -103,8 +105,9 @@ async function pump() {
   deliver(n, "spoken");
   speak({ id: n.message, text: n.text }, Date.now(), (reason) => {
     saying = false;
-    // Heard to the end on a page that the person uses: done.
-    if (reason === "done" && active()) dismiss(n.id);
+    // Heard to the end on a page that the person uses: done. A notice
+    // with urgency "page" stays until the person acknowledges it.
+    if (reason === "done" && active() && n.urgency !== "page") dismiss(n.id);
     pump();
   });
 }

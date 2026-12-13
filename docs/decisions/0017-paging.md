@@ -62,4 +62,5 @@ has customers, and the person knows their hours.
   of the notification, and a page on a real phone only vibrated: that
   sound depends on the alarm sound and the alarm volume of the phone.
 - The web app shows a page above the conversation until the person
-  acknowledges it. Open.
+  acknowledges it. Done: `magi/web/src/notices.tsx` shows each open page
+  in a banner at the top of the view, with "Acknowledge" as its only button.
