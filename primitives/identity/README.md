@@ -107,7 +107,26 @@ The runtime file is private. Do not put it in an image or in the repository:
 ```
 
 `tcp_address` is the CSIL-RPC TCP endpoint of the RP server. Port 4987 is
-the default. `fingerprints` are the SHA-256 pins of the RP TLS key.
+the default. `fingerprints` are the SHA-256 pins of the RP TLS key: 64 hex
+characters each, the hash of the raw Ed25519 public key. Upper case is
+accepted. The service refuses a pin that is not hex. A certificate outside
+its validity period fails, also when its key is pinned.
+
+### Rotation of the RP TLS key
+
+The service reads the runtime file only at start. Do these steps in this
+sequence, so that no sign in fails:
+
+1. Make the new TLS key and certificate of the RP server. Do not use them
+   yet.
+2. Get the pin of the new key:
+   `openssl x509 -in new.pem -pubkey -noout | openssl pkey -pubin -outform DER | tail -c 32 | sha256sum`.
+3. Add the new pin to `fingerprints`. Keep the old pin.
+4. Restart the identity service. It now accepts the old key and the new key.
+5. Change the RP server to the new key and certificate.
+6. Complete one sign in.
+7. Remove the old pin from `fingerprints`.
+8. Restart the identity service again.
 
 ## Bootstrap commands
 
@@ -120,6 +139,11 @@ identity app-keys enroll --file app-keys.json --linkkeys-runtime runtime.json [-
 identity app-keys renew --file app-keys.json --linkkeys-runtime runtime.json
 identity credential-key --out credential-key.txt
 ```
+
+`mint` refuses a `--ttl` that is 0 or more than 365 days. This is the
+limit of `issue-service-token` too. `mint` refuses the scope `*` and each
+scope `x:*`, unless you give `--allow-wildcard`. A token with `x:*` has
+every scope of `x`, so `magi:*` is as strong as `*` for Magi.
 
 `app-keys enroll` uses the API key of the runtime file. That key must belong
 to the application account (the account of the RP). `generate` refuses to

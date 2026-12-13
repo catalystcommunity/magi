@@ -310,7 +310,13 @@ func Mux(s *Server, ready func() error) *http.ServeMux {
 	m.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if ready != nil {
 			if err := ready(); err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				// /healthz needs no token, and the reason can name a
+				// host or an address (a database dial error). Only the
+				// log gets it.
+				if s.Log != nil {
+					s.Log.Warn("not ready", "err", err)
+				}
+				http.Error(w, "not ready", http.StatusServiceUnavailable)
 				return
 			}
 		}

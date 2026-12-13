@@ -2,7 +2,7 @@
 //
 //	identity [serve]                    run the service
 //	identity keygen --issuer magi --out key.json [--public key.pub.json]
-//	identity mint --key key.json --subject service:x --scopes a,b --ttl 720h --out token.txt
+//	identity mint --key key.json --subject service:x --scopes a,b --ttl 720h --out token.txt [--allow-wildcard]
 //	identity stop-machine --subject inference:x  refuse renewal to its current tokens
 //	identity app-keys generate --file keys.json --domain d --user-id u --app-id magi --instance-id i
 //	identity app-keys enroll --file keys.json --linkkeys-runtime rt.json   (uses the runtime API key)
@@ -118,6 +118,7 @@ func mint(args []string) error {
 	ttl := fs.Duration("ttl", 720*time.Hour, "token lifetime")
 	out := fs.String("out", "", "token file to create (mode 600)")
 	name := fs.String("name", "", "display name of a user (not an identifier)")
+	wildcard := fs.Bool("allow-wildcard", false, "allow the scope * and scopes x:* (each is all the scopes of x)")
 	fs.Parse(args)
 	if *key == "" || *subject == "" || *out == "" {
 		return errors.New("--key, --subject, and --out are required")
@@ -131,15 +132,18 @@ func mint(args []string) error {
 		// primitives/inference, "Connect out").
 		return errors.New("subject must start with service:, runner:, inference:, or user:")
 	}
-	iss, err := authn.LoadIssuer(*key)
-	if err != nil {
-		return err
-	}
 	var sc []string
 	for _, s := range strings.Split(*scopes, ",") {
 		if s = strings.TrimSpace(s); s != "" {
 			sc = append(sc, s)
 		}
+	}
+	if err := checkMint(sc, *ttl, *wildcard); err != nil {
+		return err
+	}
+	iss, err := authn.LoadIssuer(*key)
+	if err != nil {
+		return err
 	}
 	tok, err := iss.Issue(authn.Principal{Subject: *subject, Kind: kind, Scopes: sc, Name: *name}, *ttl)
 	if err != nil {
@@ -149,6 +153,26 @@ func mint(args []string) error {
 		return err
 	}
 	fmt.Printf("token for %s written to %s (expires %s)\n", *subject, *out, time.Now().Add(*ttl).UTC().Format(time.RFC3339))
+	return nil
+}
+
+// maxMintTTL is the lifetime cap of a minted token. It is the cap of
+// IssueServiceToken, so the command makes no token that the admin RPC
+// refuses (TestMintTTLCap checks that the two are equal).
+const maxMintTTL = 365 * 24 * time.Hour
+
+// checkMint refuses a lifetime outside 0 < ttl <= maxMintTTL and, without
+// allowWildcard, the scope * and each scope x:*. Principal.Has accepts x:*
+// for every scope of x, so magi:* is as strong as * for that primitive.
+func checkMint(scopes []string, ttl time.Duration, allowWildcard bool) error {
+	if ttl <= 0 || ttl > maxMintTTL {
+		return fmt.Errorf("--ttl must be more than 0 and at most %s (365 days)", maxMintTTL)
+	}
+	for _, s := range scopes {
+		if !allowWildcard && (s == "*" || strings.HasSuffix(s, ":*")) {
+			return fmt.Errorf("scope %q is a wildcard: give --allow-wildcard to mint it", s)
+		}
+	}
 	return nil
 }
 

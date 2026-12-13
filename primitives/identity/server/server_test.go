@@ -519,3 +519,29 @@ func TestMachineRenewal(t *testing.T) {
 		t.Fatalf("service refresh err = %v", err)
 	}
 }
+
+// A runner is a machine too: stop-machine stops the renewal of one runner,
+// and a different runner still renews.
+func TestRunnerStop(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	a := e.client(e.keys.Token(t, "runner:box-a", "magi:runner"))
+	b := e.client(e.keys.Token(t, "runner:box-b", "magi:runner"))
+	nt, err := a.Refresh(ctx, api.RefreshRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if who, err := e.client(nt.Token).WhoAmI(ctx, api.WhoAmIRequest{}); err != nil || who.Subject != "runner:box-a" || len(who.Scopes) != 1 || who.Scopes[0] != "magi:runner" {
+		t.Fatalf("renewed = %+v, %v", who, err)
+	}
+	e.offset.Store(2000)
+	if err := e.svc.DB.StopMachine(ctx, "runner:box-a", e.svc.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.client(nt.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
+		t.Fatalf("stopped runner renewal err = %v", err)
+	}
+	if _, err := b.Refresh(ctx, api.RefreshRequest{}); err != nil {
+		t.Fatalf("other runner renewal: %v", err)
+	}
+}
