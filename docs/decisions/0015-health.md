@@ -124,19 +124,24 @@ key, so an incident gives one notice. The urgency follows the loss:
 - `unhealthy` (the rules did not repair the part): the loss class of
   the part. Today each part is "high". A part with the class "page"
   sends a page.
-- When the model of level 3 restarts the part or starts a rollback, the
-  `unhealthy` incident gets an entry with urgency "low" ("Magi acted on
-  a part of itself"). The entry tells the action. The loss notice waits
-  for 5 minutes after the action (`repairWait` in
-  `magi/compose/loss.go`). A `recovered` incident of the part in that
-  time stops the loss notice. Else the loss notice goes with the loss
-  class of the part.
-- When the model selects `person`, or Magi cannot act, the loss notice
-  goes at once.
+- A part with the class "page" sends its loss notice at once. The notice
+  tells the cause and the action of level 3.
+- A part with the class "high" sends its loss notice only when the loss
+  lasted 5 minutes (`repairWait` in `magi/compose/loss.go`). The wait
+  starts at the time of the incident. When the model of level 3 restarts
+  the part or starts a rollback, the wait ends 5 minutes after that
+  action. This rule also applies when the model selects `person`, and
+  when Magi cannot act.
+- A `recovered` incident of the part in the wait stops the loss notice.
+  Then Magi sends one entry with urgency "low". The entry tells the loss,
+  the cause, the action, and the recovery. Its title is "Magi repaired a
+  part of itself" after an action of level 3. Else its title is "A part
+  of Magi was lost for a short time". The `recovered` incident gets no
+  notice of its own.
 - After a start, Magi reads the incidents again and does not know its
-  earlier actions. Then the loss notice of an `unhealthy` incident waits
-  until 5 minutes after the incident, and a `recovered` incident of the
-  part stops it. The key of the notice stops a second notice.
+  earlier actions. Then the wait of an `unhealthy` incident ends 5
+  minutes after the incident. The loss notice and the entry of a short
+  loss have the same key. The key stops a second notice of the loss.
 - `failover`, `restarted`, `recovered`: these happened and need no
   action. Their urgency is "low".
 

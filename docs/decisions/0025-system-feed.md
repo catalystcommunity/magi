@@ -33,9 +33,9 @@ The urgency follows the risk: what is lost when nobody acts now?
   that watches a security feed stops, and security is lacking until a
   person repairs it. Magi has no such part yet, but the mechanism exists.
 - `high`: a capability is lost and Magi cannot repair it, but the system
-  runs, and the person can act later. Examples: speech-to-text is lost; a
-  decision role has no model and no repair; a part stays unhealthy after
-  the rules and the health model.
+  runs, and the person can act later. The loss lasts. Examples:
+  speech-to-text is lost; a decision role has no model and no repair; a
+  part stays unhealthy after the rules and the health model.
 - `low`: a thing that happened and needs no action. Examples: a repair
   that worked, a restart, a failover, a recovery, a role back on its
   host, a later model of a route, an app update. It is an entry of the
@@ -51,21 +51,25 @@ Today each part and each role of Magi is `high`. Code uses the class for:
 - a placement incident: a role has no model and no repair;
 - an outage of the call watch.
 
-A loss that Magi repairs is not yet a loss that needs the person. Thus a
-loss notice waits for a repair that Magi runs, for no more than
-`repairWait` (5 minutes) in `magi/compose/loss.go`:
+A short loss does not need the person. These rules apply to the
+placement incidents and to the `unhealthy` incidents of the health watch:
 
-- Placement: while the controller runs a load, or a load waits for its
-  host, for each role of an open incident, the first notice of the
-  incident waits. When the repair ends in time, the feed gets one entry
-  with urgency `low` that tells the incident and the repair, and no
-  notice of the end. When a load of the repair fails, when no repair is
-  possible, or when the wait ends, the notice has the loss class.
-- Health: when the health model restarts a part or starts a rollback,
-  the `unhealthy` incident gets an entry with urgency `low` that tells
-  the action. The loss notice goes only when no `recovered` incident of
-  the part comes in `repairWait` after the action. When the model selects
-  `person`, the loss notice goes at once.
+- A loss with the class `page` sends its notice at once. It needs
+  immediate attention.
+- A loss with the class `high` sends its notice only when the loss lasted
+  `repairWait` (5 minutes) in `magi/compose/loss.go`. This rule applies
+  when Magi runs a repair, and when no repair is possible.
+- A loss that ends before `repairWait` is one entry of the feed with
+  urgency `low`. The entry tells the loss and its end. When Magi ran a
+  repair, the entry also tells the repair ("Magi repaired a part of
+  itself"). Else its title is "A part of Magi was lost for a short time".
+  No notice of the end follows.
+- Placement: the loss starts when the controller opens the incident. A
+  repair is a load of the controller.
+- Health: the loss starts at the time of the `unhealthy` incident. When
+  the health model restarts the part or starts a rollback, the wait ends
+  `repairWait` after that action. A `recovered` incident of the part ends
+  the loss.
 
 ## Reason
 
@@ -77,8 +81,18 @@ that conversation, and the persona read it as part of the conversation.
 On 2026-12-12 in dev, the host `lab-nas` left. Each admin got a `high`
 notice at once, but the repair load on a different host started in the
 same round, and the role was ready 22 seconds later. A notice about a
-loss that Magi repairs is noise. Thus the loss notice waits for the
+loss that Magi repairs is noise. Thus the loss notice waited for the
 repair.
+
+Later on 2026-12-12 in dev, an operator stopped `lab-nas` for 8 minutes.
+Each admin got two `high` notices for the role `decide`. Both times the
+only other host was busy with a compile of its owner. Thus no repair was
+possible at the start of the incident, and the notice went at once. Then
+the host was free, the controller repaired the role, and each loss ended
+1 to 2 minutes later. A loss that ends by itself in two minutes does not
+need the person: the person can act later on a `high` loss. Thus a
+`high` notice waits until the loss lasted 5 minutes, with a repair or
+with none.
 
 One urgency for each kind of notice did not tell what is at risk. A
 restart that worked was `normal` and interrupted the person for no
@@ -93,9 +107,10 @@ entry.
   `primitives/conversation/server`.
 - The callers above post in the feed, with the urgency of the loss.
   Done: `magi/compose/loss.go`.
-- A loss notice waits for a repair that Magi runs, at most `repairWait`.
-  Done: `placeNotices` in `magi/compose/placectl.go` and
-  `healthIncidents` in `magi/compose/health.go`.
+- A `high` loss sends its notice only when it lasted `repairWait`. A
+  shorter loss is one `low` entry. A `page` goes at once. Done:
+  `placeNotices` in `magi/compose/placectl.go` and `healthIncidents` in
+  `magi/compose/health.go`.
 - The web app shows the feed as its own entry next to the personas,
   read-only, the newest first, with the urgency of each notice. Done:
   `SystemFeed` in `magi/web/src/conversation.tsx`.

@@ -187,20 +187,20 @@ func TestCallWatchPagesForAPagePart(t *testing.T) {
 	}
 }
 
-// A placement incident: a role with no model and no repair has the class
-// of the role. An incident that a load repaired before its first notice
-// happened: a low entry. The first notice of an incident whose repair runs
-// waits, at most repairWait.
+// A placement incident: a role with no model has the class of the role. A
+// "page" goes at once. An incident that ended before its first notice
+// happened: a low entry. The first notice of a "high" incident waits until
+// the incident is open for repairWait, with a repair or with none.
 func TestPlacementNoticeUrgency(t *testing.T) {
 	withLossClass(t, "role/security", "page")
 	sys, _, _ := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
 	now := time.Now()
 	sys.placing.at = now
 	sys.placing.incidents = []*placeIncident{
-		{subject: "inference/c", since: now.Add(-repairWait + time.Second), roles: []string{"security"}, message: "Inference host c left.", repairing: true},
+		{subject: "inference/c", since: now.Add(-repairWait + time.Second), roles: []string{"note-taker"}, message: "Inference host c left.", repair: []string{"load notes on b for note-taker"}},
 		{subject: "role/security", since: now, roles: []string{"security"}, message: "No GPU model of the decision role security can be placed."},
 		{subject: "inference/a", since: now.Add(-time.Minute), roles: []string{"decide"}, message: "Inference host a left.", ended: now, repair: []string{"load dec on b for decide"}},
-		{subject: "role/decide.host", since: now.Add(-2 * time.Minute), roles: []string{"decide.host"}, message: "No GPU model of the decision role decide.host can be placed."},
+		{subject: "role/decide.host", since: now.Add(-repairWait), roles: []string{"decide.host"}, message: "No GPU model of the decision role decide.host can be placed."},
 	}
 	var got []callNotice
 	sys.placeNotices(context.Background(), func(_ context.Context, _ string, n callNotice) error {
@@ -219,15 +219,15 @@ func TestPlacementNoticeUrgency(t *testing.T) {
 	if got[1].title != "Magi repaired a part of itself" {
 		t.Errorf("entry of the repair = %+v", got[1])
 	}
-	// The wait for the repair of host c ends: the notice has the class of
-	// the role.
+	// The incident of host c is open for repairWait: the notice has the
+	// class of the role.
 	sys.placing.at = now.Add(time.Second)
 	got = nil
 	sys.placeNotices(context.Background(), func(_ context.Context, _ string, n callNotice) error {
 		got = append(got, n)
 		return nil
 	})
-	if len(got) != 1 || got[0].urgency != "page" || !strings.Contains(got[0].text, "Inference host c left.") {
+	if len(got) != 1 || got[0].urgency != "high" || !strings.Contains(got[0].text, "Inference host c left.") {
 		t.Fatalf("notices after the wait = %+v", got)
 	}
 }

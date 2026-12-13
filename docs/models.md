@@ -424,20 +424,23 @@ for 2 minutes. A shorter break moves nothing.
 - When the incident of the host ends and the role still has no GPU
   model, the controller opens the incident `role/<task>` in the next
   round. Magi sends a notice for it.
-- The first notice of an incident waits for the repair of the
-  controller. It waits while each role of the incident with no loaded
-  model has a load that runs, or waits for its host, and no load for the
-  role failed. It waits for no more than 5 minutes (`repairWait` in
-  `magi/compose/loss.go`).
-- When the repair ends in the wait, Magi sends one entry to the system
-  feed of each admin ("Magi repaired a part of itself", urgency low). The
-  entry tells the incident and the repair. No notice of the end follows.
-- When a load of the repair fails, when no repair is possible, or when
-  the wait ends, Magi sends a notice to the system feed of each admin
-  ("A part of Magi is not healthy"), with the repair (decision record
-  0025). The urgency is the highest loss class of the host and the roles
-  of the incident (`lossClasses` in `magi/compose/loss.go`). Today each
-  role is "high".
+- The urgency of the notice of an incident is the highest loss class of
+  the host and the roles of the incident (`lossClasses` in
+  `magi/compose/loss.go`). Today each role is "high".
+- An incident with the class "page" sends its notice at once.
+- An incident with the class "high" sends its notice only when it is
+  open for 5 minutes (`repairWait` in `magi/compose/loss.go`). This rule
+  applies while the repair of the controller runs, when a load of the
+  repair fails, and when no repair is possible. For example, a different
+  host can be busy at the start of the incident.
+- The notice goes to the system feed of each admin ("A part of Magi is
+  not healthy"), with the repair (decision record 0025).
+- When the incident ends before its notice, Magi sends one entry to the
+  system feed of each admin, with urgency low. The entry tells the
+  incident, its start and end, and the repair. Its title is "Magi
+  repaired a part of itself" after a repair. Its title is "A part of
+  Magi was lost for a short time" when no load of the controller ran. No
+  notice of the end follows.
 - After that notice, Magi sends one more notice when the incident ends
   ("A part of Magi is healthy again", urgency low).
 - The lookup of the system state (`magi_system`, topics `health` and

@@ -57,12 +57,14 @@ func incidentUrgency(inc releaseapi.Incident) string {
 }
 
 // incidentNote is one notice about an incident. more is what Magi found
-// and did about it. acted: the health model acted on the incident (a
-// restart or a rollback); the notice is a low entry that tells the action,
-// and the loss notice waits for the recovery (healthWaits).
+// and did about it. end is the "recovered" incident of a loss that ended
+// before its notice: the note is one low entry that tells the loss and its
+// end. acted: the health model acted on the incident (a restart or a
+// rollback).
 type incidentNote struct {
 	inc   releaseapi.Incident
 	more  string
+	end   *releaseapi.Incident
 	acted bool
 }
 
@@ -91,13 +93,15 @@ func (s *System) HealthWatch(ctx context.Context) {
 // database can be the cause) is read again at the next call. After the
 // last incident, it sends the loss notices whose wait ended.
 //
-// A loss that Magi repairs is not yet a loss that needs the person: the
-// loss notice of an "unhealthy" incident that the health model acted on
-// waits repairWait for a "recovered" incident of its subject. When the
-// model acts on nothing, the loss notice goes at once. Magi does not know
-// the action on an incident that it reads again after a start: that loss
-// notice waits until repairWait after the incident. The key of a notice
-// stops a second notice of the same loss.
+// A short loss does not need the person (loss.go). The notice of a "page"
+// loss goes at once. The notice of a "high" loss waits for a "recovered"
+// incident of its subject until repairWait after the incident, or after
+// the action when the health model acted. A recovery in the wait gives one
+// low entry that tells the loss, the action, and the recovery, in the
+// place of the notice of the recovery. Magi does not know the action on an
+// incident that it reads again after a start: that loss notice waits until
+// repairWait after the incident. The loss notice and the entry of a short
+// loss have one key: it stops a second notice of the same loss.
 func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ctx context.Context, admin string, n incidentNote) error) uint64 {
 	for {
 		res, err := s.Release.ListIncidents(s.AsService(ctx), releaseapi.ListIncidentsRequest{After: &after})
@@ -110,14 +114,36 @@ func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ct
 			return after
 		}
 		for _, inc := range res.Incidents {
+			// The losses that this recovery ends. A loss that did not last
+			// repairWait is one entry, and the recovery gets no notice of
+			// its own. A loss that lasted gets its loss notice before the
+			// notice of the recovery. Their waits end when each admin got
+			// the notes.
+			now := true
 			if inc.Kind == "recovered" {
+				short, lasted := false, false
+				for _, w := range s.healthWaits.endedBy(inc) {
+					n := lossNote(w)
+					if time.UnixMilli(int64(inc.AtMs)).Before(w.due) {
+						n = incidentNote{inc: w.inc, more: w.more, end: &inc, acted: w.acted}
+						short = true
+					} else {
+						lasted = true
+					}
+					for _, admin := range s.Cfg.Admins {
+						if err := tell(ctx, admin, n); err != nil {
+							s.Log.Warn("health: notice", "seq", w.inc.Seq, "err", err)
+							return after
+						}
+					}
+				}
 				s.healthWaits.recovered(inc)
+				now = !short || lasted
 			}
 			age := time.Since(time.UnixMilli(int64(inc.AtMs)))
 			if age < incidentAge {
 				s.Log.Warn("incident", "seq", inc.Seq, "kind", inc.Kind, "subject", inc.Subject, "message", inc.Message)
 				n := incidentNote{inc: inc}
-				now := true
 				if inc.Kind == "unhealthy" {
 					w, ok := s.healthWaits.get(inc.Seq)
 					switch {
@@ -129,20 +155,17 @@ func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ct
 							s.Log.Warn("health: evaluate", "seq", inc.Seq, "err", err)
 							return after
 						}
-						w = healthWait{inc: inc, more: more, acted: acted, due: time.Now()}
-						switch {
-						case acted:
-							w.due = w.due.Add(repairWait)
-						case more == "":
-							w.due = time.UnixMilli(int64(inc.AtMs)).Add(repairWait)
+						w = healthWait{inc: inc, more: more, acted: acted, due: time.UnixMilli(int64(inc.AtMs)).Add(repairWait)}
+						if acted {
+							w.due = time.Now().Add(repairWait)
 						}
 					default:
 						w = healthWait{inc: inc, due: time.UnixMilli(int64(inc.AtMs)).Add(repairWait)}
 					}
 					s.healthWaits.add(w)
-					n.more, n.acted = w.more, w.acted
-					// With no evaluation of this run, the loss notice waits.
-					now = w.acted || w.more != ""
+					n.more = w.more
+					// A "high" loss waits; a "page" goes at once.
+					now = incidentUrgency(inc) == "page"
 				}
 				for _, admin := range s.Cfg.Admins {
 					if !now {
@@ -153,7 +176,7 @@ func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ct
 						return after
 					}
 				}
-				if now && inc.Kind == "unhealthy" && !n.acted {
+				if now && inc.Kind == "unhealthy" {
 					s.healthWaits.done(inc.Seq)
 				}
 			}
@@ -167,10 +190,7 @@ func (s *System) healthIncidents(ctx context.Context, after uint64, tell func(ct
 // next call.
 func (s *System) healthLosses(ctx context.Context, tell func(ctx context.Context, admin string, n incidentNote) error) {
 	for _, w := range s.healthWaits.due(time.Now()) {
-		n := incidentNote{inc: w.inc, more: w.more}
-		if w.acted {
-			n.more += fmt.Sprintf("\n\nIt is still not healthy %d minutes after the action of Magi. A person must look at it.", int(repairWait.Minutes()))
-		}
+		n := lossNote(w)
 		sent := true
 		for _, admin := range s.Cfg.Admins {
 			if err := tell(ctx, admin, n); err != nil {
@@ -183,6 +203,16 @@ func (s *System) healthLosses(ctx context.Context, tell func(ctx context.Context
 			s.healthWaits.done(w.inc.Seq)
 		}
 	}
+}
+
+// lossNote is the loss notice of the incident of w: its wait ended with no
+// recovery.
+func lossNote(w healthWait) incidentNote {
+	n := incidentNote{inc: w.inc, more: w.more}
+	if w.acted {
+		n.more += fmt.Sprintf("\n\nIt is still not healthy %d minutes after the action of Magi. A person must look at it.", int(repairWait.Minutes()))
+	}
+	return n
 }
 
 // healthWaits are the "unhealthy" incidents whose loss notice waits for a
@@ -223,6 +253,19 @@ func (w *healthWaits) add(hw healthWait) {
 	w.items = append(w.items, hw)
 }
 
+// endedBy gives the wait of each earlier incident of the subject of inc.
+func (w *healthWaits) endedBy(inc releaseapi.Incident) []healthWait {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []healthWait
+	for _, it := range w.items {
+		if it.inc.Subject == inc.Subject && it.inc.Seq < inc.Seq {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // recovered ends the wait of each earlier incident of the subject of inc.
 func (w *healthWaits) recovered(inc releaseapi.Incident) {
 	w.mu.Lock()
@@ -259,18 +302,23 @@ func (s *System) incidentNotice(ctx context.Context, admin string, n incidentNot
 	if !ok {
 		k = incidentNotices["unhealthy"]
 	}
-	title, urgency, what := k.title, incidentUrgency(inc), "incident"
-	if n.acted {
-		// The action is a repair that runs: a thing that happened.
-		title, urgency, what = "Magi acted on a part of itself", happened, "action"
-	}
+	title, urgency := k.title, incidentUrgency(inc)
 	at := time.UnixMilli(int64(inc.AtMs)).In(s.zone()).Format("2 January, 15:04")
 	text := fmt.Sprintf("%s (%s)", clip(neutralize(inc.Message), 400), at)
 	if n.more != "" {
 		text += "\n\n" + n.more
 	}
+	if n.end != nil {
+		// The loss ended before its notice: it happened.
+		title, urgency = shortLossTitle, happened
+		if n.acted {
+			title = repairedTitle
+		}
+		text += fmt.Sprintf("\n\nIt is healthy again: %s (%s)", clip(neutralize(n.end.Message), 400),
+			time.UnixMilli(int64(n.end.AtMs)).In(s.zone()).Format("2 January, 15:04"))
+	}
 	_, err := s.sendNotice(ctx, noticeReq{owner: admin, persona: SystemFeed, urgency: urgency, title: title,
-		text: text, key: incidentKey(what, inc) + "/" + admin})
+		text: text, key: incidentKey("incident", inc) + "/" + admin})
 	return err
 }
 
@@ -497,13 +545,12 @@ func (s *System) healthAct(ctx context.Context, inc releaseapi.Incident, v healt
 		return fmt.Sprintf("Magi did nothing: it acted on itself %d times in the last hour already. A person must look at it.", healthActionLimit), false, nil
 	}
 	why := clip(neutralize(strings.TrimSpace(v.Why)), 250)
-	wait := int(repairWait.Minutes())
 	if act == "rollback" {
 		back, err := s.Release.Rollback(ctx, releaseapi.RollbackRequest{Id: rel.Id})
 		if err != nil {
 			return "", false, err
 		}
-		return fmt.Sprintf("Magi started release %s, which goes back to the images before release %s. Magi tells you again if it does not recover in %d minutes.", back.Id, rel.Id, wait), true, nil
+		return fmt.Sprintf("Magi started release %s, which goes back to the images before release %s.", back.Id, rel.Id), true, nil
 	}
 	res, err := s.Release.RestartWorkload(ctx, releaseapi.RestartWorkloadRequest{Subject: inc.Subject, Reason: ptr("health check of Magi: " + why)})
 	if err != nil {
@@ -512,7 +559,7 @@ func (s *System) healthAct(ctx context.Context, inc releaseapi.Incident, v healt
 	if len(res.Restarted) == 0 {
 		return "Magi wanted to restart it, but all its pods are ready now.", true, nil
 	}
-	return fmt.Sprintf("Magi restarted it one more time. Magi tells you again if it does not recover in %d minutes.", wait), true, nil
+	return "Magi restarted it one more time.", true, nil
 }
 
 // firstPost posts text as the Magi system in the system feed of owner,

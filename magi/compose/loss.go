@@ -20,10 +20,11 @@ import (
 //     model of a route, an app update) is an entry in the system feed with
 //     urgency "low" (happened). It is never "normal" or "high".
 //
-// A loss that Magi repairs is not yet a loss that needs the person. The
-// loss notice waits for a repair that Magi runs, at most repairWait: a
-// repair that ends in time is a low entry, and a repair that fails or does
-// not end in time gives the loss notice.
+// A short loss does not need the person. The notice of a "high" loss goes
+// only when the loss lasted repairWait, with a repair that Magi runs or
+// with none: a loss that ends before is one low entry that tells the loss,
+// its end, and the repair when there was one. The notice of a "page" loss
+// goes at once.
 //
 // lossClasses is the one place that gives each thing that can raise a
 // health notice its loss class: the urgency of its notice when it is lost
@@ -39,14 +40,21 @@ var lossClasses = map[string]string{
 	"role/":      "high", // a model role (placement)
 }
 
-// repairWait is the longest time that a loss notice waits for a repair
-// that Magi runs: the loads of the placement controller, or the restart or
-// rollback of the health model. A variable for the tests.
+// repairWait is the time that a "high" loss must last before its notice
+// goes. When Magi runs a repair (the loads of the placement controller, or
+// the restart or rollback of the health model), the repair has this time.
+// A variable for the tests.
 var repairWait = 5 * time.Minute
 
 // happened is the urgency of a notice about a thing that happened and
 // needs no action.
 const happened = "low"
+
+// The titles of the low entry of a loss that ended before repairWait.
+const (
+	repairedTitle  = "Magi repaired a part of itself"
+	shortLossTitle = "A part of Magi was lost for a short time"
+)
 
 // lossRank orders the loss classes.
 var lossRank = map[string]int{"high": 1, "page": 2}
