@@ -4,6 +4,7 @@ package host
 
 import (
 	"cmp"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -102,12 +103,18 @@ func (sys *System) ignoredUnit(pid string) (ignored bool, unit string) {
 	return ignored, unit
 }
 
-// cpuLoad gives the CPU load of the machine. With cgroup v2, it is the CPU
-// use (0 to 1) since the last sample, less the CPU use of the ignored
-// units: the load average has the work of all cgroups together. The CPU
-// use of a cgroup is usage_usec of its cpu.stat. The first sample gives 0.
-// Without cgroup v2 (no usage_usec in the root cgroup), it is the
-// 1-minute load average per CPU.
+// loadTau is the time constant in seconds of the average of the CPU use. It
+// is that of the 1-minute load average of the kernel, so that a short peak
+// of the owner does not make the machine busy, as with the load average.
+const loadTau = 60.0
+
+// cpuLoad gives the CPU load of the machine. With cgroup v2, it is an
+// exponential moving average (time constant loadTau) of the CPU use (0 to
+// 1) between two samples, less the CPU use of the ignored units: the load
+// average has the work of all cgroups together. The CPU use of a cgroup is
+// usage_usec of its cpu.stat. The first sample gives 0, and the average
+// starts at the first difference. Without cgroup v2 (no usage_usec in the
+// root cgroup), it is the 1-minute load average per CPU.
 func (sys *System) cpuLoad(proc, cgroup string, units []string) float64 {
 	total, ok := usageUsec(cgroup)
 	up, okUp := uptime(proc)
@@ -121,11 +128,11 @@ func (sys *System) cpuLoad(proc, cgroup string, units []string) float64 {
 		}
 	}
 	sys.mu.Lock()
+	defer sys.mu.Unlock()
 	last := sys.last
 	sys.last = m
-	sys.mu.Unlock()
 	if last.units == nil || up <= last.uptime || total < last.total {
-		return 0
+		return sys.avgLoad
 	}
 	// A unit with no mark in the last sample started since then, or had no
 	// process: its use stays in the use of the machine.
@@ -135,11 +142,17 @@ func (sys *System) cpuLoad(proc, cgroup string, units []string) float64 {
 			ignored += n - p
 		}
 	}
-	used := total - last.total
-	if ignored >= used {
-		return 0
+	dt := up - last.uptime
+	use := 0.0
+	if used := total - last.total; ignored < used {
+		use = float64(used-ignored) / (dt * 1e6 * float64(runtime.NumCPU()))
 	}
-	return float64(used-ignored) / ((up - last.uptime) * 1e6 * float64(runtime.NumCPU()))
+	if !sys.avgStarted {
+		sys.avgLoad, sys.avgStarted = use, true
+	} else {
+		sys.avgLoad += (use - sys.avgLoad) * (1 - math.Exp(-dt/loadTau))
+	}
+	return sys.avgLoad
 }
 
 // usageUsec reads usage_usec of the cpu.stat of a cgroup v2 directory.

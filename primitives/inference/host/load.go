@@ -14,8 +14,9 @@ import (
 
 // Sample is one look at the machine. A GPU value below zero is unknown.
 type Sample struct {
-	// CPULoad on Linux with cgroup v2: the CPU use (0 to 1) since the last
-	// sample, less the use of the ignored units; on other Linux: the
+	// CPULoad on Linux with cgroup v2: the average over about one minute of
+	// the CPU use (0 to 1), less the use of the ignored units; on other
+	// Linux: the
 	// 1-minute load average divided by the CPU count; on Windows: the CPU
 	// use (0 to 1) since the last sample.
 	CPULoad     float64
@@ -132,6 +133,10 @@ type System struct {
 	// last is the CPU use at the last sample (Linux with cgroup v2): the
 	// CPU rule uses the difference between two samples.
 	last cpuMark
+	// avgLoad is the average of the CPU use (Linux with cgroup v2), and
+	// avgStarted tells that it has a first value.
+	avgLoad    float64
+	avgStarted bool
 }
 
 // cpuMark is the CPU use since the start of the machine: the uptime in

@@ -403,8 +403,12 @@ these is true:
   linkers (`cc1`, `cc1plus`, `rustc`, `compile`, `ld`, `ld.lld`, `mold`,
   `javac`) and game processes (`gamescope`, `reaper`, `wineserver`).
 - The CPU load is more than `cpu_load` (0.6). On Linux with cgroup v2,
-  this is the CPU use of all CPUs (0 to 1) since the last sample, less the
-  CPU use of the ignored units (see below). The first sample gives 0. On
+  this is the average CPU use of all CPUs (0 to 1), less the CPU use of
+  the ignored units (see below). The average is an exponential moving
+  average of the use between two samples. Its time constant is 60 seconds,
+  the same as that of the 1-minute load average of the kernel. Thus a short
+  peak of use does not make the machine busy. The average starts at the
+  first difference between two samples. The first sample gives 0. On
   Linux without cgroup v2, this is the 1-minute load average per CPU. On
   Windows, it is the CPU use (0 to 1) since the last sample.
 - The GPU use is more than `gpu_util` percent (40) while no engine
@@ -427,7 +431,8 @@ is `["magi-runner@*.service"]`. An empty list turns this off:
 - With cgroup v2, the CPU rule subtracts the CPU use of the ignored units.
   The host reads `usage_usec` in `cpu.stat` of the root cgroup and of the
   cgroup of each ignored unit, and the uptime in `/proc/uptime`. It uses
-  the difference between two samples. The load average has the work of
+  the difference between two samples, and then the average of these
+  differences. The load average has the work of
   all cgroups together, and the host cannot split it. Thus with cgroup v2
   the CPU rule uses the CPU use and not the load average.
 - Without cgroup v2 (no `usage_usec` in `/sys/fs/cgroup/cpu.stat`), the
