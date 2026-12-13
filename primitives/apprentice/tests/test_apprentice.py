@@ -839,6 +839,25 @@ class CompactionTest(unittest.TestCase):
                     json.loads(c["function"]["arguments"])  # still valid JSON
         self.assertIn("compacted", wire[3]["content"] + wire[4]["content"])
 
+    def test_compaction_keeps_the_extra_content_of_a_tool_call(self):
+        # Gemini refuses a tool call that comes back without its thought
+        # signature (extra_content). A compaction shrinks the arguments of
+        # a kept call, and the signature stays.
+        sig = {"google": {"thought_signature": "c2lnLTM="}}
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+        for i in range(20):
+            msgs.append({"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"c{i}", "type": "function", "extra_content": sig,
+                 "function": {"name": "write_file", "arguments": json.dumps({"path": "p", "content": "x" * 3000})}}]})
+            msgs.append({"role": "tool", "tool_call_id": f"c{i}", "_name": "write_file", "content": "y" * 4000})
+        ctx = Context(msgs, budget=12000)
+        ctx.compact()
+        calls = [c for m in ctx.wire() if m["role"] == "assistant" for c in m["tool_calls"]]
+        self.assertTrue(any("_compacted" in c["function"]["arguments"] or "[compacted" in c["function"]["arguments"]
+                            for c in calls), "no call was shrunk")
+        for c in calls:
+            self.assertEqual(c["extra_content"], sig)
+
     def test_compaction_keeps_a_finish_summary(self):
         # The model reuses the summary of an earlier finish call for its next
         # finish call, so compaction must not replace it with a stub.

@@ -453,6 +453,9 @@ def _encode_endpoint_value(v: "Endpoint") -> Dict[Any, Any]:
     csil_x = v.timeout_s
     if csil_x is not None:
         csil_m["timeout_s"] = csil_x
+    csil_x = v.reasoning_effort
+    if csil_x is not None:
+        csil_m["reasoning_effort"] = csil_x
     return csil_m
 
 def _decode_endpoint_value(tree: Any) -> "Endpoint":
@@ -463,6 +466,7 @@ def _decode_endpoint_value(tree: Any) -> "Endpoint":
         key_ref=(None if tree.get("key_ref") is None else _csil_expect_text(tree["key_ref"])),
         timeout_s=(None if tree.get("timeout_s") is None else _csil_expect_uint(tree["timeout_s"])),
         attempts=(None if tree.get("attempts") is None else _csil_expect_uint(tree["attempts"])),
+        reasoning_effort=(None if tree.get("reasoning_effort") is None else _csil_expect_text(tree["reasoning_effort"])),
     )
 
 

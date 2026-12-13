@@ -479,6 +479,7 @@ export function toEndpointCborValue(v: Endpoint): CborValue {
   if (v.attempts !== undefined) csilMap.set("attempts", v.attempts);
   if (v.baseUrl !== undefined) csilMap.set("base_url", v.baseUrl);
   if (v.timeoutS !== undefined) csilMap.set("timeout_s", v.timeoutS);
+  if (v.reasoningEffort !== undefined) csilMap.set("reasoning_effort", v.reasoningEffort);
   return csilMap;
 }
 
@@ -489,6 +490,7 @@ export function fromEndpointCborValue(value: CborValue): Endpoint {
     keyRef: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "key_ref")),
     timeoutS: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "timeout_s")),
     attempts: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "attempts")),
+    reasoningEffort: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reasoning_effort")),
   };
 }
 

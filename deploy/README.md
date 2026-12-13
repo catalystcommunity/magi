@@ -105,6 +105,7 @@ EGRESS=                       # optional: true adds the egress proxy (see "Egres
 EGRESS_RULES=                 # optional: true mounts ConfigMap magi-egress-rules into magi
 EGRESS_SSH=                   # optional: true lets the proxy end SSH (Secret magi-egress-ssh-key)
 MODEL_EGRESS=                 # optional, with EGRESS: true sends the model calls of magi and apprentice through the proxy
+GEMINI_KEY=                   # optional: the key of the catalog models with key_ref "gemini" (MAGI_MODEL_KEY_GEMINI on magi); with MODEL_EGRESS: magi-secret-gemini
 DETECTOR_URL=                 # optional: the prompt injection detector engine (speech engine host, port 8094; Secret magi-speech-engine)
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
@@ -170,6 +171,15 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
      "magi-secret-model", "secret": "model", "hosts": ["<provider host>"],
      "place": "header:authorization", "owners": ["service:magi",
      "service:apprentice"]}`.
+   - With `GEMINI_KEY=magi-secret-gemini`: `magi-egress-secrets` has the
+     key `gemini` (the Gemini API key). The policy has the secret
+     `{"id": "gemini", "hosts": ["generativelanguage.googleapis.com"]}` and
+     the destination `generativelanguage.googleapis.com`. `rules.json` has
+     the placeholder rule `{"placeholder": "magi-secret-gemini", "secret":
+     "gemini", "hosts": ["generativelanguage.googleapis.com"], "place":
+     "header:authorization", "owners": ["service:magi"]}`. Only Magi sends
+     this placeholder: runners and the apprentice call the catalog models
+     through the model proxy of Magi.
 4. Get the plugin digests for the grants in the policy. The image has no
    shell, so copy the file out:
    `docker create --name e IMAGE && docker cp e:/opt/magi/plugins/SHA256SUMS - | tar -xO; docker rm e`.

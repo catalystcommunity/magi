@@ -85,7 +85,8 @@ type ModelRouter struct {
 	// Token authenticates the catalog calls (Magi's service token).
 	Token string
 	// Keys maps the key_ref of an endpoint to the key ("provider",
-	// "inference"). A model whose key_ref is not here is skipped.
+	// "inference", and the named keys of MAGI_MODEL_KEY_<REF>, for example
+	// "gemini"). A model whose key_ref is not here is skipped.
 	Keys      map[string]string
 	Transport http.RoundTripper
 	// Hosts place the models of the inference hosts (placement.go). A
@@ -257,7 +258,8 @@ func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 		return nil, false
 	}
 	c := &model.Client{BaseURL: strings.TrimRight(deref(m.Endpoint.BaseUrl), "/"), Model: m.Endpoint.Model, APIKey: key,
-		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep}
+		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep,
+		ReasoningEffort: deref(m.Endpoint.ReasoningEffort)}
 	if pm := placedOf(m); pm != nil {
 		if r.Hosts == nil || r.Hosts.Pool == nil {
 			r.log().Warn("model catalog: no inference hosts", "model", m.Name)

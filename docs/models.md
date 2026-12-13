@@ -13,7 +13,7 @@ Each model has:
 | --- | --- |
 | `name` | `gemma-4-12b-notetaker` |
 | `description` | "Tuned for the note taker. Other tasks: not measured." |
-| `endpoint` | `base_url` (a provider; a model of the inference hosts has none), `model`, `key_ref`, `timeout_s`, `attempts` |
+| `endpoint` | `base_url` (a provider; a model of the inference hosts has none), `model`, `key_ref`, `timeout_s`, `attempts`, `reasoning_effort` ("Thinking level") |
 | `inference` | a model of the inference hosts: `host` (a pin), `need_mib`, `file`, `adapters` ("Models of the inference hosts") |
 | `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker` |
 | `attributes` | `base: gemma-4-12b`, `context: 32768` |
@@ -583,6 +583,70 @@ the log. Set the values of the model card: a thinking model that runs at
 a different temperature, or with its reasoning dropped, scores lower than
 it can. The turn eval takes the same attributes in
 `MAGI_TURN_EVAL_ATTRS` (`key=value`, with commas).
+
+## Thinking level
+
+The endpoint of a catalog model can give a thinking level in
+`endpoint.reasoning_effort`: `low`, `medium`, or `high`. Magi sends it as
+`reasoning_effort` in each request to that model: the calls of the
+personas, and the calls of the apprentice through the model proxy of the
+runners (the proxy puts it in place of the value of the apprentice).
+Without it, Magi sends no `reasoning_effort`, and the provider uses its
+default. `put_model` refuses a different value.
+
+## Gemini
+
+A catalog model can use the Gemini API through its OpenAI-compatible
+endpoint, with the base URL
+`https://generativelanguage.googleapis.com/v1beta/openai/`. Tools work.
+`reasoning_effort` sets the thinking level of Gemini ("Thinking level").
+
+Each tool call in an answer of Gemini has the field `extra_content` (the
+thought signature). Gemini refuses the next request with 400 ("Function
+call is missing a thought_signature in functionCall parts") when a tool
+call comes back without it. Magi and the apprentice keep the fields of an
+assistant message and of its tool calls that they do not know, and send
+them back unchanged. A compaction of the apprentice keeps them too.
+Measured on 2026-12-13.
+
+The key has its own `key_ref`, `gemini`. Give it to Magi in
+`MAGI_MODEL_KEY_GEMINI` (the key), or in `MAGI_MODEL_KEY_GEMINI_FILE` (a
+file with the key). The same form gives each other named key:
+`MAGI_MODEL_KEY_<REF>` for the `key_ref` `<ref>` in lower case. With the
+egress proxy, Magi holds only the placeholder `magi-secret-gemini`
+(`deploy/README.md`, "Egress proxy", and the value `GEMINI_KEY` of
+`deploy/render.py`). Runners hold no Gemini key: the apprentice calls the
+catalog models through the model proxy of Magi.
+
+Two example entries. Both are disabled: enable a model only after an
+eval. Gemini 4 Neon needs the paid tier of the Gemini API. Read the price
+of Gemini 4 Hydrogen on the pricing page, and put it in `cost` before you
+apply the entry:
+
+```json
+{"models": [
+  {"name": "gemini-4-neon", "description": "Gemini 4 Neon through the Gemini API. Needs the paid tier.",
+   "endpoint": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "model": "gemini-4-neon",
+                "key_ref": "gemini", "reasoning_effort": "medium"},
+   "tags": ["hosted", "tools", "agent"], "attributes": {},
+   "cost": {"input_per_mtok": 3000000, "output_per_mtok": 15000000, "as_of_ms": 1797120000000,
+            "source": "https://ai.google.dev/gemini-api/docs/pricing"},
+   "enabled": false},
+  {"name": "gemini-4-hydrogen", "description": "Gemini 4 Hydrogen through the Gemini API.",
+   "endpoint": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "model": "gemini-4-hydrogen",
+                "key_ref": "gemini", "reasoning_effort": "low"},
+   "tags": ["hosted", "tools"], "attributes": {},
+   "cost": {"input_per_mtok": …, "output_per_mtok": …, "as_of_ms": …,
+            "source": "https://ai.google.dev/gemini-api/docs/pricing"},
+   "enabled": false}
+]}
+```
+
+The cost of Neon is 3 dollars for each million input tokens and 15 dollars
+for each million output tokens (as of 2026-12-13). The default selections
+do not change: the defaults of the persona turns have `"none":
+["hosted"]`, so the persona turns stay local. A task, a persona, or one
+request selects a Gemini model by name or by tags.
 
 ## One request
 

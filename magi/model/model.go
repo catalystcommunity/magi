@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ type Message struct {
 	// Chain that failed before it.
 	Served  string   `json:"-"`
 	Skipped []string `json:"-"`
+	// Extra holds the fields of an assistant message that Magi does not
+	// know, as the provider sent them. Magi sends them back unchanged in
+	// the next request: a provider can need them to continue the turn.
+	Extra map[string]json.RawMessage `json:"-"`
 }
 
 type ToolCall struct {
@@ -40,6 +45,109 @@ type ToolCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	// Extra holds the fields of a tool call that Magi does not know, as
+	// the provider sent them. Gemini puts the thought signature in
+	// "extra_content", and it refuses the next request (400 "Function call
+	// is missing a thought_signature") when the tool call comes back
+	// without it.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// messageFields and toolCallFields have the fields of Message and ToolCall
+// with no JSON methods, so that the methods below can use the struct tags.
+type messageFields Message
+type toolCallFields ToolCall
+
+// The fields of a message that Magi reads. "reasoning" is the reasoning
+// text of some providers: Magi drops it, as it drops reasoning_content
+// without KeepReasoning.
+var messageKnown = []string{"role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content", "reasoning"}
+
+func (m Message) MarshalJSON() ([]byte, error) {
+	return withExtra(messageFields(m), m.Extra)
+}
+
+func (m *Message) UnmarshalJSON(b []byte) error {
+	var f messageFields
+	if err := json.Unmarshal(b, &f); err != nil {
+		return err
+	}
+	extra, err := unknownFields(b, messageKnown)
+	if err != nil {
+		return err
+	}
+	*m = Message(f)
+	m.Extra = extra
+	return nil
+}
+
+func (t ToolCall) MarshalJSON() ([]byte, error) {
+	return withExtra(toolCallFields(t), t.Extra)
+}
+
+func (t *ToolCall) UnmarshalJSON(b []byte) error {
+	var f toolCallFields
+	if err := json.Unmarshal(b, &f); err != nil {
+		return err
+	}
+	extra, err := unknownFields(b, []string{"id", "type", "function"})
+	if err != nil {
+		return err
+	}
+	*t = ToolCall(f)
+	t.Extra = extra
+	return nil
+}
+
+// unknownFields gives the fields of the JSON object b that are not in
+// known. A null field is left out: it holds nothing to send back, and
+// OpenAI-style answers have many ("refusal": null).
+func unknownFields(b []byte, known []string) (map[string]json.RawMessage, error) {
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		return nil, err
+	}
+	for _, k := range known {
+		delete(all, k)
+	}
+	for k, v := range all {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			delete(all, k)
+		}
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	return all, nil
+}
+
+// withExtra encodes v (a struct) and adds the fields of extra that v does
+// not have, in the order of their names.
+func withExtra(v any, extra map[string]json.RawMessage) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil || len(extra) == 0 {
+		return b, err
+	}
+	var have map[string]json.RawMessage
+	if err := json.Unmarshal(b, &have); err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		if _, ok := have[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := bytes.TrimSuffix(bytes.TrimSpace(b), []byte("}"))
+	for _, k := range keys {
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		kb, _ := json.Marshal(k)
+		out = append(append(append(out, kb...), ':'), extra[k]...)
+	}
+	return append(out, '}'), nil
 }
 
 // Tool describes a function the model can call. Parameters is a JSON Schema.
@@ -62,6 +170,10 @@ type Client struct {
 	// KeepReasoning sends the reasoning of earlier assistant messages back
 	// to the model (Qwen4 "preserve_thinking"). Without it, Magi drops it.
 	KeepReasoning bool
+	// ReasoningEffort is sent as "reasoning_effort" ("low", "medium",
+	// "high"): the thinking level of a provider such as Gemini. Empty sends
+	// nothing.
+	ReasoningEffort string
 	// Place gives the base URL of each attempt of a model with no fixed
 	// host (decision record 0016), in place of BaseURL. done tells the end
 	// of the attempt with its HTTP status (0 when no answer came), so that
@@ -242,6 +354,7 @@ type request struct {
 	TopK        *int             `json:"top_k,omitempty"`
 	MinP        *float64         `json:"min_p,omitempty"`
 	Presence    *float64         `json:"presence_penalty,omitempty"`
+	Effort      string           `json:"reasoning_effort,omitempty"`
 	// ResponseFormat limits the answer (see ChatSchema).
 	ResponseFormat map[string]any `json:"response_format,omitempty"`
 }
@@ -301,7 +414,7 @@ func (c *Client) request(msgs []Message, maxTokens int) request {
 		temp = *s.Temperature
 	}
 	return request{Model: c.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: temp,
-		TopP: s.TopP, TopK: s.TopK, MinP: s.MinP, Presence: s.PresencePenalty}
+		TopP: s.TopP, TopK: s.TopK, MinP: s.MinP, Presence: s.PresencePenalty, Effort: c.ReasoningEffort}
 }
 
 func (c *Client) send(ctx context.Context, req request) (Message, error) {
@@ -371,6 +484,10 @@ func (c *Client) once(ctx context.Context, base string, body []byte) (Message, i
 	}
 	var out response
 	if err := json.Unmarshal(b, &out); err != nil {
+		if code != 200 {
+			// Gemini can give an error as a JSON list: the body tells why.
+			return Message{}, code, false, fmt.Errorf("model: status %d: %.200s", code, b)
+		}
 		return Message{}, code, false, fmt.Errorf("model: bad response: %w", err)
 	}
 	if out.Error != nil {

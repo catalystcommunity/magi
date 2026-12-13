@@ -588,7 +588,7 @@ func csilEncEndpoint(csilV Endpoint, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
 	if csilV.KeyRef != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("key_ref"), cborText((*csilV.KeyRef))})
@@ -601,6 +601,9 @@ func csilEncEndpoint(csilV Endpoint, csilDepth int) (cborValue, error) {
 	}
 	if csilV.TimeoutS != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("timeout_s"), cborUint((*csilV.TimeoutS))})
+	}
+	if csilV.ReasoningEffort != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reasoning_effort"), cborText((*csilV.ReasoningEffort))})
 	}
 	return csilEntries, nil
 }
@@ -646,6 +649,13 @@ func csilDecEndpoint(csilRoot cborValue) (Endpoint, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Attempts = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reasoning_effort"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ReasoningEffort = &csilVal
 	}
 	return csilOut, nil
 }

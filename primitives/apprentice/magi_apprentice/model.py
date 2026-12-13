@@ -101,12 +101,29 @@ def budget_error(code: int, body: str) -> bool:
 # agree on the field name, so both are read.
 REASONING_FIELDS = ("reasoning_content", "reasoning")
 
+# The fields of an assistant message and of a tool call that this client
+# reads. A provider can send more, and it can need them back: Gemini puts the
+# thought signature of a tool call in "extra_content", and it refuses the next
+# request (400 "Function call is missing a thought_signature") when the call
+# comes back without it. The other fields go back unchanged.
+MESSAGE_FIELDS = {"role", "content", "tool_calls", *REASONING_FIELDS}
+TOOL_CALL_FIELDS = {"index", "id", "type", "function"}
+
+
+def unknown_fields(d: dict, known: set[str]) -> dict:
+    """The fields of d that are not in known. A null field holds nothing to
+    send back, and OpenAI-style answers have many ("refusal": null)."""
+    return {k: v for k, v in d.items() if k not in known and v is not None}
+
 
 @dataclass
 class ToolCall:
     id: str
     name: str
     arguments: str  # JSON text, as the model produced it
+    # The fields of the call that this client does not know, for example
+    # "extra_content" (unknown_fields). They go back unchanged.
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -120,13 +137,16 @@ class Reply:
     # is evidence for the transcript only: message() leaves it out, so the
     # next request does not carry it.
     reasoning: str = ""
+    # The fields of the assistant message that this client does not know
+    # (unknown_fields). message() sends them back unchanged.
+    extra: dict = field(default_factory=dict)
 
     def message(self) -> dict:
         """The assistant message to append to the conversation."""
-        m: dict[str, Any] = {"role": "assistant", "content": self.content or ""}
+        m: dict[str, Any] = {**self.extra, "role": "assistant", "content": self.content or ""}
         if self.tool_calls:
             m["tool_calls"] = [
-                {"id": c.id, "type": "function",
+                {**c.extra, "id": c.id, "type": "function",
                  "function": {"name": c.name, "arguments": _history_args(c.arguments)}}
                 for c in self.tool_calls]
         return m
@@ -210,6 +230,7 @@ def read_answer(resp, deadline: float) -> dict:
     content: list[str] = []
     reasoning: list[str] = []
     calls: dict[int, dict] = {}
+    extra: dict = {}  # the unknown fields of the message (unknown_fields)
     out: dict = {"choices": [{"message": {}, "finish_reason": ""}]}
     line = first
     while line:
@@ -230,21 +251,25 @@ def read_answer(resp, deadline: float) -> dict:
                 for name in REASONING_FIELDS:
                     if d.get(name):
                         reasoning.append(d[name])
+                extra.update(unknown_fields(d, MESSAGE_FIELDS))
                 for tc in d.get("tool_calls") or []:
-                    c = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
+                    c = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": "", "extra": {}})
                     c["id"] = tc.get("id") or c["id"]
                     fn = tc.get("function") or {}
                     c["name"] += fn.get("name") or ""
                     c["arguments"] += fn.get("arguments") or ""
+                    c["extra"].update(unknown_fields(tc, TOOL_CALL_FIELDS))
                 if ch.get("finish_reason"):
                     out["choices"][0]["finish_reason"] = ch["finish_reason"]
         line = resp.readline()
     msg = out["choices"][0]["message"]
+    msg.update(extra)
     msg["role"], msg["content"] = "assistant", "".join(content)
     if reasoning:
         msg["reasoning_content"] = "".join(reasoning)
     if calls:
-        msg["tool_calls"] = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+        msg["tool_calls"] = [{**c["extra"], "id": c["id"], "type": "function",
+                              "function": {"name": c["name"], "arguments": c["arguments"]}}
                              for _, c in sorted(calls.items())]
     return out
 
@@ -376,9 +401,11 @@ class ChatModel:
             args = fn.get("arguments", "{}")
             if not isinstance(args, str):
                 args = json.dumps(args)
-            calls.append(ToolCall(c.get("id") or _new_id(), fn.get("name", ""), args or "{}"))
+            calls.append(ToolCall(c.get("id") or _new_id(), fn.get("name", ""), args or "{}",
+                                  extra=unknown_fields(c, TOOL_CALL_FIELDS)))
         if not calls and "<tool_call>" in content:
             content, calls = parse_text_tool_calls(content)
         return Reply(content=content, tool_calls=calls,
                      finish_reason=choice.get("finish_reason") or "",
-                     usage=data.get("usage") or {}, raw=data, reasoning=reasoning)
+                     usage=data.get("usage") or {}, raw=data, reasoning=reasoning,
+                     extra=unknown_fields(msg, MESSAGE_FIELDS))

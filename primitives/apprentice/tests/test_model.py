@@ -146,6 +146,46 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(r.finish_reason, "length")
         self.assertEqual(r.message(), {"role": "assistant", "content": ""})
 
+    def test_tool_call_extra_content_goes_back(self):
+        # Gemini puts the thought signature of each tool call in
+        # "extra_content", and it answers 400 when the next request does
+        # not carry it back. Unknown fields of the message go back too; a
+        # null field does not.
+        sig = {"google": {"thought_signature": "c2lnLTE="}}
+        data = {"choices": [{"finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": None, "refusal": None, "extra_content": {"note": "kept"},
+            "tool_calls": [{"id": "g1", "type": "function", "extra_content": sig,
+                            "function": {"name": "bash", "arguments": "{\"command\":\"ls\"}"}}]}}]}
+        op = Opener([data, OK])
+        m, _ = model(op, stream=False)
+        r = m.complete([{"role": "user", "content": "hi"}], [{"type": "function"}])
+        self.assertEqual(r.tool_calls[0].extra, {"extra_content": sig})
+        msg = r.message()
+        self.assertEqual(msg["tool_calls"][0]["extra_content"], sig)
+        self.assertEqual(msg["extra_content"], {"note": "kept"})
+        self.assertNotIn("refusal", msg)
+        m.complete([{"role": "user", "content": "hi"}, msg,
+                    {"role": "tool", "tool_call_id": "g1", "content": "a.go"}], [{"type": "function"}])
+        sent = json.loads(op.requests[1][0].data)["messages"][1]
+        self.assertEqual(sent["tool_calls"][0]["extra_content"], sig)
+        self.assertEqual(sent["tool_calls"][0]["id"], "g1")
+
+    def test_tool_call_extra_content_of_a_streamed_answer(self):
+        sig = {"google": {"thought_signature": "c2lnLTI="}}
+        stream = sse(
+            {"choices": [{"index": 0, "delta": {"role": "assistant", "content": None}}]},
+            {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "g2", "type": "function", "extra_content": sig,
+                                                                 "function": {"name": "read_file", "arguments": "{\"pa"}}]}}]},
+            {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\": \"a.go\"}"}}]}}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+        m, _ = model(Opener([stream]))
+        r = m.complete([], [{"type": "function"}])
+        self.assertEqual(json.loads(r.tool_calls[0].arguments), {"path": "a.go"})
+        self.assertEqual(r.message()["tool_calls"][0]["extra_content"], sig)
+        # A call with no unknown fields gets none.
+        m, _ = model(Opener([STREAM]))
+        self.assertEqual(set(m.complete([], []).message()["tool_calls"][0]), {"id", "type", "function"})
+
     def test_retries_a_provider_that_stops_sending(self):
         # The socket timeout (idle_s) is raised while the answer is read.
         op = Opener([socket.timeout("timed out"), STREAM])
