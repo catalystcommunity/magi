@@ -794,7 +794,7 @@ func (l *lhWorld) answer(op string, in []byte) (string, []byte, error) {
 				tasks = append(tasks, task)
 			}
 		}
-		b, err := lh.EncodeTaskList(lh.TaskList{Tasks: tasks})
+		b, err := lh.EncodeTaskList(lh.TaskList{Tasks: lhLimit(tasks, req.Limit)})
 		return "TaskList", b, err
 	case "add-project-task":
 		req, err := lh.DecodeProjectTaskOrderRequest(in)
@@ -983,6 +983,45 @@ func TestRestartWithAFullPageOfTasksKeepsTheActionInDoubt(t *testing.T) {
 	refused := false
 	for _, msg := range m.seen[3] {
 		refused = refused || (msg.Role == "tool" && strings.Contains(msg.Content, refusalMark) && strings.Contains(msg.Content, doubtText))
+	}
+	if !refused || len(w.effectsOf("add_longhouse_task")) != 0 || w.kinds(annIntentGone) != 0 {
+		t.Fatalf("refused=%v effects %+v intents removed %d", refused, w.effectsOf("add_longhouse_task"), w.kinds(annIntentGone))
+	}
+}
+
+// Magi stops between the task and its project, and the project has a full
+// page of other tasks. The task can be on a later page of the project, so
+// the action is in doubt: Magi does not add the task to the project a
+// second time.
+func TestRestartWithAFullPageOfProjectTasksKeepsTheActionInDoubt(t *testing.T) {
+	ctx1, stop := context.WithCancel(context.Background())
+	m := restartModel("add_longhouse_task", `{"title":"Fix the gate","project":"Garden"}`)
+	sys, w, a, l := lhEnv(t, "Add a task to fix the gate.", m)
+	l.projects = []lh.Project{{ProjectId: "prj_garden", HouseId: lhTestHouse, Name: "Garden"}}
+	// The test Longhouse lists the oldest first. The other tasks come after
+	// the new task, so the new task is on the first page of the house and
+	// not on the first page of the project.
+	l.lose = map[string]func(context.Context){"create-task": func(ctx context.Context) {
+		l.mu.Lock()
+		l.projectTasks = map[lh.ProjectID][]lh.TaskID{}
+		for i := range lhPage {
+			id := lh.TaskID(fmt.Sprintf("tsk_old_%d", i))
+			l.tasks = append(l.tasks, lh.Task{TaskId: id, HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: fmt.Sprintf("Old task %d", i), Assignees: []lh.MemberID{}})
+			l.projectTasks["prj_garden"] = append(l.projectTasks["prj_garden"], id)
+		}
+		l.mu.Unlock()
+		loseAnswer(stop)(ctx)
+	}}
+	twoStarts(t, sys, w, a, ctx1)
+	if got := l.projectTasks["prj_garden"]; len(got) != lhPage || slices.Contains(got, "tsk_1") {
+		t.Fatalf("the project has %d tasks (tsk_1 in it: %v), want %d others", len(got), slices.Contains(got, "tsk_1"), lhPage)
+	}
+	refused := false
+	for _, msg := range m.seen[3] {
+		refused = refused || (msg.Role == "tool" && strings.Contains(msg.Content, refusalMark) && strings.Contains(msg.Content, doubtText))
+	}
+	if tasks, _, _ := l.count(); tasks != lhPage+1 {
+		t.Fatalf("%d tasks, want %d", tasks, lhPage+1)
 	}
 	if !refused || len(w.effectsOf("add_longhouse_task")) != 0 || w.kinds(annIntentGone) != 0 {
 		t.Fatalf("refused=%v effects %+v intents removed %d", refused, w.effectsOf("add_longhouse_task"), w.kinds(annIntentGone))

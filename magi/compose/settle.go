@@ -175,6 +175,11 @@ func (s *System) settleLonghouseTask(ctx context.Context, t *toolTurn, in intent
 			for _, x := range pl.Tasks {
 				member = member || x.TaskId == task.TaskId
 			}
+			if !member && len(pl.Tasks) >= lhPage {
+				// The task can be on a later page: a second add repeats
+				// the project change.
+				return "", false, errFullPage
+			}
 			if !member {
 				if _, err := pc.AddProjectTask(ctx, lh.ProjectTaskOrderRequest{ProjectId: p.ProjectId, TaskId: task.TaskId, Position: 0}); err != nil {
 					return "", false, err
