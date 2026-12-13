@@ -120,3 +120,34 @@ func TestNoKeepWarm(t *testing.T) {
 		t.Fatalf("idle_stop of a config with keep_warm = %v, want the default 15m", time.Duration(cfg.IdleStop))
 	}
 }
+
+// ignore_units has the units of a Magi runner by default. An empty list
+// turns it off, and a bad glob pattern is an error.
+func TestIgnoreUnits(t *testing.T) {
+	for _, c := range []struct {
+		units string
+		want  []string
+		err   string
+	}{
+		{"", []string{"magi-runner@*.service"}, ""},
+		{`, "ignore_units": []`, []string{}, ""},
+		{`, "ignore_units": ["magi-runner@*.service", "magi-check.service"]`, []string{"magi-runner@*.service", "magi-check.service"}, ""},
+		{`, "ignore_units": ["magi-runner@[.service"]`, nil, `ignore_units: "magi-runner@[.service": syntax error in pattern`},
+	} {
+		p := filepath.Join(t.TempDir(), "host.json")
+		body := `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}` + c.units + `}`
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := load(p)
+		if c.err != "" {
+			if err == nil || err.Error() != c.err {
+				t.Errorf("load with%s: %v, want the error %q", c.units, err, c.err)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(cfg.IgnoreUnits, c.want) {
+			t.Errorf("load with%s: ignore_units %q, %v; want %q", c.units, cfg.IgnoreUnits, err, c.want)
+		}
+	}
+}
