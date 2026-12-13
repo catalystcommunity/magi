@@ -340,7 +340,7 @@ magi.listNotices = async () => ({ notices: [n("h1", "persona:magi", "Review read
 magi.waitNotices = () => new Promise((ok) => waits.push(ok));
 setPersonas([{ id: "persona:magi", name: "Juniper", sharing: "private", members: [] }]);
 const el = document.createElement("div");
-document.documentElement.append(el);
+document.documentElement.prepend(el);
 render(() => jsx("div", { children: [jsx(PageBanner, {}), jsx(NoticeTray, {})] }), el);
 startAttention();
 const banners = () => [...el.querySelectorAll(".page-banner")];
@@ -366,6 +366,12 @@ check(innerWidth <= 760, "the window is not narrow: " + innerWidth);
 check(getComputedStyle(banners()[1]).flexDirection === "column", "narrow layout: " + getComputedStyle(banners()[1]).flexDirection);
 check(banners().every((b) => b.getBoundingClientRect().right <= innerWidth && b.querySelector("button").getBoundingClientRect().right <= innerWidth),
   "wider than the window: " + banners().map((b) => b.getBoundingClientRect().right + "/" + b.querySelector("button").getBoundingClientRect().right).join(",") + " of " + innerWidth);
+const trayBox = () => el.querySelector(".tray").getBoundingClientRect();
+const pagesBox = () => el.querySelector(".pages").getBoundingClientRect();
+await until(() => trayBox().top >= pagesBox().bottom);
+check(trayBox().top >= pagesBox().bottom, "the tray covers the banner: tray top " + trayBox().top + ", banner bottom " + pagesBox().bottom);
+const reachable = (b) => { const k = b.querySelector("button"), r = k.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === k; };
+check(banners().every(reachable), "a covered Acknowledge button: " + banners().map(reachable).join(","));
 banners()[0].querySelector(".page-banner-text").click();
 await new Promise((r) => setTimeout(r, 50));
 check(banners().length === 2 && acks.length === 0, "a click on the text closed it: " + banners().length + ", acks " + acks.length);
@@ -382,6 +388,46 @@ await until(() => banners().length === 0);
 check(banners().length === 0 && !el.querySelector(".pages"), "acknowledged on another device: " + titles());
 check(acks.length === 1, "acks after another device: " + acks.length);
 check(trayTitles() === "A note|Review ready", "tray at the end: " + trayTitles());
+await until(() => getComputedStyle(el.querySelector(".tray")).top === "104px");
+check(getComputedStyle(el.querySelector(".tray")).top === "104px", "the tray with no page: " + getComputedStyle(el.querySelector(".tray")).top);
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
+// pageTrayCase: many pages make the banner as high as it can be (half of
+// the window), and many other notices make the tray as high as it can be.
+// The tray stays between the banner and the bottom of the window.
+const pageTrayCase = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi } from "/s/@/js/magi/web/src/api.js";
+import { startAttention } from "/s/@/js/magi/web/src/attention.js";
+import { PageBanner, NoticeTray } from "/s/@/js/magi/web/src/notices.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const link = document.createElement("link");
+link.rel = "stylesheet";
+link.href = "/s/@/style.css";
+await new Promise((ok) => { link.onload = ok; link.onerror = ok; document.head.append(link); });
+const n = (id, urgency) => ({ id, persona: "persona:magi", message: "u" + id, title: id, text: (id + " text\n").repeat(4), urgency, createdMs: 1, deliveries: [] });
+magi.putDevice = async () => ({});
+magi.deliverNotice = async () => ({});
+magi.listNotices = async () => ({ notices: [..."123456"].map((i) => n("p" + i, "page")).concat([..."12345678"].map((i) => n("h" + i, "high"))) });
+magi.waitNotices = () => new Promise(() => {});
+const el = document.createElement("div");
+document.documentElement.prepend(el);
+render(() => jsx("div", { children: [jsx(PageBanner, {}), jsx(NoticeTray, {})] }), el);
+startAttention();
+const count = (q) => el.querySelectorAll(q).length;
+await until(() => count(".page-banner") === 6 && count(".tray-item") === 8);
+check(count(".page-banner") === 6 && count(".tray-item") === 8, "pages " + count(".page-banner") + ", tray " + count(".tray-item"));
+const trayBox = () => el.querySelector(".tray").getBoundingClientRect();
+const pagesBox = () => el.querySelector(".pages").getBoundingClientRect();
+check(pagesBox().height >= innerHeight * 0.45, "the banner is not full: " + pagesBox().height + " of " + innerHeight);
+await until(() => trayBox().top >= pagesBox().bottom);
+check(trayBox().top >= pagesBox().bottom, "the tray covers the banner: tray top " + trayBox().top + ", banner bottom " + pagesBox().bottom + ", window " + innerWidth);
+check(trayBox().bottom <= innerHeight && trayBox().height > 0, "the tray: " + trayBox().top + "-" + trayBox().bottom + " of " + innerHeight);
 const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
@@ -426,6 +472,13 @@ func TestPageBannerInBrowser(t *testing.T) {
 		t.Fatalf("page banner cases: %s", got)
 	} else {
 		t.Log(got)
+	}
+	for _, size := range []string{"390,844", "1280,700"} {
+		if got := runInBrowser(t, pageTrayCase, "--window-size="+size); !strings.HasPrefix(got, "PASS") {
+			t.Fatalf("page and tray at %s: %s", size, got)
+		} else {
+			t.Log(got)
+		}
 	}
 	if got := runInBrowser(t, spokenPageCase, "--autoplay-policy=no-user-gesture-required"); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("spoken page: %s", got)
