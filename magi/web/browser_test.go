@@ -311,6 +311,129 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// pageBannerCases: an open notice with urgency "page" is a banner above
+// the views, with the persona ("Magi system" for the system feed), the
+// title, the text, and only the button "Acknowledge" (ack-notice). The
+// other urgencies stay in the tray. A click on the text does not close a
+// page; an acknowledgement here or on another device (closed in
+// wait-notices) does. The window is as narrow as a phone.
+const pageBannerCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi, setPersonas } from "/s/@/js/magi/web/src/api.js";
+import { startAttention } from "/s/@/js/magi/web/src/attention.js";
+import { PageBanner, NoticeTray } from "/s/@/js/magi/web/src/notices.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const link = document.createElement("link");
+link.rel = "stylesheet";
+link.href = "/s/@/style.css";
+await new Promise((ok) => { link.onload = ok; link.onerror = ok; document.head.append(link); });
+const acks = [], waits = [];
+const n = (id, persona, title, urgency) => ({ id, persona, message: "u" + id, title, text: title + " text", urgency, createdMs: 1, deliveries: [] });
+magi.putDevice = async () => ({});
+magi.deliverNotice = async () => ({});
+magi.ackNotice = async (r) => { acks.push(r); return {}; };
+magi.listNotices = async () => ({ notices: [n("h1", "persona:magi", "Review ready", "high"), n("p2", "persona:magi", "The shop is down " + "x".repeat(80), "page"),
+  n("p1", "system:magi", "The security watch stopped", "page"), n("l1", "persona:magi", "A note", "low")] });
+magi.waitNotices = () => new Promise((ok) => waits.push(ok));
+setPersonas([{ id: "persona:magi", name: "Juniper", sharing: "private", members: [] }]);
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx("div", { children: [jsx(PageBanner, {}), jsx(NoticeTray, {})] }), el);
+startAttention();
+const banners = () => [...el.querySelectorAll(".page-banner")];
+const titles = () => banners().map((b) => b.querySelector(".page-banner-title").textContent).join("|");
+const trayTitles = () => [...el.querySelectorAll(".tray-item .tray-title")].map((t) => t.textContent).join("|");
+await until(() => banners().length === 2 && waits.length === 1);
+check(banners().length === 2 && waits.length === 1, "banners: " + banners().length + ", waits: " + waits.length);
+check(titles() === "The security watch stopped|The shop is down " + "x".repeat(80), "titles: " + titles());
+check(banners().map((b) => b.querySelector(".page-banner-from").textContent).join("|") === "Magi system|Juniper",
+  "from: " + banners().map((b) => b.querySelector(".page-banner-from").textContent).join("|"));
+check(banners()[0].querySelector(".page-banner-text").textContent === "The security watch stopped text", "text: " + banners()[0].querySelector(".page-banner-text").textContent);
+check(banners().every((b) => b.getAttribute("role") === "alert"), "roles: " + banners().map((b) => b.getAttribute("role")).join(","));
+check(banners().every((b) => b.querySelectorAll("button").length === 1 && b.querySelector("button").textContent === "Acknowledge"),
+  "buttons: " + banners().map((b) => [...b.querySelectorAll("button")].map((x) => x.textContent).join("+")).join(","));
+check(trayTitles() === "A note|Review ready", "tray: " + trayTitles());
+check(!el.querySelector(".tray .page-banner, .tray-item.page"), "a page is in the tray");
+const rose = document.createElement("span");
+rose.style.color = "var(--rose)";
+document.documentElement.append(rose);
+const bg = getComputedStyle(banners()[0]).backgroundColor;
+check(bg === getComputedStyle(rose).color && bg !== "rgba(0, 0, 0, 0)", "background: " + bg + ", rose: " + getComputedStyle(rose).color);
+check(innerWidth <= 760, "the window is not narrow: " + innerWidth);
+check(getComputedStyle(banners()[1]).flexDirection === "column", "narrow layout: " + getComputedStyle(banners()[1]).flexDirection);
+check(banners().every((b) => b.getBoundingClientRect().right <= innerWidth && b.querySelector("button").getBoundingClientRect().right <= innerWidth),
+  "wider than the window: " + banners().map((b) => b.getBoundingClientRect().right + "/" + b.querySelector("button").getBoundingClientRect().right).join(",") + " of " + innerWidth);
+banners()[0].querySelector(".page-banner-text").click();
+await new Promise((r) => setTimeout(r, 50));
+check(banners().length === 2 && acks.length === 0, "a click on the text closed it: " + banners().length + ", acks " + acks.length);
+banners()[0].querySelector("button").click();
+await new Promise((r) => setTimeout(r, 50));
+check(acks.length === 1 && acks[0].id === "p1" && /^web-/.test(acks[0].device), "acks: " + JSON.stringify(acks));
+check(titles() === "The shop is down " + "x".repeat(80), "after the acknowledgement: " + titles());
+waits.shift()({ notices: [n("p3", "persona:magi", "The disk is full", "page")], closed: [], nowMs: 5 });
+await until(() => banners().length === 2);
+check(titles() === "The shop is down " + "x".repeat(80) + "|The disk is full", "a new page: " + titles());
+await until(() => waits.length === 1);
+waits.shift()({ notices: [], closed: ["p2", "p3"], nowMs: 6 });
+await until(() => banners().length === 0);
+check(banners().length === 0 && !el.querySelector(".pages"), "acknowledged on another device: " + titles());
+check(acks.length === 1, "acks after another device: " + acks.length);
+check(trayTitles() === "A note|Review ready", "tray at the end: " + trayTitles());
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
+// spokenPageCase: a notice that the page said to the end closes, but a
+// page stays until the person acknowledges it.
+const spokenPageCase = `
+import { magi } from "/s/@/js/magi/web/src/api.js";
+import { tray, startAttention } from "/s/@/js/magi/web/src/attention.js";
+import { unlock, unlocked } from "/s/@/js/magi/web/src/speech.js";
+import { wav } from "/s/@/js/magi/web/src/listen.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 250 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+unlock();
+await until(unlocked);
+check(unlocked(), "audio is locked");
+const acks = [], spoken = [], waits = [];
+const n = (id, urgency) => ({ id, persona: "persona:magi", message: "u" + id, title: id, text: id + " text", urgency, createdMs: 1, deliveries: [] });
+magi.putDevice = async () => ({});
+magi.ackNotice = async (r) => { acks.push(r.id); return {}; };
+magi.deliverNotice = async () => ({});
+magi.listNotices = async () => ({ notices: [] });
+magi.listen = async () => ({ parts: [{ audio: "d1", text: "x", words: [] }], done: true, stopped: false });
+magi.getAudio = async () => ({ body: wav([new Float32Array(4800)], 48000) });
+magi.reportDelivery = async (r) => { spoken.push(r.message + ":" + r.reason); return {}; };
+magi.waitNotices = () => new Promise((ok) => waits.push(ok));
+startAttention();
+await until(() => waits.length === 1);
+waits.shift()({ notices: [n("n1", "normal"), n("p1", "page")], closed: [], nowMs: 5 });
+await until(() => spoken.length === 2);
+await new Promise((r) => setTimeout(r, 50));
+check(spoken.join(",") === "un1:done,up1:done", "spoken: " + spoken.join(","));
+check(acks.join(",") === "n1", "acks: " + acks.join(","));
+check(tray().map((x) => x.id).join(",") === "p1", "open: " + tray().map((x) => x.id).join(","));
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
+func TestPageBannerInBrowser(t *testing.T) {
+	if got := runInBrowser(t, pageBannerCases, "--window-size=390,844"); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("page banner cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+	if got := runInBrowser(t, spokenPageCase, "--autoplay-policy=no-user-gesture-required"); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("spoken page: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
 func TestSystemFeedInBrowser(t *testing.T) {
 	if got := runInBrowser(t, feedCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("feed cases: %s", got)

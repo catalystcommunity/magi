@@ -297,6 +297,20 @@ button.about:hover { color: var(--harbor); }
 .tray-ask { justify-self: end; font-size: 0.85rem; }
 .notice-tag { border-color: var(--peach-line); background: var(--peach); }
 
+/* A page: a banner at the top of the shell, above all views, until the
+   person acknowledges it. Rose is the colour of danger. The banner is in
+   the flow of the shell, so the views get less height and none is hidden
+   under it. */
+.pages { flex: none; max-height: 50dvh; overflow-y: auto; display: grid; gap: 1px; background: var(--rose); }
+.page-banner { display: flex; gap: 1rem; align-items: center; padding: 0.7rem 1.25rem; background: var(--rose); color: var(--cloud);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--cloud) 35%, transparent); }
+.page-banner-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.page-banner-from { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.page-banner-title { font-size: 1.05rem; }
+.page-banner-text { margin: 0.2rem 0 0; white-space: pre-wrap; }
+.page-banner-ack { flex: none; background: var(--cloud); color: var(--rose); border-color: var(--cloud); font-weight: 700; }
+.page-banner-ack:hover { border-color: var(--harbor); }
+
 /* The system feed: the notices of Magi about itself, the newest first. The
    edge shows the urgency, as in the tray. */
 .feed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
@@ -313,6 +327,8 @@ button.about:hover { color: var(--harbor); }
 /* --- Phones --- */
 @media (max-width: 760px) {
   .tray { top: 6.5rem; bottom: auto; right: 1rem; max-height: 50vh; }
+  .page-banner { flex-direction: column; align-items: stretch; gap: 0.5rem; padding: 0.6rem 1rem; }
+  .page-banner-ack { align-self: flex-end; }
   .top { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 1rem; }
   .tabs { order: 3; flex-basis: 100%; margin: 0 -1rem; padding: 0 1rem; }
   .me { margin-left: auto; }

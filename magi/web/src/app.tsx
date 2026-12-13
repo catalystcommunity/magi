@@ -2,7 +2,7 @@
 import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
-import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, personaName, operator, setOperator, type View } from "./api.ts";
+import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator, type View } from "./api.ts";
 import { Conversation, PersonaList, PersonaOrb, SystemFeed, startConversation } from "./conversation.tsx";
 import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
@@ -11,8 +11,8 @@ import { TerminalView } from "./terminal.tsx";
 import { Knowledge, Words } from "./knowledge.tsx";
 import { Admin, AdminRuns, AdminRunView, AdminHosts } from "./admin.tsx";
 import { AdminKnowledge, AdminEntityView } from "./adminknowledge.tsx";
-import { tray, dismiss, startAttention, askForNotifications } from "./attention.ts";
-import type { Notice } from "../../../clients/typescript/magi/types.gen.ts";
+import { startAttention } from "./attention.ts";
+import { PageBanner, NoticeTray } from "./notices.tsx";
 
 // --- Sign in ----------------------------------------------------------------
 // The sign in is a redirect flow in one tab. The page posts the start token
@@ -127,6 +127,7 @@ function Shell() {
     (v === "talk" && route().view === "feed") ||
     (v === "admin" && route().view.startsWith("admin"));
   return <div class={() => "shell" + (route().view === "terminal" ? " terminal-mode" : "")}>
+    <PageBanner />
     <header class="top">
       <a class="brand" href="#/talk" aria-label="Magi, talk"><PersonaOrb /><span class="wordmark">Magi</span></a>
       <nav class="tabs" aria-label="Sections">
@@ -172,33 +173,6 @@ function Shell() {
     </Show>
     <NoticeTray />
   </div>;
-}
-
-// The notices of the personas: the newest at the bottom, until the person
-// dismisses them here or on another device.
-function NoticeTray() {
-  const [open, setOpen] = createSignal<string | null>(null);
-  const canAsk = () => "Notification" in window && Notification.permission === "default";
-  return <Show when={() => tray().length > 0}>
-    <aside class="tray" aria-label="Notices" aria-live="polite">
-      <For each={tray}>{(n: Notice) =>
-        <article class={"tray-item " + n.urgency}>
-          <header>
-            <span class="tray-from">{personaName(n.persona)}</span>
-            <h2 class="tray-title">{n.title}</h2>
-          </header>
-          <p class={() => "tray-text" + (open() === n.id ? " open" : "")} onClick={() => setOpen(open() === n.id ? null : n.id)}>{n.text}</p>
-          <div class="tray-actions">
-            <button class="text-button" onClick={() => setOpen(open() === n.id ? null : n.id)}>{() => (open() === n.id ? "Less" : "Read")}</button>
-            <button class="text-button" onClick={() => dismiss(n.id)}>Dismiss</button>
-          </div>
-        </article>}
-      </For>
-      <Show when={canAsk}>
-        <button class="text-button tray-ask" onClick={askForNotifications}>Show notices when this tab is hidden</button>
-      </Show>
-    </aside>
-  </Show>;
 }
 
 function TabLink(props: { t: Tab; active: (v: View) => boolean }) {

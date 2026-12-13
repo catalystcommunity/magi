@@ -52,6 +52,9 @@ keeps it. The notice has:
     stops when the person acknowledges the page, and after 10 minutes;
     the notification stays. A phone that the person set to stop alarms
     too (the do-not-disturb mode with no alarms) makes no sound.
+    The web app shows a page in a banner above the views until the person
+    acknowledges it (`magi/web/src/notices.tsx`). The banner has no other
+    way to close it.
 - `device`: the device that the notice is for. Without it, all devices of
   the person get the notice.
 
