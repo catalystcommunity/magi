@@ -33,6 +33,13 @@ same local model, and compares them.
   The error-repeat guard also repairs a defect: it counted the same error
   over the whole run. Its verdict was "no change": difference -0.09,
   spread 0.19, no failed floor case. The change is kept.
+  The no-edit note of the apprentice guards that also tells when the run
+  stops ("The run stops when no file changes in the next N steps.") adds
+  a behavior. Its verdict was "no change": difference +0.13, spread 0.19,
+  no failed floor case. The candidate stopped no run with the no-progress
+  rule (the baseline: 2 of 4 runs), but it used 19% more minutes and 48%
+  more prompt tokens. The change is not kept. Only more runs can show the
+  effect.
 - The eval runs use only local models, on an inference server that
   serves no other traffic.
 
