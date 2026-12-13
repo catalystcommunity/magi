@@ -2,11 +2,16 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
+	sourceserver "github.com/catalystcommunity/magi/primitives/source/server"
 )
 
 func TestGithubRepo(t *testing.T) {
@@ -55,8 +60,176 @@ func TestPRBody(t *testing.T) {
 			t.Errorf("body lacks %q:\n%s", want, b)
 		}
 	}
-	if prTitle(map[string]string{"title": strings.Repeat("x", 150)}) != strings.Repeat("x", 100) {
-		t.Error("long title")
+	// The instructions, the summary, and the findings are sanitized.
+	b = prBody(map[string]string{"gate": GateCI, "instructions": "Ask @bo.", "apprentice.summary": "<b>Done</b>", "gate.findings": "![x](https://example.local/x.png)Fine."}, "run_x", "0123456789abcdef")
+	for _, want := range []string{"## Instructions\n\nAsk @\u200bbo.\n\n", "## Summary of the apprentice\n\n&lt;b>Done&lt;/b>\n\n", "## Checker\n\nFine.\n\n"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("body lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// The title has at most 100 characters after sanitize, and it is
+// sanitized.
+func TestPRTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		strings.Repeat("x", 150): strings.Repeat("x", 100),
+		strings.Repeat("x", 100): strings.Repeat("x", 100),
+		strings.Repeat("x", 101): strings.Repeat("x", 100),
+		// Each "<" is 4 characters after sanitize.
+		strings.Repeat("<", 25):  strings.Repeat("&lt;", 25),
+		strings.Repeat("<", 26):  strings.Repeat("&lt;", 25),
+		strings.Repeat("<", 100): strings.Repeat("&lt;", 25),
+		// A code span that ends at character 100 stays. A cut code span is
+		// no code span: its text is escaped, and the title gets shorter.
+		strings.Repeat("x", 94) + " `<b>` and more": strings.Repeat("x", 94) + " `<b>`",
+		strings.Repeat("x", 95) + " `<b>` and more": strings.Repeat("x", 95) + " `",
+		"fix: thank @bo":                    "fix: thank @\u200bbo",
+		"":                                  "Change by Magi",
+		"![x](https://example.local/x.png)": "Change by Magi",
+	} {
+		got := prTitle(map[string]string{"title": in})
+		if got != want {
+			t.Errorf("title %q: %q, want %q", in, got, want)
+		}
+		if n := len([]rune(got)); n > 100 {
+			t.Errorf("title %q: %d characters", in, n)
+		}
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"inline image", "See ![logo](https://example.local/a.png) here.", "See  here."},
+		{"reference image", "A ![logo][l] B\n\n[l]: https://example.local/a.png", "A  B\n\n\\[l]: https://example.local/a.png"},
+		{"img tag", `A <img src="https://example.local/t.png" width=1> B <IMG SRC=x>`, "A  B "},
+		{"details", "<details><summary>Log</summary>x</details>", "&lt;details>&lt;summary>Log&lt;/summary>x&lt;/details>"},
+		{"link", "Read [the docs](https://example.local/docs).", "Read [the docs (https://example.local/docs)](https://example.local/docs)."},
+		{"link with a title", `[docs](https://example.local/d "Docs")`, "[docs (https://example.local/d)](https://example.local/d)"},
+		{"link with a mention", "[@bo](https://example.local/bo)", "[@\u200bbo (https://example.local/bo)](https://example.local/bo)"},
+		{"bare URL", "Read https://example.local/a/@bo?b=1&c=2 now.", "Read https://example.local/a/@bo?b=1&c=2 now."},
+		{"user", "Thanks @bo.", "Thanks @\u200bbo."},
+		{"team", "cc @acme/core", "cc @\u200bacme/core"},
+		{"code span", "Use `List<T>` & `@x`.", "Use `List<T>` &amp; `@x`."},
+		{"fence", "```python\n@decorator\ndef f(): return \"<b>\"\n```", "```python\n@decorator\ndef f(): return \"<b>\"\n```"},
+		// Edges that must not open a hole.
+		{"email", "Mail bo@example.local.", "Mail bo@example.local."},
+		{"escaped mention", `\@bo`, "\\@\u200bbo"},
+		{"entity", "&#64;bo &lt;", "&amp;#64;bo &amp;lt;"},
+		{"quote", "> a -> b", "> a -> b"},
+		{"escaped backtick", "\\`<b>`", "\\`&lt;b>`"},
+		{"double backticks", "``a ` <b>`` `x", "``a ` <b>`` `x"},
+		{"code span over two lines", "`a\n<b>`", "`a\n&lt;b>`"},
+		{"link address with a backtick", "[a](x`y)<b>`", "\\[a](x`y)<b>`"},
+		{"reference link", "[a][r]\n[r]: https://example.local", "\\[a]\\[r]\n\\[r]: https://example.local"},
+		{"task list", "- [ ] <b>", "- \\[ ] &lt;b>"},
+		{"fence with no end", "```\n<b>", "\\```\n&lt;b>"},
+		{"indented fence", "- a\n  ```\n<b>\n  ```", "- a\n  ```\n&lt;b>\n  ```"},
+		{"fence with a backtick in the info", "```a`\n<b>\n```", "```a`\n&lt;b>\n\\```"},
+		{"tilde fence", "~~~~\n<b>\n~~~\n@x\n~~~~", "~~~~\n<b>\n~~~\n@x\n~~~~"},
+	} {
+		if got := sanitize(c.in); got != c.want {
+			t.Errorf("%s: sanitize(%q)\n got %q\nwant %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+// publishRepo makes the mirror of the runner and the merge bundle of a
+// task, and gives the vars of the publish step.
+func publishRepo(t *testing.T, r *Runner, fake *fakeMagi) map[string]string {
+	t.Helper()
+	up := t.TempDir()
+	git(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
+	work := t.TempDir()
+	git(t, work, "clone", "-q", up, work)
+	os.WriteFile(filepath.Join(work, "a.txt"), []byte("a\n"), 0o644)
+	git(t, work, "add", "-A")
+	git(t, work, "commit", "-q", "-m", "start")
+	git(t, work, "push", "-q", "origin", "HEAD:main")
+	r.Source = &sourceserver.Service{Dir: t.TempDir(), AllowFileUpstream: true}
+	if _, err := r.Source.CreateRepo(sourceCtx(context.Background()), sourceapi.CreateRepoRequest{Name: "r", DefaultBranch: ptr("main"), Upstream: ptr("file://" + up)}); err != nil {
+		t.Fatal(err)
+	}
+	git(t, work, "checkout", "-q", "-b", candidate("run_1"))
+	os.WriteFile(filepath.Join(work, "a.txt"), []byte("b\n"), 0o644)
+	git(t, work, "commit", "-q", "-am", "change")
+	bundle := filepath.Join(t.TempDir(), "merge.bundle")
+	git(t, work, "bundle", "create", "-q", bundle, "origin/main.."+candidate("run_1"))
+	b, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.artifacts["sha256:merge"] = b
+	return map[string]string{"repo": "r", "gate": GateCI, "merge.bundle": "sha256:merge", "merge.commit": git(t, work, "rev-parse", "HEAD"),
+		"title":              "fix: thank @bo",
+		"instructions":       "See ![x](https://example.local/x.png)<details>, ask @acme/core.",
+		"apprentice.summary": "```go\n@decorator\n```\nKept `List<T>`.",
+		"gate.findings":      "[docs](https://example.local/docs)"}
+}
+
+// The sanitized title and text of a task reach the forge in the real
+// publish step.
+var publishedText = []string{
+	"## Instructions\n\nSee &lt;details>, ask @\u200bacme/core.\n\n",
+	"## Summary of the apprentice\n\n```go\n@decorator\n```\nKept `List<T>`.\n\n",
+	"## Checker\n\n[docs (https://example.local/docs)](https://example.local/docs)\n\n",
+}
+
+func TestPublishSanitizesThePullRequestOnGitHub(t *testing.T) {
+	old := gh
+	t.Cleanup(func() { gh = old })
+	var created []string
+	gh = func(_ context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args[:2], " ") {
+		case "pr list":
+			return nil, nil
+		case "pr create":
+			created = args
+			return []byte("https://github.com/o/r/pull/7\n"), nil
+		}
+		return nil, fmt.Errorf("unexpected gh %v", args)
+	}
+	r, fake := reportRunner(t, map[string]Repo{"r": {Upstream: "git@github.com:o/r.git", DefaultBranch: "main", Publish: true, PullRequests: true}})
+	vars := publishRepo(t, r, fake)
+	res, err := r.publish(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "publish", Vars: vars}, magiapi.RunnerStep{Run: "run_1", Step: "publish"})
+	if err != nil || res.Outputs["pr.url"] != "https://github.com/o/r/pull/7" {
+		t.Fatalf("publish: %+v, %v", res, err)
+	}
+	arg := func(name string) string {
+		i := slices.Index(created, name)
+		if i < 0 || i+1 >= len(created) {
+			t.Fatalf("gh pr create has no %s: %q", name, created)
+		}
+		return created[i+1]
+	}
+	if got := arg("--title"); got != "fix: thank @\u200bbo" {
+		t.Errorf("title %q", got)
+	}
+	for _, want := range publishedText {
+		if body := arg("--body"); !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestPublishSanitizesThePullRequestOnVCSStar(t *testing.T) {
+	r, star, fake, _ := starRunner(t)
+	repo := r.Cfg.Repos["r"]
+	repo.Publish = true
+	r.Cfg.Repos["r"] = repo
+	vars := publishRepo(t, r, fake)
+	res, err := r.publish(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "publish", Vars: vars}, magiapi.RunnerStep{Run: "run_1", Step: "publish"})
+	if err != nil || res.Outputs["pr.url"] == "" || len(star.opened) != 1 {
+		t.Fatalf("publish: %+v, %v, %d pull requests", res, err, len(star.opened))
+	}
+	in := star.opened[0]
+	if in.Title != "fix: thank @\u200bbo" {
+		t.Errorf("title %q", in.Title)
+	}
+	for _, want := range publishedText {
+		if !strings.Contains(deref(in.Body), want) {
+			t.Errorf("body lacks %q:\n%s", want, deref(in.Body))
+		}
 	}
 }
 
