@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -272,18 +273,22 @@ type speedResult struct {
 // measureSpeed runs each query of speedQueries rounds times, as the
 // normal principal and with all, and about and neighbors (depth 3, limit
 // 100) of three entities. The first round warms the caches and does not
-// count.
-func measureSpeed(t *testing.T, d speedData, rounds int) []speedResult {
+// count. When only is not nil, it measures only the calls (kind and
+// access) in only.
+func measureSpeed(t *testing.T, d speedData, rounds int, only map[[2]string]bool) []speedResult {
 	t.Helper()
 	times := map[[2]string][]time.Duration{}
 	var order [][2]string
 	add := func(kind, access string, f func() error) {
 		t.Helper()
+		k := [2]string{kind, access}
+		if only != nil && !only[k] {
+			return
+		}
 		start := time.Now()
 		if err := f(); err != nil {
 			t.Fatalf("%s (%s): %v", kind, access, err)
 		}
-		k := [2]string{kind, access}
 		if _, ok := times[k]; !ok {
 			order = append(order, k)
 		}
@@ -321,17 +326,125 @@ func measureSpeed(t *testing.T, d speedData, rounds int) []speedResult {
 	return out
 }
 
+// speedRepeats is the number of more measurements of a call that is over
+// its limit. A busy test machine can give one slow sample, and then one
+// p95 is over the limit for a query that is fast.
+const speedRepeats = 2
+
+// slowCalls returns the calls of first that are over limit (p95) in first
+// and in each of up to speedRepeats more measurements. measure measures
+// the calls in its argument again. logf logs the results of each round.
+func slowCalls(first []speedResult, limit time.Duration, measure func(only map[[2]string]bool) []speedResult, logf func(string, ...any)) []speedResult {
+	results := first
+	for round := 1; ; round++ {
+		slow := map[[2]string]bool{}
+		var over []speedResult
+		for _, r := range results {
+			logf("round %d: %-24s %-4s p50 %6.1f ms  p95 %6.1f ms", round, r.kind, r.access, ms(r.p50), ms(r.p95))
+			if r.p95 > limit {
+				slow[[2]string{r.kind, r.access}] = true
+				over = append(over, r)
+			}
+		}
+		if len(over) == 0 || round > speedRepeats {
+			return over
+		}
+		logf("round %d: %d calls over %v, measure them again", round, len(over), limit)
+		results = measure(slow)
+	}
+}
+
 // TestSearchSpeed fails when a change makes search, about, or neighbors
 // slow again at 10 times the data of the development installation. The
 // limit is generous (the goal is 50 ms for search and 20 ms for about and
-// neighbors), so that a slow test machine does not fail it.
+// neighbors), so that a slow test machine does not fail it. A call fails
+// only when it is over the limit in each round of slowCalls.
 func TestSearchSpeed(t *testing.T) {
 	d := seedSpeed(t, testDB(t))
-	for _, r := range measureSpeed(t, d, 5) {
-		t.Logf("%-24s %-4s p50 %6.1f ms  p95 %6.1f ms", r.kind, r.access, ms(r.p50), ms(r.p95))
-		if r.p95 > 200*time.Millisecond {
-			t.Errorf("%s (%s): p95 %v, want under 200 ms", r.kind, r.access, r.p95)
+	measure := func(only map[[2]string]bool) []speedResult { return measureSpeed(t, d, 5, only) }
+	for _, r := range slowCalls(measure(nil), 200*time.Millisecond, measure, t.Logf) {
+		t.Errorf("%s (%s): p95 %v in each of %d rounds, want under 200 ms", r.kind, r.access, r.p95, speedRepeats+1)
+	}
+}
+
+// TestSlowCallsRepeat checks the repeat rule of slowCalls with a fake
+// measure function: a call that is slow in some rounds passes, and a call
+// that is slow in each of the 1 + speedRepeats rounds fails.
+func TestSlowCallsRepeat(t *testing.T) {
+	const limit = 200 * time.Millisecond
+	fast, slow := time.Millisecond, 226*time.Millisecond
+	// p95 of each call in each round. The fake measures a call again only
+	// when slowCalls asks for it.
+	rounds := map[string][]time.Duration{
+		"fast":              {fast, fast, fast, fast},
+		"slow in round 1":   {slow, fast, fast, fast},
+		"slow in rounds 12": {slow, slow, fast, fast},
+		"slow in rounds 13": {slow, slow, slow, fast},
+		"slow in round 2":   {fast, slow, slow, slow},
+		"at the limit":      {limit, limit, limit, limit},
+	}
+	result := func(kind string, round int) speedResult {
+		return speedResult{kind: kind, access: "user", p50: fast, p95: rounds[kind][round], n: 10}
+	}
+	var first []speedResult
+	for _, kind := range slices.Sorted(maps.Keys(rounds)) {
+		first = append(first, result(kind, 0))
+	}
+	var asked []map[[2]string]bool
+	measure := func(only map[[2]string]bool) []speedResult {
+		asked = append(asked, only)
+		var out []speedResult
+		for k := range only {
+			out = append(out, result(k[0], len(asked)))
 		}
+		return out
+	}
+	var log []string
+	logf := func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+
+	got := slowCalls(first, limit, measure, logf)
+	if len(got) != 1 || got[0].kind != "slow in rounds 13" || got[0].p95 != slow {
+		t.Errorf("slow calls = %+v, want only \"slow in rounds 13\" with p95 %v", got, slow)
+	}
+	want := []map[[2]string]bool{
+		{{"slow in round 1", "user"}: true, {"slow in rounds 12", "user"}: true, {"slow in rounds 13", "user"}: true},
+		{{"slow in rounds 12", "user"}: true, {"slow in rounds 13", "user"}: true},
+	}
+	if len(asked) != len(want) {
+		t.Fatalf("measure calls = %d (%v), want %d", len(asked), asked, len(want))
+	}
+	for i := range want {
+		if !maps.Equal(asked[i], want[i]) {
+			t.Errorf("measure call %d = %v, want %v", i+1, asked[i], want[i])
+		}
+	}
+	// One line for each call in each round, and one line for each round
+	// that measures again.
+	if n := len(rounds) + 1 + 3 + 1 + 2; len(log) != n {
+		t.Errorf("log has %d lines, want %d:\n%s", len(log), n, strings.Join(log, "\n"))
+	}
+	for _, line := range []string{
+		"round 1: slow in round 1          user p50    1.0 ms  p95  226.0 ms",
+		"round 1: 3 calls over 200ms, measure them again",
+		"round 2: slow in round 1          user p50    1.0 ms  p95    1.0 ms",
+		"round 3: slow in rounds 13        user p50    1.0 ms  p95  226.0 ms",
+	} {
+		if !slices.Contains(log, line) {
+			t.Errorf("log has no line %q:\n%s", line, strings.Join(log, "\n"))
+		}
+	}
+}
+
+// TestSlowCallsFast checks that slowCalls does not measure again when no
+// call is over the limit.
+func TestSlowCallsFast(t *testing.T) {
+	first := []speedResult{{kind: "about", access: "user", p50: time.Millisecond, p95: 2 * time.Millisecond, n: 10}}
+	measure := func(map[[2]string]bool) []speedResult {
+		t.Fatal("slowCalls measured again with no slow call")
+		return nil
+	}
+	if got := slowCalls(first, 200*time.Millisecond, measure, t.Logf); len(got) != 0 {
+		t.Errorf("slow calls = %+v, want none", got)
 	}
 }
 

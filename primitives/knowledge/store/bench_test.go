@@ -19,7 +19,7 @@ func TestSearchBenchmark(t *testing.T) {
 	fmt.Printf("%d entities, %d claims\n\n", n[0], n[1])
 	fmt.Println("| Call | Access | p50 (ms) | p95 (ms) |")
 	fmt.Println("| --- | --- | --- | --- |")
-	for _, r := range measureSpeed(t, d, 30) {
+	for _, r := range measureSpeed(t, d, 30, nil) {
 		fmt.Printf("| %s | %s | %.1f | %.1f |\n", r.kind, r.access, ms(r.p50), ms(r.p95))
 	}
 }
