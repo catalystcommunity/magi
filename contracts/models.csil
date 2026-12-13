@@ -17,12 +17,16 @@ options {
 ;;; model: the model name to send to the endpoint. For a model of the
 ;;; inference hosts, it is the model name of the engine. An inference host
 ;;; gives each adapter its own model name (primitives/inference, "Models").
+;;; reasoning_effort: the thinking level, "low", "medium", or "high". Magi
+;;; sends it as reasoning_effort in each request to the model (for example
+;;; Gemini). Without it, Magi sends none, and the provider uses its default.
 Endpoint = {
   ? base_url: text,
   model: text,
   ? key_ref: text,
   ? timeout_s: uint,
   ? attempts: uint,
+  ? reasoning_effort: text,
 }
 
 ;;; Costs in micro-dollars for each million tokens. 0 is free.

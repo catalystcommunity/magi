@@ -391,7 +391,7 @@ func ModelProxy(ver *authn.Verifier, c *model.Client, router *ModelRouter, log *
 // base is the base URL of the call: the base URL of the model, or the
 // host of the placement.
 func postModel(ctx context.Context, hc *http.Client, m *runnerModel, base string, body map[string]any) (*http.Response, error) {
-	b, err := json.Marshal(withSampling(body, m.Attributes))
+	b, err := json.Marshal(withEffort(withSampling(body, m.Attributes), m.ReasoningEffort))
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +452,21 @@ func withSampling(body map[string]any, attrs map[string]string) map[string]any {
 	return out
 }
 
+// withEffort gives body with the reasoning_effort of the catalog endpoint
+// in place of the effort of the runner, as the router sends it. A copy, as
+// in withSampling. An empty effort leaves body as it is.
+func withEffort(body map[string]any, effort string) map[string]any {
+	if effort == "" {
+		return body
+	}
+	out := make(map[string]any, len(body)+1)
+	for k, v := range body {
+		out[k] = v
+	}
+	out["reasoning_effort"] = effort
+	return out
+}
+
 // runnerModel is one endpoint of the chain of the proxy.
 type runnerModel struct {
 	Name    string // catalog name, "" for the fixed model
@@ -464,6 +479,9 @@ type runnerModel struct {
 	HTTP *http.Client
 	// Attributes are the attributes of the catalog model.
 	Attributes map[string]string
+	// ReasoningEffort is the reasoning_effort of the catalog endpoint, or
+	// "" for none.
+	ReasoningEffort string
 	// Placed is the model of the inference hosts, with no BaseURL; nil for
 	// a model with a base URL.
 	Placed *placedModel
@@ -555,7 +573,7 @@ func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, nam
 			continue
 		}
 		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, HTTP: cl.HTTP, Attributes: m.Attributes,
-			Placed: placedOf(m)})
+			ReasoningEffort: cl.ReasoningEffort, Placed: placedOf(m)})
 	}
 	if len(out) == 0 {
 		if sel != nil {

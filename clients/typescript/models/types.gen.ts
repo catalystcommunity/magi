@@ -14,6 +14,9 @@ export interface ServiceError {
  * model: the model name to send to the endpoint. For a model of the
  * inference hosts, it is the model name of the engine. An inference host
  * gives each adapter its own model name (primitives/inference, "Models").
+ * reasoning_effort: the thinking level, "low", "medium", or "high". Magi
+ * sends it as reasoning_effort in each request to the model (for example
+ * Gemini). Without it, Magi sends none, and the provider uses its default.
  */
 export interface Endpoint {
   baseUrl?: string;
@@ -21,6 +24,7 @@ export interface Endpoint {
   keyRef?: string;
   timeoutS?: number;
   attempts?: number;
+  reasoningEffort?: string;
 }
 
 /**

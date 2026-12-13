@@ -165,6 +165,9 @@ func checkEndpoint(m api.Model) error {
 	if m.Endpoint.Model == "" {
 		return rpc.Invalid("endpoint model is required")
 	}
+	if e := m.Endpoint.ReasoningEffort; e != nil && *e != "low" && *e != "medium" && *e != "high" {
+		return rpc.Invalid("endpoint reasoning_effort %q: use low, medium, or high", *e)
+	}
 	base := ""
 	if m.Endpoint.BaseUrl != nil {
 		base = *m.Endpoint.BaseUrl

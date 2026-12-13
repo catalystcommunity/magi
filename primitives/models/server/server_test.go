@@ -155,6 +155,15 @@ func TestPutModelEndpoint(t *testing.T) {
 	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "claude-opus-5-5-cli"}); err != nil || g.Inference == nil || deref(g.Inference.Host) != "studio" {
 		t.Fatalf("get pinned: %+v %v", g, err)
 	}
+	// A hosted model with a thinking level keeps it.
+	hosted := api.Model{Name: "gemini-4-neon", Endpoint: api.Endpoint{BaseUrl: ptr("https://gemini.example.local/v1beta/openai/"), Model: "gemini-4-neon",
+		KeyRef: ptr("gemini"), ReasoningEffort: ptr("high")}}
+	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: hosted}); err != nil {
+		t.Fatalf("a model with a reasoning effort: %v", err)
+	}
+	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "gemini-4-neon"}); err != nil || deref(g.Endpoint.ReasoningEffort) != "high" {
+		t.Fatalf("get reasoning effort: %+v %v", g, err)
+	}
 	bad := []struct {
 		name string
 		m    api.Model
@@ -169,6 +178,8 @@ func TestPutModelEndpoint(t *testing.T) {
 		{"bad file", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}, Inference: &api.Inference{File: &api.FileRef{Artifact: "a", Sha256: "AB", Size: 1}}},
 			"sha256 (64 lowercase hex digits)"},
 		{"bad pin", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}, Inference: &api.Inference{Host: ptr("a b")}}, "inference host"},
+		{"bad reasoning effort", api.Model{Name: "x", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "x", ReasoningEffort: ptr("max")}},
+			"reasoning_effort"},
 	}
 	for _, c := range bad {
 		_, err := adm.PutModel(ctx, api.PutModelRequest{Model: c.m})

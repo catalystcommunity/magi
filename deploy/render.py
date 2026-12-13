@@ -21,6 +21,9 @@ Optional: EGRESS=true adds the egress proxy (primitives/egress) and the
 and ConfigMaps. MODEL_EGRESS=true (with EGRESS) sends the model calls of
 Magi and the apprentice through the proxy; the provider key is then the
 proxy secret "model", and Magi holds only its placeholder.
+Optional: GEMINI_KEY is the key of the catalog models with key_ref
+"gemini" (MAGI_MODEL_KEY_GEMINI on magi). With MODEL_EGRESS it is the
+placeholder magi-secret-gemini of the proxy secret "gemini".
 Optional: DETECTOR_URL is the prompt injection detector engine (the engine
 "detect" of primitives/speech/engine, with the speech engine token);
 DETECTOR_MODE is "flag" (default) or "review", DETECTOR_THRESHOLD 0.98.
@@ -53,6 +56,8 @@ LABELS = {"app.kubernetes.io/part-of": "magi"}
 
 # The key placeholder of the model provider (MODEL_EGRESS).
 MODEL_PLACEHOLDER = "magi-secret-model"
+# The prefix of each key placeholder of the egress proxy.
+PLACEHOLDER_PREFIX = "magi-secret-"
 
 
 def db_env(name):
@@ -241,6 +246,15 @@ def render(img, v):
         {"name": "MAGI_MODEL_NAME", "value": v["MODEL_NAME"]},
         model_key,
     ]
+    # Named keys of catalog models (MAGI_MODEL_KEY_<REF>). Only magi
+    # needs them: runners and the apprentice call the catalog models
+    # through the model proxy of magi.
+    model_keys = []
+    if v.get("GEMINI_KEY"):
+        if not v["GEMINI_KEY"].startswith(PLACEHOLDER_PREFIX):
+            print("render.py: GEMINI_KEY is not a placeholder (magi-secret-...): the manifest holds the key. "
+                  "Use MODEL_EGRESS and the placeholder magi-secret-gemini.", file=sys.stderr)
+        model_keys.append({"name": "MAGI_MODEL_KEY_GEMINI", "value": v["GEMINI_KEY"]})
     out = [pvc(v, "artifacts", "20Gi"), pvc(v, "source", "10Gi"), pvc(v, "corndogs", "2Gi")]
     # Corndogs holds workflow task state. Only the workflow service talks to it.
     cd_labels = {**LABELS, "app.kubernetes.io/name": "corndogs"}
@@ -421,7 +435,7 @@ def render(img, v):
     if v.get("WATCHES") == "true":
         watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *svc_token, *persona, {"name": "MAGI_MODELS_URL", "value": urls["models"]}, *egress_env, *detector_env, *search_env, *watch_env,
+        *model, *model_keys, *svc_token, *persona, {"name": "MAGI_MODELS_URL", "value": urls["models"]}, *egress_env, *detector_env, *search_env, *watch_env,
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
         {"name": "MAGI_ENV_IMAGE", "value": v["ENV_IMAGE"]},
         # RUNNER: the default runner for code changes (RunnerService).

@@ -231,7 +231,12 @@ func proxyTest(t *testing.T, def *modelsapi.Selector, chain ...string) (string, 
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":"ok"}}]}`, body["model"])
+			// The answer tells the reasoning effort of the request.
+			content := "ok"
+			if e, ok := body["reasoning_effort"].(string); ok {
+				content += " effort=" + e
+			}
+			fmt.Fprintf(w, `{"model":%q,"choices":[{"message":{"role":"assistant","content":%q}}]}`, body["model"], content)
 		}))
 		t.Cleanup(srv.Close)
 		bases[n] = srv.URL
@@ -305,6 +310,25 @@ func TestModelProxyCatalogDefault(t *testing.T) {
 	cat.mu.Unlock()
 	if deref(last.Task) != "step."+CodeChange+".work" {
 		t.Fatalf("select task: %s", deref(last.Task))
+	}
+}
+
+// The reasoning_effort of a catalog endpoint goes to the model in place of
+// the effort of the runner. A model with none gets the effort of the
+// runner as it is.
+func TestModelProxyReasoningEffort(t *testing.T) {
+	url, runner, cat := proxyTest(t, &modelsapi.Selector{Name: ptr("gemini-4-neon")}, "gemini-4-neon", "local-coder")
+	cat.mu.Lock()
+	cat.models = map[string]modelsapi.Model{"gemini-4-neon": {Name: "gemini-4-neon", Endpoint: modelsapi.Endpoint{BaseUrl: ptr(cat.bases["gemini-4-neon"]),
+		Model: "gemini-4-neon", KeyRef: ptr("inference"), ReasoningEffort: ptr("high")}, Enabled: true}}
+	cat.mu.Unlock()
+	code, body := callProxy(t, url, runner, `{"model":"coder","reasoning_effort":"low","messages":[]}`)
+	if code != 200 || !strings.Contains(body, `"content":"ok effort=high"`) {
+		t.Fatalf("catalog effort: %d %s", code, body)
+	}
+	code, body = callProxy(t, url, runner, `{"model":"local-coder","reasoning_effort":"low","messages":[]}`)
+	if code != 200 || !strings.Contains(body, `"content":"ok effort=low"`) {
+		t.Fatalf("runner effort: %d %s", code, body)
 	}
 }
 

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,5 +139,77 @@ func TestPlace(t *testing.T) {
 	m, err = Chain{none, {BaseURL: serve.URL, Model: "next", HTTP: serve.Client()}}.Chat(context.Background(), []Message{{Role: "user", Content: "hello"}}, nil, 10)
 	if err != nil || places != 1 || len(m.Skipped) != 1 || m.Skipped[0] != "nowhere: no host has nowhere loaded or room to load it" {
 		t.Fatalf("no place: %+v %v; %d places", m, err, places)
+	}
+}
+
+// A fake of the Gemini endpoint: each tool call of its answer has
+// "extra_content" (the thought signature), and the next request must carry
+// it back unchanged, or the answer is 400 (measured on 2026-12-13). Unknown
+// fields of the assistant message go back too; null fields do not. The
+// endpoint gets the reasoning_effort of the client.
+func TestToolCallExtraGoesBack(t *testing.T) {
+	const sig = `{"google":{"thought_signature":"c2lnLTE="}}`
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Effort   string           `json:"reasoning_effort"`
+			Messages []map[string]any `json:"messages"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		var all map[string]any
+		json.Unmarshal(raw, &all)
+		bodies = append(bodies, all)
+		if len(body.Messages) == 1 {
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":null,"refusal":null,"extra_content":{"note":"kept"},` +
+				`"tool_calls":[{"id":"c1","type":"function","function":{"name":"recall","arguments":"{\"q\":\"x\"}"},"extra_content":` + sig + `}]}}]}`))
+			return
+		}
+		a := body.Messages[1]
+		calls, _ := a["tool_calls"].([]any)
+		var want any
+		json.Unmarshal([]byte(sig), &want)
+		if len(calls) != 1 || !reflect.DeepEqual(calls[0].(map[string]any)["extra_content"], want) {
+			w.WriteHeader(400)
+			w.Write([]byte(`[{"error":{"code":400,"message":"Function call is missing a thought_signature in functionCall parts."}}]`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"done"}}]}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Model: "gemini-4-neon", HTTP: srv.Client(), Attempts: 1, ReasoningEffort: "low"}
+	msgs := []Message{{Role: "user", Content: "look it up"}}
+	m, err := c.Chat(context.Background(), msgs, []Tool{{Name: "recall", Parameters: map[string]any{"type": "object"}}}, 100)
+	if err != nil || len(m.ToolCalls) != 1 || string(m.ToolCalls[0].Extra["extra_content"]) != sig {
+		t.Fatalf("first answer %+v %v", m, err)
+	}
+	msgs = append(msgs, m, Message{Role: "tool", ToolCallID: "c1", Name: "recall", Content: "found"})
+	m, err = c.Chat(context.Background(), msgs, nil, 100)
+	if err != nil || m.Content != "done" {
+		t.Fatalf("second answer %+v %v", m, err)
+	}
+	if bodies[0]["reasoning_effort"] != "low" {
+		t.Fatalf("reasoning_effort not sent: %v", bodies[0])
+	}
+	a := bodies[1]["messages"].([]any)[1].(map[string]any)
+	if fmt.Sprint(a["extra_content"]) != "map[note:kept]" || a["refusal"] != nil {
+		t.Fatalf("assistant message sent back as %v", a)
+	}
+	if _, ok := a["refusal"]; ok {
+		t.Fatalf("a null field went back: %v", a)
+	}
+	// Without the extra content, the fake refuses: the test checks the
+	// fake as well as the client.
+	msgs[1].ToolCalls[0].Extra = nil
+	if _, err := c.Chat(context.Background(), msgs, nil, 100); err == nil || !strings.Contains(err.Error(), "thought_signature") {
+		t.Fatalf("the fake took a tool call with no signature: %v", err)
+	}
+	// A client with no reasoning effort sends none.
+	plain := &Client{BaseURL: srv.URL, Model: "m", HTTP: srv.Client(), Attempts: 1}
+	if _, err := plain.Chat(context.Background(), msgs[:1], nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := bodies[len(bodies)-1]["reasoning_effort"]; ok {
+		t.Fatalf("reasoning_effort sent with no effort: %v", bodies[len(bodies)-1])
 	}
 }

@@ -318,7 +318,8 @@ func TestDecision(t *testing.T) {
 }
 
 // The sampling of a model card is in its catalog attributes; the client
-// sends it. A value that is not a number skips the model.
+// sends it. A value that is not a number skips the model. The
+// reasoning_effort of the endpoint goes to the client.
 func TestModelClientSampling(t *testing.T) {
 	r := &ModelRouter{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	m := modelsapi.Model{Name: "qwen4", Endpoint: modelsapi.Endpoint{BaseUrl: ptr("http://m.example.local/v1/"), Model: "qwen4"},
@@ -327,6 +328,15 @@ func TestModelClientSampling(t *testing.T) {
 	if !ok || c.Sampling.Temperature == nil || *c.Sampling.Temperature != 1.0 || c.Sampling.TopK == nil || *c.Sampling.TopK != 20 || !c.KeepReasoning {
 		t.Fatalf("client %+v %v", c, ok)
 	}
+	if c.ReasoningEffort != "" {
+		t.Fatalf("reasoning effort with none in the endpoint: %q", c.ReasoningEffort)
+	}
+	// The thinking level of the endpoint goes to the client.
+	m.Endpoint.ReasoningEffort = ptr("medium")
+	if c, ok := r.client(m); !ok || c.ReasoningEffort != "medium" {
+		t.Fatalf("reasoning effort: %+v %v", c, ok)
+	}
+	m.Endpoint.ReasoningEffort = nil
 	m.Attributes = map[string]string{"sampling.temperature": "warm"}
 	if _, ok := r.client(m); ok {
 		t.Fatal("a bad sampling value made a client")

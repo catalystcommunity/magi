@@ -5,11 +5,12 @@ package modelsapi
 
 // Endpoint represents a structured data type
 type Endpoint struct {
-	BaseUrl  *string `json:"base_url,omitempty" yaml:"base_url,omitempty"`
-	Model    string  `json:"model" yaml:"model"`
-	KeyRef   *string `json:"key_ref,omitempty" yaml:"key_ref,omitempty"`
-	TimeoutS *uint64 `json:"timeout_s,omitempty" yaml:"timeout_s,omitempty"`
-	Attempts *uint64 `json:"attempts,omitempty" yaml:"attempts,omitempty"`
+	BaseUrl         *string `json:"base_url,omitempty" yaml:"base_url,omitempty"`
+	Model           string  `json:"model" yaml:"model"`
+	KeyRef          *string `json:"key_ref,omitempty" yaml:"key_ref,omitempty"`
+	TimeoutS        *uint64 `json:"timeout_s,omitempty" yaml:"timeout_s,omitempty"`
+	Attempts        *uint64 `json:"attempts,omitempty" yaml:"attempts,omitempty"`
+	ReasoningEffort *string `json:"reasoning_effort,omitempty" yaml:"reasoning_effort,omitempty"`
 }
 
 // Cost represents a structured data type

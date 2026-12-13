@@ -13,6 +13,7 @@ class Endpoint:
     key_ref: Optional[str] = None
     timeout_s: Optional[int] = None
     attempts: Optional[int] = None
+    reasoning_effort: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -26,12 +27,14 @@ class Endpoint:
             result['timeout_s'] = self.timeout_s
         if hasattr(self, 'attempts') and self.attempts is not None:
             result['attempts'] = self.attempts
+        if hasattr(self, 'reasoning_effort') and self.reasoning_effort is not None:
+            result['reasoning_effort'] = self.reasoning_effort
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Endpoint':
         """Create instance from dictionary."""
-        return cls(base_url=data.get('base_url'), model=data.get('model'), key_ref=data.get('key_ref'), timeout_s=data.get('timeout_s'), attempts=data.get('attempts'))
+        return cls(base_url=data.get('base_url'), model=data.get('model'), key_ref=data.get('key_ref'), timeout_s=data.get('timeout_s'), attempts=data.get('attempts'), reasoning_effort=data.get('reasoning_effort'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

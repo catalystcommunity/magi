@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -160,10 +161,22 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	// The model catalog (MAGI_MODELS_URL) selects the model of each task;
 	// the chains above are the fallback (compose/models.go).
 	if sys.Models != nil {
-		keys := map[string]string{"provider": m.APIKey}
+		// MAGI_MODEL_KEY_<REF> adds the key of key_ref <ref>, for example
+		// "gemini". With the egress proxy, it is a placeholder.
+		keys, err := modelKeys(os.Environ())
+		if err != nil {
+			return err
+		}
+		keys["provider"] = m.APIKey
 		if inferenceKey != "" {
 			keys["inference"] = inferenceKey
 		}
+		names := make([]string, 0, len(keys))
+		for k := range keys {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		log.Info("model keys", "key_refs", strings.Join(names, ","))
 		router := &compose.ModelRouter{Catalog: sys.Models, Token: cfg.ServiceToken, Keys: keys,
 			Transport: hosts.Transport(modelTransport), Hosts: sys.InferenceHosts, Log: log}
 		sys.Model = router.For("persona-turn", sys.Model)
@@ -242,6 +255,9 @@ func preflight(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if _, err := modelKeys(os.Environ()); err != nil {
+		return err
+	}
 	for _, v := range []string{"MAGI_PERSONA_MODELS", "MAGI_LIBRARIAN_MODELS"} {
 		if os.Getenv(v) != "" {
 			if _, err := model.ChainFromEnv(v, m); err != nil {
@@ -263,6 +279,51 @@ func preflight(log *slog.Logger) error {
 		return fmt.Errorf("%d of %d dependency checks failed: %s", len(bad), len(checks), strings.Join(bad, "; "))
 	}
 	return nil
+}
+
+// modelKeys reads the named keys of the catalog models from environ:
+// MAGI_MODEL_KEY_<REF> has the key, or MAGI_MODEL_KEY_<REF>_FILE names a
+// file with the key. The key_ref is REF in lower case, for example
+// MAGI_MODEL_KEY_GEMINI for "gemini". "provider" and "inference" have
+// their own variables, so a named key cannot replace them.
+func modelKeys(environ []string) (map[string]string, error) {
+	const prefix = "MAGI_MODEL_KEY_"
+	keys := map[string]string{}
+	from := map[string]string{}
+	for _, kv := range environ {
+		name, val, _ := strings.Cut(kv, "=")
+		ref, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			continue
+		}
+		file := false
+		if r, ok := strings.CutSuffix(ref, "_FILE"); ok {
+			ref, file = r, true
+		}
+		ref = strings.ToLower(ref)
+		if ref == "" {
+			return nil, fmt.Errorf("%s: the variable names no key_ref", name)
+		}
+		if ref == "provider" || ref == "inference" {
+			return nil, fmt.Errorf("%s: the key_ref %q has its own variable", name, ref)
+		}
+		if other, ok := from[ref]; ok {
+			return nil, fmt.Errorf("%s and %s give the same key_ref %q: set one", other, name, ref)
+		}
+		if file {
+			b, err := os.ReadFile(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			val = string(b)
+		}
+		val = strings.TrimSpace(val)
+		if val == "" {
+			return nil, fmt.Errorf("%s: the key is empty", name)
+		}
+		keys[ref], from[ref] = val, name
+	}
+	return keys, nil
 }
 
 func envOr(k, d string) string {
