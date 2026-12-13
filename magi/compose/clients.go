@@ -348,6 +348,10 @@ type System struct {
 	Models *modelsapi.ModelClient
 	// Router selects models from the catalog (models.go); nil without it.
 	Router *ModelRouter
+	// choiceNoted has, for each person and persona, the chosen model that
+	// did not answer and that a reply told the person about
+	// (personamodel.go).
+	choiceNoted sync.Map
 	// InferenceHosts are the inference hosts that connect out to Magi
 	// (inferencehosts.go); nil: the admin view has no hosts.
 	InferenceHosts *InferenceHosts

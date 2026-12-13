@@ -28,6 +28,7 @@ Contract: `contracts/conversation.csil`. Service: `ConversationService`.
 | `annotate`, `list-annotations` | Records about an utterance, such as an interpretation log. |
 | `import-legacy` | Copies the chats of the earlier model into streams. Needs `conversation:admin`. |
 | `notify`, `wait-notices`, `deliver-notice`, `ack-notice`, `list-notices` | Notices to the devices of a person (`docs/attention.md`). With `persona`, `list-notices` gives only the notices of that persona or of the system feed, the newest first. |
+| `get-persona-model`, `set-persona-model`, `clear-persona-model` | The model choice of a person for the turns of a persona, and the choice for all users of the persona (`all`, needs `conversation:admin`). The service does not read the model catalog: Magi checks the model name (`docs/models.md`, "Model choice for a persona"). |
 
 ## The system feed
 

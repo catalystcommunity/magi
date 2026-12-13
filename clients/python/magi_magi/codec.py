@@ -2293,6 +2293,184 @@ def _put_attention_request_from_cbor(data: bytes) -> "PutAttentionRequest":
 PutAttentionRequest.to_cbor = _put_attention_request_to_cbor
 PutAttentionRequest.from_cbor = staticmethod(_put_attention_request_from_cbor)
 
+def _encode_persona_model_choice_value(v: "PersonaModelChoice") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["by"] = v.by
+    csil_m["model"] = v.model
+    csil_x = v.thinking
+    if csil_x is not None:
+        csil_m["thinking"] = csil_x
+    csil_m["updated_ms"] = v.updated_ms
+    return csil_m
+
+def _decode_persona_model_choice_value(tree: Any) -> "PersonaModelChoice":
+    tree = _csil_expect_map(tree)
+    return PersonaModelChoice(
+        model=_csil_expect_text(tree["model"]),
+        thinking=(None if tree.get("thinking") is None else _csil_expect_text(tree["thinking"])),
+        by=_csil_expect_text(tree["by"]),
+        updated_ms=_csil_expect_uint(tree["updated_ms"]),
+    )
+
+
+def _persona_model_choice_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_persona_model_choice_value(self))
+
+
+def _persona_model_choice_from_cbor(data: bytes) -> "PersonaModelChoice":
+    return _decode_persona_model_choice_value(cbor_decode(data))
+
+
+PersonaModelChoice.to_cbor = _persona_model_choice_to_cbor
+PersonaModelChoice.from_cbor = staticmethod(_persona_model_choice_from_cbor)
+
+def _encode_choosable_model_value(v: "ChoosableModel") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["name"] = v.name
+    csil_m["tags"] = v.tags
+    csil_m["provider"] = v.provider
+    csil_m["description"] = v.description
+    return csil_m
+
+def _decode_choosable_model_value(tree: Any) -> "ChoosableModel":
+    tree = _csil_expect_map(tree)
+    return ChoosableModel(
+        name=_csil_expect_text(tree["name"]),
+        description=_csil_expect_text(tree["description"]),
+        provider=_csil_expect_text(tree["provider"]),
+        tags=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["tags"])],
+    )
+
+
+def _choosable_model_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_choosable_model_value(self))
+
+
+def _choosable_model_from_cbor(data: bytes) -> "ChoosableModel":
+    return _decode_choosable_model_value(cbor_decode(data))
+
+
+ChoosableModel.to_cbor = _choosable_model_to_cbor
+ChoosableModel.from_cbor = staticmethod(_choosable_model_from_cbor)
+
+def _encode_persona_model_info_value(v: "PersonaModelInfo") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = _encode_persona_model_choice_value(csil_x)
+    csil_x = v.mine
+    if csil_x is not None:
+        csil_m["mine"] = _encode_persona_model_choice_value(csil_x)
+    csil_m["admin"] = v.admin
+    csil_m["models"] = [_encode_choosable_model_value(csil_e) for csil_e in v.models]
+    csil_m["persona"] = v.persona
+    return csil_m
+
+def _decode_persona_model_info_value(tree: Any) -> "PersonaModelInfo":
+    tree = _csil_expect_map(tree)
+    return PersonaModelInfo(
+        persona=_csil_expect_text(tree["persona"]),
+        mine=(None if tree.get("mine") is None else _decode_persona_model_choice_value(tree["mine"])),
+        all=(None if tree.get("all") is None else _decode_persona_model_choice_value(tree["all"])),
+        models=[_decode_choosable_model_value(csil_e) for csil_e in _csil_expect_array(tree["models"])],
+        admin=_csil_expect_bool(tree["admin"]),
+    )
+
+
+def _persona_model_info_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_persona_model_info_value(self))
+
+
+def _persona_model_info_from_cbor(data: bytes) -> "PersonaModelInfo":
+    return _decode_persona_model_info_value(cbor_decode(data))
+
+
+PersonaModelInfo.to_cbor = _persona_model_info_to_cbor
+PersonaModelInfo.from_cbor = staticmethod(_persona_model_info_from_cbor)
+
+def _encode_get_persona_model_request_value(v: "GetPersonaModelRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["persona"] = v.persona
+    return csil_m
+
+def _decode_get_persona_model_request_value(tree: Any) -> "GetPersonaModelRequest":
+    tree = _csil_expect_map(tree)
+    return GetPersonaModelRequest(
+        persona=_csil_expect_text(tree["persona"]),
+    )
+
+
+def _get_persona_model_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_get_persona_model_request_value(self))
+
+
+def _get_persona_model_request_from_cbor(data: bytes) -> "GetPersonaModelRequest":
+    return _decode_get_persona_model_request_value(cbor_decode(data))
+
+
+GetPersonaModelRequest.to_cbor = _get_persona_model_request_to_cbor
+GetPersonaModelRequest.from_cbor = staticmethod(_get_persona_model_request_from_cbor)
+
+def _encode_set_persona_model_request_value(v: "SetPersonaModelRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
+    csil_m["model"] = v.model
+    csil_m["persona"] = v.persona
+    csil_x = v.thinking
+    if csil_x is not None:
+        csil_m["thinking"] = csil_x
+    return csil_m
+
+def _decode_set_persona_model_request_value(tree: Any) -> "SetPersonaModelRequest":
+    tree = _csil_expect_map(tree)
+    return SetPersonaModelRequest(
+        persona=_csil_expect_text(tree["persona"]),
+        model=_csil_expect_text(tree["model"]),
+        thinking=(None if tree.get("thinking") is None else _csil_expect_text(tree["thinking"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+    )
+
+
+def _set_persona_model_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_set_persona_model_request_value(self))
+
+
+def _set_persona_model_request_from_cbor(data: bytes) -> "SetPersonaModelRequest":
+    return _decode_set_persona_model_request_value(cbor_decode(data))
+
+
+SetPersonaModelRequest.to_cbor = _set_persona_model_request_to_cbor
+SetPersonaModelRequest.from_cbor = staticmethod(_set_persona_model_request_from_cbor)
+
+def _encode_clear_persona_model_request_value(v: "ClearPersonaModelRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
+    csil_m["persona"] = v.persona
+    return csil_m
+
+def _decode_clear_persona_model_request_value(tree: Any) -> "ClearPersonaModelRequest":
+    tree = _csil_expect_map(tree)
+    return ClearPersonaModelRequest(
+        persona=_csil_expect_text(tree["persona"]),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+    )
+
+
+def _clear_persona_model_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_clear_persona_model_request_value(self))
+
+
+def _clear_persona_model_request_from_cbor(data: bytes) -> "ClearPersonaModelRequest":
+    return _decode_clear_persona_model_request_value(cbor_decode(data))
+
+
+ClearPersonaModelRequest.to_cbor = _clear_persona_model_request_to_cbor
+ClearPersonaModelRequest.from_cbor = staticmethod(_clear_persona_model_request_from_cbor)
+
 def _encode_wait_notices_request_value(v: "WaitNoticesRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["device"] = v.device

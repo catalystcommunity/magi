@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminEntity, AdminFact, AdminGetRunOutputRequest, AdminGetRunRequest, AdminInferenceDownload, AdminInferenceEngine, AdminInferenceGpu, AdminInferenceHost, AdminInferenceHostsRequest, AdminInferenceHostsResponse, AdminInferenceStatus, AdminKnowledgeEntityRequest, AdminKnowledgeEntityResponse, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminModelFile, AdminModelHost, AdminPlacedModel, AdminPlacement, AdminPlacementIncident, AdminPlacementMove, AdminReadChatRequest, AdminReadChatResponse, AdminResetNeedRequest, AdminResetNeedResponse, AdminRolePlacement, AdminRun, AdminRunSummary, AdminSearchKnowledgeRequest, AdminSearchKnowledgeResponse, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, DismissInjectionDetectionRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, InjectionDetection, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListInjectionDetectionsRequest, ListInjectionDetectionsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelFileRef, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutModelFilePartRequest, PutModelFilePartResponse, PutModelFileRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
+import type { Access, AckNoticeRequest, Activity, ActivityRequest, AdminChat, AdminEntity, AdminFact, AdminGetRunOutputRequest, AdminGetRunRequest, AdminInferenceDownload, AdminInferenceEngine, AdminInferenceGpu, AdminInferenceHost, AdminInferenceHostsRequest, AdminInferenceHostsResponse, AdminInferenceStatus, AdminKnowledgeEntityRequest, AdminKnowledgeEntityResponse, AdminListChatsRequest, AdminListChatsResponse, AdminListRunsRequest, AdminListRunsResponse, AdminModelFile, AdminModelHost, AdminPlacedModel, AdminPlacement, AdminPlacementIncident, AdminPlacementMove, AdminReadChatRequest, AdminReadChatResponse, AdminResetNeedRequest, AdminResetNeedResponse, AdminRolePlacement, AdminRun, AdminRunSummary, AdminSearchKnowledgeRequest, AdminSearchKnowledgeResponse, AdminTurnLogRequest, AdminTurnLogResponse, AnswerReviewRequest, AnswerReviewResponse, AppRelease, Attention, AttentionHours, AudioResponse, CancelTaskRequest, ChangeKnowledgeRequest, ChangeKnowledgeResponse, CheckOverlapRequest, CheckOverlapResponse, ChoosableModel, ClearPersonaModelRequest, ConnectRequest, ConnectResponse, Connection, DecideEgressReviewRequest, DecideEgressReviewResponse, DecideLessonRequest, DecideRequest, DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionResponse, DeleteLexiconWordRequest, DeleteLexiconWordResponse, DeleteVoiceProfileRequest, DeleteVoiceProfileResponse, DeliverNoticeRequest, Device, DeviceHealth, DisconnectRequest, DismissInjectionDetectionRequest, EgressDestinationRequest, EgressDestinationResponse, EgressDetectRequest, EgressEnvironmentRequest, EgressEnvironmentResponse, EgressEvaluateRequest, EgressFlow, EgressFlowHeader, EgressReportRequest, EgressReportResponse, EgressReview, EgressReviewHeader, EgressSecretRule, EgressSecretRulesRequest, EgressSecretRulesResponse, EgressVerdict, FileChange, FinishTodoRequest, GetAccessRequest, GetAppPackageRequest, GetAppPackageResponse, GetAppReleaseRequest, GetAppReleaseResponse, GetAttentionRequest, GetAudioRequest, GetPageRequest, GetPersonaModelRequest, GetTaskDiffRequest, GetTaskOutputRequest, GetTaskRequest, GetVoiceProfileRequest, HistoryMessage, ImportHistoryRequest, ImportHistoryResponse, ImportedMessage, InjectionDetection, KnowledgeChange, KnowledgeFact, KnowledgeHistoryRequest, KnowledgeHistoryResponse, KnowledgeItem, KnowledgeRecord, Lesson, LexiconWord, LinkRequest, ListConnectionsRequest, ListConnectionsResponse, ListDevicesRequest, ListDevicesResponse, ListEgressReviewsRequest, ListEgressReviewsResponse, ListInjectionDetectionsRequest, ListInjectionDetectionsResponse, ListLessonsRequest, ListLessonsResponse, ListLexiconRequest, ListLexiconResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPagesRequest, ListPagesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListRunnersRequest, ListRunnersResponse, ListTasksRequest, ListTasksResponse, ListTodosRequest, ListTodosResponse, ListVoicesRequest, ListVoicesResponse, ListenRequest, ListenResponse, MergeKnowledgeRequest, Message, MessageLink, ModelFileRef, ModelSelector, Notice, NoticeDelivery, Page, PersonaInfo, PersonaModelChoice, PersonaModelInfo, ProposeLessonRequest, PutAppReleaseRequest, PutAttentionRequest, PutDeviceRequest, PutLexiconWordRequest, PutModelFilePartRequest, PutModelFilePartResponse, PutModelFileRequest, PutPersonaRequest, PutRunnerPackageRequest, PutRunnerPackageResponse, PutVoiceProfileRequest, QueryKnowledgeRequest, QueryKnowledgeResponse, ReadRequest, ReadResponse, Ref, RememberRequest, RememberResponse, RemoveDeviceRequest, RepoFacts, ReportDeliveryRequest, ReportDeliveryResponse, ReviewItem, RunnerAck, RunnerAssignment, RunnerClaimRequest, RunnerClaimResponse, RunnerCompleteRequest, RunnerEgressAccessResponse, RunnerEgressProxy, RunnerGetArtifactRequest, RunnerGetArtifactResponse, RunnerGetPackageRequest, RunnerGetPackageResponse, RunnerHelloRequest, RunnerHelloResponse, RunnerInfo, RunnerPostRequest, RunnerProgressRequest, RunnerPutArtifactRequest, RunnerPutArtifactResponse, RunnerRunStatusRequest, RunnerRunStatusResponse, RunnerStep, RunnerTerminal, RunnerTerminalsRequest, RunnerTerminalsResponse, RunnerUpdate, SayRequest, SayResponse, SearchRequest, SearchResponse, SetPersonaModelRequest, SetRunnerReleaseRequest, SetRunnerReleaseResponse, SetVisibilityRequest, SpeakRequest, SpeakResponse, SpeakerCheck, SpeechPart, StartTaskRequest, StopSpeechRequest, StopSpeechResponse, Task, TaskDiff, TaskOutput, TaskStep, Todo, TraceRequest, TraceResponse, UnlinkRequest, UnmergeKnowledgeRequest, VoiceInfo, VoicePrint, VoiceProfile, WaitNoticesRequest, WaitNoticesResponse, WordTime } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1958,6 +1958,154 @@ export function toPutAttentionRequestCbor(v: PutAttentionRequest): Uint8Array {
 
 export function fromPutAttentionRequestCbor(bytes: Uint8Array): PutAttentionRequest {
   return fromPutAttentionRequestCborValue(decode(bytes));
+}
+
+export function toPersonaModelChoiceCborValue(v: PersonaModelChoice): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("by", v.by);
+  csilMap.set("model", v.model);
+  if (v.thinking !== undefined) csilMap.set("thinking", v.thinking);
+  csilMap.set("updated_ms", v.updatedMs);
+  return csilMap;
+}
+
+export function fromPersonaModelChoiceCborValue(value: CborValue): PersonaModelChoice {
+  return {
+    model: asString(requireKey(value, "model")),
+    thinking: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+    by: asString(requireKey(value, "by")),
+    updatedMs: asNumber(requireKey(value, "updated_ms")),
+  };
+}
+
+export function toPersonaModelChoiceCbor(v: PersonaModelChoice): Uint8Array {
+  return encodeValue(toPersonaModelChoiceCborValue(v));
+}
+
+export function fromPersonaModelChoiceCbor(bytes: Uint8Array): PersonaModelChoice {
+  return fromPersonaModelChoiceCborValue(decode(bytes));
+}
+
+export function toChoosableModelCborValue(v: ChoosableModel): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("name", v.name);
+  csilMap.set("tags", v.tags);
+  csilMap.set("provider", v.provider);
+  csilMap.set("description", v.description);
+  return csilMap;
+}
+
+export function fromChoosableModelCborValue(value: CborValue): ChoosableModel {
+  return {
+    name: asString(requireKey(value, "name")),
+    description: asString(requireKey(value, "description")),
+    provider: asString(requireKey(value, "provider")),
+    tags: asArray(requireKey(value, "tags")).map((csilE) => asString(csilE)),
+  };
+}
+
+export function toChoosableModelCbor(v: ChoosableModel): Uint8Array {
+  return encodeValue(toChoosableModelCborValue(v));
+}
+
+export function fromChoosableModelCbor(bytes: Uint8Array): ChoosableModel {
+  return fromChoosableModelCborValue(decode(bytes));
+}
+
+export function toPersonaModelInfoCborValue(v: PersonaModelInfo): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", toPersonaModelChoiceCborValue(v.all));
+  if (v.mine !== undefined) csilMap.set("mine", toPersonaModelChoiceCborValue(v.mine));
+  csilMap.set("admin", v.admin);
+  csilMap.set("models", v.models.map((csilE): CborValue => toChoosableModelCborValue(csilE)));
+  csilMap.set("persona", v.persona);
+  return csilMap;
+}
+
+export function fromPersonaModelInfoCborValue(value: CborValue): PersonaModelInfo {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    mine: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromPersonaModelChoiceCborValue(csilV))(mapGet(value, "mine")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromPersonaModelChoiceCborValue(csilV))(mapGet(value, "all")),
+    models: asArray(requireKey(value, "models")).map((csilE) => fromChoosableModelCborValue(csilE)),
+    admin: asBool(requireKey(value, "admin")),
+  };
+}
+
+export function toPersonaModelInfoCbor(v: PersonaModelInfo): Uint8Array {
+  return encodeValue(toPersonaModelInfoCborValue(v));
+}
+
+export function fromPersonaModelInfoCbor(bytes: Uint8Array): PersonaModelInfo {
+  return fromPersonaModelInfoCborValue(decode(bytes));
+}
+
+export function toGetPersonaModelRequestCborValue(v: GetPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("persona", v.persona);
+  return csilMap;
+}
+
+export function fromGetPersonaModelRequestCborValue(value: CborValue): GetPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+  };
+}
+
+export function toGetPersonaModelRequestCbor(v: GetPersonaModelRequest): Uint8Array {
+  return encodeValue(toGetPersonaModelRequestCborValue(v));
+}
+
+export function fromGetPersonaModelRequestCbor(bytes: Uint8Array): GetPersonaModelRequest {
+  return fromGetPersonaModelRequestCborValue(decode(bytes));
+}
+
+export function toSetPersonaModelRequestCborValue(v: SetPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", v.all);
+  csilMap.set("model", v.model);
+  csilMap.set("persona", v.persona);
+  if (v.thinking !== undefined) csilMap.set("thinking", v.thinking);
+  return csilMap;
+}
+
+export function fromSetPersonaModelRequestCborValue(value: CborValue): SetPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    model: asString(requireKey(value, "model")),
+    thinking: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+  };
+}
+
+export function toSetPersonaModelRequestCbor(v: SetPersonaModelRequest): Uint8Array {
+  return encodeValue(toSetPersonaModelRequestCborValue(v));
+}
+
+export function fromSetPersonaModelRequestCbor(bytes: Uint8Array): SetPersonaModelRequest {
+  return fromSetPersonaModelRequestCborValue(decode(bytes));
+}
+
+export function toClearPersonaModelRequestCborValue(v: ClearPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", v.all);
+  csilMap.set("persona", v.persona);
+  return csilMap;
+}
+
+export function fromClearPersonaModelRequestCborValue(value: CborValue): ClearPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+  };
+}
+
+export function toClearPersonaModelRequestCbor(v: ClearPersonaModelRequest): Uint8Array {
+  return encodeValue(toClearPersonaModelRequestCborValue(v));
+}
+
+export function fromClearPersonaModelRequestCbor(bytes: Uint8Array): ClearPersonaModelRequest {
+  return fromClearPersonaModelRequestCborValue(decode(bytes));
 }
 
 export function toWaitNoticesRequestCborValue(v: WaitNoticesRequest): CborValue {

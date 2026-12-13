@@ -414,6 +414,39 @@ func ConversationServiceOps(impl ConversationService) map[string]func(context.Co
 			}
 			return EncodeAttention(resp)
 		},
+		"get-persona-model": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeGetPersonaModelRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.GetPersonaModel(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodePersonaModels(resp)
+		},
+		"set-persona-model": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeSetPersonaModelRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.SetPersonaModel(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodePersonaModels(resp)
+		},
+		"clear-persona-model": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeClearPersonaModelRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.ClearPersonaModel(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodePersonaModels(resp)
+		},
 	}
 }
 

@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Attention, AttentionHours, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, DeliverNoticeRequest, Device, DeviceHealth, DeviceReport, Example, GetAttentionRequest, GetCalibrationRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, NewLink, Notice, NoticeDelivery, NotifyRequest, OpenStreamRequest, Persona, PostRequest, PutAttentionRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, Ref, RemoveDeviceRequest, RetractLinkRequest, Review, SearchHit, SearchRequest, SearchResponse, SetAudioRequest, SetVisibilityRequest, SetVisibilityResponse, Span, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
+import type { AckNoticeRequest, AnnotateRequest, Annotation, AnswerReviewRequest, Attention, AttentionHours, Calibration, ClaimUnclassifiedRequest, ClaimUnclassifiedResponse, ClearPersonaModelRequest, DeliverNoticeRequest, Device, DeviceHealth, DeviceReport, Example, GetAttentionRequest, GetCalibrationRequest, GetPersonaModelRequest, GetPersonaRequest, GetStreamRequest, GetUtteranceRequest, GetUtterancesRequest, GetUtterancesResponse, ImportLegacyRequest, ImportLegacyResponse, Link, ListAnnotationsRequest, ListAnnotationsResponse, ListDeviceReportsRequest, ListDeviceReportsResponse, ListDevicesRequest, ListDevicesResponse, ListExamplesRequest, ListExamplesResponse, ListLinksRequest, ListLinksResponse, ListNoticesRequest, ListNoticesResponse, ListPersonasRequest, ListPersonasResponse, ListReviewsRequest, ListReviewsResponse, ListStreamsRequest, ListStreamsResponse, ListUtterancesRequest, ListUtterancesResponse, MarkClassifiedRequest, NewLink, Notice, NoticeDelivery, NotifyRequest, OpenStreamRequest, Persona, PersonaModel, PersonaModels, PostRequest, PutAttentionRequest, PutDeviceRequest, PutLinkRequest, PutLinkResponse, PutPersonaRequest, Ref, RemoveDeviceRequest, RetractLinkRequest, Review, SearchHit, SearchRequest, SearchResponse, SetAudioRequest, SetPersonaModelRequest, SetVisibilityRequest, SetVisibilityResponse, Span, Stream, TraceRequest, TraceResponse, Utterance, WaitNoticesRequest, WaitNoticesResponse } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1082,6 +1082,134 @@ export function toNoticeDeliveryCbor(v: NoticeDelivery): Uint8Array {
 
 export function fromNoticeDeliveryCbor(bytes: Uint8Array): NoticeDelivery {
   return fromNoticeDeliveryCborValue(decode(bytes));
+}
+
+export function toPersonaModelCborValue(v: PersonaModel): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("by", v.by);
+  csilMap.set("model", v.model);
+  csilMap.set("person", v.person);
+  csilMap.set("persona", v.persona);
+  if (v.thinking !== undefined) csilMap.set("thinking", v.thinking);
+  csilMap.set("updated_ms", v.updatedMs);
+  return csilMap;
+}
+
+export function fromPersonaModelCborValue(value: CborValue): PersonaModel {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    person: asString(requireKey(value, "person")),
+    model: asString(requireKey(value, "model")),
+    thinking: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+    by: asString(requireKey(value, "by")),
+    updatedMs: asNumber(requireKey(value, "updated_ms")),
+  };
+}
+
+export function toPersonaModelCbor(v: PersonaModel): Uint8Array {
+  return encodeValue(toPersonaModelCborValue(v));
+}
+
+export function fromPersonaModelCbor(bytes: Uint8Array): PersonaModel {
+  return fromPersonaModelCborValue(decode(bytes));
+}
+
+export function toGetPersonaModelRequestCborValue(v: GetPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.person !== undefined) csilMap.set("person", v.person);
+  csilMap.set("persona", v.persona);
+  return csilMap;
+}
+
+export function fromGetPersonaModelRequestCborValue(value: CborValue): GetPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
+  };
+}
+
+export function toGetPersonaModelRequestCbor(v: GetPersonaModelRequest): Uint8Array {
+  return encodeValue(toGetPersonaModelRequestCborValue(v));
+}
+
+export function fromGetPersonaModelRequestCbor(bytes: Uint8Array): GetPersonaModelRequest {
+  return fromGetPersonaModelRequestCborValue(decode(bytes));
+}
+
+export function toPersonaModelsCborValue(v: PersonaModels): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", toPersonaModelCborValue(v.all));
+  if (v.mine !== undefined) csilMap.set("mine", toPersonaModelCborValue(v.mine));
+  return csilMap;
+}
+
+export function fromPersonaModelsCborValue(value: CborValue): PersonaModels {
+  return {
+    mine: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromPersonaModelCborValue(csilV))(mapGet(value, "mine")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromPersonaModelCborValue(csilV))(mapGet(value, "all")),
+  };
+}
+
+export function toPersonaModelsCbor(v: PersonaModels): Uint8Array {
+  return encodeValue(toPersonaModelsCborValue(v));
+}
+
+export function fromPersonaModelsCbor(bytes: Uint8Array): PersonaModels {
+  return fromPersonaModelsCborValue(decode(bytes));
+}
+
+export function toSetPersonaModelRequestCborValue(v: SetPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.by !== undefined) csilMap.set("by", v.by);
+  if (v.all !== undefined) csilMap.set("all", v.all);
+  csilMap.set("model", v.model);
+  if (v.person !== undefined) csilMap.set("person", v.person);
+  csilMap.set("persona", v.persona);
+  if (v.thinking !== undefined) csilMap.set("thinking", v.thinking);
+  return csilMap;
+}
+
+export function fromSetPersonaModelRequestCborValue(value: CborValue): SetPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    model: asString(requireKey(value, "model")),
+    thinking: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "thinking")),
+    by: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "by")),
+  };
+}
+
+export function toSetPersonaModelRequestCbor(v: SetPersonaModelRequest): Uint8Array {
+  return encodeValue(toSetPersonaModelRequestCborValue(v));
+}
+
+export function fromSetPersonaModelRequestCbor(bytes: Uint8Array): SetPersonaModelRequest {
+  return fromSetPersonaModelRequestCborValue(decode(bytes));
+}
+
+export function toClearPersonaModelRequestCborValue(v: ClearPersonaModelRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", v.all);
+  if (v.person !== undefined) csilMap.set("person", v.person);
+  csilMap.set("persona", v.persona);
+  return csilMap;
+}
+
+export function fromClearPersonaModelRequestCborValue(value: CborValue): ClearPersonaModelRequest {
+  return {
+    persona: asString(requireKey(value, "persona")),
+    person: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "person")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+  };
+}
+
+export function toClearPersonaModelRequestCbor(v: ClearPersonaModelRequest): Uint8Array {
+  return encodeValue(toClearPersonaModelRequestCborValue(v));
+}
+
+export function fromClearPersonaModelRequestCbor(bytes: Uint8Array): ClearPersonaModelRequest {
+  return fromClearPersonaModelRequestCborValue(decode(bytes));
 }
 
 export function toPutPersonaRequestCborValue(v: PutPersonaRequest): CborValue {

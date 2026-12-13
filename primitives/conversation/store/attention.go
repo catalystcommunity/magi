@@ -331,6 +331,53 @@ func (db *DB) HoldNotice(ctx context.Context, n api.Notice, afterMs uint64) erro
 	})
 }
 
+// AllPeople is the person of the choice for all users of a persona.
+const AllPeople = "*"
+
+// PersonaModels returns the model choice of person for persona, and the
+// choice for all users of persona. A nil value: no such choice.
+func (db *DB) PersonaModels(ctx context.Context, persona, person string) (mine, all *api.PersonaModel, err error) {
+	rows, err := db.pool.Query(ctx, `SELECT persona, person, model, thinking, set_by, updated_ms FROM persona_models
+WHERE persona = $1 AND person IN ($2, $3)`, persona, person, AllPeople)
+	list, err := many(rows, err, func(r pgx.Row) (api.PersonaModel, error) {
+		var m api.PersonaModel
+		var thinking string
+		var updated int64
+		err := r.Scan(&m.Persona, &m.Person, &m.Model, &thinking, &m.By, &updated)
+		if thinking != "" {
+			m.Thinking = &thinking
+		}
+		m.UpdatedMs = uint64(updated)
+		return m, err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range list {
+		if list[i].Person == AllPeople {
+			all = &list[i]
+		} else {
+			mine = &list[i]
+		}
+	}
+	return mine, all, nil
+}
+
+// PutPersonaModel adds or replaces the choice of m.Person for m.Persona.
+func (db *DB) PutPersonaModel(ctx context.Context, m api.PersonaModel) error {
+	_, err := db.pool.Exec(ctx, `INSERT INTO persona_models (persona, person, model, thinking, set_by, updated_ms) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (persona, person) DO UPDATE SET model = EXCLUDED.model, thinking = EXCLUDED.thinking, set_by = EXCLUDED.set_by, updated_ms = EXCLUDED.updated_ms`,
+		m.Persona, m.Person, m.Model, deref(m.Thinking), m.By, int64(m.UpdatedMs))
+	return err
+}
+
+// DeletePersonaModel removes the choice of person for persona. No choice
+// is no error.
+func (db *DB) DeletePersonaModel(ctx context.Context, persona, person string) error {
+	_, err := db.pool.Exec(ctx, `DELETE FROM persona_models WHERE persona = $1 AND person = $2`, persona, person)
+	return err
+}
+
 func ptr[T any](v T) *T { return &v }
 
 func deref[T any](p *T) T {

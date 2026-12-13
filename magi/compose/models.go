@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -46,6 +47,7 @@ func WithModelTask(ctx context.Context, tasks ...string) context.Context {
 // only task, then the task of the model (for example "librarian").
 func backgroundModel(ctx context.Context, task string) context.Context {
 	ctx = context.WithValue(ctx, modelSelectorKey{}, nil)
+	ctx = context.WithValue(ctx, modelChoiceKey{}, nil)
 	return context.WithValue(ctx, modelTasksKey{}, []string{task})
 }
 
@@ -99,6 +101,12 @@ type ModelRouter struct {
 	mu     sync.Mutex
 	chains map[string]routedEntry
 	tasks  map[string]taskEntry
+	models map[string]modelEntry
+}
+
+type modelEntry struct {
+	at time.Time
+	m  *modelsapi.Model // nil: not in the catalog
 }
 
 type routedEntry struct {
@@ -298,15 +306,175 @@ func (m *Routed) pick(ctx context.Context) model.Chatter {
 }
 
 func (m *Routed) Chat(ctx context.Context, msgs []model.Message, tools []model.Tool, maxTokens int) (model.Message, error) {
-	return m.pick(ctx).Chat(ctx, msgs, tools, maxTokens)
+	return m.call(ctx, func(c model.Chatter) (model.Message, error) { return c.Chat(ctx, msgs, tools, maxTokens) })
 }
 
 func (m *Routed) ChatSchema(ctx context.Context, msgs []model.Message, schema map[string]any, maxTokens int) (model.Message, error) {
-	c := m.pick(ctx)
-	if sc, ok := c.(model.SchemaChatter); ok {
-		return sc.ChatSchema(ctx, msgs, schema, maxTokens)
+	return m.call(ctx, func(c model.Chatter) (model.Message, error) {
+		if sc, ok := c.(model.SchemaChatter); ok {
+			return sc.ChatSchema(ctx, msgs, schema, maxTokens)
+		}
+		return c.Chat(ctx, msgs, nil, maxTokens)
+	})
+}
+
+// call tries the chosen models of ctx, then the selection of the task. The
+// choices apply only to the model of persona turns: a librarian call with
+// the context of a turn keeps its own model.
+func (m *Routed) call(ctx context.Context, chat func(model.Chatter) (model.Message, error)) (model.Message, error) {
+	use, _ := ctx.Value(modelChoiceKey{}).(*choiceUse)
+	if use == nil || m.task != PersonaTurn {
+		return chat(m.pick(ctx))
 	}
-	return c.Chat(ctx, msgs, nil, maxTokens)
+	var skipped []string
+	for _, c := range use.choices {
+		if why, failed := use.failure(c.Model); failed {
+			// A chosen model that failed in this turn is not tried again
+			// in each round: its attempts already took their time.
+			skipped = append(skipped, c.Model+": "+why)
+			continue
+		}
+		cl, why, err := m.r.chosen(ctx, c)
+		if err == nil {
+			out, err := chat(cl)
+			if err == nil || ctx.Err() != nil {
+				use.answer(c.Model)
+				out.Skipped = append(skipped, out.Skipped...)
+				return out, err
+			}
+			m.r.log().Warn("chosen model", "model", c.Model, "err", err)
+			why = "its call failed"
+		}
+		use.fail(c.Model, why)
+		skipped = append(skipped, c.Model+": "+why)
+	}
+	out, err := chat(m.pick(ctx))
+	if err == nil {
+		use.answer("")
+	}
+	out.Skipped = append(skipped, out.Skipped...)
+	return out, err
+}
+
+// Model choice for a persona (docs/models.md, "Model choice for a
+// persona"). A person, or an admin for all users, names a catalog model
+// and a thinking level for the turns of a persona. The persona turn puts
+// the choices in its context, the choice of the person first. The model
+// of persona turns tries each chosen model before the selection of the
+// task, and records which one answered.
+
+type modelChoiceKey struct{}
+
+// modelChoice is a model that a person or an admin chose.
+type modelChoice struct {
+	Model    string
+	Thinking string // reasoning_effort; "": the default of the model (endpoint.reasoning_effort)
+	All      bool   // the choice of an admin for all users of the persona
+}
+
+// choiceUse is the record of the chosen models of one turn.
+type choiceUse struct {
+	choices []modelChoice
+	mu      sync.Mutex
+	// answered is the chosen model that gave the last answer; "": the
+	// selection of the task gave it.
+	answered string
+	// failed has the reason of each chosen model that did not answer. The
+	// reason is for the person: it has no address and no error text.
+	failed map[string]string
+}
+
+// withModelChoices puts the choices in ctx, the first choice first.
+func withModelChoices(ctx context.Context, choices ...modelChoice) (context.Context, *choiceUse) {
+	use := &choiceUse{choices: choices, failed: map[string]string{}}
+	return context.WithValue(ctx, modelChoiceKey{}, use), use
+}
+
+func (u *choiceUse) answer(name string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.answered = name
+}
+
+func (u *choiceUse) fail(name, why string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.failed[name] = why
+}
+
+func (u *choiceUse) failure(name string) (string, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	why, ok := u.failed[name]
+	return why, ok
+}
+
+// result gives the chosen model that answered last ("": the selection of
+// the task), and the reason why the first choice did not answer.
+func (u *choiceUse) result() (answered, why string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.choices) > 0 {
+		why = u.failed[u.choices[0].Model]
+	}
+	return u.answered, why
+}
+
+// catalogModel returns the catalog entry of name, or nil when the catalog
+// does not have it. The cache is as for the selections.
+func (r *ModelRouter) catalogModel(ctx context.Context, name string) (*modelsapi.Model, error) {
+	r.mu.Lock()
+	e, ok := r.models[name]
+	r.mu.Unlock()
+	if ok && time.Since(e.at) < r.ttl() {
+		return e.m, nil
+	}
+	cctx, cancel := r.ctx(ctx)
+	defer cancel()
+	m, err := r.Catalog.GetModel(cctx, modelsapi.GetModelRequest{Name: name})
+	var out *modelsapi.Model
+	switch {
+	case err == nil:
+		out = &m
+	case rpc.CodeOf(err) == 404:
+	default:
+		return nil, err
+	}
+	r.mu.Lock()
+	if r.models == nil {
+		r.models = map[string]modelEntry{}
+	}
+	r.models[name] = modelEntry{at: time.Now(), m: out}
+	r.mu.Unlock()
+	return out, nil
+}
+
+// chosen returns the client of a chosen model, with its thinking level.
+// When the model cannot answer, why tells the person the reason.
+func (r *ModelRouter) chosen(ctx context.Context, c modelChoice) (cl *model.Client, why string, err error) {
+	if r == nil || r.Catalog == nil {
+		return nil, "this installation has no model catalog", errors.New("no catalog")
+	}
+	m, err := r.catalogModel(ctx, c.Model)
+	switch {
+	case err != nil:
+		r.log().Warn("chosen model: catalog", "model", c.Model, "err", err)
+		return nil, "the model catalog did not answer", err
+	case m == nil:
+		return nil, "it is not in the model catalog", errors.New("not in the catalog")
+	case !m.Enabled:
+		return nil, "it is disabled in the model catalog", errors.New("disabled")
+	}
+	cl, ok := r.client(*m)
+	if !ok {
+		return nil, "Magi cannot call it", errors.New("no client")
+	}
+	// The thinking level of the choice wins over the reasoning_effort of
+	// the endpoint; with none, the default of the model stays.
+	if c.Thinking != "" {
+		cl.ReasoningEffort = c.Thinking
+	}
+	return cl, "", nil
 }
 
 // Models returns the catalog models for task (and the tasks in ctx),

@@ -1932,6 +1932,148 @@ fun putAttentionRequestFromCborValue(cbor: CborValue): PutAttentionRequest {
 /** Decode CSIL CBOR bytes into a PutAttentionRequest. */
 fun putAttentionRequestFromCbor(bytes: ByteArray): PutAttentionRequest = putAttentionRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a PersonaModelChoice (deep, canonical key order). */
+fun PersonaModelChoice.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("by") to CborValue.CText(this.by))
+    csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
+    this.thinking?.let { csilV -> csilEntries.add(CborValue.CText("thinking") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PersonaModelChoice to canonical CSIL CBOR bytes. */
+fun PersonaModelChoice.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PersonaModelChoice from a decoded CBOR value tree. */
+fun personaModelChoiceFromCborValue(cbor: CborValue): PersonaModelChoice {
+    val model = CsilCbor.asText(CsilCbor.require(cbor, "model"))
+    val thinking = CsilCbor.mapGet(cbor, "thinking")?.let { csilV -> CsilCbor.asText(csilV) }
+    val by = CsilCbor.asText(CsilCbor.require(cbor, "by"))
+    val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
+    return PersonaModelChoice(model = model, thinking = thinking, by = by, updatedMs = updatedMs)
+}
+
+/** Decode CSIL CBOR bytes into a PersonaModelChoice. */
+fun personaModelChoiceFromCbor(bytes: ByteArray): PersonaModelChoice = personaModelChoiceFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ChoosableModel (deep, canonical key order). */
+fun ChoosableModel.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
+    csilEntries.add(CborValue.CText("tags") to CborValue.CArray((this.tags).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("provider") to CborValue.CText(this.provider))
+    csilEntries.add(CborValue.CText("description") to CborValue.CText(this.description))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ChoosableModel to canonical CSIL CBOR bytes. */
+fun ChoosableModel.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ChoosableModel from a decoded CBOR value tree. */
+fun choosableModelFromCborValue(cbor: CborValue): ChoosableModel {
+    val name = CsilCbor.asText(CsilCbor.require(cbor, "name"))
+    val description = CsilCbor.asText(CsilCbor.require(cbor, "description"))
+    val provider = CsilCbor.asText(CsilCbor.require(cbor, "provider"))
+    val tags = CsilCbor.asArray(CsilCbor.require(cbor, "tags")).map { csilE -> CsilCbor.asText(csilE) }
+    return ChoosableModel(name = name, description = description, provider = provider, tags = tags)
+}
+
+/** Decode CSIL CBOR bytes into a ChoosableModel. */
+fun choosableModelFromCbor(bytes: ByteArray): ChoosableModel = choosableModelFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a PersonaModelInfo (deep, canonical key order). */
+fun PersonaModelInfo.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.all?.let { csilV -> csilEntries.add(CborValue.CText("all") to csilV.toCborValue()) }
+    this.mine?.let { csilV -> csilEntries.add(CborValue.CText("mine") to csilV.toCborValue()) }
+    csilEntries.add(CborValue.CText("admin") to CborValue.CBool(this.admin))
+    csilEntries.add(CborValue.CText("models") to CborValue.CArray((this.models).map { csilE -> csilE.toCborValue() }))
+    csilEntries.add(CborValue.CText("persona") to CborValue.CText(this.persona))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a PersonaModelInfo to canonical CSIL CBOR bytes. */
+fun PersonaModelInfo.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a PersonaModelInfo from a decoded CBOR value tree. */
+fun personaModelInfoFromCborValue(cbor: CborValue): PersonaModelInfo {
+    val persona = CsilCbor.asText(CsilCbor.require(cbor, "persona"))
+    val mine = CsilCbor.mapGet(cbor, "mine")?.let { csilV -> personaModelChoiceFromCborValue(csilV) }
+    val all = CsilCbor.mapGet(cbor, "all")?.let { csilV -> personaModelChoiceFromCborValue(csilV) }
+    val models = CsilCbor.asArray(CsilCbor.require(cbor, "models")).map { csilE -> choosableModelFromCborValue(csilE) }
+    val admin = CsilCbor.asBoolean(CsilCbor.require(cbor, "admin"))
+    return PersonaModelInfo(persona = persona, mine = mine, all = all, models = models, admin = admin)
+}
+
+/** Decode CSIL CBOR bytes into a PersonaModelInfo. */
+fun personaModelInfoFromCbor(bytes: ByteArray): PersonaModelInfo = personaModelInfoFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a GetPersonaModelRequest (deep, canonical key order). */
+fun GetPersonaModelRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("persona") to CborValue.CText(this.persona))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a GetPersonaModelRequest to canonical CSIL CBOR bytes. */
+fun GetPersonaModelRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a GetPersonaModelRequest from a decoded CBOR value tree. */
+fun getPersonaModelRequestFromCborValue(cbor: CborValue): GetPersonaModelRequest {
+    val persona = CsilCbor.asText(CsilCbor.require(cbor, "persona"))
+    return GetPersonaModelRequest(persona = persona)
+}
+
+/** Decode CSIL CBOR bytes into a GetPersonaModelRequest. */
+fun getPersonaModelRequestFromCbor(bytes: ByteArray): GetPersonaModelRequest = getPersonaModelRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a SetPersonaModelRequest (deep, canonical key order). */
+fun SetPersonaModelRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.all?.let { csilV -> csilEntries.add(CborValue.CText("all") to CborValue.CBool(csilV)) }
+    csilEntries.add(CborValue.CText("model") to CborValue.CText(this.model))
+    csilEntries.add(CborValue.CText("persona") to CborValue.CText(this.persona))
+    this.thinking?.let { csilV -> csilEntries.add(CborValue.CText("thinking") to CborValue.CText(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a SetPersonaModelRequest to canonical CSIL CBOR bytes. */
+fun SetPersonaModelRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a SetPersonaModelRequest from a decoded CBOR value tree. */
+fun setPersonaModelRequestFromCborValue(cbor: CborValue): SetPersonaModelRequest {
+    val persona = CsilCbor.asText(CsilCbor.require(cbor, "persona"))
+    val model = CsilCbor.asText(CsilCbor.require(cbor, "model"))
+    val thinking = CsilCbor.mapGet(cbor, "thinking")?.let { csilV -> CsilCbor.asText(csilV) }
+    val all = CsilCbor.mapGet(cbor, "all")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return SetPersonaModelRequest(persona = persona, model = model, thinking = thinking, all = all)
+}
+
+/** Decode CSIL CBOR bytes into a SetPersonaModelRequest. */
+fun setPersonaModelRequestFromCbor(bytes: ByteArray): SetPersonaModelRequest = setPersonaModelRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ClearPersonaModelRequest (deep, canonical key order). */
+fun ClearPersonaModelRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.all?.let { csilV -> csilEntries.add(CborValue.CText("all") to CborValue.CBool(csilV)) }
+    csilEntries.add(CborValue.CText("persona") to CborValue.CText(this.persona))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ClearPersonaModelRequest to canonical CSIL CBOR bytes. */
+fun ClearPersonaModelRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ClearPersonaModelRequest from a decoded CBOR value tree. */
+fun clearPersonaModelRequestFromCborValue(cbor: CborValue): ClearPersonaModelRequest {
+    val persona = CsilCbor.asText(CsilCbor.require(cbor, "persona"))
+    val all = CsilCbor.mapGet(cbor, "all")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return ClearPersonaModelRequest(persona = persona, all = all)
+}
+
+/** Decode CSIL CBOR bytes into a ClearPersonaModelRequest. */
+fun clearPersonaModelRequestFromCbor(bytes: ByteArray): ClearPersonaModelRequest = clearPersonaModelRequestFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a WaitNoticesRequest (deep, canonical key order). */
 fun WaitNoticesRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -6208,6 +6350,12 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is Attention -> value.toCborValue()
     is GetAttentionRequest -> value.toCborValue()
     is PutAttentionRequest -> value.toCborValue()
+    is PersonaModelChoice -> value.toCborValue()
+    is ChoosableModel -> value.toCborValue()
+    is PersonaModelInfo -> value.toCborValue()
+    is GetPersonaModelRequest -> value.toCborValue()
+    is SetPersonaModelRequest -> value.toCborValue()
+    is ClearPersonaModelRequest -> value.toCborValue()
     is WaitNoticesRequest -> value.toCborValue()
     is WaitNoticesResponse -> value.toCborValue()
     is DeliverNoticeRequest -> value.toCborValue()
@@ -6449,6 +6597,12 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     Attention::class -> attentionFromCborValue(cbor)
     GetAttentionRequest::class -> getAttentionRequestFromCborValue(cbor)
     PutAttentionRequest::class -> putAttentionRequestFromCborValue(cbor)
+    PersonaModelChoice::class -> personaModelChoiceFromCborValue(cbor)
+    ChoosableModel::class -> choosableModelFromCborValue(cbor)
+    PersonaModelInfo::class -> personaModelInfoFromCborValue(cbor)
+    GetPersonaModelRequest::class -> getPersonaModelRequestFromCborValue(cbor)
+    SetPersonaModelRequest::class -> setPersonaModelRequestFromCborValue(cbor)
+    ClearPersonaModelRequest::class -> clearPersonaModelRequestFromCborValue(cbor)
     WaitNoticesRequest::class -> waitNoticesRequestFromCborValue(cbor)
     WaitNoticesResponse::class -> waitNoticesResponseFromCborValue(cbor)
     DeliverNoticeRequest::class -> deliverNoticeRequestFromCborValue(cbor)

@@ -2696,6 +2696,365 @@ func DecodeNoticeDelivery(csilData []byte) (NoticeDelivery, error) {
 	return csilDecNoticeDelivery(csilRoot)
 }
 
+// csilEncPersonaModel builds the canonical CBOR value tree for a PersonaModel.
+func csilEncPersonaModel(csilV PersonaModel, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 6)
+	csilEntries = append(csilEntries, cborEntry{cborText("by"), cborText(csilV.By)})
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	csilEntries = append(csilEntries, cborEntry{cborText("person"), cborText(csilV.Person)})
+	csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText(csilV.Persona)})
+	if csilV.Thinking != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("thinking"), cborText((*csilV.Thinking))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	return csilEntries, nil
+}
+
+// csilDecPersonaModel reconstructs a PersonaModel from a decoded CBOR value tree.
+func csilDecPersonaModel(csilRoot cborValue) (PersonaModel, error) {
+	var csilOut PersonaModel
+	{
+		csilField, csilErr := cborRequire(csilRoot, "persona")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "person")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Person = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "thinking"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Thinking = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "by")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.By = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "updated_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UpdatedMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePersonaModel encodes a PersonaModel to canonical CSIL CBOR bytes.
+func EncodePersonaModel(csilV PersonaModel) ([]byte, error) {
+	return cborEncodeE(csilEncPersonaModel(csilV, 0))
+}
+
+// DecodePersonaModel decodes canonical CSIL CBOR bytes into a PersonaModel.
+func DecodePersonaModel(csilData []byte) (PersonaModel, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PersonaModel
+		return csilZero, csilErr
+	}
+	return csilDecPersonaModel(csilRoot)
+}
+
+// csilEncGetPersonaModelRequest builds the canonical CBOR value tree for a GetPersonaModelRequest.
+func csilEncGetPersonaModelRequest(csilV GetPersonaModelRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 2)
+	if csilV.Person != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("person"), cborText((*csilV.Person))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText(csilV.Persona)})
+	return csilEntries, nil
+}
+
+// csilDecGetPersonaModelRequest reconstructs a GetPersonaModelRequest from a decoded CBOR value tree.
+func csilDecGetPersonaModelRequest(csilRoot cborValue) (GetPersonaModelRequest, error) {
+	var csilOut GetPersonaModelRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "persona")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "person"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Person = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeGetPersonaModelRequest encodes a GetPersonaModelRequest to canonical CSIL CBOR bytes.
+func EncodeGetPersonaModelRequest(csilV GetPersonaModelRequest) ([]byte, error) {
+	return cborEncodeE(csilEncGetPersonaModelRequest(csilV, 0))
+}
+
+// DecodeGetPersonaModelRequest decodes canonical CSIL CBOR bytes into a GetPersonaModelRequest.
+func DecodeGetPersonaModelRequest(csilData []byte) (GetPersonaModelRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero GetPersonaModelRequest
+		return csilZero, csilErr
+	}
+	return csilDecGetPersonaModelRequest(csilRoot)
+}
+
+// csilEncPersonaModels builds the canonical CBOR value tree for a PersonaModels.
+func csilEncPersonaModels(csilV PersonaModels, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 2)
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), csilE.val(csilEncPersonaModel((*csilV.All), csilDepth+1))})
+	}
+	if csilV.Mine != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("mine"), csilE.val(csilEncPersonaModel((*csilV.Mine), csilDepth+1))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecPersonaModels reconstructs a PersonaModels from a decoded CBOR value tree.
+func csilDecPersonaModels(csilRoot cborValue) (PersonaModels, error) {
+	var csilOut PersonaModels
+	if csilField, csilOk := cborMapGet(csilRoot, "mine"); csilOk {
+		csilVal, csilErr := (csilDecPersonaModel)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Mine = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (csilDecPersonaModel)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePersonaModels encodes a PersonaModels to canonical CSIL CBOR bytes.
+func EncodePersonaModels(csilV PersonaModels) ([]byte, error) {
+	return cborEncodeE(csilEncPersonaModels(csilV, 0))
+}
+
+// DecodePersonaModels decodes canonical CSIL CBOR bytes into a PersonaModels.
+func DecodePersonaModels(csilData []byte) (PersonaModels, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PersonaModels
+		return csilZero, csilErr
+	}
+	return csilDecPersonaModels(csilRoot)
+}
+
+// csilEncSetPersonaModelRequest builds the canonical CBOR value tree for a SetPersonaModelRequest.
+func csilEncSetPersonaModelRequest(csilV SetPersonaModelRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 6)
+	if csilV.By != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("by"), cborText((*csilV.By))})
+	}
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("model"), cborText(csilV.Model)})
+	if csilV.Person != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("person"), cborText((*csilV.Person))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText(csilV.Persona)})
+	if csilV.Thinking != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("thinking"), cborText((*csilV.Thinking))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecSetPersonaModelRequest reconstructs a SetPersonaModelRequest from a decoded CBOR value tree.
+func csilDecSetPersonaModelRequest(csilRoot cborValue) (SetPersonaModelRequest, error) {
+	var csilOut SetPersonaModelRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "persona")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "person"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Person = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "model")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Model = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "thinking"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Thinking = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "by"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.By = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeSetPersonaModelRequest encodes a SetPersonaModelRequest to canonical CSIL CBOR bytes.
+func EncodeSetPersonaModelRequest(csilV SetPersonaModelRequest) ([]byte, error) {
+	return cborEncodeE(csilEncSetPersonaModelRequest(csilV, 0))
+}
+
+// DecodeSetPersonaModelRequest decodes canonical CSIL CBOR bytes into a SetPersonaModelRequest.
+func DecodeSetPersonaModelRequest(csilData []byte) (SetPersonaModelRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero SetPersonaModelRequest
+		return csilZero, csilErr
+	}
+	return csilDecSetPersonaModelRequest(csilRoot)
+}
+
+// csilEncClearPersonaModelRequest builds the canonical CBOR value tree for a ClearPersonaModelRequest.
+func csilEncClearPersonaModelRequest(csilV ClearPersonaModelRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 3)
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
+	if csilV.Person != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("person"), cborText((*csilV.Person))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText(csilV.Persona)})
+	return csilEntries, nil
+}
+
+// csilDecClearPersonaModelRequest reconstructs a ClearPersonaModelRequest from a decoded CBOR value tree.
+func csilDecClearPersonaModelRequest(csilRoot cborValue) (ClearPersonaModelRequest, error) {
+	var csilOut ClearPersonaModelRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "persona")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "person"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Person = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeClearPersonaModelRequest encodes a ClearPersonaModelRequest to canonical CSIL CBOR bytes.
+func EncodeClearPersonaModelRequest(csilV ClearPersonaModelRequest) ([]byte, error) {
+	return cborEncodeE(csilEncClearPersonaModelRequest(csilV, 0))
+}
+
+// DecodeClearPersonaModelRequest decodes canonical CSIL CBOR bytes into a ClearPersonaModelRequest.
+func DecodeClearPersonaModelRequest(csilData []byte) (ClearPersonaModelRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ClearPersonaModelRequest
+		return csilZero, csilErr
+	}
+	return csilDecClearPersonaModelRequest(csilRoot)
+}
+
 // csilEncPutPersonaRequest builds the canonical CBOR value tree for a PutPersonaRequest.
 func csilEncPutPersonaRequest(csilV PutPersonaRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

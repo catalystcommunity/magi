@@ -214,6 +214,45 @@ type NoticeDelivery struct {
 	AtMs   uint64 `json:"at_ms" yaml:"at_ms"`
 }
 
+// PersonaModel represents a structured data type
+type PersonaModel struct {
+	Persona   string  `json:"persona" yaml:"persona"`
+	Person    string  `json:"person" yaml:"person"`
+	Model     string  `json:"model" yaml:"model"`
+	Thinking  *string `json:"thinking,omitempty" yaml:"thinking,omitempty"`
+	By        string  `json:"by" yaml:"by"`
+	UpdatedMs uint64  `json:"updated_ms" yaml:"updated_ms"`
+}
+
+// GetPersonaModelRequest represents a structured data type
+type GetPersonaModelRequest struct {
+	Persona string  `json:"persona" yaml:"persona"`
+	Person  *string `json:"person,omitempty" yaml:"person,omitempty"`
+}
+
+// PersonaModels represents a structured data type
+type PersonaModels struct {
+	Mine *PersonaModel `json:"mine,omitempty" yaml:"mine,omitempty"`
+	All  *PersonaModel `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
+// SetPersonaModelRequest represents a structured data type
+type SetPersonaModelRequest struct {
+	Persona  string  `json:"persona" yaml:"persona"`
+	Person   *string `json:"person,omitempty" yaml:"person,omitempty"`
+	All      *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+	Model    string  `json:"model" yaml:"model"`
+	Thinking *string `json:"thinking,omitempty" yaml:"thinking,omitempty"`
+	By       *string `json:"by,omitempty" yaml:"by,omitempty"`
+}
+
+// ClearPersonaModelRequest represents a structured data type
+type ClearPersonaModelRequest struct {
+	Persona string  `json:"persona" yaml:"persona"`
+	Person  *string `json:"person,omitempty" yaml:"person,omitempty"`
+	All     *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
 // PutPersonaRequest represents a structured data type
 type PutPersonaRequest struct {
 	Id      string   `json:"id" yaml:"id"`

@@ -3,7 +3,7 @@
 // relates to, and the view shows those links under the message.
 import { createSignal, createEffect, createRoot, onCleanup } from "solid-js";
 import { For, Show, aria } from "./flow.ts";
-import type { Message, MessageLink, Notice } from "../../../clients/typescript/magi/types.gen.ts";
+import type { Message, MessageLink, Notice, PersonaModelChoice, PersonaModelInfo } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, route, store, fail, errText, time, day, shortDay, who, SYSTEM_FEED } from "./api.ts";
 import { tray } from "./attention.ts";
 import { speak, speaking, word, unlock, interrupt, ack } from "./speech.ts";
@@ -378,6 +378,70 @@ export function SystemFeed() {
   </section>;
 }
 
+// --- The menu of a persona -------------------------------------------------
+// "Model for me": the model and the thinking level of the turns of this
+// person with the persona. Other people of the persona keep their own.
+// An admin also gets "Model for everyone": the choice for all users. A
+// turn uses the choice of the person, then the choice for everyone, then
+// the default selection, with local models first (docs/models.md, "Model
+// choice for a persona").
+const thinkingLevels: [string, string][] = [["", "Default of the model"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
+
+function choiceText(c: PersonaModelChoice | undefined, none: string) {
+  if (!c) return none;
+  return c.model + (c.thinking ? ", thinking " + c.thinking : "");
+}
+
+function ModelChoice(props: { info: PersonaModelInfo; all: boolean; done: (i: PersonaModelInfo) => void }) {
+  const info = props.info;
+  const now = props.all ? info.all : info.mine;
+  const [model, setModel] = createSignal(now?.model ?? "");
+  const [thinking, setThinking] = createSignal(now?.thinking ?? "");
+  const [busy, setBusy] = createSignal(false);
+  const name = props.all ? "Model for everyone" : "Model for me";
+  const save = async () => {
+    setBusy(true);
+    try {
+      const all = props.all || undefined;
+      props.done(model()
+        ? await magi.setPersonaModel({ persona: info.persona, model: model(), thinking: thinking() || undefined, all })
+        : await magi.clearPersonaModel({ persona: info.persona, all }));
+    } catch (e) { fail("Could not set the " + name.toLowerCase())(e); }
+    setBusy(false);
+  };
+  return <fieldset class={"model-choice " + (props.all ? "for-all" : "for-me")}>
+    <legend>{name}</legend>
+    <p class="quiet choice-now">Now: {props.all
+      ? choiceText(info.all, "no choice for everyone. Each person gets the default (local models first).")
+      : choiceText(info.mine, info.all ? "no choice of yours. You get the choice for everyone: " + choiceText(info.all, "") + "." : "no choice of yours. You get the default (local models first).")}</p>
+    <label>Model <select class="choice-model" value={model()} onChange={(e: Event) => setModel((e.currentTarget as HTMLSelectElement).value)}>
+      <option value="" selected={!now}>{props.all ? "No choice for everyone" : "No choice (default)"}</option>
+      <For each={info.models}>{(m) => <option value={m.name} selected={now?.model === m.name} title={m.description}>{m.name} · {m.provider}</option>}</For>
+    </select></label>
+    <label>Thinking <select class="choice-thinking" value={thinking()} onChange={(e: Event) => setThinking((e.currentTarget as HTMLSelectElement).value)}>
+      <For each={thinkingLevels}>{([v, t]) => <option value={v} selected={(now?.thinking ?? "") === v}>{t}</option>}</For>
+    </select></label>
+    <button class="choice-save" type="button" disabled={busy} onClick={save}>Save</button>
+  </fieldset>;
+}
+
+export function PersonaMenu(props: { persona: string }) {
+  const [info, setInfo] = createSignal<PersonaModelInfo | null>(null);
+  const [error, setError] = createSignal("");
+  magi.getPersonaModel({ persona: props.persona }).then(setInfo, (e) => setError(errText(e)));
+  // A new answer makes the fields again with the new choices.
+  return <div class="persona-menu" aria-label={"Menu of " + personaName(props.persona)}>
+    <Show when={error}><p class="error">Could not read the model choice: {error}</p></Show>
+    <Show when={() => info() === null && !error()}><p class="quiet">Loading.</p></Show>
+    <For each={() => (info() ? [info()!] : [])}>{(i: PersonaModelInfo) =>
+      <div class="persona-menu-body">
+        <ModelChoice info={i} all={false} done={setInfo} />
+        {i.admin ? <ModelChoice info={i} all={true} done={setInfo} /> : ""}
+      </div>}
+    </For>
+  </div>;
+}
+
 export function Conversation() {
   let input: HTMLTextAreaElement | undefined;
   const grow = () => { if (input) { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; } };
@@ -391,6 +455,9 @@ export function Conversation() {
     try { await send(text); } catch (err) { input!.value = text; grow(); fail("Could not send")(err); }
   };
   const current = () => personas().find((p) => p.id === persona());
+  // The menu is open for one persona; another persona closes it.
+  const [menu, setMenu] = createSignal("");
+  const menuOpen = () => menu() === persona();
   return <div class="talk">
     <section class="stream" aria-label="Conversation">
       <header class="stream-head">
@@ -399,7 +466,10 @@ export function Conversation() {
           <h1 class="stream-name">{() => personaName(persona())}</h1>
           <p class="stream-note">{() => current()?.sharing === "public" ? "The household talks with this persona. Magi asks before it shares a message." : "Only you talk with this persona."}</p>
         </div>
+        <button class="text-button persona-menu-button" type="button" {...aria("expanded", () => String(menuOpen()))}
+          onClick={() => setMenu(menuOpen() ? "" : persona())}>Menu</button>
       </header>
+      <For each={() => (menuOpen() ? [persona()] : [])}>{(id: string) => <PersonaMenu persona={id} />}</For>
       <div class="scroller" ref={(el: HTMLElement) => (scroller = el)}>
         <Show when={hasEarlier}><button class="earlier" onClick={loadEarlier}>Show earlier messages</button></Show>
         <Show when={loadError}><p class="error">Could not read the conversation: {loadError}</p></Show>

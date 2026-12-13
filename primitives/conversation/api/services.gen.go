@@ -46,4 +46,7 @@ type ConversationService interface {
 	ListNotices(ctx context.Context, req ListNoticesRequest) (ListNoticesResponse, error)
 	GetAttention(ctx context.Context, req GetAttentionRequest) (Attention, error)
 	PutAttention(ctx context.Context, req PutAttentionRequest) (Attention, error)
+	GetPersonaModel(ctx context.Context, req GetPersonaModelRequest) (PersonaModels, error)
+	SetPersonaModel(ctx context.Context, req SetPersonaModelRequest) (PersonaModels, error)
+	ClearPersonaModel(ctx context.Context, req ClearPersonaModelRequest) (PersonaModels, error)
 }

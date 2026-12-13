@@ -159,6 +159,18 @@ class MagiClient:
         """put-attention"""
         return Attention.from_cbor(self._transport.call("MagiService", "put-attention", req.to_cbor()))
 
+    def get_persona_model(self, req: GetPersonaModelRequest) -> PersonaModelInfo:
+        """get-persona-model"""
+        return PersonaModelInfo.from_cbor(self._transport.call("MagiService", "get-persona-model", req.to_cbor()))
+
+    def set_persona_model(self, req: SetPersonaModelRequest) -> PersonaModelInfo:
+        """set-persona-model"""
+        return PersonaModelInfo.from_cbor(self._transport.call("MagiService", "set-persona-model", req.to_cbor()))
+
+    def clear_persona_model(self, req: ClearPersonaModelRequest) -> PersonaModelInfo:
+        """clear-persona-model"""
+        return PersonaModelInfo.from_cbor(self._transport.call("MagiService", "clear-persona-model", req.to_cbor()))
+
     def start_task(self, req: StartTaskRequest) -> Task:
         """start-task"""
         return Task.from_cbor(self._transport.call("MagiService", "start-task", req.to_cbor()))

@@ -311,6 +311,76 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// personaMenuCases: the menu of a persona in the conversation view. A
+// person gets "Model for me" with the enabled models and the thinking
+// levels; a save sends the choice of the person (set-persona-model), and
+// "No choice" clears it. An admin also gets "Model for everyone", which
+// sends all.
+const personaMenuCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi, setPersonas, setPersona } from "/s/@/js/magi/web/src/api.js";
+import { Conversation, PersonaMenu } from "/s/@/js/magi/web/src/conversation.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const models = [{ name: "glm-5.3", provider: "api.example.local", description: "A hosted model.", tags: [] },
+  { name: "qwen-local", provider: "inference hosts", description: "A local model.", tags: [] }];
+const gets = [], sets = [], clears = [];
+let admin = false, mine, all = { model: "qwen-local", by: "user:root@example.local", updatedMs: 1 };
+const info = (persona) => ({ persona, mine, all, models, admin });
+magi.getPersonaModel = async (r) => { gets.push(r); return info(r.persona); };
+magi.setPersonaModel = async (r) => { sets.push(r); const c = { model: r.model, thinking: r.thinking, by: "user:a@example.local", updatedMs: 2 };
+  if (r.all) all = c; else mine = c; return info(r.persona); };
+magi.clearPersonaModel = async (r) => { clears.push(r); if (r.all) all = undefined; else mine = undefined; return info(r.persona); };
+setPersonas([{ id: "persona:butler", name: "Butler", sharing: "public", members: [] }]);
+setPersona("persona:butler");
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(Conversation, {}), el);
+const button = el.querySelector(".persona-menu-button");
+check(button && button.textContent === "Menu" && !el.querySelector(".persona-menu"), "the menu is closed at the start");
+button.click();
+await until(() => el.querySelector(".model-choice"));
+check(gets.length === 1 && gets[0].persona === "persona:butler", "get: " + JSON.stringify(gets));
+let sets0 = el.querySelectorAll(".model-choice");
+check(sets0.length === 1 && sets0[0].querySelector("legend").textContent === "Model for me", "a person has only Model for me: " + sets0.length);
+check(el.querySelector(".choice-now").textContent.includes("You get the choice for everyone: qwen-local"), "now: " + el.querySelector(".choice-now").textContent);
+const opts = [...el.querySelectorAll(".for-me .choice-model option")].map((o) => o.value + "=" + o.textContent);
+check(opts.join("|") === "=No choice (default)|glm-5.3=glm-5.3 · api.example.local|qwen-local=qwen-local · inference hosts", "models: " + opts.join("|"));
+const levels = [...el.querySelectorAll(".for-me .choice-thinking option")].map((o) => o.value);
+check(levels.join(",") === ",low,medium,high", "levels: " + levels.join(","));
+const pick = (sel, v) => { sel.value = v; sel.dispatchEvent(new Event("change")); };
+pick(el.querySelector(".for-me .choice-model"), "glm-5.3");
+pick(el.querySelector(".for-me .choice-thinking"), "high");
+el.querySelector(".for-me .choice-save").click();
+await until(() => sets.length === 1 && el.querySelector(".choice-now").textContent.includes("glm-5.3"));
+check(sets.length === 1 && sets[0].persona === "persona:butler" && sets[0].model === "glm-5.3" && sets[0].thinking === "high" && !sets[0].all, "set: " + JSON.stringify(sets));
+check(el.querySelector(".choice-now").textContent === "Now: glm-5.3, thinking high", "now after set: " + el.querySelector(".choice-now").textContent);
+check(el.querySelector(".for-me .choice-model").value === "glm-5.3" && el.querySelector(".for-me .choice-thinking").value === "high", "the fields keep the choice");
+pick(el.querySelector(".for-me .choice-model"), "");
+el.querySelector(".for-me .choice-save").click();
+await until(() => clears.length === 1);
+check(clears.length === 1 && clears[0].persona === "persona:butler" && !clears[0].all && sets.length === 1, "clear: " + JSON.stringify(clears));
+button.click();
+await until(() => !el.querySelector(".persona-menu"));
+check(!el.querySelector(".persona-menu"), "a second click closes the menu");
+// An admin also gets Model for everyone.
+admin = true;
+const el2 = document.createElement("div");
+document.documentElement.append(el2);
+render(() => jsx(PersonaMenu, { persona: "persona:butler" }), el2);
+await until(() => el2.querySelectorAll(".model-choice").length === 2);
+const legends = [...el2.querySelectorAll(".model-choice legend")].map((l) => l.textContent);
+check(legends.join("|") === "Model for me|Model for everyone", "admin legends: " + legends.join("|"));
+pick(el2.querySelector(".for-all .choice-model"), "glm-5.3");
+el2.querySelector(".for-all .choice-save").click();
+await until(() => sets.length === 2);
+check(sets.length === 2 && sets[1].all === true && sets[1].model === "glm-5.3" && sets[1].thinking === undefined, "set for all: " + JSON.stringify(sets[1]));
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // pageBannerCases: an open notice with urgency "page" is a banner above
 // the views, with the persona ("Magi system" for the system feed), the
 // title, the text, and only the button "Acknowledge" (ack-notice). The
@@ -490,6 +560,14 @@ func TestPageBannerInBrowser(t *testing.T) {
 func TestSystemFeedInBrowser(t *testing.T) {
 	if got := runInBrowser(t, feedCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("feed cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestPersonaMenuInBrowser(t *testing.T) {
+	if got := runInBrowser(t, personaMenuCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("persona menu cases: %s", got)
 	} else {
 		t.Log(got)
 	}

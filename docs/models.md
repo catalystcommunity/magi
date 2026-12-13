@@ -3,7 +3,9 @@
 Magi selects the model of each call from the model catalog, a primitive
 with an API (`primitives/models`). A task has a default selection. A
 persona, a workflow step, or one request can give its own selection: a
-model by name, or a class of models by tags and attributes.
+model by name, or a class of models by tags and attributes. A person can
+choose the model of a persona for their own turns ("Model choice for a
+persona").
 
 ## Catalog
 
@@ -662,6 +664,79 @@ stay. Thus a person can narrow the selection, but cannot spend more than
 the operator permits. The note taker and the other background calls of a
 turn use their own tasks, not the selection of the request.
 
+## Model choice for a persona
+
+Decision of the owner (2026-12-13): persona turns prefer the local
+models. A person can choose a model, its provider, and a thinking level
+for the turns of a persona. The choice applies only to the turns of that
+person. Other people of the same persona keep their selection. An admin
+can set a choice for all users of a persona.
+
+A choice has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | A model of the catalog, by name. The endpoint of the model names its provider |
+| `thinking` | `low`, `medium`, or `high`. Magi sends it as `reasoning_effort` in each call to the model, in place of `endpoint.reasoning_effort` ("Thinking level"). Without it, Magi sends the `endpoint.reasoning_effort` of the model. When the endpoint has none, Magi sends no `reasoning_effort`, and the provider uses its default |
+
+A persona turn uses this order:
+
+1. The choice of the person.
+2. The choice of an admin for all users of the persona.
+3. The default selection of the task (`persona.<id>`, then
+   `persona-turn`), with the local models first.
+
+These rules apply:
+
+- A choice can name only an enabled model of the catalog.
+  `set-persona-model` refuses a different name.
+- A chosen model that is not available gives the turn to the next item of
+  the order. A model is not available when the operator disabled or
+  removed it, or when its call failed after the attempts of its endpoint.
+  The turn does not try a failed model again in its later rounds.
+- When the chosen model did not write the reply, the reply ends with one
+  note. The note tells the chosen model, why it did not answer, and the
+  model that answered. The person gets this note once. The next replies
+  get no note while the same model does not answer. `generated_by` of each
+  reply names the model that wrote it.
+- When the chosen model answers again, or the person chooses a different
+  model, the next failure gets a note again. Magi keeps this state in its
+  memory: after a restart, the person gets the note one more time.
+- The note does not show the error of the provider. It tells only the
+  reason: the model is not in the catalog, it is disabled, or its call
+  failed. The log of Magi has the error.
+- A request that names its own model (`MagiService/say`, `model`) keeps
+  that model. The choice does not apply to it.
+- The choice applies only to the model of the reply. The note taker and
+  the other background calls of a turn keep their own tasks.
+- The conversation service keeps the choices, as it keeps the attention
+  settings. It does not read the catalog. Magi checks the model.
+
+The API is in `MagiService`:
+
+| Operation | What it does |
+| --- | --- |
+| `get-persona-model` | Gives the choice of the caller, the choice for all users, and the models that a choice can name, with their provider |
+| `set-persona-model` | Sets the choice of the caller. With `all`, it sets the choice for all users (an admin) |
+| `clear-persona-model` | Removes the choice of the caller. With `all`, it removes the choice for all users (an admin) |
+
+An admin is a subject in `MAGI_ADMINS`, or a caller with the scope
+`magi:operate`. A different caller gets `rpc.Denied` for `all`.
+
+The command line:
+
+```sh
+magi persona-model butler                          # the choice and the models
+magi persona-model butler glm-5.3 -thinking high   # for you
+magi persona-model butler qwen3.6-35b-a3b -all     # an admin: for all users
+magi persona-model butler -clear                   # remove your choice
+```
+
+In the web app, the button "Menu" in the head of a conversation opens the
+menu of the persona. "Model for me" has the enabled models and the
+thinking level. An admin also gets "Model for everyone". To remove a
+choice, select "No choice" and click "Save".
+
 ## Selection
 
 1. The named model, when it is enabled (with `strict`, when it also
@@ -687,9 +762,11 @@ with `"none": ["hosted"]` can choose it. Give it its host in
 `inference.host`: the sign-in is on that machine only. Its name has no
 host (`claude-opus-5-5-cli`, `codex-cli`).
 
-- `persona-turn` and `persona.engineering` name the Claude agent:
-  `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}`.
-  The local models with tools come after it. Thus the conversations
+- `persona-turn` and `persona.engineering` prefer the local models
+  (decision of the owner, 2026-12-13). A person who wants the Claude agent
+  for a persona chooses it for their own turns ("Model choice for a
+  persona"). An admin can choose it for all users of a persona. It is not
+  a global switch. With the choice, the conversations of that person
   continue while the evals use the GPUs.
 - The background tasks of a turn keep the local model first. `thing-notes`
   names the local model, and the agent with the tag `schema` comes after
@@ -736,8 +813,8 @@ date.
 
 | Task | Selector | Why |
 | --- | --- | --- |
-| `persona-turn` | `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}` | The Claude agent first: it needs no GPU, so the conversations continue while evals use the GPUs. Then the local models |
-| `persona.engineering` | `{"name": "claude-opus-5-5-cli", "all": ["tools"], "none": ["hosted"]}` | Archimedes does engineering work, which needs the large model; then the local models |
+| `persona-turn` | `{"all": ["tools"], "none": ["hosted", "agent"]}` | The local models with tools (decision of the owner, 2026-12-13). A person can choose the Claude agent for their own turns ("Model choice for a persona") |
+| `persona.engineering` | `{"name": "qwen3.6-35b-a3b", "all": ["tools"], "none": ["hosted", "agent"]}` | Archimedes does engineering work, which needs the large local model; then the other local models |
 
 ## Scores from evals
 
