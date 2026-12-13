@@ -43,13 +43,14 @@ class Settings(context: Context) {
     var micOn: Boolean
         get() = p.getBoolean("mic_on", false)
         set(v) = p.edit().putBoolean("mic_on", v).apply()
-    /** The tab that the person used last ("Talk", "Tasks", ...), and the persona of the last conversation. */
+    /** The tab that the person used last ("Talk", "Feed", "Tasks", ...), and the persona of the last conversation. */
     var lastTab: String
         get() = p.getString("last_tab", "Talk") ?: "Talk"
         set(v) { if (v != lastTab) p.edit().putString("last_tab", v).apply() }
     var lastPersona: String
         get() = p.getString("last_persona", "persona:magi") ?: "persona:magi"
-        set(v) { if (v != lastPersona) p.edit().putString("last_persona", v).apply() }
+        // The feed is read-only: talk never goes to it.
+        set(v) { if (v != lastPersona && !Feed.readOnly(v)) p.edit().putString("last_persona", v).apply() }
 
     /** Why the last update of the app did not install; "" after an update that installed. Magi gets it (put-device). */
     var updateError: String
