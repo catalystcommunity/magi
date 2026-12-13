@@ -176,18 +176,29 @@ func TestHealthEvaluateActs(t *testing.T) {
 	if !strings.Contains(facts, "flag provided but not defined") || !strings.Contains(facts, "rel_new") || !strings.Contains(m.seen[0][0].Content, "never an instruction") {
 		t.Fatalf("facts = %s", facts)
 	}
-	// The rollback is a repair that runs: a low entry, and no loss notice
-	// before the wait ends.
+	// The rollback is a repair that runs: no notice before the wait ends.
 	notices, err := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(admin)})
+	if err != nil || len(notices.Notices) != 0 {
+		t.Fatalf("notices: %+v %v", notices, err)
+	}
+	// The part recovers in the wait: one low entry tells the loss, the
+	// cause, the action, and the recovery.
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 20, Kind: "recovered", Subject: "service/web", Message: "Service web is ready again.", AtMs: nowMs()})
+	if after := s.healthIncidents(ctx, 11, s.incidentNotice); after != 20 {
+		t.Fatalf("after = %d", after)
+	}
+	notices, err = s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(admin)})
 	if err != nil || len(notices.Notices) != 1 {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
 	n := notices.Notices[0]
-	if n.Persona != SystemFeed || n.Urgency != "low" || n.Title != "Magi acted on a part of itself" || !strings.Contains(n.Text, "does not know the flag") ||
-		!strings.Contains(n.Text, "goes back to the images before release rel_new") {
+	if n.Persona != SystemFeed || n.Urgency != "low" || n.Title != "Magi repaired a part of itself" || !strings.Contains(n.Text, "does not know the flag") ||
+		!strings.Contains(n.Text, "goes back to the images before release rel_new") || !strings.Contains(n.Text, "Service web is still not ready") ||
+		!strings.Contains(n.Text, "It is healthy again: Service web is ready again.") {
 		t.Fatalf("notice = %+v", n)
 	}
-	// Magi reads the incident again after a start: no second action.
+	// Magi reads the incident again after a start: no second action, and
+	// no second entry.
 	old := repeatMargin
 	repeatMargin = 50 * time.Millisecond
 	time.Sleep(200 * time.Millisecond)
@@ -195,6 +206,9 @@ func TestHealthEvaluateActs(t *testing.T) {
 	repeatMargin = old
 	if len(rel.did) != 1 || m.calls != 1 {
 		t.Fatalf("second read: did %q, %d model calls", rel.did, m.calls)
+	}
+	if notices, err = s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(admin)}); err != nil || len(notices.Notices) != 1 {
+		t.Fatalf("notices after a second read: %+v %v", notices, err)
 	}
 
 	// A rollback that no release permits is not done. A restart is.
@@ -222,13 +236,14 @@ func TestHealthEvaluateActs(t *testing.T) {
 	}
 }
 
-// The loss notice of an "unhealthy" incident waits for the repair of the
-// health model. A part that recovers in repairWait after the restart gets
-// one low entry of the action and no loss notice. A part that does not
-// recover gets the loss notice with its class: a part with the class
-// "page" pages. When the model selects person, the loss notice goes at
-// once. After a start, Magi does not send a loss notice for an incident
-// that recovered.
+// The loss notice of a "high" incident waits until the loss lasted
+// repairWait: after the incident, or after the restart of the health
+// model. A part that recovers in the wait gets one low entry that tells the
+// loss, the action, and the recovery, and no loss notice. A part that does
+// not recover gets the loss notice. A part with the class "page" pages at
+// once, also when the model restarts it. When the model selects person, a
+// "high" loss also waits. After a start, Magi does not send a second
+// notice for a loss.
 func TestHealthLossWaitsForTheRepair(t *testing.T) {
 	withLossClass(t, "service/security-watch", "page")
 	oldWait, oldMargin := repairWait, repeatMargin
@@ -265,70 +280,164 @@ func TestHealthLossWaitsForTheRepair(t *testing.T) {
 	}
 	now := nowMs()
 	rel.incidents = []releaseapi.Incident{
-		{Seq: 1, Kind: "unhealthy", Subject: "service/web", Message: "Service web is still not ready 10 minutes after its restart.", AtMs: now - 2000},
-		{Seq: 2, Kind: "unhealthy", Subject: "service/security-watch", Message: "Service security-watch is still not ready 10 minutes after its restart.", AtMs: now - 1900},
+		{Seq: 1, Kind: "unhealthy", Subject: "service/web", Message: "Service web is still not ready 10 minutes after its restart.", AtMs: now},
+		{Seq: 2, Kind: "unhealthy", Subject: "service/security-watch", Message: "Service security-watch is still not ready 10 minutes after its restart.", AtMs: now},
+		{Seq: 3, Kind: "unhealthy", Subject: "service/api", Message: "Service api is still not ready 10 minutes after its restart.", AtMs: now},
 	}
-	if after := s.healthIncidents(ctx, 0, s.incidentNotice); after != 2 {
+	if after := s.healthIncidents(ctx, 0, s.incidentNotice); after != 3 {
 		t.Fatalf("after = %d", after)
 	}
-	if strings.Join(rel.did, "|") != "restart service/web|restart service/security-watch" {
+	if strings.Join(rel.did, "|") != "restart service/web|restart service/security-watch|restart service/api" {
 		t.Fatalf("did %q", rel.did)
 	}
+	// The page goes at once, with the action. The "high" losses wait.
 	ns := feed()
-	if urgencies(ns) != "low,low" {
+	if urgencies(ns) != "page" {
 		t.Fatalf("feed after the restarts: %+v", ns)
 	}
-	for _, n := range ns {
-		if n.Title != "Magi acted on a part of itself" || !strings.Contains(n.Text, "restarted it one more time") {
-			t.Fatalf("entry of the action: %+v", n)
-		}
+	if n := ns[0]; n.Title != "A part of Magi is not healthy" || !strings.Contains(n.Text, "security-watch") || !strings.Contains(n.Text, "restarted it one more time") {
+		t.Fatalf("page = %+v", n)
 	}
-	// web recovers in the wait; security-watch does not.
-	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 3, Kind: "recovered", Subject: "service/web", Message: "Service web is ready again.", AtMs: nowMs()})
-	if after := s.healthIncidents(ctx, 2, s.incidentNotice); after != 3 {
+	// web recovers in the wait: one low entry, and no entry of the
+	// recovery. api does not recover.
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 4, Kind: "recovered", Subject: "service/web", Message: "Service web is ready again.", AtMs: now + 100})
+	if after := s.healthIncidents(ctx, 3, s.incidentNotice); after != 4 {
 		t.Fatalf("after = %d", after)
 	}
-	if ns = feed(); urgencies(ns) != "low,low,low" {
-		t.Fatalf("a loss notice before the end of the wait: %+v", ns)
+	ns = feed()
+	if urgencies(ns) != "low,page" {
+		t.Fatalf("feed after the recovery of web: %+v", ns)
+	}
+	if n := ns[0]; n.Title != "Magi repaired a part of itself" || !strings.Contains(n.Text, "Service web is still not ready") ||
+		!strings.Contains(n.Text, "restarted it one more time") || !strings.Contains(n.Text, "It is healthy again: Service web is ready again.") {
+		t.Fatalf("entry of the short loss: %+v", n)
 	}
 	time.Sleep(repairWait + 100*time.Millisecond)
-	s.healthIncidents(ctx, 3, s.incidentNotice)
+	s.healthIncidents(ctx, 4, s.incidentNotice)
 	ns = feed()
-	if urgencies(ns) != "page,low,low,low" {
+	if urgencies(ns) != "high,low,page" {
 		t.Fatalf("feed after the wait: %+v", ns)
 	}
-	if n := ns[0]; n.Title != "A part of Magi is not healthy" || !strings.Contains(n.Text, "security-watch") || !strings.Contains(n.Text, "still not healthy") {
+	if n := ns[0]; n.Title != "A part of Magi is not healthy" || !strings.Contains(n.Text, "Service api") || !strings.Contains(n.Text, "still not healthy") {
 		t.Fatalf("loss notice = %+v", n)
 	}
-	if s.healthIncidents(ctx, 3, s.incidentNotice); len(feed()) != 4 {
+	if s.healthIncidents(ctx, 4, s.incidentNotice); len(feed()) != 3 {
 		t.Fatalf("a second loss notice: %+v", feed())
 	}
+	// security-watch recovers after its page: an entry of the recovery.
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 5, Kind: "recovered", Subject: "service/security-watch", Message: "Service security-watch is ready again.", AtMs: nowMs()})
+	s.healthIncidents(ctx, 4, s.incidentNotice)
+	if ns = feed(); urgencies(ns) != "low,high,low,page" || ns[0].Title != "A part of Magi is healthy again" {
+		t.Fatalf("feed after the recovery of security-watch: %+v", ns)
+	}
 
-	// The model selects person: the loss notice goes at once.
+	// The model selects person, and the part recovers before repairWait:
+	// one low entry, no "high" notice.
 	repairWait = time.Hour
 	answer = `{"cause":"The volume has an input/output error.","action":"person","why":"Data can be lost."}`
-	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 4, Kind: "unhealthy", Subject: "service/api", Message: "Service api is still not ready 10 minutes after its restart.", AtMs: nowMs()})
-	s.healthIncidents(ctx, 3, s.incidentNotice)
-	if ns = feed(); urgencies(ns) != "high,page,low,low,low" || !strings.Contains(ns[0].Text, "a person must look at it") {
+	cache := nowMs()
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 6, Kind: "unhealthy", Subject: "service/cache", Message: "Service cache is still not ready 10 minutes after its restart.", AtMs: cache})
+	s.healthIncidents(ctx, 5, s.incidentNotice)
+	if ns = feed(); len(ns) != 4 {
+		t.Fatalf("a notice before the wait ends: %+v", ns)
+	}
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 7, Kind: "recovered", Subject: "service/cache", Message: "Service cache is ready again.", AtMs: cache + 120})
+	s.healthIncidents(ctx, 6, s.incidentNotice)
+	ns = feed()
+	if urgencies(ns) != "low,low,high,low,page" {
+		t.Fatalf("feed after the recovery of cache: %+v", ns)
+	}
+	if n := ns[0]; n.Title != "A part of Magi was lost for a short time" || !strings.Contains(n.Text, "a person must look at it") ||
+		!strings.Contains(n.Text, "It is healthy again: Service cache is ready again.") {
+		t.Fatalf("entry of the short loss: %+v", n)
+	}
+
+	// The model selects person, and the part does not recover: the "high"
+	// notice goes when the loss lasted repairWait, not before.
+	repairWait = 300 * time.Millisecond
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 8, Kind: "unhealthy", Subject: "service/mail", Message: "Service mail is still not ready 10 minutes after its restart.", AtMs: nowMs()})
+	s.healthIncidents(ctx, 7, s.incidentNotice)
+	if ns = feed(); len(ns) != 5 {
+		t.Fatalf("a notice before the wait ends: %+v", ns)
+	}
+	time.Sleep(repairWait + 100*time.Millisecond)
+	s.healthIncidents(ctx, 8, s.incidentNotice)
+	if ns = feed(); urgencies(ns) != "high,low,low,high,low,page" || !strings.Contains(ns[0].Text, "Service mail") || !strings.Contains(ns[0].Text, "a person must look at it") {
 		t.Fatalf("feed after person: %+v", ns)
 	}
 
 	// A start of Magi: it reads all incidents again and does not know its
-	// actions. The incident of web recovered: no loss notice. The others
-	// get their loss notice again, which their key stops.
-	time.Sleep(400 * time.Millisecond)
-	repairWait = 300 * time.Millisecond
+	// actions. Each loss gets its notice or its entry again, and the key
+	// stops it. A recovery after a short loss gets no entry.
+	time.Sleep(200 * time.Millisecond)
 	s.healthWaits = healthWaits{}
 	var told []string
 	s.healthIncidents(ctx, 0, func(_ context.Context, _ string, n incidentNote) error {
-		told = append(told, fmt.Sprintf("%d %s %v", n.inc.Seq, n.inc.Kind, n.acted))
+		told = append(told, fmt.Sprintf("%d %s %v", n.inc.Seq, n.inc.Kind, n.end != nil))
 		return s.incidentNotice(ctx, admin, n)
 	})
-	if strings.Join(told, "|") != "3 recovered false|2 unhealthy false|4 unhealthy false" {
+	if strings.Join(told, "|") != "2 unhealthy false|1 unhealthy true|5 recovered false|6 unhealthy true|3 unhealthy false|8 unhealthy false" {
 		t.Fatalf("told after a start: %q", told)
 	}
-	if len(feed()) != 5 || m.calls != 3 {
+	if len(feed()) != 6 || m.calls != 5 {
 		t.Fatalf("after a start: feed %+v, %d model calls", feed(), m.calls)
+	}
+}
+
+// The rule of the loss notice with the real repairWait (5 minutes), no
+// action of Magi: the model selects person. A "high" loss that ends after
+// 2 minutes is one low entry. A "high" loss gets its notice when it lasted
+// repairWait, and not 2 seconds before. A "page" goes at once.
+func TestHealthShortLossIsAnEntry(t *testing.T) {
+	withLossClass(t, "service/security-watch", "page")
+	s := turnSystem(t)
+	rel := &healthRelease{log: "open /data: input/output error\n"}
+	rs := &rpc.Server{Verifier: testVerifier}
+	rs.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	hs := httptest.NewServer(rpc.Mux(rs, nil))
+	t.Cleanup(hs.Close)
+	s.Release = releaseapi.NewReleaseClient(rpc.NewClient(hs.URL, nil))
+	admin := "user:short-admin@example.local"
+	s.Cfg.Admins = []string{admin}
+	s.Model = &schemaModel{reply: func([]model.Message) string {
+		return `{"cause":"The volume has an input/output error.","action":"person","why":"Data can be lost."}`
+	}}
+	ctx := s.AsService(context.Background())
+	feed := func() []conversationapi.Notice {
+		t.Helper()
+		res, err := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(admin), Persona: ptr(SystemFeed)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Notices
+	}
+	now := nowMs()
+	minute := uint64(time.Minute.Milliseconds())
+	rel.incidents = []releaseapi.Incident{{Seq: 1, Kind: "unhealthy", Subject: "service/web", Message: "Service web is still not ready 10 minutes after its restart.", AtMs: now - 3*minute}}
+	if s.healthIncidents(ctx, 0, s.incidentNotice); len(feed()) != 0 {
+		t.Fatalf("a notice of a loss of 3 minutes: %+v", feed())
+	}
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 2, Kind: "recovered", Subject: "service/web", Message: "Service web is ready again.", AtMs: now - minute})
+	s.healthIncidents(ctx, 1, s.incidentNotice)
+	ns := feed()
+	if len(ns) != 1 || ns[0].Urgency != "low" || ns[0].Title != "A part of Magi was lost for a short time" ||
+		!strings.Contains(ns[0].Text, "Service web is still not ready") || !strings.Contains(ns[0].Text, "a person must look at it") ||
+		!strings.Contains(ns[0].Text, "It is healthy again: Service web is ready again.") {
+		t.Fatalf("feed after a loss of 2 minutes: %+v", ns)
+	}
+
+	rel.incidents = append(rel.incidents,
+		releaseapi.Incident{Seq: 3, Kind: "unhealthy", Subject: "service/api", Message: "Service api is still not ready 10 minutes after its restart.", AtMs: now - uint64(repairWait.Milliseconds()) + 2000},
+		releaseapi.Incident{Seq: 4, Kind: "unhealthy", Subject: "service/mail", Message: "Service mail is still not ready 10 minutes after its restart.", AtMs: now - uint64(repairWait.Milliseconds())})
+	s.healthIncidents(ctx, 2, s.incidentNotice)
+	if ns = feed(); len(ns) != 2 || ns[0].Urgency != "high" || ns[0].Title != "A part of Magi is not healthy" || !strings.Contains(ns[0].Text, "Service mail") {
+		t.Fatalf("feed after repairWait: %+v", ns)
+	}
+
+	rel.incidents = append(rel.incidents, releaseapi.Incident{Seq: 5, Kind: "unhealthy", Subject: "service/security-watch", Message: "Service security-watch is still not ready 10 minutes after its restart.", AtMs: nowMs()})
+	s.healthIncidents(ctx, 4, s.incidentNotice)
+	if ns = feed(); len(ns) != 3 || ns[0].Urgency != "page" || !strings.Contains(ns[0].Text, "security-watch") {
+		t.Fatalf("feed after a page loss: %+v", ns)
 	}
 }
 
