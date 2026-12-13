@@ -789,7 +789,7 @@ func (h lhHouse) memberID(name string) (lh.MemberID, error) {
 }
 
 func (s *System) lhProjects(ctx context.Context, tr lh.Transport, h lhHouse) ([]lh.Project, error) {
-	lim := uint64(500)
+	lim := uint64(lhPage)
 	l, err := lh.NewProjectClient(tr).ListProjects(ctx, lh.HouseScopedListRequest{HouseId: lh.HouseID(h.id), Limit: &lim})
 	return l.Projects, err
 }
