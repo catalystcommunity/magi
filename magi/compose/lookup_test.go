@@ -90,7 +90,7 @@ func TestQueryKnowledge(t *testing.T) {
 	if _, err := s.changeRecord(ctx, graphOwner, "Kim", id[1], "update", "", "Seattle", "we moved", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if out := s.recordEvent(ctx, graphOwner, "Kim", "Dana", "Dana visited for a weekend", nil); !strings.HasPrefix(out, "Recorded the event") {
+	if out := s.recordEvent(ctx, graphOwner, "Kim", "Dana", "Dana visited for a weekend", nil, ""); !strings.HasPrefix(out, "Recorded the event") {
 		t.Fatal(out)
 	}
 

@@ -174,6 +174,20 @@ func (c *noticeConv) Notify(_ context.Context, r conversationapi.NotifyRequest) 
 	return n, nil
 }
 
+// ListNotices gives the notices, the newest first, as the conversation
+// service does.
+func (c *noticeConv) ListNotices(_ context.Context, r conversationapi.ListNoticesRequest) (conversationapi.ListNoticesResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := conversationapi.ListNoticesResponse{Notices: []conversationapi.Notice{}}
+	for i := len(c.notices) - 1; i >= 0; i-- {
+		if n := c.notices[i]; r.Persona == nil || n.Persona == "" || n.Persona == *r.Persona {
+			out.Notices = append(out.Notices, n)
+		}
+	}
+	return out, nil
+}
+
 func (c *noticeConv) ListAnnotations(context.Context, conversationapi.ListAnnotationsRequest) (conversationapi.ListAnnotationsResponse, error) {
 	return conversationapi.ListAnnotationsResponse{Annotations: []conversationapi.Annotation{}}, nil
 }

@@ -233,6 +233,9 @@ type turnState struct {
 	// effects are the actions of this turn that changed something, by
 	// effectKey (toolgate.go).
 	effects map[string]effect
+	// doubt are the actions of an earlier start whose result Magi could
+	// not find (settle.go). The gate does not run them again in this turn.
+	doubt map[string]intent
 }
 
 // extraTool runs the tools of personas.go. ok is false for other tools.
@@ -240,7 +243,8 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 	if out, ok := s.planTool(ctx, a, as, utt, ts, name, args); ok {
 		return out, nil, true
 	}
-	if out, ok := s.workTool(ctx, a.Owner, utt.Id, name, args); ok {
+	// The key makes create_event a look-up when the turn starts again.
+	if out, ok := s.workTool(ctx, a.Owner, "turn/"+utt.Id+"/"+effectKey(name, args), name, args); ok {
 		return out, nil, true
 	}
 	if name == "make_page" {
@@ -264,8 +268,9 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if len([]rune(title)) > 120 {
 			title = string([]rune(title)[:120])
 		}
+		// The key makes the notice safe when the turn starts again.
 		n, err := s.sendNotice(ctx, noticeReq{owner: a.Owner, persona: as.persona, stream: utt.Stream, title: title, text: text,
-			urgency: urgency, device: dev, voice: a.Vars["voice"]})
+			urgency: urgency, device: dev, voice: a.Vars["voice"], key: "turn/" + utt.Id + "/" + effectKey(name, args)})
 		if err != nil {
 			return "error: " + err.Error(), nil, true
 		}
@@ -273,7 +278,8 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if dev != "" {
 			where = "device " + dev
 		}
-		return fmt.Sprintf("Notice %s sent to %s.", n.Id, where), &conversationapi.Ref{Kind: "utterance", Ref: n.Utterance, Title: ptr(title)}, true
+		// A notice with no id was sent before, with the same key.
+		return fmt.Sprintf("Notice %s sent to %s.", firstNonEmpty(n.Id, n.Utterance), where), &conversationapi.Ref{Kind: "utterance", Ref: n.Utterance, Title: ptr(title)}, true
 	case "quiet_mode":
 		now := time.Now().In(s.zone())
 		until, err := quietSpec(args["until"], now)

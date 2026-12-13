@@ -116,33 +116,72 @@ const repeatMark = "This action is complete in this turn. It did not run again. 
 // the id of the reply.
 const annReplied = "replied"
 
+// annIntent is the annotation kind of an action that started. The gate
+// writes it before the handler runs, so that a restart between the change
+// and the record of the effect finds the action (docs/decisions/0004).
+// The body is an intent.
+const annIntent = "intent"
+
+// annIntentGone marks an intent that made no change. It is the body of the
+// intent, and it closes each intent of the key that started before it.
+const annIntentGone = "intent-gone"
+
+// intent is an action of a turn that started and has no effect yet.
+type intent struct {
+	Key       string            `json:"key"`
+	Tool      string            `json:"tool"`
+	Args      map[string]string `json:"args"`
+	StartedMs uint64            `json:"started_ms"`
+	By        string            `json:"by,omitempty"`
+}
+
 // loadEffects reads what an earlier start of the turn did: its effects,
+// the actions that started and have no effect (open, one for each key),
 // and if it posted the reply.
-func (s *System) loadEffects(ctx context.Context, utterance string) (effects map[string]effect, replied bool) {
+func (s *System) loadEffects(ctx context.Context, utterance string) (effects map[string]effect, open []intent, replied bool) {
 	effects = map[string]effect{}
 	if s.Conversation == nil {
-		return effects, false
+		return effects, nil, false
 	}
 	res, err := s.Conversation.ListAnnotations(ctx, conversationapi.ListAnnotationsRequest{Utterance: utterance})
 	if err != nil {
 		s.Log.Warn("read the effects of the turn", "utterance", utterance, "err", err)
-		return effects, false
+		return effects, nil, false
 	}
+	started := map[string]intent{}
+	gone := map[string]uint64{}
 	for _, a := range res.Annotations {
 		var e effect
+		var in intent
 		switch {
 		case a.Kind == annReplied:
 			replied = true
 		case a.Kind == annEffect && json.Unmarshal([]byte(a.Body), &e) == nil && e.Key != "":
 			effects[e.Key] = e
+		case a.Kind == annIntent && json.Unmarshal([]byte(a.Body), &in) == nil && in.Key != "":
+			if in.StartedMs >= started[in.Key].StartedMs {
+				started[in.Key] = in
+			}
+		case a.Kind == annIntentGone && json.Unmarshal([]byte(a.Body), &in) == nil && in.Key != "":
+			gone[in.Key] = max(gone[in.Key], in.StartedMs)
 		}
 	}
-	return effects, replied
+	for key, in := range started {
+		if _, done := effects[key]; done {
+			continue
+		}
+		if g, ok := gone[key]; ok && in.StartedMs <= g {
+			continue
+		}
+		open = append(open, in)
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].StartedMs < open[j].StartedMs })
+	return effects, open, replied
 }
 
 // effectsOf reads only the effects.
 func (s *System) effectsOf(ctx context.Context, utterance string) map[string]effect {
-	effects, _ := s.loadEffects(ctx, utterance)
+	effects, _, _ := s.loadEffects(ctx, utterance)
 	return effects
 }
 
@@ -171,6 +210,36 @@ func (s *System) keepEffect(ctx context.Context, t *toolTurn, e effect) {
 	}
 	if _, err := s.Conversation.Annotate(ctx, conversationapi.AnnotateRequest{Utterance: t.utt.Id, Kind: annEffect, Body: string(body)}); err != nil {
 		s.Log.Warn("keep the effect of the turn", "utterance", t.utt.Id, "tool", e.Tool, "err", err)
+	}
+}
+
+// keepIntent records on the utterance of the turn that an action starts.
+// A gate with no utterance has no turn that can start again, and it needs
+// no record.
+func (s *System) keepIntent(ctx context.Context, t *toolTurn, in intent) error {
+	if s.Conversation == nil || t.utt.Id == "" {
+		return nil
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	_, err = s.Conversation.Annotate(ctx, conversationapi.AnnotateRequest{Utterance: t.utt.Id, Kind: annIntent, Body: string(body)})
+	return err
+}
+
+// dropIntent records that an action made no change: a later start does
+// not look for its effect.
+func (s *System) dropIntent(ctx context.Context, t *toolTurn, in intent) {
+	if s.Conversation == nil || t.utt.Id == "" {
+		return
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return
+	}
+	if _, err := s.Conversation.Annotate(ctx, conversationapi.AnnotateRequest{Utterance: t.utt.Id, Kind: annIntentGone, Body: string(body)}); err != nil {
+		s.Log.Warn("drop the intent of the turn", "utterance", t.utt.Id, "tool", in.Tool, "err", err)
 	}
 }
 
@@ -282,27 +351,54 @@ func (s *System) gated(ctx context.Context, t *toolTurn, name string, args map[s
 			"This tool acts for a person, and this turn has no verified person.",
 			"Tell the person that they must sign in for this. "+strings.Join(t.publicTools(), ", ")+" need no person."), nil, true
 	}
-	key := ""
 	if rule.effect {
-		key = effectKey(name, args)
+		key := effectKey(name, args)
 		if e, ok := t.ts.effects[key]; ok {
 			return repeatMark + e.Result, e.Ref, false
 		}
+		if _, ok := t.ts.doubt[key]; ok {
+			return refusal(fmt.Sprintf("the tool %q did not run again.", name),
+				"Magi stopped during this action in an earlier start of this turn, and it could not find out if the action made its change.",
+				doubtText+" Say what Magi tried to do, ask the person to look, and tell them that they can ask again."), nil, true
+		}
+		// The record comes before the change: a restart after the change
+		// then finds the action and does not repeat it (settle.go).
+		in := intent{Key: key, Tool: name, Args: args, StartedMs: nowMs(), By: t.by}
+		if err := s.keepIntent(ctx, t, in); err != nil {
+			s.Log.Warn("keep the intent of the turn", "utterance", t.utt.Id, "tool", name, "err", err)
+			return refusal(fmt.Sprintf("the tool %q did not run.", name),
+				"Magi records an action before it makes a change, so that a restart does not repeat the change. That record failed.",
+				"Tell the person that Magi cannot make this change now and that they can ask again later."), nil, true
+		}
 		defer func() {
-			if !refused && toolDone(out) {
+			switch {
+			case !refused && toolDone(out):
 				s.keepEffect(ctx, t, effect{Key: key, Tool: name, Args: args, Result: out, Ref: ref, By: t.by})
+			case !strings.HasPrefix(out, "error"):
+				// A refusal, a request for a confirmation, or "Not recorded":
+				// the handler made no change. An error can come after the
+				// change (the answer was lost), so its intent stays open.
+				s.dropIntent(ctx, t, in)
 			}
 		}()
 	}
-	var ok bool
-	if out, ok = s.webTool(ctx, t.utt.Text, t.ts, name, args, t.a.Owner); ok {
-		return out, nil, false
-	}
-	if out, ref, ok = s.extraTool(ctx, t.a, t.as, t.utt, t.ts, name, args); ok {
-		return out, ref, false
-	}
-	out, ref = s.personaTool(ctx, t.a, t.as, t.utt, name, args)
+	out, ref = s.runTool(ctx, t, name, args)
 	return out, ref, false
+}
+
+// doubtText tells the model that Magi does not know the result of an
+// action that an earlier start of the turn began.
+const doubtText = "Magi does not know if this action is complete. Tell the person."
+
+// runTool runs the handler of a tool, with no checks of the gate.
+func (s *System) runTool(ctx context.Context, t *toolTurn, name string, args map[string]string) (string, *conversationapi.Ref) {
+	if out, ok := s.webTool(ctx, t.utt.Text, t.ts, name, args, t.a.Owner); ok {
+		return out, nil
+	}
+	if out, ref, ok := s.extraTool(ctx, t.a, t.as, t.utt, t.ts, name, args); ok {
+		return out, ref
+	}
+	return s.personaTool(ctx, t.a, t.as, t.utt, name, args)
 }
 
 // publicTools are the tools of the turn that need no person.

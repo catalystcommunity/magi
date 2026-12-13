@@ -217,6 +217,7 @@ type UnmergeRequest struct {
 // RecordEpisodeRequest represents a structured data type
 type RecordEpisodeRequest struct {
 	Id           *string  `json:"id,omitempty" yaml:"id,omitempty"`
+	Key          *string  `json:"key,omitempty" yaml:"key,omitempty"`
 	Kind         string   `json:"kind" yaml:"kind"`
 	Title        string   `json:"title" yaml:"title"`
 	Summary      *string  `json:"summary,omitempty" yaml:"summary,omitempty"`

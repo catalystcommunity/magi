@@ -353,11 +353,15 @@ func (s *Service) RecordEpisode(ctx context.Context, req api.RecordEpisodeReques
 			return api.Episode{}, err
 		}
 	}
-	if err := errors.Join(short("title", &req.Title), long("summary", req.Summary), texts("participants", req.Participants), texts("entities", req.Entities),
+	if err := errors.Join(short("title", &req.Title), short("key", req.Key), long("summary", req.Summary), texts("participants", req.Participants), texts("entities", req.Entities),
 		checkRefs(req.Refs), short("procedure", req.Procedure), long("outcome", req.Outcome), principalList("readers", req.Readers)); err != nil {
 		return api.Episode{}, err
 	}
-	e, err := s.Store.RecordEpisode(ctx, w, store.EpisodeInput{ID: id, Kind: req.Kind, Title: req.Title, Summary: req.Summary,
+	key := ""
+	if req.Key != nil && id == "" {
+		key = *req.Key
+	}
+	e, err := s.Store.RecordEpisode(ctx, w, store.EpisodeInput{ID: id, Key: key, Kind: req.Kind, Title: req.Title, Summary: req.Summary,
 		Started: req.StartedMs, Ended: req.EndedMs, Participants: req.Participants, Entities: req.Entities, Refs: req.Refs,
 		Procedure: req.Procedure, Outcome: req.Outcome, Owners: o, Readers: req.Readers})
 	return e, mapErr(err, "episode")

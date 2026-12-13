@@ -1202,6 +1202,9 @@ def _encode_record_episode_request_value(v: "RecordEpisodeRequest") -> Dict[Any,
     csil_x = v.id
     if csil_x is not None:
         csil_m["id"] = csil_x
+    csil_x = v.key
+    if csil_x is not None:
+        csil_m["key"] = csil_x
     csil_m["kind"] = v.kind
     csil_x = v.refs
     if csil_x is not None:
@@ -1243,6 +1246,7 @@ def _decode_record_episode_request_value(tree: Any) -> "RecordEpisodeRequest":
     tree = _csil_expect_map(tree)
     return RecordEpisodeRequest(
         id=(None if tree.get("id") is None else _csil_expect_text(tree["id"])),
+        key=(None if tree.get("key") is None else _csil_expect_text(tree["key"])),
         kind=_csil_expect_text(tree["kind"]),
         title=_csil_expect_text(tree["title"]),
         summary=(None if tree.get("summary") is None else _csil_expect_text(tree["summary"])),

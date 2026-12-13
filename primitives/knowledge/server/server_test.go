@@ -745,3 +745,27 @@ func TestLegacy(t *testing.T) {
 		t.Fatalf("entities after reopening: %d", n)
 	}
 }
+
+// A record-episode with a key records one episode: the caller that lost
+// the answer sends the request again and gets the first episode. A
+// request with no key records a new episode each time.
+func TestRecordEpisodeKey(t *testing.T) {
+	e := newEnv(t)
+	req := api.RecordEpisodeRequest{Key: ptr("turn/utt_1/abc"), Kind: "event", Title: "Dana visited", Owners: []string{alice}, ActFor: ptr(alice)}
+	first := must(e.magi.RecordEpisode(ctx, req))
+	again := must(e.magi.RecordEpisode(ctx, req))
+	if again.Id != first.Id {
+		t.Fatalf("the second request with the key made %s, want %s", again.Id, first.Id)
+	}
+	other := must(e.magi.RecordEpisode(ctx, api.RecordEpisodeRequest{Kind: "event", Title: "Dana visited", Owners: []string{alice}, ActFor: ptr(alice)}))
+	if other.Id == first.Id {
+		t.Fatal("a request with no key gave the episode of a key")
+	}
+	var n int
+	if err := e.st.DB.QueryRow(ctx, `SELECT count(*) FROM episodes WHERE title = 'Dana visited'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d episodes, %v; want 2", n, err)
+	}
+	// The key of an episode that the caller cannot see gives no episode.
+	_, err := e.bob.RecordEpisode(ctx, api.RecordEpisodeRequest{Key: ptr("turn/utt_1/abc"), Kind: "event", Title: "Other"})
+	code(t, err, 409)
+}
