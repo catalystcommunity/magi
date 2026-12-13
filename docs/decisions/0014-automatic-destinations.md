@@ -93,16 +93,28 @@ The last line comes from the probabilities of the model and the code
 checks together, not from a run of the service. The look-alike check was
 made with this host list, so the list is not an independent test of it.
 
-Not done: a larger host list that the checks were not made with, training
-of the decision model on it, and calibration of the question in the
-catalog. The development installation did not yet run code changes with
-this setting for a period, and two runs are a small sample for the hosts
-that need a person.
+The status of the work after these measurements:
+
+- A larger host list: done. `evals/egress/corpus1.json` to `corpus3.json`
+  have a dev half and a test half. Each half has 377 to 390 official
+  hosts and 448 to 449 hosts that need a person. The training sets
+  `train1.json` to `train3.json` are separate from these lists. The
+  look-alike check was not made with these lists. The list
+  `neverAutoHosts` has the wrong hosts of these measurements, so the
+  corpus is not an independent test of that list.
+- Training of the decision model on it: done. `evals/egress/README.md`
+  has the tables ("Corpus and training" and "Results"). The adapter in
+  use permits 197 official hosts of the test half and no wrong host. Its
+  limit is the lowest limit that permits no wrong host on the dev half.
+- Calibration of the question in the catalog: not done. The limit applies
+  to the raw probability, and a measurement on the dev half sets it. Thus
+  the decision does not need a temperature. A temperature is necessary
+  only when the limit moves to a calibrated probability.
+- The development installation has used this setting for its code
+  changes since 2026-11-23.
 
 The popularity line (2026-11-23): on a corpus of 377 official hosts and
 449 hosts that need a person, the same small model permits 160 official
 hosts without the line and 309 with it, with no wrong host in both
 cases. `evals/egress/README.md` has the table. The documentation host of
 a vendor API is an official host (decision of the owner, 2026-11-23).
-The list `neverAutoHosts` has the wrong hosts of these measurements, so
-the corpus is not an independent test of it.
