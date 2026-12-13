@@ -33,7 +33,7 @@ import (
 const egressRulesJSON = `{
   "secrets": [
     {"placeholder": "magi-secret-gh-a", "secret": "gh-a", "hosts": ["api.example.local"], "path": "^/repos/", "place": "header:authorization", "owners": ["user:a@example.local"]},
-    {"placeholder": "magi-secret-pypi", "secret": "pypi", "hosts": ["*.pypi.example.local"], "place": "header:authorization"}
+    {"placeholder": "magi-secret-pypi", "secret": "pypi", "hosts": ["upload.pypi.example.local"], "place": "header:authorization"}
   ],
   "rules": [
     {"hosts": ["api.example.local"], "methods": ["GET"], "verdict": "pass", "reason": "reads are fine"},
@@ -92,6 +92,17 @@ func TestEgressRules(t *testing.T) {
 		if _, err := LoadEgressRules(rulesFile(t, bad)); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
+	}
+	for _, h := range []string{`["*"]`, `["*.example.local"]`, `["api.example.local", "*"]`} {
+		bad := `{"secrets": [{"placeholder": "magi-secret-gh", "secret": "gh", "hosts": ` + h + `, "place": "header:authorization"}]}`
+		if _, err := LoadEgressRules(rulesFile(t, bad)); err == nil || !strings.Contains(err.Error(), "secrets need exact hosts") {
+			t.Errorf("secret hosts %s: %v", h, err)
+		}
+	}
+	// A pass rule skips the review and opens no destination, so it can
+	// have a pattern.
+	if _, err := LoadEgressRules(rulesFile(t, `{"rules": [{"hosts": ["*"], "verdict": "pass"}]}`)); err != nil {
+		t.Error(err)
 	}
 	if !hostMatch("*.a.b", "x.a.b") || hostMatch("*.a.b", "a.b") || hostMatch("a.b", "xa.b") {
 		t.Error("host patterns")

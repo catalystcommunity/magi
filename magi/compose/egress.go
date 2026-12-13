@@ -121,6 +121,14 @@ func (r *EgressRules) check() error {
 		if !strings.HasPrefix(s.Placeholder, "magi-secret-") || s.Secret == "" || len(s.Hosts) == 0 || s.Place == "" {
 			return fmt.Errorf("egress secret rule %d: placeholder (magi-secret-...), secret, hosts, and place are necessary", i)
 		}
+		// A pattern would put the secret into requests to each host that
+		// matches it, also to a host that an attacker controls. A review
+		// rule can have a pattern: it does not send a secret.
+		for _, h := range s.Hosts {
+			if strings.Contains(h, "*") {
+				return fmt.Errorf("egress secret rule %d: host %q is a pattern; secrets need exact hosts", i, h)
+			}
+		}
 		if s.Path != "" {
 			if _, err := regexp.Compile(s.Path); err != nil {
 				return fmt.Errorf("egress secret rule %d: %w", i, err)

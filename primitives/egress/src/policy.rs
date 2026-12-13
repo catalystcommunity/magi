@@ -162,6 +162,25 @@ impl Policy {
                 anyhow::bail!("ssh host {:?}: an exact host, host_keys, and secret are necessary", s.host);
             }
         }
+        // A pattern would send the secret to each host that matches it,
+        // also to a host that an attacker controls.
+        for s in &self.secrets {
+            if let Some(h) = s.hosts.iter().find(|h| h.contains('*')) {
+                anyhow::bail!("secret {}: host {h:?} is a pattern; secrets need exact hosts", s.id);
+            }
+        }
+        // The proxy does not inspect passthrough bytes, so a pattern would
+        // open an uninspected channel to many hosts.
+        for d in &self.passthrough {
+            if d.host.contains('*') {
+                anyhow::bail!("passthrough {:?}: an exact host is necessary", d.host);
+            }
+        }
+        for d in &self.destinations {
+            if d.host == "*" && (d.environments.is_empty() || d.environments.iter().any(|e| e == "*")) {
+                anyhow::bail!("destination \"*\": environments without \"*\" are necessary");
+            }
+        }
         if self.plugins.iter().map(|g| &g.name).collect::<std::collections::HashSet<_>>().len() != self.plugins.len() {
             anyhow::bail!("plugin names must be unique");
         }
@@ -280,5 +299,28 @@ mod tests {
         assert_eq!(p.depth_for("files.example.local"), 3);
         assert_eq!(p.depth_for("api.example.local"), 2);
         assert!(serde_json::from_str::<Policy>(r#"{"destination":[]}"#).is_err());
+    }
+
+    #[test]
+    fn exact_destinations_are_enforced() {
+        let check = |json: &str| serde_json::from_str::<Policy>(json).unwrap().validate().map_err(|e| e.to_string());
+        for (json, want) in [
+            (r#"{"secrets":[{"id":"gh","hosts":["*"]}]}"#, "secrets need exact hosts"),
+            (r#"{"secrets":[{"id":"gh","hosts":["api.example.local","*.example.local"]}]}"#, "secrets need exact hosts"),
+            (r#"{"passthrough":[{"host":"*","ports":[5432]}]}"#, "passthrough \"*\": an exact host"),
+            (r#"{"passthrough":[{"host":"*.example.local","ports":[5432]}]}"#, "passthrough \"*.example.local\": an exact host"),
+            (r#"{"destinations":[{"host":"*"}]}"#, "destination \"*\": environments"),
+            (r#"{"destinations":[{"host":"*","environments":["svc_search","*"]}]}"#, "destination \"*\": environments"),
+        ] {
+            let err = check(json).expect_err(json);
+            assert!(err.contains(want), "{json}: {err}");
+        }
+        // The examples of deploy/README.md and of this README.
+        check(
+            r#"{"destinations":[{"host":"*","environments":["svc_search"]},{"host":"*.pypi.example.local","ports":[443]}],
+                "passthrough":[{"host":"db.example.local","ports":[5432]}],
+                "secrets":[{"id":"model","hosts":["api.example.local"]}]}"#,
+        )
+        .unwrap();
     }
 }
