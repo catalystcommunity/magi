@@ -1,6 +1,7 @@
 package linkkeys
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,9 @@ func LoadRuntime(path string) (Runtime, error) {
 	for _, f := range r.Fingerprints {
 		if len(f) != 64 {
 			return r, errors.New("linkkeys runtime: a fingerprint is not 64 hex characters")
+		}
+		if _, err := hex.DecodeString(f); err != nil {
+			return r, errors.New("linkkeys runtime: a fingerprint is not hex")
 		}
 	}
 	return r, nil
