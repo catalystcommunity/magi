@@ -179,6 +179,10 @@ persona. The author of each entry is the Magi system (author kind
 - The web client shows the feed as the entry "Magi system" below the
   personas. The entry is read-only: it has no input box. It shows the
   notices, the newest first, each with its urgency.
+- The Android app shows the feed as the entry "Magi system" after the
+  personas. The entry is read-only: it has no input box, no microphone,
+  and no wake name. It shows the notices, the newest first, each with its
+  urgency. A tap on a notification of the feed opens the feed.
 
 ## 4. The engineering manager
 

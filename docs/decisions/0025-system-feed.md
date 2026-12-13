@@ -115,4 +115,5 @@ entry.
   read-only, the newest first, with the urgency of each notice. Done:
   `SystemFeed` in `magi/web/src/conversation.tsx`.
 - The Android app shows the feed as its own entry next to the personas.
-  Open.
+  Done: `Feed` in `android/app/src/main/java/community/catalyst/magi/Feed.kt`
+  and `showFeed` in `MainActivity.kt`.

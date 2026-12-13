@@ -324,6 +324,11 @@ object Talk {
      * phone speaks it, also with no screen.
      */
     fun say(req: SayRequest, status: (String) -> Unit = { view?.talkStatus(it) }) {
+        // Magi refuses a message to the feed; the app does not send one.
+        if (Feed.readOnly(req.persona ?: persona)) {
+            status("The ${Feed.NAME} feed is read-only.")
+            return
+        }
         status("Sending...")
         work.execute {
             try {

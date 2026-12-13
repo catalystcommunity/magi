@@ -50,6 +50,7 @@ import community.catalyst.magi.client.magi.PutAttentionRequest
 import community.catalyst.magi.client.magi.AnswerReviewRequest
 import community.catalyst.magi.client.magi.ListEgressReviewsRequest
 import community.catalyst.magi.client.magi.ListLinksRequest
+import community.catalyst.magi.client.magi.ListNoticesRequest
 import community.catalyst.magi.client.magi.ListPersonasRequest
 import community.catalyst.magi.client.magi.ListReviewsRequest
 import community.catalyst.magi.client.magi.ListTasksRequest
@@ -264,6 +265,7 @@ class MainActivity : Activity() {
             "Network" -> showNetwork()
             "Tasks" -> showTasks()
             "Admin" -> showAdmin()
+            "Feed" -> showFeed()
             else -> showConversation()
         }
     }
@@ -550,11 +552,17 @@ class MainActivity : Activity() {
     /** The names of the personas, the one of the open conversation first. */
     internal fun personaNames(): List<String> = (personas.filter { it.id == persona } + personas.filter { it.id != persona }).map { it.name }
 
-    internal fun personaName(id: String) = personas.firstOrNull { it.id == id }?.name ?: id.removePrefix("persona:").replaceFirstChar { it.uppercase() }
+    internal fun personaName(id: String) = if (Feed.readOnly(id)) Feed.NAME
+        else personas.firstOrNull { it.id == id }?.name ?: id.removePrefix("persona:").replaceFirstChar { it.uppercase() }
 
     internal fun day(ms: ULong) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ms.toLong()))
 
     private fun showConversation(id: String = persona) {
+        // The feed has no text, no talk, and no voice: it is not the persona of talk.
+        if (Feed.readOnly(id)) {
+            showFeed()
+            return
+        }
         readGen++
         back = null
         persona = id
@@ -649,9 +657,7 @@ class MainActivity : Activity() {
         }
         val gen = readGen
         background(status) {
-            personas = runCatching { client().magi.listPersonas(ListPersonasRequest()).personas }.getOrDefault(emptyList())
-            // The names of the personas are the wake names.
-            Talk.setPersonas(personas.associate { it.id to it.name })
+            loadPersonas()
             // The tabs come from the role of the last visit. A changed role builds the page again.
             val operator = runCatching { client().magi.getAccess(GetAccessRequest()).operator }.getOrDefault(settings.operator)
             if (operator != settings.operator) {
@@ -662,10 +668,7 @@ class MainActivity : Activity() {
             val first = client().magi.read(ReadRequest(persona = persona, beforeSeq = 1UL shl 52, limit = 50UL))
             runOnUiThread {
                 if (gen != readGen) return@runOnUiThread
-                if (personas.size > 1) for (p in personas) {
-                    if (personaRow.childCount > 0) personaRow.addView(ui.gap(8))
-                    personaRow.addView(ui.chip(p.name, p.id == persona) { if (p.id != persona) showConversation(p.id) })
-                }
+                choose(personaRow, persona)
                 val name = personaName(persona)
                 barTitle?.text = name
                 barAvatar?.text = name.take(1).uppercase()
@@ -677,6 +680,96 @@ class MainActivity : Activity() {
                 talkView.talkChanged()
             }
         }
+    }
+
+    /** Reads the personas. Worker thread. */
+    private fun loadPersonas() {
+        personas = runCatching { client().magi.listPersonas(ListPersonasRequest()).personas }.getOrDefault(emptyList())
+        // The names of the personas are the wake names. The feed has no wake name.
+        Talk.setPersonas(personas.associate { it.id to it.name })
+    }
+
+    /** The persona choice: a chip for each persona and one for the feed. current is the open entry. */
+    private fun choose(row: LinearLayout, current: String) {
+        row.removeAllViews()
+        for ((id, name) in Feed.entries(personas)) {
+            if (row.childCount > 0) row.addView(ui.gap(8))
+            row.addView(ui.chip(name, id == current) { if (id != current) showConversation(id) })
+        }
+    }
+
+    /** The readGen of the feed on the screen; a new notice of the feed reads it again. */
+    private var feedGen = -1
+
+    /**
+     * The system feed: the notices of Magi about its own health, the newest
+     * first. It is read-only: no text, no microphone, and no voice settings.
+     * The person still talks with the persona of the last talk.
+     */
+    private fun showFeed() {
+        readGen++
+        val gen = readGen
+        feedGen = gen
+        // The app opens the feed again after a start (also after a refresh of the sign in).
+        settings.lastTab = "Feed"
+        chatStatus = null
+        micButton = null
+        back = { showConversation() }
+        val personaRow = ui.row().apply { setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(6)) }
+        choose(personaRow, Feed.ID)
+        val status = note("Loading...")
+        val list = ui.column()
+        val col = ui.column(14).apply {
+            addView(note("Magi tells about its own health here. Nobody answers here."))
+            addView(status)
+            addView(list)
+        }
+        show(ui.column().apply {
+            addView(topBar(Feed.NAME))
+            addView(HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false; addView(personaRow) })
+            addView(ScrollView(this@MainActivity).apply { addView(col) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(nav("Talk"))
+        })
+        // Not each notice of the feed comes to the app (a low one is only an
+        // entry): read the feed each minute while it is on the screen.
+        work.execute {
+            while (gen == readGen) {
+                try {
+                    if (personas.isEmpty()) loadPersonas()
+                    val notices = Feed.newestFirst(client().magi.listNotices(ListNoticesRequest(persona = Feed.ID, limit = 200UL)).notices)
+                    runOnUiThread {
+                        if (gen != readGen) return@runOnUiThread
+                        choose(personaRow, Feed.ID)
+                        status.text = if (notices.isEmpty()) "Magi told nothing about its health yet." else ""
+                        list.removeAllViews()
+                        notices.forEach { list.addView(feedView(it)) }
+                    }
+                } catch (e: Exception) {
+                    if (e is RpcException && e.code == 401) {
+                        runOnUiThread { signOut("Your sign in ended. Sign in again.") }
+                        return@execute
+                    }
+                    runOnUiThread { if (gen == readGen) status.text = "Could not read the feed: ${e.message ?: e}" }
+                }
+                // The activity ends (shutdownNow): an exception out of the task stops the app.
+                try { Thread.sleep(60_000) } catch (_: InterruptedException) { return@execute }
+            }
+        }
+    }
+
+    /** A notice of the feed: its urgency, time, title, and text. */
+    private fun feedView(n: Notice): View {
+        val color = when (n.urgency) { "page", "high" -> ui.p.danger; "normal" -> ui.p.accent; else -> ui.p.muted }
+        val head = ui.row().apply {
+            addView(ui.text(Feed.urgency(n.urgency), 12f, color, bold = true))
+            addView(ui.gap(8))
+            addView(ui.text(day(n.createdMs), 12f, ui.p.muted))
+        }
+        return ui.card(
+            head,
+            ui.text(n.title, 16f, bold = true).apply { setPadding(0, ui.dp(4), 0, 0) },
+            ui.text(n.text, 14f).apply { setTextIsSelectable(true); setPadding(0, ui.dp(2), 0, 0) },
+        )
     }
 
     /** The line that tells what the microphone waits for. */
@@ -739,7 +832,10 @@ class MainActivity : Activity() {
             chatStatus?.text = text
             if (text.isEmpty()) talkChanged()
         }
-        override fun notice(n: Notice) = addNotice(n)
+        override fun notice(n: Notice) {
+            addNotice(n)
+            if (Feed.readOnly(n.persona) && feedGen == readGen) showFeed()
+        }
         override fun noticeClosed(id: String) = removeNotice(id)
         override fun signedOut() = signOut("Your sign in ended. Sign in again.")
     }
