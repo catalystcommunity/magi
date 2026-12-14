@@ -33,9 +33,12 @@ func (r *Runner) accessFile(id string) string {
 }
 
 // egressProxy asks Magi how the sandbox of the step reaches the egress
-// proxy. nil means that the sandbox uses the host network: Magi has no
-// egress proxy for runners, or this sandbox kind cannot isolate the
-// network.
+// proxy. nil means that the sandbox uses the host network. That occurs
+// only when sandbox.allow_host_network is set: Magi has no egress proxy
+// for runners, or this sandbox kind cannot isolate the network. Without
+// the setting the step fails before a sandbox starts (fail closed), so
+// that a missing proxy does not give a task the network of the runner
+// machine with no sign.
 func (r *Runner) egressProxy(ctx context.Context, st magiapi.RunnerStep) (*magiapi.RunnerEgressProxy, error) {
 	// An error is an error, also a 404: a sandbox must not get the host
 	// network because Magi or a gateway did not answer well for a moment.
@@ -43,14 +46,28 @@ func (r *Runner) egressProxy(ctx context.Context, st magiapi.RunnerStep) (*magia
 	if err != nil {
 		return nil, fmt.Errorf("egress access: %w", err)
 	}
+	allow := r.Cfg.Sandbox.AllowHostNetwork
 	if res.Proxy == nil {
+		if !allow {
+			return nil, hostNetworkRefusal("Magi has no egress proxy for runners", "Set MAGI_EGRESS_PROXY on Magi")
+		}
 		return nil, nil
 	}
 	if !r.Boxes.CanProxy() {
+		if !allow {
+			return nil, hostNetworkRefusal("this sandbox kind (Seatbelt) shares the network of the runner machine and cannot use the egress proxy", "Use a task VM (sandbox.vm)")
+		}
 		r.Log.Warn("this sandbox kind shares the host network; the egress proxy is not used")
 		return nil, nil
 	}
 	return res.Proxy, nil
+}
+
+// hostNetworkRefusal is the error of a sandbox that would get the host
+// network, in the form of record 0005: what did not occur (why), the
+// rule, and what to do next (fix, or the setting).
+func hostNetworkRefusal(why, fix string) error {
+	return fmt.Errorf("the sandbox did not start: %s. A sandbox gets the network of the runner machine only when the runner configuration permits it. %s, or set sandbox.allow_host_network to true in the runner configuration", why, fix)
 }
 
 // startBox starts the sandbox of env, with the egress proxy when p is set.

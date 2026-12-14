@@ -279,6 +279,10 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   `curl -fsS -o /dev/null --max-time 20 https://proxy.golang.org/`. When it
   fails, the round does not start (outcome `environment`), and the task
   waits in step `blocked` with the output in `apprentice.error`.
+- `sandbox.allow_host_network` in the runner configuration lets a sandbox
+  use the network of the runner machine. Without it, the prepare step
+  fails before the sandbox starts when Magi has no egress proxy, or when
+  the sandbox kind cannot use the proxy (Seatbelt). The default is false.
 - A repository in `repos` can tell facts about itself, and the runner
   gives them to Magi in its hello (`repo_facts`):
   - `description`: what the repository is, in a sentence or two.
@@ -1167,7 +1171,9 @@ three parts in it:
 - **The runner route.** `RunnerService/egress-access` gives the runner
   that holds a step of a run the proxy user of that run (the run id, its
   credential, and the proxy CA). Without `MAGI_EGRESS_PROXY` it gives
-  nothing, and sandboxes use the network of the runner machine.
+  nothing, and the prepare step fails before the sandbox starts. A runner
+  whose configuration sets `sandbox.allow_host_network` starts the
+  sandbox on the network of the runner machine instead.
   `GET /runner/egress` (runner token) is an HTTP upgrade that becomes one
   TCP connection to the proxy port. The runner machine thus connects only
   to Magi.
@@ -1187,8 +1193,9 @@ proxy too (the transparent route, as in a task VM;
 `primitives/execution/README.md`). envd copies each connection to a unix
 socket, and the runner sends it through `/runner/egress`. envd
 listens on a unix socket in the state directory of the sandbox, not on a
-TCP port. Seatbelt (macOS) cannot isolate the network: a macOS runner
-does not use the proxy.
+TCP port. Seatbelt (macOS) cannot isolate the network: on a macOS runner
+with no task VM, the prepare step fails, unless the runner configuration
+sets `sandbox.allow_host_network`.
 
 ### Task VMs (Linux)
 
