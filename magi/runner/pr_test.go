@@ -60,9 +60,13 @@ func TestPRBody(t *testing.T) {
 			t.Errorf("body lacks %q:\n%s", want, b)
 		}
 	}
-	// The instructions, the summary, and the findings are sanitized.
-	b = prBody(map[string]string{"gate": GateCI, "instructions": "Ask @bo.", "apprentice.summary": "<b>Done</b>", "gate.findings": "![x](https://example.local/x.png)Fine."}, "run_x", "0123456789abcdef")
-	for _, want := range []string{"## Instructions\n\nAsk @\u200bbo.\n\n", "## Summary of the apprentice\n\n&lt;b>Done&lt;/b>\n\n", "## Checker\n\nFine.\n\n"} {
+	// The instructions, the summary, the findings, and the line for a change
+	// that edits its own check (a path in it can come from the apprentice)
+	// are sanitized.
+	b = prBody(map[string]string{"gate": GateCI, "instructions": "Ask @bo.", "apprentice.summary": "<b>Done</b>", "gate.findings": "![x](https://example.local/x.png)Fine.",
+		"check.own": "This change edits its own check: tools/@bo.sh. Check that the check is not weaker."}, "run_x", "0123456789abcdef")
+	for _, want := range []string{"## Instructions\n\nAsk @\u200bbo.\n\n", "## Summary of the apprentice\n\n&lt;b>Done&lt;/b>\n\n", "## Checker\n\nFine.\n\n",
+		"No person reviews it.\n\nThis change edits its own check: tools/@\u200bbo.sh. Check that the check is not weaker.\n\n## Instructions"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("body lacks %q:\n%s", want, b)
 		}

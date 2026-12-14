@@ -452,8 +452,9 @@ func TestWorkStepPassesTester(t *testing.T) {
 	}
 }
 
-// The model review gets the task with the earlier review comment, the base
-// of the change, and the review model; its summary is the hint.
+// The model review gets the task with the earlier review comment and the
+// line for a change that edits its own check, the base of the change, and
+// the review model; its summary is the hint.
 func TestModelReview(t *testing.T) {
 	// The fake echoes the task file as the summary.
 	python, path := fakeApprentice(t, `{"verdict": "revise", "summary": open([a for a in sys.argv if a.startswith('@')][0][1:]).read()}`)
@@ -462,8 +463,9 @@ func TestModelReview(t *testing.T) {
 	r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
 	a := magiapi.RunnerAssignment{Run: "run_r", Step: "check", Vars: map[string]string{"environment": "e", "workdir": "/work/repo",
 		"title": "Fix the notice", "instructions": "Say it once.", "base_commit": "abc123", "review.comment": "1. Add a test."}}
-	verdict, sum := r.modelReview(context.Background(), a)
-	want := "Fix the notice\n\nSay it once.\n\nThe review comment of the earlier round (each item must be done):\n1. Add a test."
+	own := "This change edits its own check: tools/check.sh. Check that the check is not weaker."
+	verdict, sum := r.modelReview(context.Background(), a, own)
+	want := "Fix the notice\n\nSay it once.\n\nThe review comment of the earlier round (each item must be done):\n1. Add a test.\n\n" + own
 	if verdict != "revise" || sum != want {
 		t.Errorf("modelReview = %q, %q", verdict, sum)
 	}
@@ -485,7 +487,7 @@ func TestModelReviewFailure(t *testing.T) {
 	r := &Runner{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	r.Cfg.StateDir = t.TempDir()
 	r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
-	verdict, sum := r.modelReview(context.Background(), magiapi.RunnerAssignment{Vars: map[string]string{}})
+	verdict, sum := r.modelReview(context.Background(), magiapi.RunnerAssignment{Vars: map[string]string{}}, "")
 	if verdict != "" || !strings.HasPrefix(sum, "The model review failed: ") {
 		t.Errorf("modelReview = %q, %q", verdict, sum)
 	}

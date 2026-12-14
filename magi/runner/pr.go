@@ -612,6 +612,11 @@ func prBody(vars map[string]string, run, commit string) string {
 	default:
 		b.WriteString("A change by a Magi apprentice. A person reviewed it in Magi, it passed the checks, and its release stayed healthy.\n\n")
 	}
+	// The check step wrote this line (ownCheck); a file path in it can come
+	// from the apprentice.
+	if v := sanitize(strings.TrimSpace(vars["check.own"])); v != "" {
+		fmt.Fprintf(&b, "%s\n\n", v)
+	}
 	if v := sanitize(strings.TrimSpace(vars["instructions"])); v != "" {
 		fmt.Fprintf(&b, "## Instructions\n\n%s\n\n", v)
 	}
