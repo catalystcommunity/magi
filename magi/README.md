@@ -268,6 +268,23 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   scope `magi:runner`). It can act only on a step that it holds a claim for.
   The queues come from run variables (`runner.${runner}.prepare`), so one
   workflow definition serves all runners.
+- Each step has claim loops. A loop claims one step, runs it, and then
+  claims the next one. The default is one loop for each step, so the
+  runner runs one step of each kind at a time. `loops` in the runner
+  configuration sets the number of loops of a step by its name:
+
+  ```json
+  "loops": {"work": 3, "check": 2}
+  ```
+
+  - Each loop obeys the same rules before a claim. For example, no loop
+    claims while the runner installs an update.
+  - A check (`tools/check.sh`) uses much CPU for 20 to 40 minutes. On a
+    machine with no free cores, two checks at the same time do not end
+    sooner, and each check takes longer. Set more check loops only on a
+    machine with free cores.
+  - A step name that the runner does not have, or a number less than 1,
+    is an error of the configuration. The runner does not start.
 - Each task gets a sandbox (`primitives/execution/sandbox`): a task VM
   (Cloud Hypervisor) on Linux when `sandbox.vm.kernel` is set, otherwise
   bubblewrap; Seatbelt (`sandbox-exec`) on macOS. The sandbox sees its work
@@ -963,8 +980,9 @@ models is then free for evals.
 - Then the steps are the same as after a round of the apprentice. A failed
   check gives the worker a new round. The local review model does not
   review the work of a worker: the checker does.
-- A runner runs one work step at a time by default. Set `"work_loops": 2`
-  to let the work step of a worker run while a work step of an eval runs.
+- A runner runs one work step at a time by default. Set `"loops": {"work":
+  2}` to let the work step of a worker run while a work step of an eval
+  runs. See `loops` in "Runners".
 - The sandbox of Codex (`workspace-write`) works in the view: its commands
   have no network and write only in the copy and in `/tmp`.
 

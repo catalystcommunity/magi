@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
+	sourceserver "github.com/catalystcommunity/magi/primitives/source/server"
 )
 
 // restartMagi is a Magi behind a gateway. While away is set for an
@@ -40,6 +42,9 @@ type restartMagi struct {
 	completeErr func(magiapi.RunnerCompleteRequest) error
 	claiming    chan struct{}
 	claim       func(context.Context) *magiapi.RunnerAssignment
+	// claimQueue, when set, answers a claim in the place of claim, with
+	// the queue of the claim.
+	claimQueue func(ctx context.Context, queue string) *magiapi.RunnerAssignment
 }
 
 func (f *restartMagi) setAway(op string, status int) {
@@ -80,7 +85,10 @@ func (f *restartMagi) Complete(_ context.Context, req magiapi.RunnerCompleteRequ
 	return magiapi.RunnerAck{Ok: true}, nil
 }
 
-func (f *restartMagi) Claim(ctx context.Context, _ magiapi.RunnerClaimRequest) (magiapi.RunnerClaimResponse, error) {
+func (f *restartMagi) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (magiapi.RunnerClaimResponse, error) {
+	if f.claimQueue != nil {
+		return magiapi.RunnerClaimResponse{Assignment: f.claimQueue(ctx, req.Queue)}, nil
+	}
 	if f.claim == nil {
 		return magiapi.RunnerClaimResponse{}, nil
 	}
@@ -728,6 +736,97 @@ func TestStopGivesBackAHeldStep(t *testing.T) {
 	r.loops.Wait()
 	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json")); len(left) != 0 {
 		t.Fatalf("claim files stay: %v", left)
+	}
+}
+
+// openClaims runs a runner with loops and gives the claims of its loops by
+// queue. Magi holds each claim open until the runner stops, so each loop
+// makes one claim. Want is the number of claims to wait for.
+func openClaims(t *testing.T, loops map[string]int, updating bool, want int) map[string]int {
+	t.Helper()
+	r, fake := restartRunner(t)
+	r.Cfg.Loops = loops
+	r.Cfg.NoRenew = true
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: filepath.Join(r.Cfg.StateDir, "envs")}}
+	r.Source = &sourceserver.Service{Dir: filepath.Join(r.Cfg.StateDir, "repos")}
+	r.updating.Store(updating)
+	var mu sync.Mutex
+	claims := map[string]int{}
+	count := func() (map[string]int, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, c := range claims {
+			n += c
+		}
+		return maps.Clone(claims), n
+	}
+	fake.claimQueue = func(ctx context.Context, queue string) *magiapi.RunnerAssignment {
+		mu.Lock()
+		claims[queue]++
+		mu.Unlock()
+		<-ctx.Done()
+		return nil
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- r.Run(ctx) }()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, n := count(); n >= want {
+			break
+		}
+	}
+	// A loop too many would claim in this time.
+	time.Sleep(300 * time.Millisecond)
+	got, _ := count()
+	stop()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the runner did not stop")
+	}
+	return got
+}
+
+// loops gives each step its number of claim loops, and each loop claims
+// at the same time: two check loops hold two check claims while the
+// machine has free cores.
+func TestLoopsOfEachStep(t *testing.T) {
+	queues := func(more map[string]int) map[string]int {
+		want := map[string]int{}
+		for _, step := range Steps {
+			want["runner.test."+step] = 1
+		}
+		for step, n := range more {
+			want["runner.test."+step] = n
+		}
+		return want
+	}
+	for _, c := range []struct {
+		name  string
+		loops map[string]int
+		want  map[string]int
+	}{
+		{"two check loops", map[string]int{"check": 2}, queues(map[string]int{"check": 2})},
+		{"default", nil, queues(nil)},
+		{"three work loops", map[string]int{"work": 3}, queues(map[string]int{"work": 3})},
+		{"work and check", map[string]int{"work": 3, "check": 2}, queues(map[string]int{"work": 3, "check": 2})},
+	} {
+		want := 0
+		for _, n := range c.want {
+			want += n
+		}
+		if got := openClaims(t, c.loops, false, want); !maps.Equal(got, c.want) {
+			t.Errorf("%s: claims %v, want %v", c.name, got, c.want)
+		}
+	}
+	// The rule before a claim holds for each loop: during an update no
+	// loop claims, also not the second check loop.
+	if got := openClaims(t, map[string]int{"check": 2}, true, 0); len(got) != 0 {
+		t.Errorf("claims during an update: %v", got)
 	}
 }
 

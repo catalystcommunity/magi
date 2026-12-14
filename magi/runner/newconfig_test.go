@@ -93,7 +93,7 @@ func TestNewConfigUsesTheRustOfTheRunnerTools(t *testing.T) {
 
 	// A configuration that exists stays as it is.
 	before, _ := os.ReadFile(path)
-	os.WriteFile(path, append(before[:len(before)-2], []byte(", \"work_loops\": 2}\n")...), 0o600)
+	os.WriteFile(path, append(before[:len(before)-2], []byte(", \"loops\": {\"work\": 2}}\n")...), 0o600)
 	changed, _ := os.ReadFile(path)
 	if wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "other", Home: home}); err != nil || wrote {
 		t.Fatalf("second write: %v %v", wrote, err)
