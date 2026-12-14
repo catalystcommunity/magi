@@ -161,7 +161,7 @@ How you work:
 
 func toolDefs() map[string]model.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		return map[string]any{"type": "object", "properties": props, "required": append([]string{}, req...)}
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	defs := map[string]model.Tool{}

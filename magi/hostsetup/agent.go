@@ -44,7 +44,8 @@ const MaxSteps = 24
 // Tools are the tools of the setup model.
 func Tools() []model.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		// A nil req marshals to null, which Gemini refuses.
+		return map[string]any{"type": "object", "properties": props, "required": append([]string{}, req...)}
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return []model.Tool{

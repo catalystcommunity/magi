@@ -179,6 +179,74 @@ func TestPlace(t *testing.T) {
 	}
 }
 
+// A fake of the Gemini endpoint refuses a tool whose "required" is null
+// (400, measured on 2026-12-13). The client sends an empty list in place of
+// each null list of a schema keyword, at each depth, and leaves the tool of
+// the caller as it is.
+func TestToolSchemaNullListsGoAsEmptyLists(t *testing.T) {
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		var body struct {
+			Tools []struct {
+				Function struct {
+					Parameters map[string]json.RawMessage `json:"parameters"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		json.Unmarshal(raw, &body)
+		for _, tl := range body.Tools {
+			if string(tl.Function.Parameters["required"]) == "null" {
+				w.WriteHeader(400)
+				w.Write([]byte(`[{"error":{"code":400,"message":"* GenerateContentRequest.tools[0].function_declarations[0].parameters.required: value at top-level must be a list"}}]`))
+				return
+			}
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	var none []string
+	params := map[string]any{"type": "object", "required": none, "properties": map[string]any{
+		"kind": map[string]any{"type": "string", "enum": none},
+		"size": map[string]any{"type": "integer", "maximum": 12, "anyOf": []map[string]any{{"oneOf": nil, "allOf": nil}}},
+	}}
+	c := &Client{BaseURL: srv.URL, Model: "gemini-4-hydrogen", HTTP: srv.Client(), Attempts: 1}
+	m, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, []Tool{{Name: "list_tasks", Parameters: params}}, 100)
+	if err != nil || m.Content != "ok" {
+		t.Fatalf("chat = %+v, %v; body %s", m, err, raw)
+	}
+	var body struct {
+		Tools []struct {
+			Function struct {
+				Parameters any `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || len(body.Tools) != 1 {
+		t.Fatalf("body %s: %v", raw, err)
+	}
+	want := map[string]any{"type": "object", "required": []any{}, "properties": map[string]any{
+		"kind": map[string]any{"type": "string", "enum": []any{}},
+		"size": map[string]any{"type": "integer", "maximum": 12.0, "anyOf": []any{map[string]any{"oneOf": []any{}, "allOf": []any{}}}},
+	}}
+	if got := body.Tools[0].Function.Parameters; !reflect.DeepEqual(got, want) {
+		t.Fatalf("parameters sent as %#v, want %#v", got, want)
+	}
+	if params["required"].([]string) != nil {
+		t.Fatalf("the tool of the caller changed: %v", params)
+	}
+	// The fake refuses a null "required": the test checks the fake as well
+	// as the client.
+	r, err := http.Post(srv.URL, "application/json", strings.NewReader(`{"tools":[{"function":{"parameters":{"required":null}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Fatalf("the fake took a null required: status %d", r.StatusCode)
+	}
+}
+
 // A fake of the Gemini endpoint: each tool call of its answer has
 // "extra_content" (the thought signature), and the next request must carry
 // it back unchanged, or the answer is 400 (measured on 2026-12-13). Unknown

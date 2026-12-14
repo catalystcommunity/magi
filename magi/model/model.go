@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -376,11 +377,56 @@ type response struct {
 func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool, maxTokens int) (Message, error) {
 	req := c.request(msgs, maxTokens)
 	for _, t := range tools {
+		params, err := noNullLists(t.Parameters)
+		if err != nil {
+			return Message{}, fmt.Errorf("model: parameters of tool %s: %w", t.Name, err)
+		}
 		req.Tools = append(req.Tools, map[string]any{"type": "function", "function": map[string]any{
-			"name": t.Name, "description": t.Description, "parameters": t.Parameters,
+			"name": t.Name, "description": t.Description, "parameters": params,
 		}})
 	}
 	return c.send(ctx, req)
+}
+
+// schemaLists are the JSON Schema keywords whose value is a list. A Go nil
+// slice marshals to null, and Gemini refuses a null list with 400 "value at
+// top-level must be a list" (seen on 2026-12-13 with "required": null).
+var schemaLists = []string{"required", "enum", "anyOf", "oneOf", "allOf"}
+
+// noNullLists gives the schema s as JSON in which each null value of
+// schemaLists is an empty list, at each depth: a property or an item is a
+// schema too. It works on a copy, because tool definitions are shared.
+func noNullLists(s map[string]any) (json.RawMessage, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	// Numbers stay as they are written (maxItems, minimum).
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	fillNullLists(v)
+	return json.Marshal(v)
+}
+
+func fillNullLists(v any) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			if x == nil && slices.Contains(schemaLists, k) {
+				v[k] = []any{}
+				continue
+			}
+			fillNullLists(x)
+		}
+	case []any:
+		for _, x := range v {
+			fillNullLists(x)
+		}
+	}
 }
 
 // ChatSchema is Chat with no tools, where the answer is JSON that agrees
