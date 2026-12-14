@@ -1044,6 +1044,53 @@ func TestRunnerStopKeepsTheWorkOfTheOutsideWorker(t *testing.T) {
 	}
 }
 
+// A waiting update gives back the work step of an outside worker that runs
+// too long (giveBackLong). The work of the copy goes to the work tree of
+// the task, and the next round of the worker gets the continue note of the
+// update before the resume note.
+func TestUpdateGivesBackTheOutsideWorkerWithItsWork(t *testing.T) {
+	r, vars, seen, fake := workerSetup(t, "printf 'kept\\n' > kept.txt\n: > \"$(dirname \"$0\")/ready\"\nsleep 600", 0, nil)
+	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c1", Attempt: 1, Vars: vars}
+	ended := make(chan struct{})
+	go func() {
+		r.handle(context.Background(), a, r.work)
+		close(ended)
+	}()
+	waitForFile(t, filepath.Join(filepath.Dir(seen), "ready"))
+	if n := r.giveBackLong(); n != 1 {
+		t.Fatalf("the update gave back %d steps, want 1", n)
+	}
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the step did not stop")
+	}
+	fake.mu.Lock()
+	completes := append([]magiapi.RunnerCompleteRequest{}, fake.completes...)
+	fake.mu.Unlock()
+	if len(completes) != 1 || completes[0].Outcome != gaveBack || completes[0].Step.Claim != "c1" {
+		t.Fatalf("results of the step: %+v; want it given back", completes)
+	}
+	env, wd := vars["environment"], vars["workdir"]
+	if b, err := r.readFile(context.Background(), env, wd+"/kept.txt", 1<<20); err != nil || string(b) != "kept\n" {
+		t.Fatalf("kept.txt in the task: %q, %v", b, err)
+	}
+
+	command, seen2 := fakeWorker(t, "printf 'more\\n' >> kept.txt", 0)
+	r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{Command: command, Writable: []string{filepath.Dir(seen2)}}}}
+	a.Claim, a.Attempt = "c2", 2
+	if res, err := r.work(context.Background(), a, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c2"}); err != nil || res.Outcome != "done" {
+		t.Fatalf("the next round: %+v, %v", res, err)
+	}
+	note := "Your earlier round stopped for an update of the runner after 0 minutes. The work tree has your changes so far; continue from them.\n\n"
+	if task, _ := os.ReadFile(seen2 + ".task"); !strings.Contains(string(task), note+resumeNote) {
+		t.Errorf("the task of the next round has no continue note:\n%s", task)
+	}
+	if b, err := r.readFile(context.Background(), env, wd+"/kept.txt", 1<<20); err != nil || string(b) != "kept\nmore\n" {
+		t.Errorf("kept.txt after the next round: %q, %v", b, err)
+	}
+}
+
 // waitForFile waits until the file p is there.
 func waitForFile(t *testing.T, p string) {
 	t.Helper()

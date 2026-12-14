@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,24 @@ rm -f "$i"`, 120000)
 const resumeNote = "THIS WORK STARTED BEFORE. The process of the work stopped (a part of the system started again), and this is the same task from its start. " +
 	"The files in the work directory have the work that was done until then. First read `git status` and the diff against the base commit to see what is there. " +
 	"Then do only what is missing, and finish. Do not do work a second time that the files have already.\n\n"
+
+// updateRecord tells that an update gave back an attempt of a step
+// (giveBackLong), after Minutes of work.
+type updateRecord struct {
+	Attempt uint64 `json:"attempt"`
+	Minutes int    `json:"minutes"`
+}
+
+// updateNote tells the worker of the attempt after one that an update
+// gave back that its round stopped for the update. It goes before
+// resumeNote. It is "" for each other attempt.
+func (r *Runner) updateNote(a magiapi.RunnerAssignment) string {
+	var u updateRecord
+	if !r.loadResume(a.Vars["environment"], "update-"+a.Step, &u) || u.Attempt+1 != a.Attempt {
+		return ""
+	}
+	return fmt.Sprintf("Your earlier round stopped for an update of the runner after %d minutes. The work tree has your changes so far; continue from them.\n\n", u.Minutes)
+}
 
 // earlierSteps gives the tool calls of a transcript of the apprentice, one
 // line for each, the last max of them. A file that is not there or that

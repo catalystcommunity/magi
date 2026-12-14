@@ -241,7 +241,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	instructions := a.Vars["instructions"]
 	if again(a) {
-		instructions = resumeNote + instructions
+		instructions = r.updateNote(a) + resumeNote + instructions
 	}
 	if plan != "" {
 		instructions += "\n\n" + planNote + plan

@@ -876,7 +876,11 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	}()
 	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = work, env
-	cmd.Stdin = strings.NewReader(workerTask(a, firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"])))
+	task := workerTask(a, firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]))
+	if n := r.updateNote(a); n != "" {
+		task = strings.Replace(task, resumeNote, n+resumeNote, 1)
+	}
+	cmd.Stdin = strings.NewReader(task)
 	stdout := &workerStream{}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = stdout, &stderr

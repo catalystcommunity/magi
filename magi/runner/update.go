@@ -25,7 +25,9 @@ import (
 //  2. The runner claims only the steps of the runs in flight (openClaim),
 //     and holds a step of a different run that a claim gives (hold). It
 //     waits until no step runs, gives the held steps back, downloads the package, checks its digest,
-//     unpacks it, and runs its self-test.
+//     unpacks it, and runs its self-test. A work or check step that still
+//     runs after updateGrace and updateStepWait is given back
+//     (giveBackLong).
 //  3. It starts the trial of the new release and exits with ExitRestart.
 //  4. The supervisor starts the new release. The new release marks itself
 //     healthy after its first hello. If it exits twice, or is not healthy
@@ -64,17 +66,26 @@ func (r *Runner) setUpdateError(version, reason string) {
 
 // status tells a person why the runner waits: an update that waits for
 // the runs whose steps run now. It is empty when the runner does not wait.
+// After a give-back of long steps it tells that too, also while the
+// update is in work.
 func (r *Runner) status() string {
 	r.claimMu.Lock()
-	n := len(r.running)
+	n, gave := len(r.running), r.updateGave
 	r.claimMu.Unlock()
-	if !r.updating.Load() || n == 0 {
+	if !r.updating.Load() {
 		return ""
 	}
-	if r.updateOverdue() {
-		return fmt.Sprintf("update waiting: %d runs in flight, no new steps", n)
+	if n == 0 {
+		return gave
 	}
-	return fmt.Sprintf("update waiting: %d runs in flight", n)
+	s := fmt.Sprintf("update waiting: %d runs in flight", n)
+	if r.updateOverdue() {
+		s += ", no new steps"
+	}
+	if gave != "" {
+		s += "; " + gave
+	}
+	return s
 }
 
 func (r *Runner) hello(ctx context.Context) (*magiapi.RunnerUpdate, error) {
@@ -143,13 +154,46 @@ var (
 	helloRetry = 3 * time.Second
 )
 
+// updateStepWait is how long an update waits for the steps that run after
+// updateGrace. Then it gives back each step of updateGivesBack that still
+// runs (giveBackLong), and the new release claims it again (decision
+// record 0004). An update waited for an hour for the work step of an
+// outside worker, and no other step started on the runner (dev,
+// 2026-12-14). A variable, so that a test can make it short.
+var updateStepWait = 15 * time.Minute
+
+// updateGivesBack are the steps that an update gives back after
+// updateStepWait. A work step keeps its environment and its work tree,
+// and its next round goes on from them (updateNote). A check runs again
+// from its start: its result is the same. The update waits for the other
+// steps: a merge, a publish, a release, or a deploy is short, and a stop
+// in its middle is a risk.
+var updateGivesBack = map[string]bool{"work": true, "investigate": true, "check": true}
+
+// giveBackLong ends each step that runs of updateGivesBack: handle gives
+// it back. It gives the number of these steps.
+func (r *Runner) giveBackLong() int {
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	n := 0
+	for claim, giveBack := range r.givable {
+		giveBack()
+		delete(r.givable, claim)
+		n++
+	}
+	return n
+}
+
 // update installs release u as a trial. On success the caller restarts.
 func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 	r.Log.Info("update: waiting until no step runs", "version", u.Version)
+	r.claimMu.Lock()
+	r.updateGave = ""
+	r.claimMu.Unlock()
 	// The open claims, and not the count of steps: a claim that a loop sent
 	// before the update started can give a step after a look at the steps.
 	// The steps of the runs in flight start in this wait (openClaim).
-	for said := ""; ; sleep(ctx, time.Second) {
+	for said, gave := "", 0; ; sleep(ctx, time.Second) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -158,6 +202,18 @@ func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 		r.claimMu.Unlock()
 		if idle {
 			break
+		}
+		// Each look: a claim that was open at the deadline can give a
+		// step after it.
+		if since := r.updateSince.Load(); since != 0 && time.Since(time.Unix(0, since)) > updateGrace+updateStepWait {
+			if n := r.giveBackLong(); n > 0 {
+				gave += n
+				msg := fmt.Sprintf("update: gave back %d long steps after %d minutes", gave, int(time.Since(time.Unix(0, since)).Minutes()))
+				r.claimMu.Lock()
+				r.updateGave = msg
+				r.claimMu.Unlock()
+				r.Log.Info(msg, "version", u.Version)
+			}
 		}
 		if s := r.status(); s != "" && s != said {
 			r.Log.Info(s, "version", u.Version)

@@ -469,6 +469,11 @@ type Runner struct {
 	// updateSince is the start of the update wait (UnixNano), for
 	// updateGrace.
 	updateSince atomic.Int64
+	// givable are the running steps that a waiting update can give back
+	// (updateGivesBack), by claim: the end of each step. claimMu guards it
+	// and updateGave, the line of the status that tells the give-back.
+	givable    map[string]context.CancelFunc
+	updateGave string
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
 	// heartbeatEvery replaces the time between two heartbeats in a test.
@@ -784,7 +789,24 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 	// gives the step back at once (giveBackOld).
 	forget := r.keepClaim(st)
 	defer forget()
-	hctx, stop := context.WithCancel(ctx)
+	// An update that waits too long ends gctx of a long step
+	// (giveBackLong): the step is given back as at a stop of the runner.
+	gctx, giveBack := context.WithCancel(ctx)
+	defer giveBack()
+	if updateGivesBack[a.Step] {
+		r.claimMu.Lock()
+		if r.givable == nil {
+			r.givable = map[string]context.CancelFunc{}
+		}
+		r.givable[a.Claim] = giveBack
+		r.claimMu.Unlock()
+		defer func() {
+			r.claimMu.Lock()
+			delete(r.givable, a.Claim)
+			r.claimMu.Unlock()
+		}()
+	}
+	hctx, stop := context.WithCancel(gctx)
 	defer stop()
 	hctx, asked := withStopAsk(hctx)
 	every := r.heartbeatEvery
@@ -819,19 +841,28 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 		}
 	}()
 	log.Info("step started")
+	start := time.Now()
 	res, err := h(hctx, a, st)
-	if ctx.Err() != nil {
-		// The runner stops. The step is not done and did not fail: give it
-		// back, so that the next start of the runner gets it at once. A
-		// step that ends at this same moment is given back too: what it
-		// gives can be the result of the stop and not of the work.
+	if gctx.Err() != nil {
+		// The runner stops, or an update gives the step back. The step is
+		// not done and did not fail: give it back, so that the next start
+		// of the runner gets it at once. A step that ends at this same
+		// moment is given back too: what it gives can be the result of the
+		// stop and not of the work.
+		why := "stopped before the step finished"
+		if ctx.Err() == nil {
+			why = "an update ended the step before it finished"
+			// The record is there before Magi offers the step again: the
+			// next round of a work step tells the worker (updateNote).
+			r.saveResume(a.Vars["environment"], "update-"+a.Step, updateRecord{Attempt: a.Attempt, Minutes: int(time.Since(start).Minutes())})
+		}
 		bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
 		defer done()
 		if _, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack}); err != nil {
-			log.Warn("stopped before the step finished; could not give the step back, so its lease will expire", "err", err)
+			log.Warn(why+"; could not give the step back, so its lease will expire", "err", err)
 			return
 		}
-		log.Warn("stopped before the step finished; gave the step back")
+		log.Warn(why + "; gave the step back")
 		return
 	}
 	if hctx.Err() != nil {
