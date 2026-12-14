@@ -481,14 +481,14 @@ func (s *Store) Timeline(ctx context.Context, w Who, entity string, from, to uin
 	args = []any{from, to, entity}
 	out.Changes, err = collect(ctx, s.DB, scanChange, `SELECT `+changeCols+` FROM changes h WHERE h.at_ms >= $1 AND h.at_ms < $2
 		AND ($3 = '' OR h.record = $3 OR h.record IN (SELECT id FROM claims WHERE subject = $3 OR object = $3)) AND `+access(w, "h", true, &args)+
-		fmt.Sprintf(` ORDER BY h.at_ms LIMIT %d`, limit), args...)
+		fmt.Sprintf(` ORDER BY h.at_ms, h.seq LIMIT %d`, limit), args...)
 	return out, err
 }
 
 // History gives the changes of a record. The caller must own it.
 func (s *Store) History(ctx context.Context, w Who, id string) ([]api.Change, error) {
 	args := []any{id}
-	return collect(ctx, s.DB, scanChange, `SELECT `+changeCols+` FROM changes h WHERE h.record = $1 AND `+access(w, "h", true, &args)+` ORDER BY h.at_ms, h.id`, args...)
+	return collect(ctx, s.DB, scanChange, `SELECT `+changeCols+` FROM changes h WHERE h.record = $1 AND `+access(w, "h", true, &args)+` ORDER BY h.at_ms, h.seq`, args...)
 }
 
 // Get gives one visible record of any type.

@@ -95,6 +95,23 @@ time, the reason, the old value, and the utterance of the request. A normal
 query does not read the history. The history answers "why did you think
 that?".
 
+Each row of the history also has these fields:
+
+- `via`: the service that acted for the person (`act_for`).
+- `origin`: a JSON object from the request that tells where the write came
+  from. Magi gives the persona, the tool, the utterance, the run, and the
+  caller (`by`, for example `note-taker`). The limit is 2048 bytes.
+- `undoes`: the change that this change reverts. An unmerge gives its
+  merge.
+
+A put that changes an existing record writes an `edit` row with the old
+and the new values of the changed fields: `put-entity`, `record-episode`
+with an `id`, `link-evidence`, and `put-group`. The same put again changes
+no field and writes no row. The `before` of a retraction keeps the status
+of each record that it retracted, because an entity takes current and ended
+claims with it. An erase keeps no statuses. The `before` of an update keeps
+the old `valid_to_ms`.
+
 ## Access
 
 - Each record has `owners` and `readers`. An item is a subject (`user:...`)

@@ -318,7 +318,7 @@ func (m *Service) Remember(ctx context.Context, req magiapi.RememberRequest) (ma
 	if err != nil {
 		return magiapi.RememberResponse{}, err
 	}
-	sctx := m.S.AsService(ctx)
+	sctx := m.S.AsService(apiOrigin(ctx, "remember"))
 	f := fact{subject: req.Subject, subjectKind: deref(req.SubjectKind), relation: req.Relation, object: deref(req.Object), objectKind: deref(req.ObjectKind),
 		value: deref(req.Value), summary: deref(req.Summary), also: req.Also != nil && *req.Also}
 	c, note, err := m.S.remember(sctx, caller.Subject, caller.Name, f, true, nil)
@@ -347,7 +347,7 @@ func (m *Service) ChangeKnowledge(ctx context.Context, req magiapi.ChangeKnowled
 	if err != nil {
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}
-	sctx := m.S.AsService(ctx)
+	sctx := m.S.AsService(apiOrigin(ctx, "change-knowledge"))
 	r, err := m.S.changeRecord(sctx, caller.Subject, caller.Name, req.Id, req.Operation, deref(req.Field), deref(req.Value), deref(req.Reason),
 		req.Erase != nil && *req.Erase, nil)
 	if err != nil {
@@ -364,8 +364,9 @@ func (m *Service) MergeKnowledge(ctx context.Context, req magiapi.MergeKnowledge
 	if err != nil {
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}
-	sctx := m.S.AsService(ctx)
-	c, err := m.S.Knowledge.Merge(sctx, knowledgeapi.MergeRequest{Keep: req.Keep, Merge: req.Merge, Reason: req.Reason, ActFor: &caller.Subject})
+	sctx := m.S.AsService(apiOrigin(ctx, "merge-knowledge"))
+	c, err := m.S.Knowledge.Merge(sctx, knowledgeapi.MergeRequest{Keep: req.Keep, Merge: req.Merge, Reason: req.Reason, ActFor: &caller.Subject,
+		Origin: knowledgeOrigin(sctx)})
 	if err != nil {
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}
@@ -378,7 +379,8 @@ func (m *Service) UnmergeKnowledge(ctx context.Context, req magiapi.UnmergeKnowl
 	if err != nil {
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}
-	c, err := m.S.Knowledge.Unmerge(m.S.AsService(ctx), knowledgeapi.UnmergeRequest{Change: req.Change, ActFor: &caller.Subject})
+	c, err := m.S.Knowledge.Unmerge(m.S.AsService(ctx), knowledgeapi.UnmergeRequest{Change: req.Change, ActFor: &caller.Subject,
+		Origin: knowledgeOrigin(apiOrigin(ctx, "unmerge-knowledge"))})
 	if err != nil {
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}

@@ -9,10 +9,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -33,6 +35,9 @@ const (
 	maxLong      = 64 << 10
 	maxProps     = 256
 	maxList      = 256
+	// maxOrigin is the most bytes of the origin of a write: a few names and
+	// ids, not content.
+	maxOrigin = 2048
 )
 
 // Service implements api.KnowledgeService.
@@ -51,18 +56,48 @@ func (s *Service) who(ctx context.Context, actFor *string) (store.Who, error) {
 	if err != nil {
 		return store.Who{}, err
 	}
-	subject := p.Subject
+	subject, via := p.Subject, ""
 	if actFor != nil && *actFor != "" && *actFor != p.Subject {
 		if !p.Has(ScopeActAs) && !p.Has(ScopeAdmin) {
 			return store.Who{}, rpc.Denied("acting for another subject needs %s", ScopeActAs)
 		}
-		subject = *actFor
+		subject, via = *actFor, p.Subject
 	}
 	ps, err := s.Store.Principals(ctx, subject)
 	if err != nil {
 		return store.Who{}, err
 	}
-	return store.Who{Subject: subject, Principals: ps, All: p.Has(ScopeAdmin)}, nil
+	return store.Who{Subject: subject, Principals: ps, All: p.Has(ScopeAdmin), Via: via}, nil
+}
+
+// writer is who for a write with the origin of the request. The history
+// keeps the origin.
+func (s *Service) writer(ctx context.Context, actFor, origin *string) (store.Who, error) {
+	if err := checkOrigin(origin); err != nil {
+		return store.Who{}, err
+	}
+	w, err := s.who(ctx, actFor)
+	w.Origin = origin
+	return w, err
+}
+
+// checkOrigin accepts a JSON object of at most maxOrigin bytes. PostgreSQL
+// keeps it as jsonb, which has no NUL character.
+func checkOrigin(v *string) error {
+	if v == nil {
+		return nil
+	}
+	if len(*v) > maxOrigin {
+		return rpc.Invalid("origin is longer than %d bytes", maxOrigin)
+	}
+	var o any
+	if !utf8.ValidString(*v) || strings.Contains(*v, `\u0000`) || json.Unmarshal([]byte(*v), &o) != nil {
+		return rpc.Invalid("origin must be a JSON object")
+	}
+	if _, ok := o.(map[string]any); !ok {
+		return rpc.Invalid("origin must be a JSON object")
+	}
+	return nil
 }
 
 // readWho is who for a read. With all, the caller reads the records of
@@ -211,7 +246,7 @@ func limit(v *uint64) int {
 }
 
 func (s *Service) PutEntity(ctx context.Context, req api.PutEntityRequest) (api.Entity, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Entity{}, err
 	}
@@ -235,7 +270,7 @@ func (s *Service) PutEntity(ctx context.Context, req api.PutEntityRequest) (api.
 }
 
 func (s *Service) Self(ctx context.Context, req api.SelfRequest) (api.Entity, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Entity{}, err
 	}
@@ -251,7 +286,7 @@ func (s *Service) Self(ctx context.Context, req api.SelfRequest) (api.Entity, er
 }
 
 func (s *Service) Assert(ctx context.Context, req api.AssertRequest) (api.Claim, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Claim{}, err
 	}
@@ -291,7 +326,7 @@ func (s *Service) Assert(ctx context.Context, req api.AssertRequest) (api.Claim,
 }
 
 func (s *Service) Change(ctx context.Context, req api.ChangeRequest) (api.ChangeResponse, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.ChangeResponse{}, err
 	}
@@ -312,7 +347,7 @@ func (s *Service) Change(ctx context.Context, req api.ChangeRequest) (api.Change
 }
 
 func (s *Service) Merge(ctx context.Context, req api.MergeRequest) (api.Change, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Change{}, err
 	}
@@ -324,7 +359,7 @@ func (s *Service) Merge(ctx context.Context, req api.MergeRequest) (api.Change, 
 }
 
 func (s *Service) Unmerge(ctx context.Context, req api.UnmergeRequest) (api.Change, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Change{}, err
 	}
@@ -336,7 +371,7 @@ func (s *Service) Unmerge(ctx context.Context, req api.UnmergeRequest) (api.Chan
 }
 
 func (s *Service) RecordEpisode(ctx context.Context, req api.RecordEpisodeRequest) (api.Episode, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Episode{}, err
 	}
@@ -370,7 +405,7 @@ func (s *Service) RecordEpisode(ctx context.Context, req api.RecordEpisodeReques
 var procedureStatus = []string{"draft", "approved"}
 
 func (s *Service) PutProcedure(ctx context.Context, req api.PutProcedureRequest) (api.Procedure, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Procedure{}, err
 	}
@@ -398,7 +433,7 @@ func (s *Service) PutProcedure(ctx context.Context, req api.PutProcedureRequest)
 var stances = []string{"supports", "contradicts", "mentions"}
 
 func (s *Service) LinkEvidence(ctx context.Context, req api.LinkEvidenceRequest) (api.Evidence, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Evidence{}, err
 	}
@@ -417,7 +452,7 @@ func (s *Service) LinkEvidence(ctx context.Context, req api.LinkEvidenceRequest)
 }
 
 func (s *Service) Dispute(ctx context.Context, req api.DisputeRequest) (api.Dispute, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Dispute{}, err
 	}
@@ -454,7 +489,7 @@ func (s *Service) ListDisputes(ctx context.Context, req api.ListDisputesRequest)
 }
 
 func (s *Service) PutGroup(ctx context.Context, req api.PutGroupRequest) (api.Group, error) {
-	w, err := s.who(ctx, req.ActFor)
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Group{}, err
 	}

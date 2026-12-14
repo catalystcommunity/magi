@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -45,11 +46,16 @@ type Store struct {
 
 // Who is the caller of an operation. Subject is the actor in the history.
 // Principals are the subject and the groups that it is a member of. All
-// permits every record (knowledge:admin).
+// permits every record (knowledge:admin). Via is the caller that acts for
+// Subject (act_for), and Origin is the JSON object of the write request:
+// the history keeps both, so that it tells which service and which turn
+// made a change for a person.
 type Who struct {
 	Subject    string
 	Principals []string
 	All        bool
+	Via        string
+	Origin     *string
 }
 
 type querier interface {
@@ -238,9 +244,21 @@ func (s *Store) change(ctx context.Context, tx querier, record, op string, w Who
 	if after != nil {
 		a = jsonText(after)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO changes (id, record, operation, actor, reason, before, after, utterance, owners, at_ms)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, record, op, w.Subject, reason, b, a, utterance, owners, at)
+	_, err := tx.Exec(ctx, `INSERT INTO changes (id, record, operation, actor, via, reason, before, after, utterance, origin, owners, at_ms)
+		VALUES ($1, $2, $3, $4, nullif($5, ''), $6, $7, $8, $9, $10::jsonb, $11, $12)`, id, record, op, w.Subject, w.Via, reason, b, a, utterance, w.Origin, owners, at)
 	return id, at, err
+}
+
+// edits returns the fields of after that differ from before, with the old
+// and the new values. A put that changes no field gives no history row.
+func edits(before, after map[string]any) (map[string]any, map[string]any) {
+	b, a := map[string]any{}, map[string]any{}
+	for k, v := range after {
+		if !reflect.DeepEqual(before[k], v) {
+			b[k], a[k] = before[k], v
+		}
+	}
+	return b, a
 }
 
 // TypeOf returns the record type of id: entity, claim, episode, procedure,

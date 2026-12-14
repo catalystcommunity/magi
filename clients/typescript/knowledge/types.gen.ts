@@ -133,19 +133,29 @@ export interface Evidence {
 }
 
 /**
- * One change of a record. operation is "create", "fix", "update",
- * "retract", "merge", "unmerge", or "dispute". before and after are JSON
- * text of the changed fields; an erased retraction keeps neither.
+ * One change of a record. operation is "create", "edit", "fix",
+ * "update", "retract", "merge", "unmerge", or "dispute". "edit" is a
+ * put-entity, a record-episode, a link-evidence, or a put-group that
+ * changed a field of an existing record. before and after are JSON text of
+ * the changed fields; an erased retraction keeps neither. The before of a
+ * retraction has the statuses of the retracted records. actor is the
+ * subject that the change is for. via is the caller that acted for the
+ * actor (act_for). origin is the JSON object of the write request.
+ * undoes is the change that this change reverts (an unmerge gives its
+ * merge).
  */
 export interface Change {
   id: string;
   record: string;
   operation: string;
   actor: string;
+  via?: string;
   reason?: string;
   before?: string;
   after?: string;
   utterance?: string;
+  origin?: string;
+  undoes?: string;
   atMs: number;
 }
 
@@ -190,6 +200,7 @@ export interface PutEntityRequest {
   readers?: string[];
   confidence?: number;
   actFor?: string;
+  origin?: string;
   utterance?: string;
 }
 
@@ -199,6 +210,7 @@ export interface PutEntityRequest {
 export interface SelfRequest {
   label?: string;
   actFor?: string;
+  origin?: string;
 }
 
 /**
@@ -220,6 +232,7 @@ export interface AssertRequest {
   owners?: string[];
   readers?: string[];
   actFor?: string;
+  origin?: string;
   utterance?: string;
 }
 
@@ -243,6 +256,7 @@ export interface ChangeRequest {
   erase?: boolean;
   reason?: string;
   actFor?: string;
+  origin?: string;
   utterance?: string;
 }
 
@@ -265,11 +279,13 @@ export interface MergeRequest {
   reason?: string;
   actFor?: string;
   utterance?: string;
+  origin?: string;
 }
 
 export interface UnmergeRequest {
   change: string;
   actFor?: string;
+  origin?: string;
 }
 
 /**
@@ -292,6 +308,7 @@ export interface RecordEpisodeRequest {
   owners?: string[];
   readers?: string[];
   actFor?: string;
+  origin?: string;
 }
 
 export interface PutProcedureRequest {
@@ -305,6 +322,7 @@ export interface PutProcedureRequest {
   owners?: string[];
   readers?: string[];
   actFor?: string;
+  origin?: string;
   reason?: string;
 }
 
@@ -314,6 +332,7 @@ export interface LinkEvidenceRequest {
   stance?: string;
   note?: string;
   actFor?: string;
+  origin?: string;
 }
 
 /**
@@ -324,6 +343,7 @@ export interface DisputeRequest {
   reason: string;
   proposed?: string;
   actFor?: string;
+  origin?: string;
 }
 
 /**
@@ -352,6 +372,7 @@ export interface PutGroupRequest {
   members: string[];
   owners?: string[];
   actFor?: string;
+  origin?: string;
 }
 
 /**

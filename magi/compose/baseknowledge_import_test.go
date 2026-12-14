@@ -105,7 +105,7 @@ func (f *fakeKnowledge) Search(_ context.Context, r knowledgeapi.SearchRequest) 
 // transport, and a client that speaks for the magi service. The log goes to
 // buf as JSON, as in magi-server, so that a test can read the counts of the
 // import.
-func lessonRepoSystem(t *testing.T, f *fakeKnowledge, buf *strings.Builder) *System {
+func lessonRepoSystem(t *testing.T, f knowledgeapi.KnowledgeService, buf *strings.Builder) *System {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}

@@ -216,14 +216,7 @@ func (s *Store) PutEntity(ctx context.Context, w Who, in EntityInput) (api.Entit
 			sys, loc, xctx = &in.External.System, &in.External.Locator, in.External.Context
 		}
 		if id != "" {
-			_, err = tx.Exec(ctx, `UPDATE entities SET
-				kind = CASE WHEN kind = 'thing' THEN $2 ELSE kind END,
-				aliases = ARRAY(SELECT DISTINCT a FROM unnest(aliases || $3::text[]) a WHERE lower(a) <> lower(label)),
-				summary = CASE WHEN summary = '' THEN coalesce($4, '') ELSE summary END,
-				properties = coalesce($5::jsonb, '{}') || properties,
-				ext_system = coalesce(ext_system, $6), ext_locator = coalesce(ext_locator, $7), ext_context = coalesce(ext_context, $8),
-				readers = ARRAY(SELECT DISTINCT r FROM unnest(readers || $9::text[]) r ORDER BY r),
-				updated_ms = $10 WHERE id = $1`, id, in.Kind, nonNil(in.Aliases), in.Summary, props, sys, loc, xctx, in.Readers, now)
+			err = s.editEntity(ctx, tx, w, id, in, props, sys, loc, xctx, now)
 		} else {
 			id = NewID("ent_")
 			conf := 1.0
@@ -250,6 +243,55 @@ func (s *Store) PutEntity(ctx context.Context, w Who, in EntityInput) (api.Entit
 		return err
 	})
 	return out, notFound(err)
+}
+
+// entityFields are the fields of an entity that a put can change in place.
+const entityFields = `kind, aliases, summary, properties, ext_system, ext_locator, ext_context, readers`
+
+func scanEntityFields(r pgx.Row) (map[string]any, error) {
+	var kind, summary string
+	var aliases, readers []string
+	var props map[string]string
+	var sys, loc, xctx *string
+	if err := r.Scan(&kind, &aliases, &summary, &props, &sys, &loc, &xctx, &readers); err != nil {
+		return nil, err
+	}
+	var ext map[string]any
+	if sys != nil {
+		ext = map[string]any{"system": sys, "locator": loc, "context": xctx}
+	}
+	return map[string]any{"kind": kind, "aliases": Set(aliases), "summary": summary, "properties": props, "external": ext, "readers": Set(readers)}, nil
+}
+
+// editEntity adds the new aliases, readers, and absent fields of in to
+// entity id. It writes an "edit" row to the history only when a field
+// changed, so that the same put again leaves no trace.
+func (s *Store) editEntity(ctx context.Context, tx pgx.Tx, w Who, id string, in EntityInput, props any, sys, loc, xctx *string, now uint64) error {
+	before, err := scanEntityFields(tx.QueryRow(ctx, `SELECT `+entityFields+` FROM entities WHERE id = $1`, id))
+	if err != nil {
+		return err
+	}
+	after, err := scanEntityFields(tx.QueryRow(ctx, `UPDATE entities SET
+		kind = CASE WHEN kind = 'thing' THEN $2 ELSE kind END,
+		aliases = ARRAY(SELECT DISTINCT a FROM unnest(aliases || $3::text[]) a WHERE lower(a) <> lower(label) ORDER BY a),
+		summary = CASE WHEN summary = '' THEN coalesce($4, '') ELSE summary END,
+		properties = coalesce($5::jsonb, '{}') || properties,
+		ext_system = coalesce(ext_system, $6), ext_locator = coalesce(ext_locator, $7), ext_context = coalesce(ext_context, $8),
+		readers = ARRAY(SELECT DISTINCT r FROM unnest(readers || $9::text[]) r ORDER BY r)
+		WHERE id = $1 RETURNING `+entityFields, id, in.Kind, nonNil(in.Aliases), in.Summary, props, sys, loc, xctx, in.Readers))
+	if err != nil {
+		return err
+	}
+	b, a := edits(before, after)
+	if len(a) == 0 {
+		return nil
+	}
+	var owners []string
+	if err := tx.QueryRow(ctx, `UPDATE entities SET updated_ms = $2 WHERE id = $1 RETURNING owners`, id, now).Scan(&owners); err != nil {
+		return err
+	}
+	_, _, err = s.change(ctx, tx, id, "edit", w, owners, nil, in.Utterance, b, a)
+	return err
 }
 
 func nonNil(v []string) []string {
@@ -362,16 +404,53 @@ func (s *Store) addEvidence(ctx context.Context, tx querier, subject string, own
 	return err
 }
 
-// LinkEvidence adds or changes evidence of a record that w owns.
+// LinkEvidence adds or changes evidence of a record that w owns. New
+// evidence writes a "create" row to the history, and a change of existing
+// evidence an "edit" row. The same link again writes no row.
 func (s *Store) LinkEvidence(ctx context.Context, w Who, subject string, r api.Ref, stance string, note *string) (api.Evidence, error) {
-	owners, _, gone, err := s.ownersOf(ctx, s.DB, subject)
-	if err != nil || gone || !w.owns(owners) {
-		return api.Evidence{}, ErrNotFound
-	}
-	if err := s.addEvidence(ctx, s.DB, subject, owners, r, stance, note); err != nil {
-		return api.Evidence{}, err
-	}
-	return scanEvidence(s.DB.QueryRow(ctx, `SELECT `+evidenceCols+` FROM evidence v WHERE subject = $1 AND ref_kind = $2 AND ref = $3`, subject, r.Kind, r.Ref))
+	var out api.Evidence
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		owners, _, gone, err := s.ownersOf(ctx, tx, subject)
+		if err != nil || gone || !w.owns(owners) {
+			return ErrNotFound
+		}
+		fields := func() (map[string]any, error) {
+			var st string
+			var n *string
+			var retracted bool
+			err := tx.QueryRow(ctx, `SELECT stance, note, retracted FROM evidence WHERE subject = $1 AND ref_kind = $2 AND ref = $3 FOR UPDATE`,
+				subject, r.Kind, r.Ref).Scan(&st, &n, &retracted)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"stance": st, "note": n, "retracted": retracted}, nil
+		}
+		before, err := fields()
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := s.addEvidence(ctx, tx, subject, owners, r, stance, note); err != nil {
+			return err
+		}
+		if out, err = scanEvidence(tx.QueryRow(ctx, `SELECT `+evidenceCols+` FROM evidence v WHERE subject = $1 AND ref_kind = $2 AND ref = $3`,
+			subject, r.Kind, r.Ref)); err != nil {
+			return err
+		}
+		if before == nil {
+			_, _, err = s.change(ctx, tx, out.Id, "create", w, owners, nil, nil, nil,
+				map[string]any{"subject": subject, "ref": r, "stance": stance, "note": note})
+			return err
+		}
+		after, err := fields()
+		if err != nil {
+			return err
+		}
+		if b, a := edits(before, after); len(a) > 0 {
+			_, _, err = s.change(ctx, tx, out.Id, "edit", w, owners, nil, nil, b, a)
+		}
+		return err
+	})
+	return out, notFound(err)
 }
 
 // EpisodeInput is a validated record-episode request. With ID, the episode
@@ -400,17 +479,7 @@ func (s *Store) RecordEpisode(ctx context.Context, w Who, in EpisodeInput) (api.
 	id := in.ID
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if id != "" {
-			args := []any{id, in.Title, in.Summary, in.Ended, in.Outcome, in.Procedure, nonNil(in.Participants), nonNil(in.Entities), rb, now}
-			tag, err := tx.Exec(ctx, `UPDATE episodes p SET title = coalesce(nullif($2::text, ''), title), summary = coalesce($3::text, summary),
-				ended_ms = coalesce($4, ended_ms), outcome = coalesce($5, outcome), procedure = coalesce($6, procedure),
-				participants = ARRAY(SELECT DISTINCT x FROM unnest(participants || $7::text[]) x),
-				entities = ARRAY(SELECT DISTINCT x FROM unnest(entities || $8::text[]) x),
-				refs = refs || $9::jsonb, search_text = concat_ws(' ', kind, coalesce(nullif($2, ''), title), coalesce($3, summary)), updated_ms = $10
-				WHERE id = $1 AND status = 'current' AND `+access(w, "p", true, &args), args...)
-			if err == nil && tag.RowsAffected() == 0 {
-				return ErrNotFound
-			}
-			return err
+			return s.editEpisode(ctx, tx, w, id, in, rb, now)
 		}
 		if in.Key != "" {
 			// A caller that stopped before it got the answer sends the
@@ -445,6 +514,62 @@ func (s *Store) RecordEpisode(ctx context.Context, w Who, in EpisodeInput) (api.
 		return api.Episode{}, notFound(err)
 	}
 	return s.Episode(ctx, s.DB, Who{All: true}, id)
+}
+
+// episodeFields are the fields of an episode that record-episode with an
+// id can change.
+const episodeFields = `title, summary, ended_ms, outcome, procedure, participants, entities, refs`
+
+func scanEpisodeFields(r pgx.Row) (map[string]any, []string, error) {
+	var title, summary string
+	var ended *uint64
+	var outcome, procedure *string
+	var participants, entities, owners []string
+	var refs []byte
+	if err := r.Scan(&title, &summary, &ended, &outcome, &procedure, &participants, &entities, &refs, &owners); err != nil {
+		return nil, nil, err
+	}
+	rs := []api.Ref{}
+	if err := json.Unmarshal(refs, &rs); err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{"title": title, "summary": summary, "ended_ms": ended, "outcome": outcome, "procedure": procedure,
+		"participants": Set(participants), "entities": Set(entities), "refs": rs}, owners, nil
+}
+
+// editEpisode changes episode id: the given fields replace the stored
+// ones, and the lists take the new items. It writes an "edit" row to the
+// history only when a field changed.
+func (s *Store) editEpisode(ctx context.Context, tx pgx.Tx, w Who, id string, in EpisodeInput, refs []byte, now uint64) error {
+	args := []any{id}
+	before, owners, err := scanEpisodeFields(tx.QueryRow(ctx, `SELECT `+episodeFields+`, owners FROM episodes p
+		WHERE id = $1 AND status = 'current' AND `+access(w, "p", true, &args)+` FOR UPDATE`, args...))
+	if err != nil {
+		return notFound(err)
+	}
+	// A ref that the episode has is not added again: a second request with
+	// the same refs changes nothing.
+	after, _, err := scanEpisodeFields(tx.QueryRow(ctx, `UPDATE episodes SET title = coalesce(nullif($2::text, ''), title), summary = coalesce($3::text, summary),
+		ended_ms = coalesce($4, ended_ms), outcome = coalesce($5, outcome), procedure = coalesce($6, procedure),
+		participants = ARRAY(SELECT DISTINCT x FROM unnest(participants || $7::text[]) x ORDER BY x),
+		entities = ARRAY(SELECT DISTINCT x FROM unnest(entities || $8::text[]) x ORDER BY x),
+		refs = refs || (SELECT coalesce(jsonb_agg(r ORDER BY n), '[]') FROM jsonb_array_elements($9::jsonb) WITH ORDINALITY x(r, n)
+			WHERE NOT refs @> jsonb_build_array(r)),
+		search_text = concat_ws(' ', kind, coalesce(nullif($2, ''), title), coalesce($3, summary))
+		WHERE id = $1 RETURNING `+episodeFields+`, owners`,
+		id, in.Title, in.Summary, in.Ended, in.Outcome, in.Procedure, nonNil(in.Participants), nonNil(in.Entities), refs))
+	if err != nil {
+		return err
+	}
+	b, a := edits(before, after)
+	if len(a) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE episodes SET updated_ms = $2 WHERE id = $1`, id, now); err != nil {
+		return err
+	}
+	_, _, err = s.change(ctx, tx, id, "edit", w, owners, nil, nil, b, a)
+	return err
 }
 
 // ProcedureInput is a validated put-procedure request.
@@ -489,23 +614,46 @@ func (s *Store) PutProcedure(ctx context.Context, w Who, in ProcedureInput) (api
 	return s.Procedure(ctx, s.DB, Who{All: true}, id)
 }
 
-// PutGroup makes a group, or changes one that w owns.
+// PutGroup makes a group, or changes one that w owns. A new group writes a
+// "create" row to the history, and a change of a group an "edit" row: the
+// members of a group decide who reads the records of the group.
 func (s *Store) PutGroup(ctx context.Context, w Who, id, label string, members, owners []string) (api.Group, error) {
 	var g api.Group
+	members, owners = Set(members), Set(owners)
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var cur []string
-		err := tx.QueryRow(ctx, `SELECT owners FROM groups WHERE id = $1 FOR UPDATE`, id).Scan(&cur)
+		var cur api.Group
+		err := tx.QueryRow(ctx, `SELECT label, members, owners FROM groups WHERE id = $1 FOR UPDATE`, id).Scan(&cur.Label, &cur.Members, &cur.Owners)
+		found := err == nil
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
-		case !w.All && !slices.Contains(cur, w.Subject):
+		case !w.All && !slices.Contains(cur.Owners, w.Subject):
 			return ErrNotFound
 		}
-		return tx.QueryRow(ctx, `INSERT INTO groups (id, label, members, owners, updated_ms) VALUES ($1, $2, $3, $4, $5)
+		after := map[string]any{"label": label, "members": members, "owners": owners}
+		op, before := "create", map[string]any(nil)
+		if found {
+			op = "edit"
+			before, after = edits(map[string]any{"label": cur.Label, "members": Set(cur.Members), "owners": Set(cur.Owners)}, after)
+			if len(after) == 0 {
+				return tx.QueryRow(ctx, `SELECT id, label, members, owners, updated_ms FROM groups WHERE id = $1`, id).
+					Scan(&g.Id, &g.Label, &g.Members, &g.Owners, &g.UpdatedMs)
+			}
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO groups (id, label, members, owners, updated_ms) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (id) DO UPDATE SET label = $2, members = $3, owners = $4, updated_ms = $5
-			RETURNING id, label, members, owners, updated_ms`, id, label, Set(members), Set(owners), s.now()).
-			Scan(&g.Id, &g.Label, &g.Members, &g.Owners, &g.UpdatedMs)
+			RETURNING id, label, members, owners, updated_ms`, id, label, members, owners, s.now()).
+			Scan(&g.Id, &g.Label, &g.Members, &g.Owners, &g.UpdatedMs); err != nil {
+			return err
+		}
+		// An owner that the change removes still reads the history of it.
+		var b any
+		if before != nil {
+			b = before
+		}
+		_, _, err = s.change(ctx, tx, id, op, w, Set(slices.Concat(owners, cur.Owners)), nil, nil, b, after)
+		return err
 	})
 	return g, notFound(err)
 }

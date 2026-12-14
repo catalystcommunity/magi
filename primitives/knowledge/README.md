@@ -48,6 +48,13 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `update` | claims | Ends the claim (`valid_to_ms`, status `ended`, `replaced_by`) and makes the claim that replaces it. |
 | `retract` | all | Removes the record from all queries. An entity takes its claims with it. With `erase`, the rows are deleted and the history keeps no content. |
 
+A `put-entity`, a `record-episode` with `id`, a `link-evidence`, or a
+`put-group` that changes an existing record writes an `edit` row. The row
+has the old and the new values of the changed fields. A put that changes
+no field writes no row. Each row of the history has `via` (the caller that
+used `act_for`), `origin` (a JSON object of at most 2048 bytes from the
+request), and `undoes` (the merge that an unmerge reverts).
+
 A change of a claim marks the claims that have it in `derived_from` as
 `stale`. A claim with no supporting evidence and no `authored_by` has
 `supported: false`.

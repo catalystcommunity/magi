@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -58,12 +60,61 @@ func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func
 	}
 }
 
+type knowledgeOriginKey struct{}
+
+// maxOriginValue is the most bytes of one value of an origin: the knowledge
+// primitive refuses an origin of more than 2048 bytes, and five values of
+// this size with their names stay below it.
+const maxOriginValue = 300
+
+// withKnowledgeOrigin gives the knowledge writes of ctx an origin: where the
+// write came from (persona, tool, utterance, run, by). The history of the
+// knowledge primitive keeps it, so that a change tells which turn and which
+// tool made it. Empty values are left out.
+func withKnowledgeOrigin(ctx context.Context, fields map[string]string) context.Context {
+	o := map[string]string{}
+	for k, v := range fields {
+		if v = strings.TrimSpace(v); v != "" {
+			for len(v) > maxOriginValue {
+				_, n := utf8.DecodeLastRuneInString(v)
+				v = v[:len(v)-n]
+			}
+			o[k] = v
+		}
+	}
+	return context.WithValue(ctx, knowledgeOriginKey{}, o)
+}
+
+// apiOrigin gives the knowledge writes of the API operation op an origin:
+// the operation and the subject that called it.
+func apiOrigin(ctx context.Context, op string) context.Context {
+	by := ""
+	if p, err := rpc.Caller(ctx); err == nil {
+		by = p.Subject
+	}
+	return withKnowledgeOrigin(ctx, map[string]string{"tool": op, "by": by})
+}
+
+// knowledgeOrigin is the origin of the knowledge writes of ctx as JSON
+// text, or nil when ctx has none.
+func knowledgeOrigin(ctx context.Context) *string {
+	o, ok := ctx.Value(knowledgeOriginKey{}).(map[string]string)
+	if !ok || len(o) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(o)
+	if err != nil {
+		return nil
+	}
+	return ptr(string(b))
+}
+
 var firstPerson = regexp.MustCompile(`(?i)\b(i|my|me|mine|myself)\b`)
 
 var selfNames = []string{"me", "i", "my", "myself", "mine", "the person", "user", "the user"}
 
 func (s *System) selfEntity(ctx context.Context, owner, name string) (knowledgeapi.Entity, error) {
-	return s.Knowledge.Self(ctx, knowledgeapi.SelfRequest{ActFor: &owner, Label: optional(name)})
+	return s.Knowledge.Self(ctx, knowledgeapi.SelfRequest{ActFor: &owner, Label: optional(name), Origin: knowledgeOrigin(ctx)})
 }
 
 // entityFor returns the person's entity of a name: the self for "me", an
@@ -84,7 +135,7 @@ func (s *System) entityFor(ctx context.Context, owner, ownerName, name, kind str
 	if kind = strings.ToLower(strings.TrimSpace(kind)); kind == "" {
 		kind = "thing"
 	}
-	return s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: name, ActFor: &owner, Utterance: utt})
+	return s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: name, ActFor: &owner, Utterance: utt, Origin: knowledgeOrigin(ctx)})
 }
 
 // longObject and longValue are the most words of the object and of the
@@ -122,9 +173,11 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 		return knowledgeapi.Claim{}, "", err
 	}
 	if f.summary != "" && subj.Summary == "" {
-		s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: subj.Kind, Label: subj.Label, Summary: &f.summary, Owners: subj.Owners, ActFor: &owner})
+		s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: subj.Kind, Label: subj.Label, Summary: &f.summary, Owners: subj.Owners, ActFor: &owner,
+			Origin: knowledgeOrigin(ctx)})
 	}
-	req := knowledgeapi.AssertRequest{Subject: subj.Id, Relation: f.relation, ActFor: &owner, Utterance: utt, Confidence: ptr(0.8)}
+	req := knowledgeapi.AssertRequest{Subject: subj.Id, Relation: f.relation, ActFor: &owner, Utterance: utt, Confidence: ptr(0.8),
+		Origin: knowledgeOrigin(ctx)}
 	if t, ok := historyTime(ctx); ok {
 		req.ValidFromMs = ptr(uint64(t.UnixMilli()))
 	}
@@ -194,7 +247,7 @@ func describeClaim(c knowledgeapi.Claim, label map[string]string) string {
 // changeRecord does a fix, update, or retraction. value is the new value:
 // for a fact with an object, the name of the new object.
 func (s *System) changeRecord(ctx context.Context, owner, ownerName, id, op, field, value, reason string, erase bool, utt *string) (knowledgeapi.ChangeResponse, error) {
-	req := knowledgeapi.ChangeRequest{Id: id, Operation: op, Reason: optional(reason), ActFor: &owner, Utterance: utt}
+	req := knowledgeapi.ChangeRequest{Id: id, Operation: op, Reason: optional(reason), ActFor: &owner, Utterance: utt, Origin: knowledgeOrigin(ctx)}
 	if t, ok := historyTime(ctx); ok {
 		req.AtMs = ptr(uint64(t.UnixMilli()))
 	}
@@ -737,7 +790,8 @@ func (s *System) recordEvent(ctx context.Context, owner, ownerName, subject, tit
 	if t, ok := historyTime(ctx); ok {
 		at = t
 	}
-	req := knowledgeapi.RecordEpisodeRequest{Kind: "event", Title: clip(title, 200), StartedMs: ptr(uint64(at.UnixMilli())), Owners: []string{owner}, ActFor: &owner, Key: optional(key)}
+	req := knowledgeapi.RecordEpisodeRequest{Kind: "event", Title: clip(title, 200), StartedMs: ptr(uint64(at.UnixMilli())), Owners: []string{owner}, ActFor: &owner, Key: optional(key),
+		Origin: knowledgeOrigin(ctx)}
 	if subject = strings.TrimSpace(subject); subject != "" {
 		if e, err := s.entityFor(ctx, owner, ownerName, subject, "", utt); err == nil {
 			req.Entities = []string{e.Id}

@@ -109,10 +109,13 @@ type Change struct {
 	Record    string  `json:"record" yaml:"record"`
 	Operation string  `json:"operation" yaml:"operation"`
 	Actor     string  `json:"actor" yaml:"actor"`
+	Via       *string `json:"via,omitempty" yaml:"via,omitempty"`
 	Reason    *string `json:"reason,omitempty" yaml:"reason,omitempty"`
 	Before    *string `json:"before,omitempty" yaml:"before,omitempty"`
 	After     *string `json:"after,omitempty" yaml:"after,omitempty"`
 	Utterance *string `json:"utterance,omitempty" yaml:"utterance,omitempty"`
+	Origin    *string `json:"origin,omitempty" yaml:"origin,omitempty"`
+	Undoes    *string `json:"undoes,omitempty" yaml:"undoes,omitempty"`
 	AtMs      uint64  `json:"at_ms" yaml:"at_ms"`
 }
 
@@ -151,6 +154,7 @@ type PutEntityRequest struct {
 	Readers    []string          `json:"readers,omitempty" yaml:"readers,omitempty"`
 	Confidence *float64          `json:"confidence,omitempty" yaml:"confidence,omitempty"`
 	ActFor     *string           `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin     *string           `json:"origin,omitempty" yaml:"origin,omitempty"`
 	Utterance  *string           `json:"utterance,omitempty" yaml:"utterance,omitempty"`
 }
 
@@ -158,6 +162,7 @@ type PutEntityRequest struct {
 type SelfRequest struct {
 	Label  *string `json:"label,omitempty" yaml:"label,omitempty"`
 	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // AssertRequest represents a structured data type
@@ -175,6 +180,7 @@ type AssertRequest struct {
 	Owners      []string `json:"owners,omitempty" yaml:"owners,omitempty"`
 	Readers     []string `json:"readers,omitempty" yaml:"readers,omitempty"`
 	ActFor      *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin      *string  `json:"origin,omitempty" yaml:"origin,omitempty"`
 	Utterance   *string  `json:"utterance,omitempty" yaml:"utterance,omitempty"`
 }
 
@@ -187,6 +193,7 @@ type ChangeRequest struct {
 	Erase     *bool             `json:"erase,omitempty" yaml:"erase,omitempty"`
 	Reason    *string           `json:"reason,omitempty" yaml:"reason,omitempty"`
 	ActFor    *string           `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin    *string           `json:"origin,omitempty" yaml:"origin,omitempty"`
 	Utterance *string           `json:"utterance,omitempty" yaml:"utterance,omitempty"`
 }
 
@@ -206,12 +213,14 @@ type MergeRequest struct {
 	Reason    *string `json:"reason,omitempty" yaml:"reason,omitempty"`
 	ActFor    *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
 	Utterance *string `json:"utterance,omitempty" yaml:"utterance,omitempty"`
+	Origin    *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // UnmergeRequest represents a structured data type
 type UnmergeRequest struct {
 	Change string  `json:"change" yaml:"change"`
 	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // RecordEpisodeRequest represents a structured data type
@@ -231,6 +240,7 @@ type RecordEpisodeRequest struct {
 	Owners       []string `json:"owners,omitempty" yaml:"owners,omitempty"`
 	Readers      []string `json:"readers,omitempty" yaml:"readers,omitempty"`
 	ActFor       *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin       *string  `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // PutProcedureRequest represents a structured data type
@@ -245,6 +255,7 @@ type PutProcedureRequest struct {
 	Owners     []string          `json:"owners,omitempty" yaml:"owners,omitempty"`
 	Readers    []string          `json:"readers,omitempty" yaml:"readers,omitempty"`
 	ActFor     *string           `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin     *string           `json:"origin,omitempty" yaml:"origin,omitempty"`
 	Reason     *string           `json:"reason,omitempty" yaml:"reason,omitempty"`
 }
 
@@ -255,6 +266,7 @@ type LinkEvidenceRequest struct {
 	Stance  *string `json:"stance,omitempty" yaml:"stance,omitempty"`
 	Note    *string `json:"note,omitempty" yaml:"note,omitempty"`
 	ActFor  *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin  *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // DisputeRequest represents a structured data type
@@ -263,6 +275,7 @@ type DisputeRequest struct {
 	Reason   string  `json:"reason" yaml:"reason"`
 	Proposed *string `json:"proposed,omitempty" yaml:"proposed,omitempty"`
 	ActFor   *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin   *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // ResolveDisputeRequest represents a structured data type
@@ -291,6 +304,7 @@ type PutGroupRequest struct {
 	Members []string `json:"members" yaml:"members"`
 	Owners  []string `json:"owners,omitempty" yaml:"owners,omitempty"`
 	ActFor  *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin  *string  `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
 // SearchRequest represents a structured data type

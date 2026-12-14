@@ -762,6 +762,9 @@ Evidence.from_cbor = staticmethod(_evidence_from_cbor)
 def _encode_change_value(v: "Change") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.via
+    if csil_x is not None:
+        csil_m["via"] = csil_x
     csil_m["actor"] = v.actor
     csil_x = v.after
     if csil_x is not None:
@@ -770,10 +773,16 @@ def _encode_change_value(v: "Change") -> Dict[Any, Any]:
     csil_x = v.before
     if csil_x is not None:
         csil_m["before"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
     csil_m["record"] = v.record
+    csil_x = v.undoes
+    if csil_x is not None:
+        csil_m["undoes"] = csil_x
     csil_m["operation"] = v.operation
     csil_x = v.utterance
     if csil_x is not None:
@@ -787,10 +796,13 @@ def _decode_change_value(tree: Any) -> "Change":
         record=_csil_expect_text(tree["record"]),
         operation=_csil_expect_text(tree["operation"]),
         actor=_csil_expect_text(tree["actor"]),
+        via=(None if tree.get("via") is None else _csil_expect_text(tree["via"])),
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
         before=(None if tree.get("before") is None else _csil_expect_text(tree["before"])),
         after=(None if tree.get("after") is None else _csil_expect_text(tree["after"])),
         utterance=(None if tree.get("utterance") is None else _csil_expect_text(tree["utterance"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
+        undoes=(None if tree.get("undoes") is None else _csil_expect_text(tree["undoes"])),
         at_ms=_csil_expect_uint(tree["at_ms"]),
     )
 
@@ -886,6 +898,9 @@ def _encode_put_entity_request_value(v: "PutEntityRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["kind"] = v.kind
     csil_m["label"] = v.label
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.owners
     if csil_x is not None:
         csil_m["owners"] = csil_x
@@ -928,6 +943,7 @@ def _decode_put_entity_request_value(tree: Any) -> "PutEntityRequest":
         readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
         confidence=(None if tree.get("confidence") is None else _csil_expect_float(tree["confidence"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
         utterance=(None if tree.get("utterance") is None else _csil_expect_text(tree["utterance"])),
     )
 
@@ -948,6 +964,9 @@ def _encode_self_request_value(v: "SelfRequest") -> Dict[Any, Any]:
     csil_x = v.label
     if csil_x is not None:
         csil_m["label"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.act_for
     if csil_x is not None:
         csil_m["act_for"] = csil_x
@@ -958,6 +977,7 @@ def _decode_self_request_value(tree: Any) -> "SelfRequest":
     return SelfRequest(
         label=(None if tree.get("label") is None else _csil_expect_text(tree["label"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -980,6 +1000,9 @@ def _encode_assert_request_value(v: "AssertRequest") -> Dict[Any, Any]:
     csil_x = v.object
     if csil_x is not None:
         csil_m["object"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.owners
     if csil_x is not None:
         csil_m["owners"] = csil_x
@@ -1030,6 +1053,7 @@ def _decode_assert_request_value(tree: Any) -> "AssertRequest":
         owners=(None if tree.get("owners") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])]),
         readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
         utterance=(None if tree.get("utterance") is None else _csil_expect_text(tree["utterance"])),
     )
 
@@ -1057,6 +1081,9 @@ def _encode_change_request_value(v: "ChangeRequest") -> Dict[Any, Any]:
     csil_x = v.erase
     if csil_x is not None:
         csil_m["erase"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
@@ -1079,6 +1106,7 @@ def _decode_change_request_value(tree: Any) -> "ChangeRequest":
         erase=(None if tree.get("erase") is None else _csil_expect_bool(tree["erase"])),
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
         utterance=(None if tree.get("utterance") is None else _csil_expect_text(tree["utterance"])),
     )
 
@@ -1137,6 +1165,9 @@ def _encode_merge_request_value(v: "MergeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["keep"] = v.keep
     csil_m["merge"] = v.merge
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
@@ -1156,6 +1187,7 @@ def _decode_merge_request_value(tree: Any) -> "MergeRequest":
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
         utterance=(None if tree.get("utterance") is None else _csil_expect_text(tree["utterance"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -1173,6 +1205,9 @@ MergeRequest.from_cbor = staticmethod(_merge_request_from_cbor)
 def _encode_unmerge_request_value(v: "UnmergeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["change"] = v.change
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.act_for
     if csil_x is not None:
         csil_m["act_for"] = csil_x
@@ -1183,6 +1218,7 @@ def _decode_unmerge_request_value(tree: Any) -> "UnmergeRequest":
     return UnmergeRequest(
         change=_csil_expect_text(tree["change"]),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -1210,6 +1246,9 @@ def _encode_record_episode_request_value(v: "RecordEpisodeRequest") -> Dict[Any,
     if csil_x is not None:
         csil_m["refs"] = [_encode_ref_value(csil_e) for csil_e in csil_x]
     csil_m["title"] = v.title
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.owners
     if csil_x is not None:
         csil_m["owners"] = csil_x
@@ -1260,6 +1299,7 @@ def _decode_record_episode_request_value(tree: Any) -> "RecordEpisodeRequest":
         owners=(None if tree.get("owners") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])]),
         readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -1282,6 +1322,9 @@ def _encode_put_procedure_request_value(v: "PutProcedureRequest") -> Dict[Any, A
     csil_x = v.inputs
     if csil_x is not None:
         csil_m["inputs"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.owners
     if csil_x is not None:
         csil_m["owners"] = csil_x
@@ -1318,6 +1361,7 @@ def _decode_put_procedure_request_value(tree: Any) -> "PutProcedureRequest":
         owners=(None if tree.get("owners") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])]),
         readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
     )
 
@@ -1339,6 +1383,9 @@ def _encode_link_evidence_request_value(v: "LinkEvidenceRequest") -> Dict[Any, A
     csil_x = v.note
     if csil_x is not None:
         csil_m["note"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.stance
     if csil_x is not None:
         csil_m["stance"] = csil_x
@@ -1356,6 +1403,7 @@ def _decode_link_evidence_request_value(tree: Any) -> "LinkEvidenceRequest":
         stance=(None if tree.get("stance") is None else _csil_expect_text(tree["stance"])),
         note=(None if tree.get("note") is None else _csil_expect_text(tree["note"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -1372,6 +1420,9 @@ LinkEvidenceRequest.from_cbor = staticmethod(_link_evidence_request_from_cbor)
 
 def _encode_dispute_request_value(v: "DisputeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_m["reason"] = v.reason
     csil_m["record"] = v.record
     csil_x = v.act_for
@@ -1389,6 +1440,7 @@ def _decode_dispute_request_value(tree: Any) -> "DisputeRequest":
         reason=_csil_expect_text(tree["reason"]),
         proposed=(None if tree.get("proposed") is None else _csil_expect_text(tree["proposed"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
@@ -1492,6 +1544,9 @@ def _encode_put_group_request_value(v: "PutGroupRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
     csil_m["label"] = v.label
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.owners
     if csil_x is not None:
         csil_m["owners"] = csil_x
@@ -1509,6 +1564,7 @@ def _decode_put_group_request_value(tree: Any) -> "PutGroupRequest":
         members=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["members"])],
         owners=(None if tree.get("owners") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])]),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
     )
 
 
