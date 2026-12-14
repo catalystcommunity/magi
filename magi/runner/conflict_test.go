@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 )
 
 // The fake apprentice gives the instructions that it got as its summary.
@@ -284,6 +286,85 @@ func TestLaterRoundKeepsTheTreeWhenTheRebaseConflicts(t *testing.T) {
 	got := lr.sh(t, `git rev-parse HEAD; cat greeting.txt; git status --porcelain; ls -d "$(git rev-parse --git-path rebase-merge)" 2>/dev/null || echo no rebase`)
 	if want := head + "\nhello there\n?? draft.txt\nno rebase"; got != want {
 		t.Fatalf("the tree after the conflict: %q, want %q", got, want)
+	}
+	if !hasNote(lr.fake.notes, "The worker did not rebase the task onto the newest main ("+newMain[:12]+"). The change stays on the old base.") {
+		t.Fatalf("notes = %q", lr.fake.notes)
+	}
+}
+
+// workerRuns makes the fake apprentice of the later rounds run script in
+// the work directory of the task, as a worker that follows the note that
+// main moved.
+func (lr *laterRound) workerRuns(t *testing.T, script string) {
+	t.Helper()
+	dir := lr.r.Boxes.WorkDir("run_1") + "/repo"
+	lr.r.Cfg.Apprentice.Python, lr.r.Cfg.Apprentice.Path = fakeApprentice(t, fmt.Sprintf(
+		`(__import__("subprocess").run(["sh", "-ec", %q], cwd=%q, check=True, stdout=__import__("subprocess").DEVNULL), %s)[1]`, script, dir, echoInstructions))
+}
+
+// The worker of a round whose rebase met a conflict rebases the change and
+// resolves the conflict, as the note tells it. The round then has the new
+// base, the uncommitted work stays uncommitted, and the change merges at
+// the merge step with no extra round. The review diff has only the change
+// of the task.
+func TestWorkerResolvesTheConflictOfTheRebase(t *testing.T) {
+	lr := startLaterRound(t, false)
+	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
+	lr.write(t, "draft.txt", "draft\n")
+	lr.vars["check_output"] = "FAIL: TestGreeting"
+	lr.workerRuns(t, `git add -A
+git -c commit.gpgsign=false commit -q --no-verify -m '`+compose.WIPSubject+`'
+if git -c commit.gpgsign=false rebase -q refs/remotes/upstream/main; then exit 1; fi
+printf 'hello there, world\n' > greeting.txt
+git add -A && git -c commit.gpgsign=false -c core.editor=true rebase --continue`)
+	res := lr.step(t, "work", lr.r.work)
+	if res.Outcome != "done" || res.Outputs["base_commit"] != newMain {
+		t.Fatalf("the round = %+v, want the base %s", res, newMain)
+	}
+	if !strings.Contains(res.Outputs["apprentice.summary"], "Rebase the change onto the newest main") {
+		t.Fatalf("the worker got no note: %q", res.Outputs["apprentice.summary"])
+	}
+	if !hasNote(lr.fake.notes, "The worker rebased the task onto the newest main ("+newMain[:12]+").") {
+		t.Fatalf("notes = %q", lr.fake.notes)
+	}
+	if got := lr.sh(t, "git merge-base --is-ancestor "+newMain+" HEAD && cat greeting.txt && git log -1 --format=%s && git status --porcelain"); got != "hello there, world\nSay hello\n?? draft.txt" {
+		t.Fatalf("the tree after the round: %q", got)
+	}
+	if res := lr.step(t, "check", lr.r.check); res.Outcome != "pass" {
+		t.Fatalf("check = %+v", res)
+	}
+	patch := string(lr.fake.artifacts[lr.vars["patch"]])
+	if !strings.Contains(patch, "-hello world\n+hello there, world") || !strings.Contains(patch, "+++ b/draft.txt") {
+		t.Fatalf("the review diff = %q", patch)
+	}
+	if got := lr.sh(t, "git log --format=%s "+newMain+"..HEAD"); got != "Say hello\nSay hello" {
+		t.Fatalf("the commits of the task on the new base: %q", got)
+	}
+}
+
+// A rebase that the worker did not complete is aborted after the round: the
+// check step commits on the branch, not in the middle of a rebase. The tree
+// keeps the old base, and the temporary commit of the uncommitted work is
+// uncommitted work again.
+func TestIncompleteRebaseOfTheWorkerIsAborted(t *testing.T) {
+	lr := startLaterRound(t, false)
+	base, head := lr.vars["base_commit"], lr.vars["head_commit"]
+	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
+	lr.write(t, "draft.txt", "draft\n")
+	lr.vars["check_output"] = "FAIL: TestGreeting"
+	lr.workerRuns(t, `git add -A
+git -c commit.gpgsign=false commit -q --no-verify -m '`+compose.WIPSubject+`'
+if git -c commit.gpgsign=false rebase -q refs/remotes/upstream/main; then exit 1; fi`)
+	res := lr.step(t, "work", lr.r.work)
+	if _, ok := res.Outputs["base_commit"]; ok || res.Outcome != "done" || lr.vars["base_commit"] != base {
+		t.Fatalf("the round = %+v, base %s", res, lr.vars["base_commit"])
+	}
+	if !hasNote(lr.fake.notes, "The worker did not complete the rebase of the task onto the newest main ("+newMain[:12]+"). The runner aborted it, and the change stays on the old base.") {
+		t.Fatalf("notes = %q", lr.fake.notes)
+	}
+	got := lr.sh(t, `git rev-parse HEAD; cat greeting.txt; git status --porcelain; ls -d "$(git rev-parse --git-path rebase-merge)" 2>/dev/null || echo no rebase`)
+	if want := head + "\nhello there\n?? draft.txt\nno rebase"; got != want {
+		t.Fatalf("the tree after the round: %q, want %q", got, want)
 	}
 }
 
