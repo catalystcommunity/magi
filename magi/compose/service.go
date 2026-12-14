@@ -352,8 +352,10 @@ func (m *Service) Remember(ctx context.Context, req magiapi.RememberRequest) (ma
 		return magiapi.RememberResponse{}, rpc.Invalid("%s", err.Error())
 	}
 	// A fact that was there and that the request did not change is not
-	// recorded: the note says so.
-	out := magiapi.RememberResponse{Recorded: c.Id != "" && (c.Unchanged == nil || !*c.Unchanged), Note: optional(note)}
+	// recorded: the note says so. A new fact that the object held ("X at
+	// Y": X works-at Y) is a record of the request too, and its note is
+	// "Recorded [" also when the main fact was already there.
+	out := magiapi.RememberResponse{Recorded: c.Id != "" && strings.Contains(note, "Recorded ["), Note: optional(note)}
 	subject := c.Subject
 	if subject == "" {
 		e, err := m.S.entityFor(sctx, caller.Subject, caller.Name, req.Subject, deref(req.SubjectKind), nil)
