@@ -71,6 +71,9 @@ func (r *Runner) status() string {
 	if !r.updating.Load() || n == 0 {
 		return ""
 	}
+	if r.updateOverdue() {
+		return fmt.Sprintf("update waiting: %d runs in flight, no new steps", n)
+	}
 	return fmt.Sprintf("update waiting: %d runs in flight", n)
 }
 
@@ -115,6 +118,7 @@ func (r *Runner) helloLoop(ctx context.Context, restart func()) {
 			if os.Getenv(envSupervised) == "" {
 				r.Log.Warn("an update is available, but the runner is not supervised", "version", u.Version)
 			} else {
+				r.updateSince.Store(time.Now().UnixNano())
 				r.updating.Store(true)
 				go func(u magiapi.RunnerUpdate) {
 					if err := r.update(ctx, u); err != nil {
