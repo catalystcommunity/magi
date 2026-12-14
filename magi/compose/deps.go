@@ -91,14 +91,20 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 	// The egress proxy is a server of Magi: the model calls with
 	// MODEL_EGRESS and the sandboxes of the runners go through it. A release
 	// rolls it out before Magi, so the preflight of Magi checks the new
-	// proxy.
+	// proxy. The proxy has a NetworkPolicy: on a node other than the node
+	// of the proxy, the first dials of a new pod (the preflight pod) are
+	// refused until the policy controller adds the address of the pod,
+	// about 0.5 s (dev, 2026-12-14: 6 of 7 nodes). So a refused dial is
+	// tried again within depTimeout.
 	if s.Egress != nil {
 		checks = append(checks, struct {
 			name string
 			call func(context.Context) error
 		}{egressService, func(ctx context.Context) error {
-			_, err := s.Egress.ListFlows(ctx, egressapi.ListFlowsRequest{Limit: &one})
-			return err
+			return retryTransient(ctx, releaseDepPause, func(ctx context.Context) error {
+				_, err := s.Egress.ListFlows(ctx, egressapi.ListFlowsRequest{Limit: &one})
+				return err
+			})
 		}})
 	}
 	if s.Release != nil {

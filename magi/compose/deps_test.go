@@ -239,3 +239,44 @@ func TestCheckDepsEgress(t *testing.T) {
 		t.Fatal("a check of egress with no egress proxy")
 	}
 }
+
+// A new preflight pod on a node other than the node of the egress proxy:
+// the NetworkPolicy refuses its first dials for a moment (dev,
+// 2026-12-14). The egress check tries again and passes. An egress proxy
+// that stays away fails the check within depTimeout.
+func TestCheckDepsEgressRetriesARefusedDial(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	eg := &egressFlows{}
+	srv.Register("EgressService", egressapi.EgressServiceOps(eg))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"egress:read"}}, time.Hour)
+	closed := closedAddr(t)
+	check := func(refused int32) (DepCheck, int32) {
+		sys := New(Config{Egress: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		var dials atomic.Int32
+		var d net.Dialer
+		cl := rpc.NewClient(h.URL, nil)
+		cl.HTTP = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if dials.Add(1) <= refused {
+				addr = closed
+			}
+			return d.DialContext(ctx, network, addr)
+		}}}
+		sys.Egress = egressapi.NewEgressClient(cl)
+		return checksByName(sys.CheckDeps(context.Background()))["egress"], dials.Load()
+	}
+	if c, n := check(1); c.Err != nil || n != 2 || eg.calls.Load() != 1 {
+		t.Fatalf("egress: one refused dial: %v, %d dials, %d calls", c.Err, n, eg.calls.Load())
+	}
+	start := time.Now()
+	c, n := check(1 << 20)
+	if c.Err == nil || !strings.Contains(c.Err.Error(), "connection refused") || n < 2 {
+		t.Fatalf("egress away: %v, %d dials", c.Err, n)
+	}
+	if took := time.Since(start); took > depTimeout+time.Second {
+		t.Fatalf("egress away: the check took %v, want at most about %v", took, depTimeout)
+	}
+}
