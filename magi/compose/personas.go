@@ -890,6 +890,9 @@ func describeRunners(rs []magiapi.RunnerInfo, started, now time.Time) string {
 		if r.Busy {
 			state = "busy"
 		}
+		if r.Status != nil {
+			state += " (" + *r.Status + ")"
+		}
 		fmt.Fprintf(&b, "- %s: %s/%s, %s, version %s", r.Name, r.Os, r.Arch, state, r.Version)
 		if len(r.Repos) > 0 {
 			var repos []string

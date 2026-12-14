@@ -671,7 +671,9 @@ RepoFacts = {
 }
 
 ;;; A runner that said hello to Magi. version is the runner release it
-;;; runs. update_error tells why the last update was rolled back.
+;;; runs. update_error tells why the last update was rolled back. status
+;;; tells why the runner waits, for example "update waiting: 2 runs in
+;;; flight".
 RunnerInfo = {
   name: text,
   version: text,
@@ -682,6 +684,7 @@ RunnerInfo = {
   busy: bool,
   seen_ms: uint,
   ? update_error: text,
+  ? status: text,
   ? repo_facts: [* RepoFacts],
 }
 ListRunnersRequest = { }
@@ -1258,6 +1261,7 @@ RunnerAck = { ok: bool, ? stop: text }
 ;;; A runner says hello about once a minute and when it starts. Magi
 ;;; answers with the release that the runner must run, when it differs.
 ;;; publishes lists the repositories that the runner can push upstream.
+;;; status tells why the runner waits (RunnerInfo).
 RunnerHelloRequest = {
   version: text,
   os: text,
@@ -1266,6 +1270,7 @@ RunnerHelloRequest = {
   publishes: [* text],
   busy: bool,
   ? update_error: text,
+  ? status: text,
   ? repo_facts: [* RepoFacts],
 }
 RunnerUpdate = { version: text, digest: text, size: uint }

@@ -440,13 +440,16 @@ type Runner struct {
 	cfgPath string
 	version string
 	busy    atomic.Int64 // steps that run now
-	// gate: a loop holds it for reading from before its claim to the end
-	// of the step; the update takes it for writing. Thus no step starts
-	// after the update saw that no step runs.
-	gate sync.RWMutex
+	// claimMu guards open and running. A loop counts itself in open from
+	// before its claim to the end of the step. The update starts when open
+	// is 0, and from then on no loop opens a claim (openClaim). Thus no step
+	// starts after the update saw that no step runs.
+	claimMu sync.Mutex
+	open    int
+	running map[string]int // the runs whose steps run now: the count of their steps
 	// loops counts the step loops, so that Run can wait for them.
 	loops    sync.WaitGroup
-	updating atomic.Bool // no new claims during an update
+	updating atomic.Bool // an update waits or is in work: only the runs in flight get steps
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
 	// heartbeatEvery replaces the time between two heartbeats in a test.
@@ -603,11 +606,14 @@ func (r *Runner) loop(ctx context.Context, step string, h handler) {
 // claimAndRun claims one step and runs it. It gives false when the loop
 // must wait before the next claim.
 func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool {
-	r.gate.RLock()
-	defer r.gate.RUnlock()
-	if r.updating.Load() {
+	if !r.openClaim(queue) {
 		return false
 	}
+	defer func() {
+		r.claimMu.Lock()
+		r.open--
+		r.claimMu.Unlock()
+	}()
 	res, err := r.Magi.Claim(ctx, magiapi.RunnerClaimRequest{Queue: queue, WaitMs: ptr(uint64(20000))})
 	if err != nil {
 		if ctx.Err() == nil {
@@ -616,12 +622,13 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 		return false
 	}
 	if res.Assignment != nil {
-		if r.updating.Load() {
-			// The claim was in flight when the update started. A step that
-			// starts now holds the update back until it ends, an hour for a
-			// work step, and each other step of the runner waits for the
-			// update. Give it back: the new release takes it in a moment.
-			a := *res.Assignment
+		// A run in flight has an environment on this runner. The id of the
+		// environment is the id of the run (prepare). A prepare makes the
+		// environment anew: it starts the run again.
+		if a := *res.Assignment; r.updating.Load() && (a.Step == "prepare" || r.Boxes == nil || !r.Boxes.Exists(a.Run)) {
+			// A step that starts a run holds the update back until that run
+			// ends, some hours with its next steps. Give it back: the new
+			// release takes it in a moment.
 			st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
 			bctx, done := context.WithTimeout(ctx, 30*time.Second)
 			_, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack})
@@ -640,11 +647,40 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 	return true
 }
 
+// openClaim counts a claim of queue in open, or refuses it during an
+// update. While an update waits, the runs in flight still get their steps,
+// so that the update waits only for the end of these runs, and no run
+// waits behind the update for a step that it needs. When no step runs,
+// the update starts, and no claim opens. A prepare does not open: it
+// starts a new run.
+func (r *Runner) openClaim(queue string) bool {
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	if r.updating.Load() && (len(r.running) == 0 || strings.HasSuffix(queue, ".prepare")) {
+		return false
+	}
+	r.open++
+	return true
+}
+
 // handle runs one step with heartbeats. A lost claim (for example a
 // cancelled run) stops the step.
 func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handler) {
 	r.busy.Add(1)
 	defer r.busy.Add(-1)
+	r.claimMu.Lock()
+	if r.running == nil {
+		r.running = map[string]int{}
+	}
+	r.running[a.Run]++
+	r.claimMu.Unlock()
+	defer func() {
+		r.claimMu.Lock()
+		if r.running[a.Run]--; r.running[a.Run] == 0 {
+			delete(r.running, a.Run)
+		}
+		r.claimMu.Unlock()
+	}()
 	log := r.Log.With("run", a.Run, "step", a.Step, "attempt", a.Attempt)
 	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
 	// The claim is on the disk while the step runs: a process that ends

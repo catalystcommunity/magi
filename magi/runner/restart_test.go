@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 )
 
 // restartMagi is a Magi behind a gateway. While away is set for an
@@ -334,10 +336,10 @@ func TestResultThatIsRefusedEndsTheStep(t *testing.T) {
 	}
 }
 
-// A claim in flight when an update starts can give a step. The runner
-// gives that step back at once: a step that starts holds the update back
-// until it ends (an hour for a work step), and each other step of the
-// runner waits for the update in that time. The update does not wait.
+// A claim in flight when an update starts can give a step of a run that
+// has no environment on this runner. The runner gives that step back at
+// once: the step starts a run, and the run holds the update back until it
+// ends. The update does not wait.
 func TestUpdateGivesBackAStepOfAClaimInFlight(t *testing.T) {
 	r, fake := restartRunner(t)
 	release := make(chan struct{})
@@ -387,6 +389,112 @@ func TestUpdateGivesBackAStepOfAClaimInFlight(t *testing.T) {
 	// While the update is in work, a loop claims nothing.
 	if r.claimAndRun(context.Background(), "runner.test.check", nil) {
 		t.Fatal("a claim during an update")
+	}
+}
+
+// While an update waits, the runs in flight still get their steps: a
+// check of a run with an environment on this runner starts. A prepare of a
+// new run does not: the runner opens no claim for it. When the last step
+// ends, the update starts. The hello and the log tell why the update
+// waits. Before, the update stopped all claims, and the check steps of
+// the runs in flight waited behind the work steps of other runs.
+func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
+	r, fake := restartRunner(t)
+	logs := &lockedLog{}
+	r.Log = slog.New(slog.NewTextHandler(logs, nil))
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	for _, run := range []string{"run_a", "run_b"} { // environments of runs in flight
+		if err := os.Mkdir(filepath.Join(root, run), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offers := make(chan *magiapi.RunnerAssignment, 4)
+	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+		select {
+		case a := <-offers:
+			return a
+		case <-time.After(20 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	// The long work step of run_a runs when the update comes.
+	working, endWork := make(chan struct{}), make(chan struct{})
+	offers <- &magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-work", Attempt: 1}
+	go r.claimAndRun(context.Background(), "runner.test.work", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		close(working)
+		<-endWork
+		return Result{Outcome: "done"}, nil
+	})
+	<-working
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+
+	// A prepare of a new run: no claim, and the offer stays.
+	offers <- &magiapi.RunnerAssignment{Run: "run_new", Step: "prepare", Claim: "c-prep", Attempt: 1}
+	if r.claimAndRun(context.Background(), "runner.test.prepare", nil) {
+		t.Fatal("a claim of prepare while an update waits")
+	}
+	select {
+	case a := <-offers:
+		if a.Run != "run_new" {
+			t.Fatalf("the offer of the prepare: %+v", a)
+		}
+	default:
+		t.Fatal("the runner claimed the prepare of a new run while an update waits")
+	}
+	// A check of a different run in flight starts and ends.
+	offers <- &magiapi.RunnerAssignment{Run: "run_b", Step: "check", Claim: "c-check", Attempt: 1}
+	checked := false
+	if !r.claimAndRun(context.Background(), "runner.test.check", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		checked = true
+		return Result{Outcome: "pass"}, nil
+	}) || !checked {
+		t.Fatal("the check of a run in flight did not run while the update waits")
+	}
+	if req := waitComplete(t, fake); req.Step.Run != "run_b" || req.Outcome != "pass" {
+		t.Fatalf("the check of the run in flight: %+v", req)
+	}
+	// The update waits for the work step, and tells why.
+	if _, err := r.hello(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fake.fakeMagi.mu.Lock()
+	status := deref(fake.fakeMagi.hello.Status)
+	fake.fakeMagi.mu.Unlock()
+	if status != "update waiting: 1 runs in flight" {
+		t.Fatalf("the status in the hello: %q", status)
+	}
+	select {
+	case err := <-updated:
+		t.Fatalf("the update started while a step runs: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if !strings.Contains(logs.String(), `msg="update waiting: 1 runs in flight"`) {
+		t.Fatalf("the log does not tell why the update waits:\n%s", logs)
+	}
+	// The last step ends: the update starts (and fails at the download of
+	// this test), and no claim opens in that time.
+	close(endWork)
+	if req := waitComplete(t, fake); req.Step.Run != "run_a" || req.Outcome != "done" {
+		t.Fatalf("the work step: %+v", req)
+	}
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after the last step ended")
+	}
+	if r.claimAndRun(context.Background(), "runner.test.check", nil) {
+		t.Fatal("a claim after the update started")
+	}
+	if s := r.status(); s != "" {
+		t.Fatalf("the status after the update started: %q", s)
 	}
 }
 

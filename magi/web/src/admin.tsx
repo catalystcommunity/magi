@@ -34,7 +34,7 @@ export function Admin() {
                 <td>{r.name}</td>
                 <td>{r.version}</td>
                 <td>{r.os}/{r.arch}</td>
-                <td>{r.busy ? "Busy" : "Idle"}</td>
+                <td>{r.busy ? "Busy" : "Idle"}{r.status ? " (" + r.status + ")" : ""}</td>
                 <td>{time(r.seenMs)} on {shortDay(r.seenMs)}</td>
                 <td>{r.updateError ?? ""}</td>
               </tr>}

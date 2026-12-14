@@ -3107,6 +3107,8 @@ export function toRunnerInfoCborValue(v) {
     csilMap.set("busy", v.busy);
     csilMap.set("name", v.name);
     csilMap.set("repos", v.repos);
+    if (v.status !== undefined)
+        csilMap.set("status", v.status);
     csilMap.set("seen_ms", v.seenMs);
     csilMap.set("version", v.version);
     csilMap.set("publishes", v.publishes);
@@ -3127,6 +3129,7 @@ export function fromRunnerInfoCborValue(value) {
         busy: asBool(requireKey(value, "busy")),
         seenMs: asNumber(requireKey(value, "seen_ms")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        status: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "status")),
         repoFacts: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
     };
 }
@@ -5307,6 +5310,8 @@ export function toRunnerHelloRequestCborValue(v) {
     csilMap.set("arch", v.arch);
     csilMap.set("busy", v.busy);
     csilMap.set("repos", v.repos);
+    if (v.status !== undefined)
+        csilMap.set("status", v.status);
     csilMap.set("version", v.version);
     csilMap.set("publishes", v.publishes);
     if (v.repoFacts !== undefined)
@@ -5324,6 +5329,7 @@ export function fromRunnerHelloRequestCborValue(value) {
         publishes: asArray(requireKey(value, "publishes")).map((csilE) => asString(csilE)),
         busy: asBool(requireKey(value, "busy")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+        status: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "status")),
         repoFacts: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
     };
 }

@@ -48,6 +48,7 @@ type fakeMagi struct {
 	artifacts map[string][]byte
 	proxy     *magiapi.RunnerEgressProxy
 	hellos    int
+	hello     magiapi.RunnerHelloRequest // the last hello
 	completes []magiapi.RunnerCompleteRequest
 }
 
@@ -86,10 +87,11 @@ func (f *fakeMagi) Post(_ context.Context, req magiapi.RunnerPostRequest) (magia
 	f.posts = append(f.posts, req.Text)
 	return magiapi.RunnerAck{Ok: true}, nil
 }
-func (f *fakeMagi) Hello(context.Context, magiapi.RunnerHelloRequest) (magiapi.RunnerHelloResponse, error) {
+func (f *fakeMagi) Hello(_ context.Context, req magiapi.RunnerHelloRequest) (magiapi.RunnerHelloResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.hellos++
+	f.hello = req
 	return magiapi.RunnerHelloResponse{}, nil
 }
 func (f *fakeMagi) GetPackage(context.Context, magiapi.RunnerGetPackageRequest) (magiapi.RunnerGetPackageResponse, error) {

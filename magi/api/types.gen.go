@@ -902,6 +902,7 @@ type RunnerInfo struct {
 	Busy        bool        `json:"busy" yaml:"busy"`
 	SeenMs      uint64      `json:"seen_ms" yaml:"seen_ms"`
 	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	Status      *string     `json:"status,omitempty" yaml:"status,omitempty"`
 	RepoFacts   []RepoFacts `json:"repo_facts,omitempty" yaml:"repo_facts,omitempty"`
 }
 
@@ -1648,6 +1649,7 @@ type RunnerHelloRequest struct {
 	Publishes   []string    `json:"publishes" yaml:"publishes"`
 	Busy        bool        `json:"busy" yaml:"busy"`
 	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`
+	Status      *string     `json:"status,omitempty" yaml:"status,omitempty"`
 	RepoFacts   []RepoFacts `json:"repo_facts,omitempty" yaml:"repo_facts,omitempty"`
 }
 
