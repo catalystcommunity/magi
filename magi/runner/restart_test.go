@@ -34,6 +34,7 @@ type restartMagi struct {
 	completes []magiapi.RunnerCompleteRequest
 	done      chan magiapi.RunnerCompleteRequest
 	beat      func() error
+	beats     map[string]int // the heartbeats, by claim
 	put       func() error
 	// completeErr, when set, can refuse a result.
 	completeErr func(magiapi.RunnerCompleteRequest) error
@@ -51,7 +52,13 @@ func (f *restartMagi) setAway(op string, status int) {
 	}
 }
 
-func (f *restartMagi) Heartbeat(context.Context, magiapi.RunnerStep) (magiapi.RunnerAck, error) {
+func (f *restartMagi) Heartbeat(_ context.Context, st magiapi.RunnerStep) (magiapi.RunnerAck, error) {
+	f.mu.Lock()
+	if f.beats == nil {
+		f.beats = map[string]int{}
+	}
+	f.beats[st.Claim]++
+	f.mu.Unlock()
 	if f.beat != nil {
 		if err := f.beat(); err != nil {
 			return magiapi.RunnerAck{}, err
@@ -337,9 +344,10 @@ func TestResultThatIsRefusedEndsTheStep(t *testing.T) {
 }
 
 // A claim in flight when an update starts can give a step of a run that
-// has no environment on this runner. The runner gives that step back at
-// once: the step starts a run, and the run holds the update back until it
-// ends. The update does not wait.
+// has no environment on this runner. The step does not run: it starts a
+// run, and the run holds the update back until it ends. No step runs, so
+// the update starts at once and gives the step back. The update does not
+// wait.
 func TestUpdateGivesBackAStepOfAClaimInFlight(t *testing.T) {
 	r, fake := restartRunner(t)
 	release := make(chan struct{})
@@ -495,6 +503,138 @@ func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
 	}
 	if s := r.status(); s != "" {
 		t.Fatalf("the status after the update started: %q", s)
+	}
+}
+
+// While an update waits and a step runs, a claim can give a step of a run
+// with no environment on this runner: for example a publish, when this
+// runner publishes a run that a different runner worked on. The runner
+// holds that step with heartbeats and does not run it. It does not give
+// the step back at each claim: the workflow service fails a run whose step
+// lost its worker more than MaxLost times. The publish of a run in flight
+// behind it runs. The update gives the held step back once when it starts.
+func TestUpdateWaitHoldsAStepOfARunNotInFlight(t *testing.T) {
+	r, fake := restartRunner(t)
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	for _, run := range []string{"run_a", "run_b"} { // environments of runs in flight
+		if err := os.Mkdir(filepath.Join(root, run), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A queue as the workflow service has it: a step that the runner gives
+	// back is offered again at once.
+	var qmu sync.Mutex
+	var queue []magiapi.RunnerAssignment
+	push := func(a magiapi.RunnerAssignment) {
+		qmu.Lock()
+		queue = append(queue, a)
+		qmu.Unlock()
+	}
+	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+		qmu.Lock()
+		defer qmu.Unlock()
+		if len(queue) == 0 {
+			return nil
+		}
+		a := queue[0]
+		queue = queue[1:]
+		return &a
+	}
+	gaveBackX := 0
+	fake.completeErr = func(req magiapi.RunnerCompleteRequest) error {
+		if req.Outcome == gaveBack && req.Step.Run == "run_x" {
+			gaveBackX++
+			push(magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: fmt.Sprintf("c-x%d", gaveBackX), Attempt: 1})
+		}
+		return nil
+	}
+	// The long work step of run_a runs when the update comes.
+	working, endWork := make(chan struct{}), make(chan struct{})
+	push(magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-work", Attempt: 1})
+	go r.claimAndRun(context.Background(), "runner.test.work", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		close(working)
+		<-endWork
+		return Result{Outcome: "done"}, nil
+	})
+	<-working
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+
+	push(magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: "c-x0", Attempt: 1})
+	push(magiapi.RunnerAssignment{Run: "run_b", Step: "publish", Claim: "c-b", Attempt: 1})
+	var ran []string
+	for range 15 { // more claims than MaxLost of the workflow service
+		r.claimAndRun(context.Background(), "runner.test.publish", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+			ran = append(ran, a.Run)
+			return Result{Outcome: "published"}, nil
+		})
+	}
+	if len(ran) != 1 || ran[0] != "run_b" {
+		t.Fatalf("the publish steps that ran while the update waits: %v, want only run_b", ran)
+	}
+	if req := waitComplete(t, fake); req.Step.Run != "run_b" || req.Outcome != "published" {
+		t.Fatalf("the publish of the run in flight: %+v", req)
+	}
+	time.Sleep(100 * time.Millisecond) // some heartbeats of the held step
+	select {
+	case req := <-fake.done:
+		t.Fatalf("a result while the update waits: %+v", req)
+	default:
+	}
+	fake.mu.Lock()
+	beats := fake.beats["c-x0"]
+	fake.mu.Unlock()
+	if beats == 0 {
+		t.Fatal("no heartbeat of the held step: its lease expires")
+	}
+	select {
+	case err := <-updated:
+		t.Fatalf("the update started while a step runs: %v", err)
+	default:
+	}
+	// The last step ends: the update starts and gives the held step back.
+	close(endWork)
+	if req := waitComplete(t, fake); req.Step.Run != "run_a" || req.Outcome != "done" {
+		t.Fatalf("the work step: %+v", req)
+	}
+	if req := waitComplete(t, fake); req.Step.Run != "run_x" || req.Step.Claim != "c-x0" || req.Outcome != gaveBack {
+		t.Fatalf("the held step when the update starts: %+v, want it given back", req)
+	}
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after the last step ended")
+	}
+	if gaveBackX != 1 {
+		t.Fatalf("the publish of run_x was given back %d times, want 1", gaveBackX)
+	}
+	if r.claimAndRun(context.Background(), "runner.test.publish", nil) {
+		t.Fatal("a claim after the update started")
+	}
+	r.loops.Wait() // the end of the hold
+	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json")); len(left) != 0 {
+		t.Fatalf("claim files stay: %v", left)
+	}
+}
+
+// A runner that stops gives back a step that it holds for an update: the
+// next start of the runner gets the step at once.
+func TestStopGivesBackAHeldStep(t *testing.T) {
+	r, fake := restartRunner(t)
+	ctx, stop := context.WithCancel(context.Background())
+	r.hold(ctx, magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: "c-x", Attempt: 1})
+	stop()
+	if req := waitComplete(t, fake); req.Step.Claim != "c-x" || req.Outcome != gaveBack {
+		t.Fatalf("the held step when the runner stops: %+v, want it given back", req)
+	}
+	r.loops.Wait()
+	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json")); len(left) != 0 {
+		t.Fatalf("claim files stay: %v", left)
 	}
 }
 

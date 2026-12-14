@@ -447,6 +447,9 @@ type Runner struct {
 	claimMu sync.Mutex
 	open    int
 	running map[string]int // the runs whose steps run now: the count of their steps
+	// held are the steps that a claim gave during an update wait and that
+	// are not of a run in flight (hold), by claim: the end of each hold.
+	held map[string]context.CancelFunc
 	// loops counts the step loops, so that Run can wait for them.
 	loops    sync.WaitGroup
 	updating atomic.Bool // an update waits or is in work: only the runs in flight get steps
@@ -627,19 +630,8 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 		// environment anew: it starts the run again.
 		if a := *res.Assignment; r.updating.Load() && (a.Step == "prepare" || r.Boxes == nil || !r.Boxes.Exists(a.Run)) {
 			// A step that starts a run holds the update back until that run
-			// ends, some hours with its next steps. Give it back: the new
-			// release takes it in a moment.
-			st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
-			bctx, done := context.WithTimeout(ctx, 30*time.Second)
-			_, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack})
-			done()
-			if err != nil {
-				// Not given back: the step runs, and the update waits for it.
-				r.Log.Warn("an update waits: could not give back a step that a claim gave", "run", a.Run, "step", a.Step, "err", err)
-				r.handle(ctx, a, h)
-				return true
-			}
-			r.Log.Info("an update waits: gave back a step that a claim gave", "run", a.Run, "step", a.Step)
+			// ends, some hours with its next steps. It does not run now.
+			r.hold(ctx, a)
 			return false
 		}
 		r.handle(ctx, *res.Assignment, h)
@@ -661,6 +653,79 @@ func (r *Runner) openClaim(queue string) bool {
 	}
 	r.open++
 	return true
+}
+
+// hold keeps the claim of a step that a claim gave during an update wait
+// and that is not of a run in flight, with heartbeats, and does not run
+// it. The step does not count as a step that runs: the update does not
+// wait for it. The queue gives its next step to the next claim, for
+// example the publish of a run in flight behind the publish of a run that
+// a different runner worked on. The update gives the step back once when
+// it starts (giveBackHeld), and the new release takes it. A step that the
+// runner gave back at each claim lost its worker each time: the workflow
+// service fails a run after some such losses.
+func (r *Runner) hold(ctx context.Context, a magiapi.RunnerAssignment) {
+	log := r.Log.With("run", a.Run, "step", a.Step)
+	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
+	hctx, stop := context.WithCancel(ctx)
+	r.claimMu.Lock()
+	if r.held == nil {
+		r.held = map[string]context.CancelFunc{}
+	}
+	r.held[a.Claim] = stop
+	r.claimMu.Unlock()
+	every := r.heartbeatEvery
+	if every <= 0 {
+		every = heartbeatEvery
+	}
+	log.Info("an update waits: holding a step of a run that is not in flight here until the update starts")
+	r.loops.Add(1) // Run waits for the give-back when the runner stops
+	go func() {
+		defer r.loops.Done()
+		defer stop()
+		defer func() {
+			r.claimMu.Lock()
+			delete(r.held, a.Claim)
+			r.claimMu.Unlock()
+		}()
+		// A process that ends with no word leaves the claim: the next
+		// process gives the step back (giveBackOld).
+		forget := r.keepClaim(st)
+		defer forget()
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-hctx.Done():
+				bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
+				_, err := r.Magi.Complete(bctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: gaveBack})
+				done()
+				if err != nil {
+					log.Warn("could not give back a held step, so its lease will expire", "err", err)
+					return
+				}
+				log.Info("gave back a held step")
+				return
+			case <-t.C:
+				bctx, done := context.WithTimeout(ctx, max(every, 5*time.Second))
+				_, err := r.Magi.Heartbeat(bctx, st)
+				done()
+				if err != nil && claimGone(err) {
+					log.Warn("the claim of a held step was lost", "err", err)
+					return
+				}
+			}
+		}
+	}()
+}
+
+// giveBackHeld gives back the held steps (hold).
+func (r *Runner) giveBackHeld() {
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	for _, stop := range r.held {
+		stop()
+	}
 }
 
 // handle runs one step with heartbeats. A lost claim (for example a

@@ -23,7 +23,8 @@ import (
 //
 //  1. Magi answers a hello with the release that the runner must run.
 //  2. The runner claims only the steps of the runs in flight (openClaim),
-//     waits until no step runs, downloads the package, checks its digest,
+//     and holds a step of a different run that a claim gives (hold). It
+//     waits until no step runs, gives the held steps back, downloads the package, checks its digest,
 //     unpacks it, and runs its self-test.
 //  3. It starts the trial of the new release and exits with ExitRestart.
 //  4. The supervisor starts the new release. The new release marks itself
@@ -159,6 +160,8 @@ func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 			said = s
 		}
 	}
+	// No claim opens from here on: the new release takes the held steps.
+	r.giveBackHeld()
 	pkg, err := r.Magi.GetPackage(ctx, magiapi.RunnerGetPackageRequest{Version: u.Version, Os: runtime.GOOS, Arch: runtime.GOARCH})
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
