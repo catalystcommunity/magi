@@ -23,13 +23,21 @@ machine subjects is to do.
 
 A minted token with a strong scope lives at most 7 days. A scope is
 strong when it ends in `:admin` or `:operate`, or when it contains `*`.
-Other minted tokens live at most 365 days, as now.
+Other minted tokens live at most 365 days, as now. A token for a service
+(subject `service:*`) is exempt from the 7-day limit and lives at most
+365 days. A service cannot renew its own token now, and a weekly mint by
+hand is a risk of its own.
 
 Reason: A stolen token with a strong scope can do the most damage. A
 short lifetime limits the time that a thief can use it.
 
+Magi does not tie service identity to Kubernetes (no workload identity
+with ServiceAccount tokens): Magi must run without Kubernetes. A
+stronger way for services can come later.
+
 State: the mint limits and the flag for a wildcard scope are done in
-commit 5705805. The 7-day limit is to do.
+commit 5705805. The 7-day limit and the exemption for `service:*` are
+to do.
 
 ### 3. Error text
 
@@ -41,8 +49,8 @@ Reason: Raw upstream text can show internal names and values. Placement
 and health need their reasons, such as `no_disk:` and `no_source:`, so
 a mask of each 5xx breaks them.
 
-State: no reason in `/healthz` is done in commit 5705805. The fix of
-the call sites is to do.
+State: done in commit 5705805 (no reason in `/healthz`) and commit
+c936a60 (the call sites).
 
 ### 4. Knowledge trust
 
