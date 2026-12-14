@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::api::{self, ReleaseService as _, ServiceError};
-use crate::auth::Verifier;
+use crate::auth::{Principal, Verifier};
 use crate::controller::App;
 
 pub const SERVICE: &str = "ReleaseService";
@@ -65,23 +65,38 @@ async fn call(State(s): State<Arc<Server>>, Path((service, op)): Path<(String, S
         },
     };
     let start = std::time::Instant::now();
-    let app = &s.app;
-    let b = &body[..];
-    let res: Result<Vec<u8>, ServiceError> = match op.as_str() {
-        "create" => decode(api::decode_create_release_request(b)).and_then(|r| app.create(&principal, r)).and_then(|r| encode(api::encode_release(&r))),
-        "get" => decode(api::decode_get_release_request(b)).and_then(|r| app.get(&principal, r)).and_then(|r| encode(api::encode_release(&r))),
-        "list" => decode(api::decode_list_releases_request(b)).and_then(|r| app.list(&principal, r)).and_then(|r| encode(api::encode_list_releases_response(&r))),
-        "rollback" => decode(api::decode_rollback_request(b)).and_then(|r| app.rollback(&principal, r)).and_then(|r| encode(api::encode_release(&r))),
-        "health-status" => decode(api::decode_health_status_request(b)).and_then(|r| app.health_status(&principal, r)).and_then(|r| encode(api::encode_health_status_response(&r))),
-        "diagnose" => decode(api::decode_diagnose_request(b)).and_then(|r| app.diagnose(&principal, r)).and_then(|r| encode(api::encode_diagnosis(&r))),
-        "restart-workload" => decode(api::decode_restart_workload_request(b)).and_then(|r| app.restart_workload(&principal, r)).and_then(|r| encode(api::encode_restart_workload_response(&r))),
-        "list-incidents" => decode(api::decode_list_incidents_request(b)).and_then(|r| app.list_incidents(&principal, r)).and_then(|r| encode(api::encode_list_incidents_response(&r))),
-        _ => decode(api::decode_list_targets_request(b)).and_then(|r| app.list_targets(&principal, r)).and_then(|r| encode(api::encode_list_targets_response(&r))),
+    // The operations are synchronous: create waits for the disk, and
+    // diagnose and restart-workload wait for the API server. They run on a
+    // thread for blocking work, so that the runtime answers /healthz and
+    // the other calls meanwhile (dev, 2026-12-13).
+    let res = {
+        let (s, op, principal) = (s.clone(), op.clone(), principal.clone());
+        tokio::task::spawn_blocking(move || dispatch(&s.app, &principal, &op, &body)).await
     };
+    let res = res.unwrap_or_else(|e| {
+        tracing::error!(err = %e, "rpc task");
+        Err(ServiceError { code: 500, message: "internal error".into() })
+    });
     let code = res.as_ref().err().map_or(0, |e| e.code);
     tracing::info!(op = format!("{service}/{op}"), ms = start.elapsed().as_millis() as u64, code, sub = %principal.sub, "rpc");
     match res {
         Ok(bytes) => ([(header::CONTENT_TYPE, "application/cbor")], bytes).into_response(),
         Err(e) => error(e.code, &e.message),
+    }
+}
+
+/// Runs operation `op` of the service. An unknown name is list-targets:
+/// `call` checked the name.
+fn dispatch(app: &App, principal: &Principal, op: &str, b: &[u8]) -> Result<Vec<u8>, ServiceError> {
+    match op {
+        "create" => decode(api::decode_create_release_request(b)).and_then(|r| app.create(principal, r)).and_then(|r| encode(api::encode_release(&r))),
+        "get" => decode(api::decode_get_release_request(b)).and_then(|r| app.get(principal, r)).and_then(|r| encode(api::encode_release(&r))),
+        "list" => decode(api::decode_list_releases_request(b)).and_then(|r| app.list(principal, r)).and_then(|r| encode(api::encode_list_releases_response(&r))),
+        "rollback" => decode(api::decode_rollback_request(b)).and_then(|r| app.rollback(principal, r)).and_then(|r| encode(api::encode_release(&r))),
+        "health-status" => decode(api::decode_health_status_request(b)).and_then(|r| app.health_status(principal, r)).and_then(|r| encode(api::encode_health_status_response(&r))),
+        "diagnose" => decode(api::decode_diagnose_request(b)).and_then(|r| app.diagnose(principal, r)).and_then(|r| encode(api::encode_diagnosis(&r))),
+        "restart-workload" => decode(api::decode_restart_workload_request(b)).and_then(|r| app.restart_workload(principal, r)).and_then(|r| encode(api::encode_restart_workload_response(&r))),
+        "list-incidents" => decode(api::decode_list_incidents_request(b)).and_then(|r| app.list_incidents(principal, r)).and_then(|r| encode(api::encode_list_incidents_response(&r))),
+        _ => decode(api::decode_list_targets_request(b)).and_then(|r| app.list_targets(principal, r)).and_then(|r| encode(api::encode_list_targets_response(&r))),
     }
 }

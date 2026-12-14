@@ -521,15 +521,12 @@ struct IncidentJson {
     at_ms: u64,
 }
 
-struct Log {
-    file: Option<File>,
-    items: Vec<Incident>,
-}
-
 /// The incidents of the watch, in a file of the data directory, and the
-/// last state that the watch saw.
+/// last state that the watch saw. The file and the items have their own
+/// locks: a reader does not wait while an add waits for the disk.
 pub struct Incidents {
-    log: Mutex<Log>,
+    file: Mutex<Option<File>>,
+    items: Mutex<Vec<Incident>>,
     status: Mutex<Option<Vec<Workload>>>,
 }
 
@@ -550,26 +547,28 @@ impl Incidents {
             }
             file = Some(OpenOptions::new().create(true).append(true).open(&path)?);
         }
-        Ok(Incidents { log: Mutex::new(Log { file, items }), status: Mutex::new(None) })
+        Ok(Incidents { file: Mutex::new(file), items: Mutex::new(items), status: Mutex::new(None) })
     }
 
     pub fn add(&self, kind: &str, subject: &str, message: &str, at_ms: u64) -> Incident {
-        let mut log = self.log.lock().unwrap();
-        let seq = log.items.last().map_or(1, |i| i.seq + 1);
+        // The lock of the file orders the adds, and it stays until the
+        // items have the new one: the numbers stay in order.
+        let mut file = self.file.lock().unwrap();
+        let seq = self.items.lock().unwrap().last().map_or(1, |i| i.seq + 1);
         let i = Incident { seq, kind: kind.into(), subject: subject.into(), message: message.into(), at_ms };
-        if let Some(f) = log.file.as_mut() {
+        if let Some(f) = &mut *file {
             let line = serde_json::to_string(&IncidentJson { seq, kind: i.kind.clone(), subject: i.subject.clone(), message: i.message.clone(), at_ms }).unwrap_or_default();
             if let Err(e) = writeln!(f, "{line}").and_then(|_| f.sync_data()) {
                 tracing::error!(error = %e, "write incident");
             }
         }
-        log.items.push(i.clone());
+        self.items.lock().unwrap().push(i.clone());
         i
     }
 
     /// The incidents with seq greater than `after`, the oldest first.
     pub fn after(&self, after: u64, limit: usize) -> Vec<Incident> {
-        self.log.lock().unwrap().items.iter().filter(|i| i.seq > after).take(limit).cloned().collect()
+        self.items.lock().unwrap().iter().filter(|i| i.seq > after).take(limit).cloned().collect()
     }
 
     pub fn set_status(&self, workloads: Vec<Workload>) {

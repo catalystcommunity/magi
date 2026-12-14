@@ -20,6 +20,8 @@ struct Fake {
     break_restore: bool,
     /// The image of the pod of the controller process (`own_image`).
     own: Option<String>,
+    /// The time of each rollout.
+    rollout: Duration,
 }
 
 impl Fake {
@@ -48,6 +50,7 @@ impl Cluster for Fake {
         Ok(())
     }
     async fn wait_rollout(&self, t: &TargetConfig, _: Duration) -> anyhow::Result<()> {
+        tokio::time::sleep(self.rollout).await;
         if self.image(&t.deployment).ends_with(":bad-rollout") { anyhow::bail!("ImagePullBackOff") }
         Ok(())
     }
@@ -510,4 +513,56 @@ async fn watch_restarts_and_reports() {
     let got = list(r.call(&read, "list-incidents", list_req(4)).await.unwrap());
     assert_eq!(got.len(), 1);
     assert!(got[0].kind == "unhealthy" && got[0].message.contains("the restart failed: forbidden"));
+}
+
+/// The controller answers /healthz and the RPCs while a release runs (dev,
+/// 2026-12-13: the readiness probe of the release pod timed out during each
+/// release, Kubernetes took the pod out of its Service, and the preflight
+/// of Magi got "connection refused"). The CPU limit of the pod (500m) gives
+/// the runtime one worker thread, and each write of the store waits for the
+/// disk. A write must not stop the answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn answers_while_a_release_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let slow_disk = |f: &std::fs::File| {
+        std::thread::sleep(Duration::from_millis(400));
+        f.sync_data()
+    };
+    let store = magi_release::store::Store::open(dir.path()).unwrap().with_sync(slow_disk);
+    let f = Fake { rollout: Duration::from_millis(300), ..Fake::with(&[("web", "web:1"), ("api", "api:1")]) };
+    let r = start_on(dir, store, f.clone(), targets(), 5, 0, None, "unknown").await;
+    let (op, read) = (token("operator"), token("reader"));
+    let rel = r.create(&op, &[("web", "web:2"), ("api", "api:2")]).await.unwrap();
+    let list_req = api::encode_list_targets_request(&api::ListTargetsRequest { name: None }).unwrap();
+    let limit = Duration::from_millis(200);
+    let end = std::time::Instant::now() + LONG;
+    let mut looks = 0;
+    let status = loop {
+        let t = std::time::Instant::now();
+        let h = r.http.get(format!("{}/healthz", r.base)).timeout(LONG).send().await.unwrap();
+        assert_eq!((h.status().as_u16(), h.text().await.unwrap().as_str()), (200, "ok\n"));
+        let took = t.elapsed();
+        assert!(took < limit, "GET /healthz took {took:?} during the release");
+
+        let t = std::time::Instant::now();
+        let b = r.call(&read, "list-targets", list_req.clone()).await.unwrap();
+        let took = t.elapsed();
+        assert_eq!(api::decode_list_targets_response(&b).unwrap().targets.len(), 2);
+        assert!(took < limit, "list-targets took {took:?} during the release");
+
+        // A read of the store does not wait for a write to the disk.
+        let t = std::time::Instant::now();
+        let got = r.get(&read, &rel.id).await;
+        let took = t.elapsed();
+        assert!(took < limit, "get took {took:?} during the release");
+        looks += 1;
+        if magi_release::controller::is_terminal(&got.status) || std::time::Instant::now() > end {
+            break got.status;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(status, "succeeded");
+    // The checks ran while the release ran, not only after it.
+    assert!(looks >= 5, "{looks} looks");
+    assert_eq!((f.image("web"), f.image("api")), ("web:2".to_string(), "api:2".to_string()));
 }

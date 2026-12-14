@@ -4,10 +4,23 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/catalystcommunity/magi/lib/rpc"
+	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
+	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
+	speechapi "github.com/catalystcommunity/magi/primitives/speech/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
 // TestCheckDeps: an answer that this build cannot decode (here an empty
@@ -43,5 +56,138 @@ func TestCheckDeps(t *testing.T) {
 	body := rec.Body.String()
 	if rec.Code != 503 || !strings.Contains(body, "workflow fail") || strings.Contains(body, "missing") || strings.Contains(body, "refused") {
 		t.Errorf("handler: %d %q", rec.Code, body)
+	}
+}
+
+// countRelease is a release controller that counts its list-targets calls.
+// With err set, it refuses each call.
+type countRelease struct {
+	releaseapi.ReleaseService
+	calls atomic.Int32
+	err   error
+}
+
+func (r *countRelease) ListTargets(context.Context, releaseapi.ListTargetsRequest) (releaseapi.ListTargetsResponse, error) {
+	r.calls.Add(1)
+	if r.err != nil {
+		return releaseapi.ListTargetsResponse{}, r.err
+	}
+	return releaseapi.ListTargetsResponse{Targets: []releaseapi.Target{}}, nil
+}
+
+// closedAddr is an address with no listener: a dial to it is refused.
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := l.Addr().String()
+	l.Close()
+	return a
+}
+
+// depsEnv is a System with all dependencies of CheckDeps. knowledge is
+// the URL of the knowledge service ("" for a fake that answers). The
+// client of the release controller sends its first refused dials to a
+// closed port: the release pod is out of its Service.
+func depsEnv(t *testing.T, rel *countRelease, knowledge string, refused int32) (*System, *atomic.Int32) {
+	t.Helper()
+	sys, _, _ := adminEnv(t, Config{Knowledge: knowledge}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ArtifactService":     artifactsapi.ArtifactServiceOps(depArtifacts{}),
+		"ConversationService": conversationapi.ConversationServiceOps(&noticeConv{}),
+		"ExecutionService":    executionapi.ExecutionServiceOps(depExecution{}),
+		"KnowledgeService":    knowledgeapi.KnowledgeServiceOps(&depKnowledge{}),
+		"SourceService":       sourceapi.SourceServiceOps(depSource{}),
+		"SpeechService":       speechapi.SpeechServiceOps(depSpeech{}),
+		"WorkflowService":     workflowapi.WorkflowServiceOps(&depWorkflow{}),
+		"ReleaseService":      releaseapi.ReleaseServiceOps(rel),
+	})
+	closed := closedAddr(t)
+	var dials atomic.Int32
+	var d net.Dialer
+	cl := rpc.NewClient(sys.Cfg.Release, nil)
+	cl.HTTP = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) <= refused {
+			addr = closed
+		}
+		return d.DialContext(ctx, network, addr)
+	}}}
+	sys.Release = releaseapi.NewReleaseClient(cl)
+	return sys, &dials
+}
+
+func checksByName(cs []DepCheck) map[string]DepCheck {
+	out := map[string]DepCheck{}
+	for _, c := range cs {
+		out[c.Name] = c
+	}
+	return out
+}
+
+// The preflight of a release reached a release controller that was out of
+// its Service for a moment (dev, 2026-12-13: "connect: connection
+// refused"). The check of the release controller tries again, and it
+// passes. Another dependency keeps its rule: one refused dial fails it.
+func TestCheckDepsRetriesARefusedReleaseController(t *testing.T) {
+	rel := &countRelease{}
+	sys, dials := depsEnv(t, rel, "http://"+closedAddr(t), 1)
+	got := checksByName(sys.CheckDeps(context.Background()))
+	if len(got) != 8 {
+		t.Fatalf("checks: %v", got)
+	}
+	if c := got["release"]; c.Err != nil {
+		t.Fatalf("release: one refused dial failed the check: %v", c.Err)
+	}
+	if n, c := dials.Load(), rel.calls.Load(); n != 2 || c != 1 {
+		t.Fatalf("release: %d dials and %d calls, want 2 and 1", n, c)
+	}
+	k := got["knowledge"]
+	if k.Err == nil || !strings.Contains(k.Err.Error(), "connection refused") {
+		t.Fatalf("knowledge: want a refused dial, got %v", k.Err)
+	}
+	if k.Ms >= releaseDepPause.Milliseconds() {
+		t.Fatalf("knowledge: the check took %d ms; it must not try again", k.Ms)
+	}
+	for _, name := range []string{"workflow", "conversation", "artifacts", "execution", "source", "speech"} {
+		if got[name].Err != nil {
+			t.Errorf("%s: %v", name, got[name].Err)
+		}
+	}
+}
+
+// A release controller that stays away fails the check at the end of the
+// window, with the error of the last dial.
+func TestCheckDepsReleaseControllerAwayFails(t *testing.T) {
+	old := releaseDepWindow
+	releaseDepWindow = 1500 * time.Millisecond
+	t.Cleanup(func() { releaseDepWindow = old })
+	rel := &countRelease{}
+	sys, dials := depsEnv(t, rel, "", 1000)
+	start := time.Now()
+	c := checksByName(sys.CheckDeps(context.Background()))["release"]
+	took := time.Since(start)
+	if c.Err == nil || !strings.Contains(c.Err.Error(), "connection refused") {
+		t.Fatalf("release: want a refused dial, got %v", c.Err)
+	}
+	if took < releaseDepWindow-releaseDepPause || took > releaseDepWindow+time.Second {
+		t.Fatalf("release: the check ended after %v, want about %v", took, releaseDepWindow)
+	}
+	if n := dials.Load(); n < 2 || rel.calls.Load() != 0 {
+		t.Fatalf("release: %d dials and %d calls, want tries and no call", n, rel.calls.Load())
+	}
+}
+
+// A release controller that refuses the request gives the same answer at
+// a second try: the check fails at once with the refusal.
+func TestCheckDepsReleaseControllerRefusalIsNotRetried(t *testing.T) {
+	rel := &countRelease{err: rpc.Denied("scope release:read required")}
+	sys, _ := depsEnv(t, rel, "", 0)
+	c := checksByName(sys.CheckDeps(context.Background()))["release"]
+	if c.Err == nil || !strings.Contains(c.Err.Error(), "rpc 403: scope release:read required") {
+		t.Fatalf("release: want the refusal, got %v", c.Err)
+	}
+	if n := rel.calls.Load(); n != 1 {
+		t.Fatalf("release: %d calls, want 1", n)
 	}
 }

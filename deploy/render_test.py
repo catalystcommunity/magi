@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of deploy/render.py: the named model key GEMINI_KEY."""
+"""Tests of deploy/render.py: the named model key GEMINI_KEY, and the
+resources of the release controller."""
 import contextlib
 import importlib.util
 import io
@@ -49,6 +50,24 @@ class GeminiKeyTest(unittest.TestCase):
         objs, err = run({**VALUES, "GEMINI_KEY": "plain-value"})
         self.assertEqual(env_of(objs, "magi")["MAGI_MODEL_KEY_GEMINI"], "plain-value")
         self.assertIn("not a placeholder", err)
+
+
+def resources_of(objs, name):
+    for o in objs:
+        if o["kind"] == "Deployment" and o["metadata"]["name"] == name:
+            return o["spec"]["template"]["spec"]["containers"][0]["resources"]
+    raise AssertionError(f"no Deployment {name}")
+
+
+class ReleaseResourcesTest(unittest.TestCase):
+    def test_release_controller_cpu(self):
+        # The controller answers its readiness probe during a release: a
+        # limit of one CPU, and a small request.
+        objs, _ = run(VALUES)
+        self.assertEqual(resources_of(objs, "release"), {"requests": {"cpu": "20m", "memory": "32Mi"},
+                                                         "limits": {"cpu": "1", "memory": "128Mi"}})
+        # The other services keep their limit.
+        self.assertEqual(resources_of(objs, "models")["limits"]["cpu"], "500m")
 
 
 if __name__ == "__main__":

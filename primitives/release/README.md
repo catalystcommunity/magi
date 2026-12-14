@@ -11,6 +11,13 @@ The contract is `contracts/release.csil`. The transport is the same as
 non-2xx status with a JSON body `{"code": <status>, "message": "..."}`.
 `GET /healthz` returns `ok`.
 
+The controller answers `/healthz` and the operations while a release runs.
+The operations and the writes of the release records wait for the disk or
+the API server, so they run on threads for blocking work, not on the
+threads of the async runtime. A read of the records does not wait for a
+write. The runtime has at least 4 worker threads: a CPU limit below 1 CPU
+gives the runtime only one thread for each CPU.
+
 | Operation | Scope | Result |
 | --- | --- | --- |
 | `create` | `release:operate` | Records the release with status `pending` and puts it in the queue. |
@@ -287,7 +294,9 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   controller itself: the controller goes last and writes its record
   before the patch; the new process finishes the release; the old image
   that starts again records `failed`; a new process that is not healthy
-  restores the previous image.
+  restores the previous image. It also tests that `/healthz`,
+  `list-targets`, and `get` answer in 200 ms during a release on a runtime
+  with one worker thread and a slow disk.
 - `src/cluster.rs` tests the release of the controller itself against a
   fake API server: the guard restores the previous image of a new pod that
   does not get ready, and the old image records `failed`. The new process
