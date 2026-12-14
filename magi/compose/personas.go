@@ -383,10 +383,11 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			return describeQueue(run), nil, true
 		}
 		desc := describeTask(run)
-		// The end of the last check output, when the last check failed.
+		// The failing lines and the end of the last check output, when the
+		// last check failed.
 		if failedCheck(run) {
-			if o, err := s.taskOutput(ctx, run, "check.output", 3000); err == nil {
-				desc += "\nEnd of the last check output:\n" + o.Text
+			if o, err := s.taskOutput(ctx, run, "check.output", 1<<20); err == nil {
+				desc += "\nFailing lines and end of the last check output:\n" + ShownCheckOutput(o.Text, 3000)
 			}
 		}
 		return desc, nil, true

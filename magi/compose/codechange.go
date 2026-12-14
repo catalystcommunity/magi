@@ -343,7 +343,7 @@ func (s *System) check(ctx context.Context, a workflowapi.Assignment, note func(
 	attempts++
 	out := map[string]string{"check.output": art.Digest, "check.attempts": strconv.Itoa(attempts)}
 	if r.ExitCode != 0 || r.TimedOut {
-		out["check_output"] = tail(output, 6000)
+		out["check_output"] = ShownCheckOutput(output, 6000)
 		if attempts >= maxCheckAttempts {
 			// The backup step starts a round with the backup model, or it
 			// stops the task and tells the person.
@@ -684,6 +684,67 @@ func tail(s string, n int) string {
 		return s
 	}
 	return "...\n" + s[len(s)-n:]
+}
+
+// failureLine matches a line of check output that names a failure: a Go
+// test, a panic, the file:line of a Go test error, a script error, rustc,
+// and Python unittest.
+var failureLine = regexp.MustCompile(`^--- FAIL|^FAIL\b|^panic:|^\s+\S+\.go:\d+:|^ERROR|error\[E\d+\]|FAILED|Traceback`)
+
+// ShownCheckOutput gives the part of a check output that a task shows and
+// sends back to the apprentice: first the lines before the last n bytes
+// that match failureLine, each with up to 3 lines after it, at most n bytes
+// of them; then the last n bytes. "[... N lines ...]" marks each part that
+// it leaves out. The end alone did not name the failing test of a long
+// log: a check script prints its summary lines after the test output. The
+// check.output artifact keeps the full output.
+func ShownCheckOutput(output string, n int) string {
+	if len(output) <= n {
+		return output
+	}
+	end := output[len(output)-n:]
+	lines := strings.Split(output[:len(output)-n], "\n")
+	// The last item is the start of the first line of end: end shows the
+	// rest of that line, as before.
+	lines = lines[:len(lines)-1]
+	keep := make([]bool, len(lines))
+	size := 0
+scan:
+	for i, l := range lines {
+		if !failureLine.MatchString(l) {
+			continue
+		}
+		for j := i; j < min(i+4, len(lines)); j++ {
+			if keep[j] {
+				continue
+			}
+			if size+len(lines[j])+1 > n {
+				break scan
+			}
+			keep[j], size = true, size+len(lines[j])+1
+		}
+	}
+	if size == 0 {
+		return end
+	}
+	var b strings.Builder
+	left := 0
+	mark := func() {
+		if left > 0 {
+			fmt.Fprintf(&b, "[... %d lines ...]\n", left)
+			left = 0
+		}
+	}
+	for i, l := range lines {
+		if !keep[i] {
+			left++
+			continue
+		}
+		mark()
+		b.WriteString(l + "\n")
+	}
+	mark()
+	return b.String() + end
 }
 
 func lastLine(s string) string {
