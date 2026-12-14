@@ -36,7 +36,14 @@ pub async fn start<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: 
 /// image of the controller.
 pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let store = Store::open(dir.path()).unwrap();
+    start_on(dir, store, cluster, targets, timeout, stabilize, operator, image).await
+}
+
+/// `start_with` on a store that the test made in `dir`, for example a store
+/// on a slow disk.
+pub async fn start_on<C: Cluster>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
+    let store = Arc::new(store);
     let targets: Arc<HashMap<_, _>> = Arc::new(targets.into_iter().map(|t| (t.name.clone(), t)).collect());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let w = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: Duration::from_secs(timeout), stabilize: Duration::from_secs(stabilize) };

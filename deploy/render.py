@@ -367,7 +367,10 @@ def render(img, v):
         # LABELS is on the pods of each service.
         {"name": "MAGI_RELEASE_DATABASE", "value": f"{ns}/magi-db"},
         {"name": "MAGI_RELEASE_SERVICES", "value": f"{ns}/app.kubernetes.io/part-of=magi"}],
-        volumes=[("data", "/var/lib/magi-release", "release-data")], sa="release", mem="128Mi")
+        # A limit of 500m throttled the controller during each release, and
+        # its readiness probe timed out (dev, 2026-12-13). The request stays
+        # small: the controller is idle between releases.
+        volumes=[("data", "/var/lib/magi-release", "release-data")], sa="release", cpu="1", mem="128Mi")
     pod = rel[0]["spec"]["template"]["spec"]
     pod["containers"][0]["volumeMounts"].append({"name": "targets", "mountPath": "/etc/magi/release", "readOnly": True})
     pod["volumes"].append({"name": "targets", "configMap": {"name": "release-targets"}})

@@ -9,8 +9,18 @@ use magi_release::watch::{Blocking, Incidents, KubeWorkloads, Operator, Watch};
 use magi_release::server::{Server, router};
 use magi_release::store::Store;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // The CPU limit of the pod sets available_parallelism, and with it the
+    // number of worker threads; worker_threads keeps a minimum.
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(magi_release::worker_threads(cpus))
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt().json().with_env_filter(
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
     ).init();

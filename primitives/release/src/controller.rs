@@ -294,9 +294,15 @@ impl<C: Cluster> Worker<C> {
         }
     }
 
-    fn save(&self, rec: &mut Record) {
+    /// A write of the store waits for the disk. It runs on a thread for
+    /// blocking work: on a thread of the runtime it stops the answers to
+    /// /healthz and to the calls (dev, 2026-12-13: the readiness probe
+    /// timed out during each release).
+    async fn save(&self, rec: &mut Record) {
         rec.release.updated_ms = now_ms();
-        if let Err(e) = self.store.put(rec.clone()) {
+        let (store, snapshot) = (self.store.clone(), rec.clone());
+        let res = tokio::task::spawn_blocking(move || store.put(snapshot)).await.map_err(anyhow::Error::from).and_then(|r| r);
+        if let Err(e) = res {
             tracing::error!(id = %rec.release.id, error = %e, "store write");
         }
     }
@@ -333,13 +339,13 @@ impl<C: Cluster> Worker<C> {
                     item.status = FAILED.into();
                     item.message = Some(format!("read current image: {e:#}"));
                     rec.release.status = FAILED.into();
-                    self.save(&mut rec);
+                    self.save(&mut rec).await;
                     tracing::warn!(id, "release failed before any change");
                     return;
                 }
             }
         }
-        self.save(&mut rec);
+        self.save(&mut rec).await;
 
         // In the order of the items: preflight, apply, and wait for the
         // rollout. An item thus runs its preflight against the items before
@@ -355,7 +361,7 @@ impl<C: Cluster> Worker<C> {
             }
             let item = rec.release.items[i].clone();
             rec.release.items[i].status = ROLLING.into();
-            self.save(&mut rec);
+            self.save(&mut rec).await;
             let t = match self.target(&item.target) { Ok(t) => t, Err(e) => { failure = Some((i, format!("{e:#}"))); break } };
             if let Err(e) = self.cluster.preflight(t, &item.image, &rec.release.id).await {
                 failure = Some((i, format!("preflight: {e:#}")));
@@ -377,7 +383,7 @@ impl<C: Cluster> Worker<C> {
             for &i in &others {
                 rec.release.items[i].status = VERIFYING.into();
             }
-            self.save(&mut rec);
+            self.save(&mut rec).await;
             let checks = others.iter().map(|&i| {
                 let item = &rec.release.items[i];
                 async move {
@@ -391,7 +397,7 @@ impl<C: Cluster> Worker<C> {
         match failure {
             None => match me {
                 Some(i) => self.roll_self(&mut rec, i).await,
-                None => self.succeed(&mut rec),
+                None => self.succeed(&mut rec).await,
             },
             Some((i, msg)) => {
                 tracing::warn!(id, target = %rec.release.items[i].target, error = %msg, "release item failed");
@@ -403,13 +409,13 @@ impl<C: Cluster> Worker<C> {
         }
     }
 
-    fn succeed(&self, rec: &mut Record) {
+    async fn succeed(&self, rec: &mut Record) {
         rec.release.status = SUCCEEDED.into();
         for item in &mut rec.release.items {
             item.status = SUCCEEDED.into();
             item.message = None;
         }
-        self.save(rec);
+        self.save(rec).await;
         tracing::info!(id = %rec.release.id, "release succeeded");
         if let Some(orig) = rec.rollback_of.as_deref().and_then(|o| self.store.get(o)) {
             let mut orig = orig;
@@ -418,7 +424,7 @@ impl<C: Cluster> Worker<C> {
                 item.status = ROLLED_BACK.into();
                 item.message = Some(format!("restored by {}", rec.release.id));
             }
-            self.save(&mut orig);
+            self.save(&mut orig).await;
         }
     }
 
@@ -434,14 +440,14 @@ impl<C: Cluster> Worker<C> {
         }
         rec.release.status = ROLLING.into();
         rec.release.items[i].status = ROLLING.into();
-        self.save(rec);
+        self.save(rec).await;
         let t = match self.target(&item.target) {
             Ok(t) => t.clone(),
             Err(e) => return self.fail_unapplied(rec, i, format!("{e:#}")).await,
         };
         if item.image == item.previous_image {
             // Nothing changes, and no new process comes.
-            return self.succeed(rec);
+            return self.succeed(rec).await;
         }
         if let Err(e) = self.cluster.preflight(&t, &item.image, &rec.release.id).await {
             return self.fail_unapplied(rec, i, format!("preflight: {e:#}")).await;
@@ -456,7 +462,7 @@ impl<C: Cluster> Worker<C> {
         // The record goes first: the patch can stop this process at once.
         rec.release.items[i].status = ROLLING_ITSELF.into();
         rec.release.items[i].message = Some(ROLLING_ITSELF_NOTE.into());
-        self.save(rec);
+        self.save(rec).await;
         if let Err(e) = self.cluster.set_image(&t, &item.image, &rec.release.id, &item.previous_image).await {
             if let Err(e) = self.cluster.end_guard(&t).await {
                 tracing::warn!(error = %e, "remove the guard");
@@ -538,7 +544,7 @@ impl<C: Cluster> Worker<C> {
         match res {
             Ok(()) => {
                 self.end_guard(&t).await;
-                self.succeed(rec);
+                self.succeed(rec).await;
             }
             Err(e) => {
                 // The restore stops this process, and the old image
@@ -547,7 +553,7 @@ impl<C: Cluster> Worker<C> {
                 let msg = format!("{e:#}; restoring {}", item.previous_image);
                 tracing::warn!(id = %rec.release.id, error = %msg, "this controller did not get ready");
                 rec.release.items[i].message = Some(msg.clone());
-                self.save(rec);
+                self.save(rec).await;
                 if let Err(e) = self.cluster.set_image(&t, &item.previous_image, &rec.release.id, &item.previous_image).await {
                     return self.fail_self(rec, i, format!("{msg}; restore failed: {e:#}")).await;
                 }
@@ -573,7 +579,7 @@ impl<C: Cluster> Worker<C> {
         let cause = format!("{} failed: {msg}", it.target);
         self.restore(rec, &cause, Some(i)).await;
         rec.release.status = FAILED.into();
-        self.save(rec);
+        self.save(rec).await;
     }
 
     async fn end_guard(&self, t: &TargetConfig) {
@@ -587,7 +593,7 @@ impl<C: Cluster> Worker<C> {
     /// was applied.
     async fn restore(&self, rec: &mut Record, cause: &str, skip: Option<usize>) {
         rec.release.status = ROLLING_BACK.into();
-        self.save(rec);
+        self.save(rec).await;
         let mut ok = true;
         for i in 0..rec.release.items.len() {
             let item = rec.release.items[i].clone();
@@ -627,7 +633,7 @@ impl<C: Cluster> Worker<C> {
             }
         }
         rec.release.status = if ok { ROLLED_BACK } else { FAILED }.into();
-        self.save(rec);
+        self.save(rec).await;
         tracing::warn!(id = %rec.release.id, status = %rec.release.status, cause, "release ended");
     }
 }

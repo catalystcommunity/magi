@@ -88,15 +88,22 @@ impl From<RecordJson> for Record {
     }
 }
 
-struct Inner {
-    file: File,
+struct Mem {
     records: HashMap<String, Record>,
     order: Vec<String>,
 }
 
+/// Makes the written lines durable. A test gives a slow disk.
+type SyncFn = Box<dyn Fn(&File) -> std::io::Result<()> + Send + Sync>;
+
+/// The file and the records in memory have their own locks. A write holds
+/// the lock of the file while it waits for the disk; a read takes only the
+/// lock of the memory, so a read does not wait for the disk.
 pub struct Store {
     path: PathBuf,
-    inner: Mutex<Inner>,
+    file: Mutex<File>,
+    mem: Mutex<Mem>,
+    sync: SyncFn,
 }
 
 impl Store {
@@ -136,40 +143,52 @@ impl Store {
         }
         std::fs::rename(&tmp, &path)?;
         let file = OpenOptions::new().append(true).open(&path)?;
-        Ok(Store { path, inner: Mutex::new(Inner { file, records, order }) })
+        Ok(Store { path, file: Mutex::new(file), mem: Mutex::new(Mem { records, order }), sync: Box::new(File::sync_data) })
+    }
+
+    /// Replaces the call that makes each write durable, for example with a
+    /// slow disk in a test.
+    pub fn with_sync(mut self, sync: impl Fn(&File) -> std::io::Result<()> + Send + Sync + 'static) -> Self {
+        self.sync = Box::new(sync);
+        self
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Writes a snapshot and updates memory.
+    /// Writes a snapshot and updates memory. It waits for the disk: call
+    /// it from a thread that can block, not from a task of the runtime.
     pub fn put(&self, r: Record) -> anyhow::Result<()> {
-        let mut g = self.inner.lock().unwrap();
         let line = serde_json::to_string(&RecordJson::from(&r))?;
-        writeln!(g.file, "{line}")?;
-        g.file.sync_data()?;
-        if !g.records.contains_key(&r.release.id) {
-            g.order.push(r.release.id.clone());
+        // The lock of the file stays until memory has the record, so the
+        // order of the writes in memory is the order in the file.
+        let mut file = self.file.lock().unwrap();
+        let f: &mut File = &mut file;
+        writeln!(f, "{line}")?;
+        (self.sync)(&*f)?;
+        let mut m = self.mem.lock().unwrap();
+        if !m.records.contains_key(&r.release.id) {
+            m.order.push(r.release.id.clone());
         }
-        g.records.insert(r.release.id.clone(), r);
+        m.records.insert(r.release.id.clone(), r);
         Ok(())
     }
 
     pub fn get(&self, id: &str) -> Option<Record> {
-        self.inner.lock().unwrap().records.get(id).cloned()
+        self.mem.lock().unwrap().records.get(id).cloned()
     }
 
     /// Newest first.
     pub fn list(&self, filter: impl Fn(&Release) -> bool, limit: usize) -> Vec<Release> {
-        let g = self.inner.lock().unwrap();
-        g.order.iter().rev().map(|id| &g.records[id].release).filter(|r| filter(r)).take(limit).cloned().collect()
+        let m = self.mem.lock().unwrap();
+        m.order.iter().rev().map(|id| &m.records[id].release).filter(|r| filter(r)).take(limit).cloned().collect()
     }
 
     /// Oldest first.
     pub fn all(&self) -> Vec<Record> {
-        let g = self.inner.lock().unwrap();
-        g.order.iter().map(|id| g.records[id].clone()).collect()
+        let m = self.mem.lock().unwrap();
+        m.order.iter().map(|id| m.records[id].clone()).collect()
     }
 }
 
@@ -201,5 +220,38 @@ mod tests {
         assert_eq!(s.get("a").unwrap(), rec("a", "succeeded"));
         assert_eq!(s.list(|_| true, 10).iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(std::fs::read_to_string(s.path()).unwrap().lines().count(), 2);
+    }
+
+    /// A read does not wait while a write waits for the disk.
+    #[test]
+    fn a_read_does_not_wait_for_the_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let s = Store::open(d.path()).unwrap().with_sync(move |f| {
+            entered_tx.send(()).unwrap();
+            // The disk answers when the test says so.
+            release_rx.lock().unwrap().recv().unwrap();
+            f.sync_data()
+        });
+        let s = std::sync::Arc::new(s);
+        let w = {
+            let s = s.clone();
+            std::thread::spawn(move || s.put(rec("a", "pending")).unwrap())
+        };
+        entered_rx.recv().unwrap();
+        // The reads run on their own thread: a read that waits for the
+        // write fails the test, and it does not stop it.
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
+        {
+            let s = s.clone();
+            std::thread::spawn(move || read_tx.send((s.get("a"), s.list(|_| true, 10).len(), s.all().len())).unwrap());
+        }
+        let read = read_rx.recv_timeout(std::time::Duration::from_millis(200));
+        release_tx.send(()).unwrap();
+        w.join().unwrap();
+        assert_eq!(read.expect("a read waited for the disk"), (None, 0, 0));
+        assert_eq!(s.get("a").unwrap(), rec("a", "pending"));
     }
 }

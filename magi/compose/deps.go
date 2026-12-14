@@ -2,12 +2,15 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
@@ -27,6 +30,17 @@ type DepCheck struct {
 
 // depTimeout is the time limit of one dependency check.
 const depTimeout = 5 * time.Second
+
+// releaseDepWindow is the time limit of the check of the release
+// controller. In the preflight and in the stabilization window of a
+// release of Magi, the controller runs that release, so it is busy, and its
+// pod can be out of its Service for some seconds (dev, 2026-12-13): a
+// refused dial is not yet a failure. The other checks keep their rule and
+// depTimeout. A variable, so that a test can make it short.
+var releaseDepWindow = 10 * time.Second
+
+// releaseDepPause is the time between two tries of the release check.
+const releaseDepPause = 500 * time.Millisecond
 
 // CheckDeps calls one read operation of each service that Magi uses, with
 // the clients of this build. A call that the server does not answer, or an
@@ -72,14 +86,18 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 			return err
 		}},
 	}
+	limits := map[string]time.Duration{}
 	if s.Release != nil {
 		checks = append(checks, struct {
 			name string
 			call func(context.Context) error
 		}{"release", func(ctx context.Context) error {
-			_, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{})
-			return err
+			return retryTransient(ctx, releaseDepPause, func(ctx context.Context) error {
+				_, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{})
+				return err
+			})
 		}})
+		limits["release"] = releaseDepWindow
 	}
 	out := make([]DepCheck, len(checks))
 	var wg sync.WaitGroup
@@ -87,7 +105,11 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, depTimeout)
+			limit, ok := limits[c.name]
+			if !ok {
+				limit = depTimeout
+			}
+			cctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
 			start := time.Now()
 			err := c.call(cctx)
@@ -96,6 +118,36 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 	}
 	wg.Wait()
 	return out
+}
+
+// retryTransient calls call until it passes, it fails with an error that a
+// second try does not change, or ctx ends. Each try gets only the time that
+// is left in ctx. The result is the error of the last try.
+func retryTransient(ctx context.Context, pause time.Duration, call func(context.Context) error) error {
+	for {
+		err := call(ctx)
+		if err == nil || !transient(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
+}
+
+// transient tells if a second try of a call can pass: the connection did
+// not open or broke, the answer did not come in time, or the service (or a
+// gateway in front of it) was not there. A refusal of the request and an
+// answer that this build cannot decode stay the same.
+func transient(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	var e *rpc.Error
+	return errors.As(err, &e) && !rpc.Refused(err)
 }
 
 // DepsFailed returns a line for each failed check, or nil.
