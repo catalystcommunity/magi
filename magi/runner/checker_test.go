@@ -285,6 +285,126 @@ func TestCheckPassNotesNoCheckerThatDidNotRun(t *testing.T) {
 	}
 }
 
+// checkUpstream is an upstream whose check (tools/check.sh) calls a script
+// of the repository (tools/lint.sh).
+func checkUpstream(t *testing.T) string {
+	t.Helper()
+	up, work := t.TempDir(), t.TempDir()
+	git(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
+	git(t, work, "clone", "-q", up, work)
+	if err := os.MkdirAll(filepath.Join(work, "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"greeting.txt": "hi\n", "tools/check.sh": "#!/bin/sh\nset -e\nsh tools/lint.sh\n",
+		"tools/lint.sh": "#!/bin/sh\nexit 0\n"} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, work, "add", "-A")
+	git(t, work, "commit", "-q", "-m", "start")
+	git(t, work, "push", "-q", "origin", "HEAD:main")
+	return up
+}
+
+// A change that edits a file of its own check gets a line for the
+// reviewers: in the review request, in the task of the model review, and
+// in the body of the pull request. A change of other files gets no line.
+func TestCheckTellsAChangeThatEditsItsOwnCheck(t *testing.T) {
+	needView(t)
+	up := checkUpstream(t)
+	// run appends a line to file, and runs the check step with the gate.
+	// It gives the vars after the step.
+	run := func(file, gate string) (Result, *fakeMagi, map[string]string) {
+		t.Helper()
+		r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Cfg.Checker.Command = nil
+		// The fake model review gives its task back in the summary.
+		python, path := fakeApprentice(t, `{"verdict": "approve", "summary": "PROMPT[" + open([a for a in sys.argv if a.startswith('@')][0][1:]).read() + "]"}`)
+		r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
+		ctx := context.Background()
+		// An append keeps the mode of the script.
+		if res, err := r.exec(ctx, "run_1", out["workdir"], "echo '# changed' >> "+file, 60000); err != nil || res.ExitCode != 0 {
+			t.Fatalf("edit %s: %v %s", file, err, res.Stderr)
+		}
+		vars := map[string]string{"repo": "r", "title": "Say hello", "instructions": "Greet them.", "check_command": "./tools/check.sh", "gate": gate}
+		for k, v := range out {
+			vars[k] = v
+		}
+		res, err := r.check(ctx, magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range res.Outputs {
+			vars[k] = v
+		}
+		return res, fake, vars
+	}
+	review := "approve, revise with a comment, or reject."
+	for _, c := range []struct{ file, gate, outcome, request string }{
+		{"tools/check.sh", GateTask, "pass", review},
+		{"tools/lint.sh", GateTask, "pass", review},
+		{"tools/lint.sh", GateReview, "gated", "I open a pull request for the change."},
+	} {
+		want := "This change edits its own check: " + c.file + ". Check that the check is not weaker."
+		res, fake, vars := run(c.file, c.gate)
+		if res.Outcome != c.outcome || res.Outputs["check.own"] != want {
+			t.Fatalf("%s (gate %s): %+v", c.file, c.gate, res)
+		}
+		if !hasReport(fake, c.request+"\n\n"+want) {
+			t.Errorf("%s (gate %s): the review request has no line: %q", c.file, c.gate, fake.posts)
+		}
+		if !hasReport(fake, "PROMPT[Say hello\n\nGreet them.\n\n"+want+"]") {
+			t.Errorf("%s (gate %s): the task of the model review has no line: %q", c.file, c.gate, fake.posts)
+		}
+		if b := prBody(vars, "run_1", vars["head_commit"]); !strings.Contains(b, "\n\n"+want+"\n\n") {
+			t.Errorf("%s (gate %s): the pull request has no line: %q", c.file, c.gate, b)
+		}
+	}
+	res, fake, vars := run("greeting.txt", GateTask)
+	if v, ok := res.Outputs["check.own"]; res.Outcome != "pass" || !ok || v != "" {
+		t.Fatalf("greeting.txt: %+v", res)
+	}
+	if !hasReport(fake, review) || !hasReport(fake, "PROMPT[Say hello\n\nGreet them.]") || hasReport(fake, "edits its own check") {
+		t.Errorf("greeting.txt: %q", fake.posts)
+	}
+	if b := prBody(vars, "run_1", vars["head_commit"]); !strings.Contains(b, "## Instructions") || strings.Contains(b, "edits its own check") {
+		t.Errorf("greeting.txt: the pull request: %q", b)
+	}
+}
+
+// The files of a check: the files that the check command names, the
+// scripts that they name, and the configuration of CI.
+func TestCheckFiles(t *testing.T) {
+	script := "#!/usr/bin/env bash\nroot=$(cd \"$(dirname \"$0\")/..\" && pwd)\npython3 tools/arch-check.py || fail x\n" +
+		"tools/gen-check.sh || fail y\n\"$root/tools/test-db.sh\" -- true\nfor t in a b; do python3 evals/coding/$t.py; done\n" +
+		"(cd primitives/apprentice && python3 -m unittest discover -s tests -q)\n"
+	changed := []string{".github/workflows/ci.yml", ".reactorcide/jobs.yaml", "Makefile", "evals/coding/a.py", "magi/x.go",
+		"tools/arch-check.py", "tools/check.sh", "tools/gen-check.sh", "tools/other.sh", "tools/test-db.sh"}
+	for _, c := range []struct {
+		command string
+		want    []string
+	}{
+		{"./tools/check.sh", []string{".github/workflows/ci.yml", ".reactorcide/jobs.yaml", "tools/arch-check.py", "tools/check.sh",
+			"tools/gen-check.sh", "tools/test-db.sh"}},
+		{"bash tools/check.sh --all", []string{".github/workflows/ci.yml", ".reactorcide/jobs.yaml", "tools/arch-check.py",
+			"tools/check.sh", "tools/gen-check.sh", "tools/test-db.sh"}},
+		{"make check", []string{".github/workflows/ci.yml", ".reactorcide/jobs.yaml", "Makefile", "tools/arch-check.py",
+			"tools/gen-check.sh", "tools/test-db.sh"}},
+	} {
+		if got := checkFiles(commandFiles(c.command), script, changed); !slices.Equal(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.command, got, c.want)
+		}
+	}
+	if got := checkFiles(commandFiles("./tools/check.sh"), script, []string{"magi/x.go", "tools/other.sh", "docs/check.md"}); len(got) != 0 {
+		t.Errorf("other files: %q", got)
+	}
+}
+
 // needView skips a test on a Linux host where bubblewrap cannot make a
 // view (not installed, or no user namespaces).
 func needView(t *testing.T) {

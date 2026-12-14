@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -582,7 +583,8 @@ func (r *Runner) reviewModel(vars map[string]string) string {
 // (primitives/apprentice prereview.py). The result is a hint in the review
 // request of a person, so a failed review gives a text that says so and
 // the review of the person goes on.
-func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment) (verdict, summary string) {
+// own is the line of ownCheck, "" for none.
+func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, own string) (verdict, summary string) {
 	fail := func(why string) (string, string) { return "", "The model review failed: " + why }
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "review-")
 	if err != nil {
@@ -593,6 +595,9 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment) (v
 	task := strings.TrimSpace(a.Vars["title"] + "\n\n" + a.Vars["instructions"])
 	if c := roundComment(a.Vars); c != "" {
 		task += "\n\nThe review comment of the earlier round (each item must be done):\n" + c
+	}
+	if own != "" {
+		task += "\n\n" + own
 	}
 	instr := filepath.Join(dir, "instructions")
 	if err := os.WriteFile(instr, []byte(task), 0o600); err != nil {
@@ -746,6 +751,79 @@ func (r *Runner) touches(ctx context.Context, env, workdir, base, dir string) bo
 func touchesScript(base, dir string) string {
 	return fmt.Sprintf("git diff --name-only %[1]s -- %[2]s | head -n 1; git ls-files --others --exclude-standard -- %[2]s | head -n 1",
 		shellQuote(firstNonEmpty(base, "HEAD")), shellQuote(dir))
+}
+
+// ownCheck gives the line for the reviewers when the change edits a file of
+// its own check, else "". A change can make its check weaker and then pass
+// it (decision record 0026, decision 11). Code writes the line, not a
+// model, so that each reviewer gets it for each such change.
+func (r *Runner) ownCheck(ctx context.Context, env, workdir, base, command string, changed []sourceapi.FileChange) string {
+	named := commandFiles(command)
+	text := ""
+	if len(named) > 0 {
+		// The files before and after the change: the change can add a call
+		// to a script, or remove one. A file that is not there prints nothing.
+		var b strings.Builder
+		for _, f := range named {
+			fmt.Fprintf(&b, "cat -- %s; git show %s; ", shellQuote(f), shellQuote(base+":"+f))
+		}
+		if res, err := r.exec(ctx, env, workdir, "{ "+b.String()+"} 2>/dev/null; true", 60000); err == nil {
+			text = string(res.Stdout)
+		}
+	}
+	paths := make([]string, 0, len(changed))
+	for _, f := range changed {
+		paths = append(paths, f.Path)
+	}
+	files := checkFiles(named, text, paths)
+	if len(files) == 0 {
+		return ""
+	}
+	return "This change edits its own check: " + strings.Join(files, ", ") + ". Check that the check is not weaker."
+}
+
+// commandFiles gives the files of the repository that a check command
+// names: a script ("./tools/check.sh", "bash tools/check.sh"), and the
+// Makefile for a make target ("make check").
+func commandFiles(command string) []string {
+	var files []string
+	for _, f := range strings.Fields(command) {
+		p := strings.TrimPrefix(strings.Trim(f, `"'`), "./")
+		switch {
+		case p == "make":
+			files = append(files, "Makefile")
+		case p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "/") || strings.Contains(p, "$"):
+		case strings.Contains(p, "/") || strings.HasSuffix(p, ".sh") || strings.HasSuffix(p, ".py"):
+			files = append(files, path.Clean(p))
+		}
+	}
+	return files
+}
+
+// scriptPath finds a path of a script with a directory in the text of a
+// check script: "tools/gen-check.sh", "./tools/arch-check.py",
+// "$root/tools/test-db.sh" (the path after the variable). A path with a
+// variable in its name ("evals/coding/$t.py") is not found.
+var scriptPath = regexp.MustCompile(`(?:^|[^\w.$-])(?:\./)?((?:[\w-][\w.-]*/)+[\w.-]+\.(?:sh|py))`)
+
+// checkFiles gives the files of changed that belong to the check: a file
+// that the check command names (named), a script that the text of these
+// files names (scripts; one level deep), and the configuration of CI.
+func checkFiles(named []string, scripts string, changed []string) []string {
+	check := map[string]bool{}
+	for _, f := range named {
+		check[f] = true
+	}
+	for _, m := range scriptPath.FindAllStringSubmatch(scripts, -1) {
+		check[path.Clean(m[1])] = true
+	}
+	var own []string
+	for _, f := range changed {
+		if check[f] || strings.HasPrefix(f, ".github/workflows/") || strings.HasPrefix(f, ".reactorcide/") {
+			own = append(own, f)
+		}
+	}
+	return own
 }
 
 // keepWork stores the change of the work directory as a patch when the task
@@ -946,6 +1024,14 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 	// The checked change replaces the patch of a round that stopped.
 	out["work.patch"], out["work.patch.files"] = "", ""
 	out["check_output"], out["check.attempts"] = "", "0"
+	// The pull request gets the line from this var; "" removes the line of
+	// an earlier round.
+	own := r.ownCheck(ctx, env, workdir, a.Vars["base_commit"], command, diff.Files)
+	out["check.own"] = own
+	ownNote := ""
+	if own != "" {
+		ownNote = "\n\n" + own
+	}
 	rebase, err := r.rebaseNote(ctx, a, st, out)
 	if err != nil {
 		return Result{}, err
@@ -1010,7 +1096,7 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			verdict, sum = rv.Verdict, rv.Summary
 		} else {
 			r.note(ctx, st, "Checks passed. The model review started.")
-			verdict, sum = r.modelReview(ctx, a)
+			verdict, sum = r.modelReview(ctx, a, own)
 			if done.Tree != "" && ctx.Err() == nil {
 				done.Review = &reviewRecord{Verdict: verdict, Summary: sum}
 				r.saveResume(env, "check", done)
@@ -1037,7 +1123,7 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			why = " " + why
 		}
 		r.note(ctx, st, "Checks passed. The change goes to a pull request (gate: "+gate+").")
-		r.report(ctx, st, "low", "Checks passed", fmt.Sprintf("The checks passed for %q. I open a pull request for the change.%s%s", a.Vars["title"], why, hint))
+		r.report(ctx, st, "low", "Checks passed", fmt.Sprintf("The checks passed for %q. I open a pull request for the change.%s%s%s", a.Vars["title"], why, ownNote, hint))
 		return Result{Outcome: "gated", Outputs: out}, nil
 	}
 	review := fmt.Sprintf("The checks passed. The change on %s is ready for your review: approve, revise with a comment, or reject.", branch)
@@ -1055,7 +1141,7 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		readers = " Readers of the change: " + v + "."
 	}
 	r.note(ctx, st, "Checks passed."+readers+" Waiting for review.")
-	r.report(ctx, st, "normal", "Ready for review", review+hint)
+	r.report(ctx, st, "normal", "Ready for review", review+ownNote+hint)
 	return Result{Outcome: "pass", Outputs: out}, nil
 }
 
