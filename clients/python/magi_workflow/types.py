@@ -666,6 +666,7 @@ class DecideRequest:
     step: str
     outcome: str
     comment: Optional[str] = None
+    vars: Optional[Dict[str, str]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -677,12 +678,14 @@ class DecideRequest:
             result['outcome'] = self.outcome
         if hasattr(self, 'comment') and self.comment is not None:
             result['comment'] = self.comment
+        if hasattr(self, 'vars') and self.vars is not None:
+            result['vars'] = self.vars
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'DecideRequest':
         """Create instance from dictionary."""
-        return cls(run=data.get('run'), step=data.get('step'), outcome=data.get('outcome'), comment=data.get('comment'))
+        return cls(run=data.get('run'), step=data.get('step'), outcome=data.get('outcome'), comment=data.get('comment'), vars=data.get('vars'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

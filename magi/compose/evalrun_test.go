@@ -140,6 +140,40 @@ func TestEvalRunDecision(t *testing.T) {
 	}
 }
 
+// Each comment of a person on a code change goes into review.comments with
+// its decision, oldest first: a revise, an approve, an answer at the step
+// "blocked". A decision with no comment, and a run of another workflow,
+// add nothing.
+func TestDecideKeepsEachReviewComment(t *testing.T) {
+	run := workflowapi.Run{Id: "run_1", Definition: CodeChange, Owner: "user:a@example.local",
+		Status: "waiting", CurrentStep: "review", WaitingFor: []string{"decision"}, Vars: map[string]string{"repo": "magi", "title": "Fix the notice"}}
+	mc, iss, wf := evalRunSystem(t, run)
+	ctx := evalRunCtx(t, iss, "user:a@example.local")
+	decide := func(step, outcome string, comment *string) map[string]string {
+		t.Helper()
+		wf.run.CurrentStep = step
+		if _, err := mc.Decide(ctx, magiapi.DecideRequest{Task: "run_1", Outcome: outcome, Comment: comment}); err != nil {
+			t.Fatalf("%s: %v", outcome, err)
+		}
+		got := wf.dec[len(wf.dec)-1].Vars
+		maps.Copy(wf.run.Vars, got)
+		return got
+	}
+	decide("review", "revise", ptr("  Build the confirm button O7 in this change. "))
+	if got := decide("review", "approve", nil); got != nil {
+		t.Fatalf("an approve with no comment: %v", got)
+	}
+	decide("review", "approve", ptr("Fix the notice"))
+	decide("blocked", "resume", ptr("Use the cache."))
+	want := `[{"decision":"revise","text":"Build the confirm button O7 in this change."},{"decision":"approve","text":"Fix the notice"},{"decision":"resume","text":"Use the cache."}]`
+	if got := wf.run.Vars[ReviewCommentsVar]; got != want {
+		t.Fatalf("review.comments = %s, want %s", got, want)
+	}
+	if v := reviewCommentVars(workflowapi.Run{Definition: "todo", CurrentStep: "review"}, "done", "done by a"); v != nil {
+		t.Fatalf("a run of another workflow: %v", v)
+	}
+}
+
 // Magi tells the runner of an eval run that waits at review to release its
 // environment, and not for a normal task at review or an eval run at an
 // other step. The diff, the check output, and the transcript of the eval

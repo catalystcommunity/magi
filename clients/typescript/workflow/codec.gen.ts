@@ -972,6 +972,7 @@ export function toDecideRequestCborValue(v: DecideRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("run", v.run);
   csilMap.set("step", v.step);
+  if (v.vars !== undefined) csilMap.set("vars", new Map<CborValue, CborValue>(Object.entries(v.vars).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   if (v.comment !== undefined) csilMap.set("comment", v.comment);
   csilMap.set("outcome", v.outcome);
   return csilMap;
@@ -983,6 +984,7 @@ export function fromDecideRequestCborValue(value: CborValue): DecideRequest {
     step: asString(requireKey(value, "step")),
     outcome: asString(requireKey(value, "outcome")),
     comment: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "comment")),
+    vars: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : Object.fromEntries(Array.from(asMap(csilV), ([csilK, csilV]): [string, string] => [asString(csilK), asString(csilV)])))(mapGet(value, "vars")),
   };
 }
 

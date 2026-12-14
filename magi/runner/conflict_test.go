@@ -39,6 +39,24 @@ func TestWorkStepGetsTheConflictBrief(t *testing.T) {
 	}
 }
 
+// The apprentice of the round after an approve and a merge conflict gets
+// the revise comment that added a requirement after the instructions, and
+// not the approve message that is only the title.
+func TestWorkStepConflictRoundGetsTheReviewComments(t *testing.T) {
+	vars := conflictAfterApprove()
+	vars["title"] = "Say hello"
+	res, _, _, _ := apprenticeStep(t, "work", echoInstructions, vars, Config{})
+	got := res.Outputs["apprentice.summary"]
+	if res.Outcome != "done" || !strings.HasPrefix(got, "do it\n\n"+reviewHeading+"\n\nComment 1 (revise):\nBuild the confirm button O7 in this change.\n") ||
+		!strings.Contains(got, "Other tasks merged first.") || strings.Contains(got, "(approve)") {
+		t.Fatalf("the instructions of the round = %q (%s)", got, res.Outcome)
+	}
+	res, _, _, _ = apprenticeStep(t, "work", echoInstructions, nil, Config{})
+	if strings.Contains(res.Outputs["apprentice.summary"], reviewHeading) {
+		t.Fatalf("the first pass has the heading of review comments: %q", res.Outputs["apprentice.summary"])
+	}
+}
+
 // An outside worker gets the brief after the task.
 func TestWorkerTaskHasTheConflictBrief(t *testing.T) {
 	brief := "THE MERGE MET A CONFLICT (conflict round 1 of 3).\n"

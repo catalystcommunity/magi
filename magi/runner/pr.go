@@ -166,7 +166,8 @@ func (r *Runner) prCheck(ctx context.Context, a magiapi.RunnerAssignment, st mag
 		case "revise":
 			r.report(ctx, st, "normal", "Changes requested", fmt.Sprintf("%s asked for changes on the pull request %s. I sent the review to the apprentice.", fb.By, url))
 			return Result{Outcome: "revise", Outputs: map[string]string{"review.comment": fb.Comment, "pr.feedback_at": fb.At,
-				"apprentice.blocked": "", "task.result": ""}}, nil
+				compose.ReviewCommentsVar: compose.AddReviewComment(a.Vars[compose.ReviewCommentsVar], compose.ReviewComment{Decision: "revise", Text: fb.Comment}),
+				"apprentice.blocked":      "", "task.result": ""}}, nil
 		}
 	}
 	return res, nil

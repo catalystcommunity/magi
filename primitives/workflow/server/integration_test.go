@@ -246,8 +246,19 @@ func TestTaskHumanTask(t *testing.T) {
 		_, err = alice.Decide(ctx, api.DecideRequest{Run: a.Run, Step: "build", Outcome: "approve"})
 		code(t, err, 409)
 		decider := e.as(t, "user:dana@example.local", ScopeDecide)
-		r = must[api.Run](t)(decider.Decide(ctx, api.DecideRequest{Run: a.Run, Step: "review", Outcome: "approve", Comment: ptr("looks good")}))
-		if r.Status != RunRunning || r.CurrentStep != "deploy" || *r.History[1].DecidedBy != "user:dana@example.local" || r.Vars["review.comment"] != "looks good" {
+		// The vars of a decision follow the rules of the outputs of a step.
+		// The step stays waiting.
+		for _, bad := range []map[string]string{{"repo": "other"}, {"workflow.x": "1"}} {
+			_, err = decider.Decide(ctx, api.DecideRequest{Run: a.Run, Step: "review", Outcome: "approve", Vars: bad})
+			code(t, err, 400)
+			if !strings.Contains(err.Error(), "would change a variable that the run started with") {
+				t.Fatalf("refused vars %v: %v", bad, err)
+			}
+		}
+		r = must[api.Run](t)(decider.Decide(ctx, api.DecideRequest{Run: a.Run, Step: "review", Outcome: "approve", Comment: ptr("looks good"),
+			Vars: map[string]string{"review.comments": `["looks good"]`, "repo": "magi"}}))
+		if r.Status != RunRunning || r.CurrentStep != "deploy" || *r.History[1].DecidedBy != "user:dana@example.local" || r.Vars["review.comment"] != "looks good" ||
+			r.Vars["review.comments"] != `["looks good"]` || r.Vars["repo"] != "magi" {
 			t.Fatalf("after decide: %+v", r)
 		}
 

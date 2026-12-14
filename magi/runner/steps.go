@@ -275,7 +275,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 			}
 		}
 	}
-	instructions := a.Vars["instructions"]
+	instructions := a.Vars["instructions"] + reviewChanges(a.Vars)
 	if again(a) {
 		instructions = r.updateNote(a) + resumeNote + instructions
 	}
@@ -733,7 +733,7 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, ow
 	}
 	defer os.RemoveAll(dir)
 	// The reviewer checks each item of an earlier review comment too.
-	task := strings.TrimSpace(a.Vars["title"] + "\n\n" + a.Vars["instructions"])
+	task := strings.TrimSpace(a.Vars["title"]+"\n\n"+a.Vars["instructions"]) + reviewChanges(a.Vars)
 	if c := roundComment(a.Vars); c != "" {
 		task += "\n\nThe review comment of the earlier round (each item must be done):\n" + c
 	}

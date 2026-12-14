@@ -13,6 +13,7 @@ import (
 	"time"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 )
 
 // The checker is a command of the runner host that checks a change after
@@ -129,10 +130,9 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 	if err := os.WriteFile(schema, []byte(checkerSchema), 0o600); err != nil {
 		return res, err
 	}
+	// The task has each comment of the person in review: the newest comment
+	// alone can be an approve message.
 	task := taskText(a.Vars)
-	if c := roundComment(a.Vars); c != "" {
-		task += "\n\nThe review comment of the earlier round (each item must be done):\n" + c
-	}
 	argv := make([]string, len(r.Cfg.Checker.Command))
 	for i, arg := range r.Cfg.Checker.Command {
 		argv[i] = strings.NewReplacer("{dir}", work, "{schema_json}", checkerSchema, "{schema}", schema, "{out}", out,
@@ -175,10 +175,11 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 	return res, nil
 }
 
-// taskText is the task for the planner and the checker: the title, the
-// instructions that the persona wrote, and the words of the person when
-// the task has them. The persona can lose or change a fact of the person
-// (a value became "this value or none"); a reader that sees only the
+// taskText is the task for the planner, the checker, and the worker: the
+// title, the instructions that the persona wrote, the words of the person
+// when the task has them, and the comments of the person that changed the
+// task in review. The persona can lose or change a fact of the person (a
+// value became "this value or none"); a reader that sees only the
 // instructions then approves a change that the person did not ask for.
 func taskText(vars map[string]string) string {
 	task := strings.TrimSpace(vars["title"] + "\n\n" + vars["instructions"])
@@ -186,5 +187,32 @@ func taskText(vars map[string]string) string {
 		task += "\n\nTHE WORDS OF THE PERSON (the task above was written from this message; it can be the full request or only one answer in a conversation). " +
 			"When this message states a fact of the task (a name, a value, a behavior) and the task above lost or changed that fact, this message is right: each such fact is a requirement.\n" + r
 	}
-	return task
+	return task + reviewChanges(vars)
+}
+
+// reviewChanges is each comment of the person that changed the task in
+// review (compose.ReviewCommentsVar), oldest first, under a heading, after
+// an empty line; "" for none. A reader that gets only the newest comment
+// judges a round after an approve (a merge conflict) against the first
+// instructions, and calls the work that a revise comment asked for "out of
+// scope". An approve message is not a change of the task, unless it says
+// more than the title.
+func reviewChanges(vars map[string]string) string {
+	var all []compose.ReviewComment
+	json.Unmarshal([]byte(vars[compose.ReviewCommentsVar]), &all)
+	title := strings.TrimSuffix(strings.TrimSpace(vars["title"]), ".")
+	var b strings.Builder
+	n := 0
+	for _, c := range all {
+		text := strings.TrimSpace(c.Text)
+		if c.Decision == "approve" && (text == "" || strings.EqualFold(strings.TrimSuffix(text, "."), title)) {
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, "\nComment %d (%s):\n%s\n", n, c.Decision, text)
+	}
+	if n == 0 {
+		return ""
+	}
+	return "\n\nThe person changed the task in review (each item is a requirement, later comments win over earlier ones):\n" + b.String()
 }

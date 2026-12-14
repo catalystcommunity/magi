@@ -275,7 +275,8 @@ func (m *Service) Decide(ctx context.Context, req magiapi.DecideRequest) (magiap
 		// Its environment is released at review, and a work round needs it.
 		return magiapi.Task{}, rpc.Invalid("an eval run (base %s) released its environment at review, so it cannot be revised; reject it after the grade", run.Vars["base"])
 	}
-	run, err = m.S.Workflow.Decide(uctx, workflowapi.DecideRequest{Run: run.Id, Step: run.CurrentStep, Outcome: req.Outcome, Comment: req.Comment})
+	run, err = m.S.Workflow.Decide(uctx, workflowapi.DecideRequest{Run: run.Id, Step: run.CurrentStep, Outcome: req.Outcome, Comment: req.Comment,
+		Vars: reviewCommentVars(run, req.Outcome, deref(req.Comment))})
 	if err != nil {
 		return magiapi.Task{}, err
 	}

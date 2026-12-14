@@ -2097,14 +2097,18 @@ func csilEncDecideRequest(csilV DecideRequest, csilDepth int) (cborValue, error)
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 5)
 	csilEntries = append(csilEntries, cborEntry{cborText("run"), cborText(csilV.Run)})
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
+	if csilV.Vars != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("vars"), csilE.val(cborEncMap(csilV.Vars, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	}
 	if csilV.Comment != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("comment"), cborText((*csilV.Comment))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("outcome"), cborText(csilV.Outcome)})
-	return csilEntries, nil
+	return csilE.result(csilEntries)
 }
 
 // csilDecDecideRequest reconstructs a DecideRequest from a decoded CBOR value tree.
@@ -2149,6 +2153,13 @@ func csilDecDecideRequest(csilRoot cborValue) (DecideRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Comment = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "vars"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) (map[string]string, error) { return cborDecMap(csilV, cborAsText, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Vars = csilVal
 	}
 	return csilOut, nil
 }

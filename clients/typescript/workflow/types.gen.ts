@@ -200,13 +200,17 @@ export interface CompleteRequest {
 
 /**
  * Decides a waiting human step. The caller must own the run, be a decider
- * of the step, or hold the "workflow:decide" scope.
+ * of the step, or hold the "workflow:decide" scope. vars merge into the
+ * run vars with the decision, as the outputs of a task step do: a
+ * variable that the run started with, or a variable of the workflow
+ * service, cannot change.
  */
 export interface DecideRequest {
   run: string;
   step: string;
   outcome: string;
   comment?: string;
+  vars?: Record<string, string>;
 }
 
 export interface CancelRequest {

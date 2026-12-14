@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 )
 
 // fakeChecker is a checker command: a shell script that writes the result
@@ -198,7 +199,8 @@ func TestCheckerFindingsGoToTheApprenticeOnce(t *testing.T) {
 		}
 		return string(b)
 	}
-	if task := read(".task"); !strings.Contains(task, "TASK:\n\nSay hello\n\nWrite the greeting.") {
+	// The first pass of a task has no comments of review.
+	if task := read(".task"); !strings.Contains(task, "TASK:\n\nSay hello\n\nWrite the greeting.") || strings.Contains(task, reviewHeading) {
 		t.Fatalf("task = %q", task)
 	}
 	if d := read(".diff"); !strings.Contains(d, "+hello there") {
@@ -587,6 +589,35 @@ func TestParseCheckerResult(t *testing.T) {
 	}
 	if _, err := parseCheckerResult([]byte("I checked the change.")); err == nil {
 		t.Fatal("text is not a result")
+	}
+}
+
+// reviewHeading starts the comments of the person in the task text.
+const reviewHeading = "The person changed the task in review (each item is a requirement, later comments win over earlier ones):"
+
+// conflictAfterApprove is the vars of the round after a merge conflict:
+// the person sent the change back with a comment that added a requirement,
+// and then approved it with only the title of the task ("Say hello").
+func conflictAfterApprove() map[string]string {
+	list := compose.AddReviewComment("", compose.ReviewComment{Decision: "revise", Text: "Build the confirm button O7 in this change."})
+	list = compose.AddReviewComment(list, compose.ReviewComment{Decision: "approve", Text: "Say hello"})
+	return map[string]string{compose.ReviewCommentsVar: list, "review.comment": "Say hello",
+		"conflict.brief": "Other tasks merged first. Rebase the change onto the newest main."}
+}
+
+// The added requirement of a revise comment is part of the task for the
+// checker of the round after an approve and a merge conflict, and the plain
+// approve message is not.
+func TestCheckerGetsTheReviewCommentsAfterAConflict(t *testing.T) {
+	_, seen, _ := checkWithVars(t, `{"verdict": "approve", "findings": []}`, conflictAfterApprove())
+	b, err := os.ReadFile(seen + ".task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := string(b)
+	if !strings.Contains(task, "Write the greeting.\n\n"+reviewHeading+"\n\nComment 1 (revise):\nBuild the confirm button O7 in this change.\n") ||
+		strings.Contains(task, "(approve)") || strings.Contains(task, "Comment 2") {
+		t.Fatalf("task = %q", task)
 	}
 }
 

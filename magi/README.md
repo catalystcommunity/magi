@@ -902,10 +902,22 @@ Set the command in the configuration of the runner:
   the diff, `{schema}` is the JSON Schema of the result, and `{out}` is the
   file where the command must write the result.
 - The task and the instructions for the checker come on standard input
-  (`runner/checker-prompt.md`). The instructions name the base commit of
-  the tree and the commits of the newest default branch that the tree
-  does not have (at most 50, short hash and subject), so that the checker
-  does not call their code missing (`compose.CheckerBaseNote`).
+  (`runner/checker-prompt.md`). The task is the title, the instructions,
+  the words of the person, and each earlier comment of the person in
+  review, oldest first (`review.comments`). The instructions name the base
+  commit of the tree and the commits of the newest default branch that the
+  tree does not have (at most 50, short hash and subject), so that the
+  checker does not call their code missing (`compose.CheckerBaseNote`).
+- Magi keeps each comment of a person on the task with its decision in
+  the var `review.comments`, a JSON list: a revise, an approve, an answer
+  at the step "blocked", and a review of the pull request. The var
+  `review.comment` has only the newest comment. The checker, the planner,
+  and the worker get the comments under the heading "The person changed
+  the task in review". An approve comment that is empty or only the title
+  of the task is not a change of the task, so they do not get it
+  (2026-12-14: after a revise that added a button, an approve, and a merge
+  conflict, the checker got only the approve message and called the
+  button "out of scope").
 - The result has a verdict (`approve` or `revise`) and findings. Each
   finding has a severity, a file, a line, the sentence of the task, the
   problem, and the evidence. The severity is `requirement` (a sentence of
@@ -914,8 +926,8 @@ Set the command in the configuration of the runner:
 - The first `requirement` findings go back to the apprentice as the output
   of a failed check, one time. This does not count as a failed check.
 - Each review comment of a person (the decision revise, or a review of the
-  pull request) starts one new round. The checker reads the comment, and
-  when an item of the comment is not done, the change goes back to the
+  pull request) starts one new round. The checker reads the comments, and
+  when an item of a comment is not done, the change goes back to the
   apprentice and not to the person again (2026-12-02: a change came back
   to its reviewer with five of six items not done, and the findings of
   the checker named them).
@@ -1100,7 +1112,8 @@ models is then free for evals.
 - The runner removes new empty files at the top of the copy before the
   diff. The sandbox of Claude Code makes empty files there (`.env`,
   `package.json`, `.npmrc` and more) to block writes to them.
-- The task, the review comment, the output of a failed check, and the
+- The task (with each earlier comment of the person in review), the
+  review comment of the round, the output of a failed check, and the
   lessons come on standard input (`runner/worker-prompt.md`). `{dir}` is
   the copy and `{out}` a file for the last message. The runner reads
   `{out}`, or the last `result` event of Claude Code, or the printed text.

@@ -516,9 +516,13 @@ func (s *Service) Decide(ctx context.Context, req api.DecideRequest) (api.Run, e
 		if !outcomeAllowed(findStep(def, req.Step), req.Outcome) {
 			return rpc.Invalid("outcome %q is not allowed for step %s", req.Outcome, req.Step)
 		}
+		if k := protectedOutput(r.Vars, req.Vars); k != "" {
+			return rpc.Invalid("var %q would change a variable that the run started with", k)
+		}
 		ts := now()
 		endStep(cur, StepDone, req.Outcome, ts)
 		cur.DecidedBy, cur.Comment = &p.Subject, req.Comment
+		maps.Copy(r.Vars, req.Vars)
 		if req.Comment != nil {
 			r.Vars[req.Step+".comment"] = *req.Comment
 		}
