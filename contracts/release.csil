@@ -5,6 +5,9 @@ options {
 
 ;;; A deployable workload. The controller changes one container image.
 ;;; health_path and health_port select an HTTP check on each new pod.
+;;; image is the image that the container of the Deployment has now.
+;;; list-targets gives it only for a request with a name, because it reads
+;;; the Deployment.
 Target = {
   name: text,
   namespace: text,
@@ -12,6 +15,7 @@ Target = {
   container: text,
   ? health_path: text,
   ? health_port: uint,
+  ? image: text,
 }
 
 TargetImage = { target: text, image: text }

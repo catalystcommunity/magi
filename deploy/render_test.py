@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Tests of deploy/render.py: the named model key GEMINI_KEY, and the
-resources of the release controller."""
+"""Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
+of the release controller, and the release target and the network policy of
+the egress proxy."""
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import unittest
 from collections import defaultdict
@@ -68,6 +70,39 @@ class ReleaseResourcesTest(unittest.TestCase):
                                                          "limits": {"cpu": "1", "memory": "128Mi"}})
         # The other services keep their limit.
         self.assertEqual(resources_of(objs, "models")["limits"]["cpu"], "500m")
+
+
+def targets_of(objs):
+    for o in objs:
+        if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "release-targets":
+            return {t["name"]: t for t in json.loads(o["data"]["targets.json"])["targets"]}
+    raise AssertionError("no ConfigMap release-targets")
+
+
+class EgressReleaseTest(unittest.TestCase):
+    """With EGRESS=true the release controller has a target for the egress
+    proxy, and the preflight pod of Magi can call the egress API."""
+
+    def test_target_with_egress(self):
+        objs, _ = run({**VALUES, "EGRESS": "true"})
+        t = targets_of(objs)["egress"]
+        self.assertEqual((t["deployment"], t["container"], t["health_path"], t["health_port"]), ("egress", "egress", "/healthz", 8080))
+        self.assertNotIn("preflight_args", t)
+
+    def test_no_target_without_egress(self):
+        objs, _ = run(VALUES)
+        self.assertNotIn("egress", targets_of(objs))
+        self.assertIn("workflow", targets_of(objs))
+
+    def test_preflight_reaches_the_api(self):
+        objs, _ = run({**VALUES, "EGRESS": "true"})
+        pol = next(o for o in objs if o["kind"] == "NetworkPolicy" and o["metadata"]["name"] == "egress")
+        api = [r for r in pol["spec"]["ingress"] if r["ports"] == [{"protocol": "TCP", "port": 8080}]]
+        self.assertEqual(len(api), 1)
+        self.assertIn({"podSelector": {"matchLabels": {"magi.release/preflight": "magi"}}}, api[0]["from"])
+        # The environments reach only the proxy port.
+        envs = [r for r in pol["spec"]["ingress"] if any("namespaceSelector" in f for f in r["from"])]
+        self.assertEqual([r["ports"] for r in envs], [[{"protocol": "TCP", "port": 3128}]])
 
 
 if __name__ == "__main__":

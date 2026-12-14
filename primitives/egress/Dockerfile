@@ -2,6 +2,10 @@
 #   docker build -f primitives/egress/Dockerfile -t localhost:30500/magi/egress:<tag> .
 # The image has the proxy and the default plugins. /opt/magi/plugins/SHA256SUMS
 # gives the digests for the plugin grants of the policy.
+# The release step of Magi (egressImage in magi/compose/release.go) makes an
+# image with the layout of the last stage: a new proxy binary and the
+# plugins of the running image. Keep the paths, ENV, USER, EXPOSE, and
+# ENTRYPOINT equal to it (TestEgressImageFollowsTheDockerfile).
 FROM rust:1.98-bookworm AS build
 RUN rustup target add wasm32-wasip2
 WORKDIR /src/primitives/egress

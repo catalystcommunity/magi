@@ -448,8 +448,11 @@ fn cbor_as_map(v: &CsilCborValue) -> Result<&[(CsilCborValue, CsilCborValue)], C
 
 /// Build the canonical CBOR value tree for a Target.
 fn csil_enc_target(csil_v: &Target) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(6);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(7);
     csil_entries.push((cbor_text("name"), cbor_text(&csil_v.name)));
+    if let Some(csil_inner) = &csil_v.image {
+        csil_entries.push((cbor_text("image"), cbor_text(csil_inner)));
+    }
     csil_entries.push((cbor_text("container"), cbor_text(&csil_v.container)));
     csil_entries.push((cbor_text("namespace"), cbor_text(&csil_v.namespace)));
     csil_entries.push((cbor_text("deployment"), cbor_text(&csil_v.deployment)));
@@ -498,6 +501,13 @@ fn csil_dec_target(csil_root: &CsilCborValue) -> Result<Target, CsilCborError> {
         }
         None => None,
     };
+    let image = match cbor_map_get(csil_root, "image") {
+        Some(csil_field) => {
+            let csil_decode = cbor_as_text;
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
     Ok(Target {
         name,
         namespace,
@@ -505,6 +515,7 @@ fn csil_dec_target(csil_root: &CsilCborValue) -> Result<Target, CsilCborError> {
         container,
         health_path,
         health_port,
+        image,
     })
 }
 

@@ -441,6 +441,9 @@ def _csil_decimal_from_tree(node: Any) -> Any:
 def _encode_target_value(v: "Target") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["name"] = v.name
+    csil_x = v.image
+    if csil_x is not None:
+        csil_m["image"] = csil_x
     csil_m["container"] = v.container
     csil_m["namespace"] = v.namespace
     csil_m["deployment"] = v.deployment
@@ -461,6 +464,7 @@ def _decode_target_value(tree: Any) -> "Target":
         container=_csil_expect_text(tree["container"]),
         health_path=(None if tree.get("health_path") is None else _csil_expect_text(tree["health_path"])),
         health_port=(None if tree.get("health_port") is None else _csil_expect_uint(tree["health_port"])),
+        image=(None if tree.get("image") is None else _csil_expect_text(tree["image"])),
     )
 
 

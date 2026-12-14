@@ -2,6 +2,8 @@ package compose
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net"
@@ -12,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
@@ -35,14 +39,17 @@ func TestCheckDeps(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	cfg := Config{Artifacts: old.URL, Conversation: old.URL, Execution: old.URL, Knowledge: old.URL,
-		Source: old.URL, Speech: old.URL, Workflow: down.URL, ServiceToken: "t"}
+		Source: old.URL, Speech: old.URL, Workflow: down.URL, Egress: old.URL, ServiceToken: "t"}
 	sys := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	got := map[string]error{}
 	for _, c := range sys.CheckDeps(context.Background()) {
 		got[c.Name] = c.Err
 	}
-	if len(got) != 7 {
+	if len(got) != 8 {
 		t.Fatalf("checks: %v", got)
+	}
+	if e := got["egress"]; e == nil || !strings.Contains(e.Error(), "missing") {
+		t.Errorf("egress: want a decode error for a missing field, got %v", e)
 	}
 	if got["workflow"] == nil {
 		t.Error("workflow: a server that does not answer passed")
@@ -189,5 +196,46 @@ func TestCheckDepsReleaseControllerRefusalIsNotRetried(t *testing.T) {
 	}
 	if n := rel.calls.Load(); n != 1 {
 		t.Fatalf("release: %d calls, want 1", n)
+	}
+}
+
+// egressFlows is an egress proxy with one flow.
+type egressFlows struct{ calls atomic.Int32 }
+
+func (f *egressFlows) ListFlows(_ context.Context, r egressapi.ListFlowsRequest) (egressapi.ListFlowsResponse, error) {
+	f.calls.Add(1)
+	if deref(r.Limit) != 1 {
+		return egressapi.ListFlowsResponse{}, rpc.Invalid("limit %d", deref(r.Limit))
+	}
+	return egressapi.ListFlowsResponse{Flows: []egressapi.FlowRecord{{Id: "f1", Environment: "env_1", Owner: "user:kim@example.local",
+		Destination: "api.example.local:443", Outcome: "sent", Reasons: []string{}, Plugins: []string{}, SecretsUsed: []string{}}}}, nil
+}
+
+// The egress proxy is a server of Magi: with MAGI_EGRESS_URL, the
+// dependency checks (and so the preflight of a release of Magi) call
+// list-flows through the transport. Without it, there is no check.
+func TestCheckDepsEgress(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	eg := &egressFlows{}
+	srv.Register("EgressService", egressapi.EgressServiceOps(eg))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"egress:read"}}, time.Hour)
+	check := func(cfg Config) (error, bool) {
+		cfg.ServiceToken = tok
+		for _, c := range New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil))).CheckDeps(context.Background()) {
+			if c.Name == "egress" {
+				return c.Err, true
+			}
+		}
+		return nil, false
+	}
+	if err, ok := check(Config{Egress: h.URL}); !ok || err != nil || eg.calls.Load() != 1 {
+		t.Fatalf("egress check: %v, %v, %d calls", err, ok, eg.calls.Load())
+	}
+	if _, ok := check(Config{}); ok {
+		t.Fatal("a check of egress with no egress proxy")
 	}
 }

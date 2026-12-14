@@ -183,6 +183,9 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
 4. Get the plugin digests for the grants in the policy. The image has no
    shell, so copy the file out:
    `docker create --name e IMAGE && docker cp e:/opt/magi/plugins/SHA256SUMS - | tar -xO; docker rm e`.
+   A release of a change of the proxy keeps the plugins of the running
+   image, so the grants stay correct ("Services that a release rolls
+   out").
 5. Render and apply. Code-change environments in the cluster then use
    `network: "proxy"`. Runner sandboxes (bubblewrap) send their traffic
    through `GET /runner/egress` on Magi; the route has no request timeout.
@@ -313,17 +316,72 @@ The readiness probe stays `/healthz`. A release with more items applies
 them in the order of the list, and runs the preflight of each item after
 the items before it are applied: list a server before its clients.
 
+With `EGRESS=true`, the egress proxy is a server of Magi. The preflight
+and `/healthz/deps` also call `list-flows` of the egress API. The
+NetworkPolicy `egress` lets the preflight pod of Magi (label
+`magi.release/preflight=magi`) reach port 8080. A change that adds a
+NetworkPolicy rule that the release needs must be applied with
+`render.py` before the release, because a release does not apply
+`render.py`.
+
+## Services that a release rolls out
+
+The release step of a merged change rolls out these services with Magi
+when the change touches them (`magi/README.md`). They go before Magi,
+because Magi is their client. The release controller goes last:
+
+| Service | Image of the release |
+| --- | --- |
+| artifacts, conversation, identity, knowledge, models, speech, workflow | The Go binary on the static base |
+| `release` (the release controller) | The static Rust binary on the static base; it rolls out last |
+| `egress` (with `EGRESS=true`) | The static proxy binary, and the plugins of the image that egress runs now |
+
+`render.py` gives each of them a release target in the ConfigMap
+`release-targets`. The Role of the release controller covers each
+Deployment of the namespace.
+
+The release does not roll out these parts:
+
+- `execution` and `source`. Their images come from a Dockerfile.
+- `egress`, when the change touches its plugins
+  (`primitives/egress/plugins/`, `contracts/egress.wit`). The policy grants
+  each plugin by its digest, so a person must change the grants. The
+  release also leaves egress out when it has no release target or when it
+  runs an image from another registry.
+- The Role of the release controller (`primitives/release/deploy/rbac.yaml`).
+  The step tells it in the task.
+
+For each service that a release leaves out, Magi sends a health event to
+the system feed of each admin. The urgency is `normal`. The title is
+"Deploy by hand:" and the names. Magi sends no second event about a
+service while an event that names it is open. Do these steps from a
+checkout of the default branch:
+
+1. Build and push the images, for example:
+   `tools/build-images.sh execution source`.
+2. When the plugins of egress changed, get the new digests (step 4 of
+   "Egress proxy"). Put them in the plugin grants of the ConfigMap
+   `magi-egress-policy`, and apply it.
+3. Render and apply only these services:
+
+   ```sh
+   python3 deploy/render.py --images .build/images.env --values VALUES.env --only execution,source > out.json
+   kubectl apply -f out.json
+   ```
+
+4. Acknowledge the event.
+
 ## Limits
 
 - One replica of each service. The source service and the release controller
   must stay at one replica.
 - All primitives use one PostgreSQL owner role, in separate databases.
 - Magi releases its own `magi` Deployment, the Go services that are one
-  static binary, and the release controller (`magi/README.md`). A merged
-  change to a primitive with a Dockerfile (execution, source) is not
-  released; build and apply that image as above. The release controller
-  cannot apply its own Role: apply `primitives/release/deploy/rbac.yaml`
-  after a change of it.
+  static binary, the release controller, and the egress proxy
+  (`magi/README.md`). A merged change to execution or source is not
+  released: Magi sends a health event, and you deploy it as in "Services
+  that a release rolls out". The release controller cannot apply its own
+  Role: apply `primitives/release/deploy/rbac.yaml` after a change of it.
 - Without a runner, the hosted `magi` repository does not follow GitHub.
   Update it with `tools/seed-repo.py --update` after you push, or a release
   rebuilds old code. With a runner (`RUNNER` in the values file, see

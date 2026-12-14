@@ -20,8 +20,14 @@ feed, not to the conversation of a persona.
 - These notices go to the feed: the incidents of the release watch
   (`magi/compose/health.go`), the incidents of the placement
   (`magi/compose/placectl.go`), the outages of the call watch
-  (`magi/compose/depwatch.go`), and the notices of an app update
-  (`magi/compose/fleet.go`).
+  (`magi/compose/depwatch.go`), the notices of an app update
+  (`magi/compose/fleet.go`), and the services that a release leaves out
+  (`leftOutEvent` in `magi/compose/release.go`).
+- A service that a release leaves out is not a loss: its old version
+  runs. But a person must deploy it, and a step that people forget is a
+  defect. The owner decided on 2026-12-13 that this notice has the urgency
+  `normal`, not a page. While a notice about a service is open, a later
+  release sends no second notice about it.
 - `persona:engineering` is only the persona that the person uses to
   manage coding and other systems. The watches of sites
   (`magi/compose/watch.go`) are about systems of the person. Their

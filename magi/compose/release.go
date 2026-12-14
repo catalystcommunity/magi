@@ -22,6 +22,7 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -42,6 +43,21 @@ type ReleaseConfig struct {
 // change of it builds its image like a Go service, and the release rolls
 // it out last: the controller rolls out itself.
 const controllerService = "release"
+
+// egressService is the egress proxy (primitives/egress), a Rust program
+// and a server of Magi. A change of it builds its proxy binary like the
+// release controller, and the release rolls it out before Magi
+// (egressImage). It does not use lib/, so "all services" does not name it.
+// An installation with no egress proxy has no release target for it: then
+// the release leaves it out.
+const egressService = "egress"
+
+// egressPluginInputs are the inputs of the plugins of the egress proxy.
+// The policy grants each plugin by the SHA-256 of its file, and the proxy
+// does not start with a plugin of another digest. Thus a release keeps the
+// plugins of the running proxy, and a change of these inputs leaves egress
+// to a person, who also changes the grants.
+var egressPluginInputs = []string{"primitives/egress/plugins/", "contracts/egress.wit"}
 
 // roleFile has the Role of the release controller. The controller cannot
 // change its own Role (that needs the verb escalate): a person applies it.
@@ -119,6 +135,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 				out["release.undeployed"] = names
 			}
 			s.post(ctx, a, msg)
+			s.leftOutEvent(ctx, a, concreteServices(ChangedServices(a.Vars)))
 			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "skipped", Outputs: out}, nil
 		}
@@ -195,8 +212,11 @@ func ChangedServices(vars map[string]string) []string {
 
 // autoServices are the services that a release of Magi rolls out when a
 // change touches them: Go services that are one static binary, each with a
-// release target (deploy/render.py). handServices use lib/ too, but their
-// images come from a Dockerfile: a person deploys them.
+// release target (deploy/render.py). The release also rolls out the
+// release controller (controllerService) and the egress proxy
+// (egressService). handServices use lib/ too, but their images come from a
+// Dockerfile: a person deploys them, and the release step sends a health
+// event about them (leftOutEvent).
 var (
 	autoServices = []string{"artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"}
 	handServices = []string{"execution", "source"}
@@ -219,16 +239,31 @@ func concreteServices(names []string) []string {
 }
 
 // requiredServices are the services of the change that the release must
-// roll out with Magi. The release controller is one of them: a change of
-// it does not use lib/, so "all services" does not name it.
+// roll out with Magi. The release controller and the egress proxy are two
+// of them: they do not use lib/, so "all services" does not name them. A
+// change of the plugins of the egress proxy leaves egress to a person
+// (egressPluginInputs).
 func requiredServices(vars map[string]string) []string {
 	var out []string
 	for _, n := range concreteServices(ChangedServices(vars)) {
-		if slices.Contains(autoServices, n) || n == controllerService {
+		if slices.Contains(autoServices, n) || n == controllerService || (n == egressService && !egressPluginsChanged(vars)) {
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// egressPluginsChanged reports whether the change of a run touches the
+// plugins of the egress proxy.
+func egressPluginsChanged(vars map[string]string) bool {
+	for _, p := range patchPaths(vars) {
+		for _, in := range egressPluginInputs {
+			if p == in || (strings.HasSuffix(in, "/") && strings.HasPrefix(p, in)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // serviceName is the form of a service name that goes into a script, an
@@ -255,7 +290,7 @@ const muslTarget = "x86_64-unknown-linux-musl"
 // self-test of a runner checks them (RustTargetCheck).
 var RustTargets = []RustTarget{
 	{Name: muslTarget, Release: true,
-		Why: "the release step builds the release controller (primitives/release) as a static binary for it: its image has no C library"},
+		Why: "the release step builds the release controller (primitives/release) and the egress proxy (primitives/egress) as static binaries for it: their images have no C library"},
 	{Name: "wasm32-wasip2",
 		Why: "the check (tools/check.sh) builds the egress plugins (primitives/egress/plugins) for it"},
 }
@@ -293,11 +328,14 @@ rust_ok=true
 // the working directory, and prints the name of each one that it built. A
 // service is a Go primitive with primitives/<name>/cmd/<name>; a different
 // name is not built (the person deploys it). "all services" builds each Go
-// primitive. The release controller ("release") is a Rust program: cargo
-// builds it only when it is named, as a static binary for
-// x86_64-unknown-linux-musl. Its image has the static base of the Go
-// services, with no C library. A build against the C library of the host
-// would not start on that base, or on a base with an older C library.
+// primitive. The release controller ("release") and the egress proxy
+// ("egress") are Rust programs: cargo builds each one only when it is
+// named, as a static binary for x86_64-unknown-linux-musl. Their images
+// have the static base of the Go services, with no C library. A build
+// against the C library of the host would not start on that base, or on a
+// base with an older C library. The egress build is only the proxy binary
+// magi-egress: its image keeps the plugins of the running proxy
+// (egressImage).
 func ServiceBuildScript(work string, names []string) string {
 	var list []string
 	for _, n := range names {
@@ -311,17 +349,21 @@ func ServiceBuildScript(work string, names []string) string {
 work=%[1]s
 mkdir -p "$work/out"
 names="%[2]s"
-case " $names " in *" release "*)
-  if [ -f primitives/release/Cargo.toml ]; then
-    musl=%[3]s
+musl=%[3]s
+rust=""
+case " $names " in *" release "*) [ -f primitives/release/Cargo.toml ] && rust="$rust release" ;; esac
+case " $names " in *" egress "*) [ -f primitives/egress/Cargo.toml ] && rust="$rust egress" ;; esac
+if [ -n "$rust" ]; then
 %[4]s
-    # ring has C code. With no musl-gcc, the C compiler of the host builds it.
-    command -v musl-gcc >/dev/null || export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-cc}"
-    (cd primitives/release && cargo build -q --release --locked --target $musl \
-      && cp "${CARGO_TARGET_DIR:-target}/$musl/release/magi-release" "$work/out/svc-release")
-    echo "BUILT release"
-  fi ;;
-esac
+  # ring has C code. With no musl-gcc, the C compiler of the host builds it.
+  command -v musl-gcc >/dev/null || export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-cc}"
+fi
+for n in $rust; do
+  bin=magi-$n
+  (cd "primitives/$n" && cargo build -q --release --locked --target $musl --bin $bin \
+    && cp "${CARGO_TARGET_DIR:-target}/$musl/release/$bin" "$work/out/svc-$n")
+  echo "BUILT $n"
+done
 case " $names " in *" ALL "*) names=$(cd primitives && for d in */; do echo "${d%%/}"; done) ;; esac
 for n in $names; do
   case "$n" in apprentice|inference|ALL) continue ;; esac
@@ -369,9 +411,12 @@ func IsCommit(s string) bool {
 // Each service of requiredServices must have a build and a target: a
 // release of Magi alone would put a new client in front of an old service,
 // and the release controller cannot roll back an item that it never got.
-// The build of the release controller must be a static binary
-// (staticBinary). refused tells why the release must not start; nothing
-// was pushed then.
+// The egress proxy is the exception: with no target (an installation with
+// no egress proxy), or with no running image that the release can take the
+// plugins from, the release leaves it out, and the health event of the
+// release names it (leftOutEvent). The builds of cargo (the release
+// controller, the egress proxy) must be static binaries (staticBinary).
+// refused tells why the release must not start; nothing was pushed then.
 func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
 	names := requiredServices(a.Vars)
 	if len(names) == 0 {
@@ -384,6 +429,22 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 	known := map[string]bool{}
 	for _, t := range ts.Targets {
 		known[t.Name] = true
+	}
+	var egressFrom string
+	if slices.Contains(names, egressService) {
+		var why string
+		if !known[egressService] {
+			why = "the release controller has no target for it"
+		} else if egressFrom, why, err = s.egressRunning(ctx, rc); err != nil {
+			return nil, "", err
+		}
+		if why != "" {
+			note("The release leaves egress out: " + why + ".")
+			names = slices.DeleteFunc(names, func(n string) bool { return n == egressService })
+			if len(names) == 0 {
+				return nil, "", nil
+			}
+		}
 	}
 	var lacks []string
 	for _, n := range names {
@@ -407,17 +468,24 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		bodies[n] = got.Body
 	}
 	// The other services are Go programs that the build script builds
-	// with CGO_ENABLED=0. The controller is built by cargo: a build
-	// against the C library of the host would fail at start on the static
-	// base, and then each rollout of the controller would roll back.
-	if b, ok := bodies[controllerService]; ok {
-		if err := staticBinary(b); err != nil {
-			return nil, fmt.Sprintf("the build of the release controller is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for %s: tools/install-runner.sh adds that Rust target to a runner.", err, muslTarget), nil
+	// with CGO_ENABLED=0. The controller and the egress proxy are built by
+	// cargo: a build against the C library of the host would fail at start
+	// on the static base, and then each rollout of it would roll back.
+	for _, c := range []struct{ name, what string }{{controllerService, "the release controller"}, {egressService, "the egress proxy"}} {
+		if b, ok := bodies[c.name]; ok {
+			if err := staticBinary(b); err != nil {
+				return nil, fmt.Sprintf("the build of %s is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for %s: tools/install-runner.sh adds that Rust target to a runner.", c.what, err, muslTarget), nil
+			}
 		}
 	}
 	var out []releaseapi.TargetImage
 	for _, n := range names {
-		digest, err := pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, bodies[n])
+		var digest string
+		if n == egressService {
+			digest, err = egressImage(ctx, rc, egressFrom, tag, bodies[n])
+		} else {
+			digest, err = pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, bodies[n])
+		}
 		if err != nil {
 			return nil, "", fmt.Errorf("push image of %s: %w", n, err)
 		}
@@ -425,6 +493,107 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		out = append(out, releaseapi.TargetImage{Target: n, Image: fmt.Sprintf("%s/magi/%s:%s@%s", rc.PullRegistry, n, tag, digest)})
 	}
 	return out, "", nil
+}
+
+// egressRunning gives the image that the egress proxy runs now, as a
+// reference in the registry where Magi pushes (rc.Registry). why tells why
+// the release cannot take the plugins from it; then the release leaves
+// egress out.
+func (s *System) egressRunning(ctx context.Context, rc ReleaseConfig) (ref, why string, err error) {
+	ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{Name: ptr(egressService)})
+	if err != nil {
+		return "", "", fmt.Errorf("the image of egress: %w", err)
+	}
+	if len(ts.Targets) != 1 || deref(ts.Targets[0].Image) == "" {
+		return "", "the release controller does not tell the image that egress runs now", nil
+	}
+	running := *ts.Targets[0].Image
+	rest, ok := strings.CutPrefix(running, rc.PullRegistry+"/")
+	if !ok {
+		return "", fmt.Sprintf("egress runs %s, which is not an image of the registry of Magi (%s)", running, rc.PullRegistry), nil
+	}
+	return rc.Registry + "/" + rest, "", nil
+}
+
+// The layout of the image of the egress proxy: the last stage of
+// primitives/egress/Dockerfile. TestEgressImageFollowsTheDockerfile keeps
+// the two equal.
+const (
+	egressBinary  = "/usr/local/bin/magi-egress"
+	egressPlugins = "/opt/magi/plugins/"
+	egressUser    = "65532:65532"
+)
+
+var (
+	egressEnv   = []string{"MAGI_LISTEN=:8080", "MAGI_EGRESS_PROXY_LISTEN=:3128"}
+	egressPorts = []string{"8080/tcp", "3128/tcp"}
+)
+
+// egressImage pushes an image of the egress proxy: the static base, the
+// new proxy binary, and the files of egressPlugins (the plugins and
+// SHA256SUMS) from the image at from, the image that the proxy runs now.
+// The policy grants each plugin by its digest, so the plugins must keep
+// their bytes: a new build of a plugin has another digest, and the proxy
+// would not start.
+func egressImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary []byte) (string, error) {
+	ref, err := name.ParseReference(from, name.Insecure)
+	if err != nil {
+		return "", err
+	}
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuth(&authn.Basic{Username: rc.Username, Password: rc.Password}),
+		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "amd64"}))
+	if err != nil {
+		return "", fmt.Errorf("the image that egress runs: %w", err)
+	}
+	files, err := imageFiles(img, egressPlugins)
+	if err != nil {
+		return "", fmt.Errorf("the plugins of %s: %w", from, err)
+	}
+	if len(files) == 0 {
+		return "", fmt.Errorf("%s has no files in %s", from, egressPlugins)
+	}
+	files = append(files, layerFile{path: egressBinary, mode: 0o755, body: binary})
+	return pushFiles(ctx, rc, rc.BaseImage, "magi/"+egressService, tag, files, func(c *v1.Config) {
+		c.Entrypoint, c.Cmd, c.User = []string{egressBinary}, nil, egressUser
+		for _, e := range egressEnv {
+			k, _, _ := strings.Cut(e, "=")
+			c.Env = slices.DeleteFunc(c.Env, func(old string) bool { return strings.HasPrefix(old, k+"=") })
+			c.Env = append(c.Env, e)
+		}
+		if c.ExposedPorts == nil {
+			c.ExposedPorts = map[string]struct{}{}
+		}
+		for _, p := range egressPorts {
+			c.ExposedPorts[p] = struct{}{}
+		}
+	})
+}
+
+// imageFiles gives the regular files of img below the directory dir, in
+// the order of the file system of the image.
+func imageFiles(img v1.Image, dir string) ([]layerFile, error) {
+	rc := mutate.Extract(img)
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	var out []layerFile
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		p := "/" + strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/")
+		if h.Typeflag != tar.TypeReg || !strings.HasPrefix(p, dir) || strings.Contains(p, "/../") {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, layerFile{path: p, mode: h.Mode & 0o777, body: b})
+	}
 }
 
 // staticBinary checks that b is an x86-64 ELF executable that needs no
@@ -568,11 +737,12 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 		case "succeeded":
 			s.report(ctx, a, "low", "Released", fmt.Sprintf("Release %s succeeded. The new version is running.", id))
 			out["task.result"] = "released"
-			names := undeployedNames(a.Vars, rel.Items)
-			if names != "" {
+			left := undeployedList(a.Vars, rel.Items)
+			if names := strings.Join(left, ", "); names != "" {
 				note("Not rolled out: " + names + ". Deploy by hand.")
 				s.post(ctx, a, "This change also changes "+names+". The release did not roll it out: deploy "+names+" to make the change live.")
 				out["release.undeployed"] = names
+				s.leftOutEvent(ctx, a, left)
 			}
 			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "done", Outputs: out}, nil
@@ -600,6 +770,21 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 
 // pushImage writes the image base + one layer with /app as the entrypoint.
 func pushImage(ctx context.Context, rc ReleaseConfig, base, repo, tag string, binary []byte) (string, error) {
+	return pushFiles(ctx, rc, base, repo, tag, []layerFile{{path: "/app", mode: 0o755, body: binary}}, func(c *v1.Config) {
+		c.Entrypoint, c.Cmd = []string{"/app"}, nil
+	})
+}
+
+// layerFile is a file of an image layer: an absolute path, owned by root.
+type layerFile struct {
+	path string
+	mode int64
+	body []byte
+}
+
+// pushFiles writes the image base + one layer with files, with the
+// configuration that config changes.
+func pushFiles(ctx context.Context, rc ReleaseConfig, base, repo, tag string, files []layerFile, config func(*v1.Config)) (string, error) {
 	baseRef, err := name.ParseReference(base)
 	if err != nil {
 		return "", err
@@ -610,8 +795,20 @@ func pushImage(ctx context.Context, rc ReleaseConfig, base, repo, tag string, bi
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	tw.WriteHeader(&tar.Header{Name: "app", Mode: 0o755, Size: int64(len(binary)), Uid: 0, Gid: 0, ModTime: time.Unix(0, 0)})
-	tw.Write(binary)
+	dirs := map[string]bool{}
+	for _, f := range files {
+		rel := strings.TrimPrefix(f.path, "/")
+		// The parent directories go first, so that the layer has them also
+		// on a base that does not.
+		for i := range rel {
+			if d := rel[:i+1]; rel[i] == '/' && !dirs[d] {
+				dirs[d] = true
+				tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d, Mode: 0o755, ModTime: time.Unix(0, 0)})
+			}
+		}
+		tw.WriteHeader(&tar.Header{Name: rel, Mode: f.mode, Size: int64(len(f.body)), Uid: 0, Gid: 0, ModTime: time.Unix(0, 0)})
+		tw.Write(f.body)
+	}
 	tw.Close()
 	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(buf.Bytes())), nil })
 	if err != nil {
@@ -626,7 +823,7 @@ func pushImage(ctx context.Context, rc ReleaseConfig, base, repo, tag string, bi
 		return "", err
 	}
 	cfg = cfg.DeepCopy()
-	cfg.Config.Entrypoint, cfg.Config.Cmd = []string{"/app"}, nil
+	config(&cfg.Config)
 	if img, err = mutate.ConfigFile(img, cfg); err != nil {
 		return "", err
 	}
@@ -703,6 +900,10 @@ func undeployedServices(patchFiles []string) []string {
 		// contracts/<name>.csil touches <name>, except magi.
 		case len(parts) == 2 && strings.HasSuffix(parts[1], ".csil") && parts[1] != "magi.csil":
 			set[strings.TrimSuffix(parts[1], ".csil")] = true
+		// contracts/<name>.wit is a plugin interface: the egress proxy and
+		// its plugins use contracts/egress.wit.
+		case len(parts) == 2 && strings.HasSuffix(parts[1], ".wit"):
+			set[strings.TrimSuffix(parts[1], ".wit")] = true
 		// lib/ touches all services.
 		case len(parts) >= 2 && parts[0] == "lib":
 			set["all services"] = true
@@ -720,11 +921,16 @@ func undeployedServices(patchFiles []string) []string {
 	return out
 }
 
-// undeployedNames returns the comma-separated names of the services that
-// the change touches and that the items of the release did not roll out,
-// or an empty string when there are none. "all services" stays when a
-// change of lib/ was released with only some of the services.
+// undeployedNames returns the comma-separated names of undeployedList, or
+// an empty string when there are none.
 func undeployedNames(vars map[string]string, released []releaseapi.ReleaseItem) string {
+	return strings.Join(undeployedList(vars, released), ", ")
+}
+
+// undeployedList returns the services that the change touches and that
+// the items of the release did not roll out, sorted. A change of lib/
+// names each service that uses lib/.
+func undeployedList(vars map[string]string, released []releaseapi.ReleaseItem) []string {
 	done := map[string]bool{}
 	for _, it := range released {
 		done[it.Target] = true
@@ -735,7 +941,106 @@ func undeployedNames(vars map[string]string, released []releaseapi.ReleaseItem) 
 			left = append(left, n)
 		}
 	}
-	return strings.Join(left, ", ")
+	return left
+}
+
+// leftOutTitle starts the title of the health event about the services
+// that a release left out. The names of the services follow it, so an
+// open event tells which services it names (openLeftOut).
+const leftOutTitle = "Deploy by hand: "
+
+// leftOutUrgency is the urgency of that event. A person must act, but
+// nothing is lost now: the old version of each service runs. The owner
+// selected "normal" on 2026-12-13: not a page, and not a low entry that
+// nobody reads (docs/decisions/0025-system-feed.md).
+const leftOutUrgency = "normal"
+
+// leftOutEvent sends a health event to the system feed of each admin
+// (record 0025) about the services of names, which the release of the run
+// left out, with the commands to deploy them by hand. Before this event, a
+// message in the conversation of the task told it, and nobody read it: an
+// image of egress stayed three weeks old. A service that an open event of
+// the admin names is not in a second event while the admin did not
+// acknowledge the first. Without admins, the owner of the task gets it.
+// A failure is only in the log: the release itself is done.
+func (s *System) leftOutEvent(ctx context.Context, a workflowapi.Assignment, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	people := s.Cfg.Admins
+	if len(people) == 0 && a.Owner != "" {
+		people = []string{a.Owner}
+	}
+	sctx := s.AsService(ctx)
+	for _, p := range people {
+		open, err := s.openLeftOut(sctx, p)
+		if err != nil {
+			s.Log.Warn("left-out services: open events", "person", p, "err", err)
+			continue
+		}
+		var left []string
+		for _, n := range names {
+			if !open[n] {
+				left = append(left, n)
+			}
+		}
+		if len(left) == 0 {
+			continue
+		}
+		// The key makes a resumed step safe: it posts nothing new.
+		_, err = s.sendNotice(sctx, noticeReq{owner: p, persona: SystemFeed, urgency: leftOutUrgency,
+			title: leftOutTitle + strings.Join(left, ", "), text: leftOutText(a, left), key: "release-left-out:" + a.Run + "/" + p})
+		if err != nil {
+			s.Log.Warn("left-out services: event", "person", p, "err", err)
+		}
+	}
+}
+
+// openLeftOut gives the services that the open left-out events of person
+// name. Only Magi posts in the system feed, so its titles are Magi's own.
+func (s *System) openLeftOut(ctx context.Context, person string) (map[string]bool, error) {
+	res, err := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(person), Persona: ptr(SystemFeed),
+		Open: ptr(true), Limit: ptr(uint64(noticeLook))})
+	if err != nil {
+		return nil, err
+	}
+	open := map[string]bool{}
+	for _, n := range res.Notices {
+		if n.AckedMs != nil {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(n.Title, leftOutTitle); ok {
+			for _, name := range strings.Split(rest, ", ") {
+				open[name] = true
+			}
+		}
+	}
+	return open, nil
+}
+
+// leftOutText is the text of the event: the services, the release, and the
+// commands that deploy them by hand (deploy/README.md, "Services that a
+// release rolls out").
+func leftOutText(a workflowapi.Assignment, names []string) string {
+	list := strings.Join(names, ", ")
+	task := a.Run
+	if t := a.Vars["title"]; t != "" {
+		task = fmt.Sprintf("%q (%s)", clip(neutralize(t), 120), a.Run)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "The change of task %s changes %s, and its release did not roll it out. The old version runs until a person deploys it. "+
+		"Deploy it from a checkout of the default branch, with the values file of the installation:\n\n", task, list)
+	fmt.Fprintf(&b, "tools/build-images.sh %s\npython3 deploy/render.py --images .build/images.env --values VALUES.env --only %s > out.json\nkubectl apply -f out.json\n",
+		strings.Join(names, " "), strings.Join(names, ","))
+	if slices.Contains(names, egressService) {
+		if egressPluginsChanged(a.Vars) {
+			b.WriteString("\nThe change has new plugins of egress. The policy grants each plugin by its digest: put the digests of /opt/magi/plugins/SHA256SUMS of the new image in the plugin grants (ConfigMap magi-egress-policy) before you apply.\n")
+		} else {
+			b.WriteString("\nLater releases roll out egress when the release controller has a target for it (deploy/render.py with EGRESS=true) and egress runs an image of the registry of Magi.\n")
+		}
+	}
+	b.WriteString("\ndeploy/README.md (\"Services that a release rolls out\") tells more.")
+	return b.String()
 }
 
 // shellQuote quotes s as one word of a POSIX shell.

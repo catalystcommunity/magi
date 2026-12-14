@@ -223,6 +223,31 @@ async fn validation_and_authorization() {
     assert_eq!(h.status(), 200);
 }
 
+/// list-targets with a name gives the image that the target has now. A
+/// list of all targets reads no Deployment, so it gives no image. A target
+/// whose Deployment cannot be read is an error that names it.
+#[tokio::test]
+async fn named_target_has_its_current_image() {
+    let f = Fake::with(&[("web", "web:7")]);
+    let s = start(f.clone(), targets(), 5, 0).await;
+    let rd = token("reader");
+    let list = |name: Option<&str>| {
+        let (s, rd) = (&s, &rd);
+        let req = api::ListTargetsRequest { name: name.map(String::from) };
+        async move { s.call(rd, "list-targets", api::encode_list_targets_request(&req).unwrap()).await }
+    };
+    let t = api::decode_list_targets_response(&list(Some("web")).await.unwrap()).unwrap();
+    assert_eq!(t.targets.len(), 1);
+    assert_eq!(t.targets[0].image.as_deref(), Some("web:7"));
+    let all = api::decode_list_targets_response(&list(None).await.unwrap()).unwrap();
+    assert_eq!(all.targets.len(), 2);
+    assert!(all.targets.iter().all(|t| t.image.is_none()), "{:?}", all.targets);
+    // The fake has no Deployment "api".
+    let (code, body) = list(Some("api")).await.unwrap_err();
+    assert_eq!(code, 502);
+    assert!(body["message"].as_str().unwrap().contains("read the image of target api"), "{body}");
+}
+
 #[tokio::test]
 async fn interrupted_release_is_restored_at_start() {
     use magi_release::controller::Worker;

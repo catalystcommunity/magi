@@ -155,6 +155,33 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   (execution, source) is named in a message: a person deploys it. When the
   release keeps a newer release of Magi, the message names the services
   of the change too.
+- For each service that the release leaves out, the step also sends a
+  health event to the system feed of each admin (record 0025). Its
+  urgency is `normal`, not a page. Its title is "Deploy by hand:" and the
+  names. Its text has the commands that deploy the services by hand
+  (`deploy/README.md`, "Services that a release rolls out"). With no
+  admins, the owner of the task gets it. While an event that names a
+  service is open (not acknowledged), a later release that leaves the
+  same service out sends no second event about it. Before this event,
+  only the message in the task told it: on 2026-12-13 the egress proxy
+  had run an image of 2026-11-23 for three weeks, because nobody read
+  that message.
+- A change of the egress proxy (`primitives/egress`,
+  `contracts/egress.csil`, `contracts/egress.wit`) releases it too, before
+  Magi: Magi is its client. The runner builds only the proxy binary
+  `magi-egress`, with cargo, as a static binary for
+  `x86_64-unknown-linux-musl`. Magi makes the image: the static base, the
+  binary, and the plugins of `/opt/magi/plugins` from the image that
+  egress runs now (the release controller gives it). The image has the
+  paths, the environment, the user, and the entrypoint of
+  `primitives/egress/Dockerfile`. The plugins keep their bytes, because the
+  policy grants each plugin by its SHA-256. Before the push, the step
+  makes sure that the binary is static. The release leaves egress out
+  (and the health event names it) when the change touches the plugins
+  (`primitives/egress/plugins/`, `contracts/egress.wit`), when the release
+  controller has no target `egress` (no `EGRESS=true`), or when egress
+  does not run an image of the registry of Magi. The preflight of Magi
+  calls `list-flows` of the new proxy (`CheckDeps`).
 - A change of the release controller (`primitives/release`,
   `contracts/release.csil`) releases it too. The runner builds it with
   cargo as a static binary for `x86_64-unknown-linux-musl`. The binary
@@ -1788,9 +1815,11 @@ hosts. It uses `MAGI_TEST_SETUP_URL`, `_MODEL`, `_KEY_FILE`, and `_RUNS`
   `MAGI_PERSONA_WORKERS` persona turns at the same time (default 4). The
   turns of one stream run in order in one replica only: with more
   replicas, two turns of one stream can run at the same time.
-- The release step releases `magi-server` and the Go services with a
-  release target. It does not release a service with a Dockerfile
-  (execution, source, apprentice, release, egress) or an inference host.
+- The release step releases `magi-server`, the Go services with a
+  release target, the release controller, and the egress proxy. It does
+  not release execution, source, apprentice, or an inference host. The
+  runner releases the apprentice harness. For execution and source, the
+  step sends a health event with the commands to deploy them by hand.
 - Task listings read the person's runs; there is no paging.
 - Terminal sessions meet in the memory of one Magi process (see
   Terminals). A shell does not continue after a reconnect.

@@ -11,6 +11,7 @@ type Target struct {
 	Container  string  `json:"container" yaml:"container"`
 	HealthPath *string `json:"health_path,omitempty" yaml:"health_path,omitempty"`
 	HealthPort *uint64 `json:"health_port,omitempty" yaml:"health_port,omitempty"`
+	Image      *string `json:"image,omitempty" yaml:"image,omitempty"`
 }
 
 // TargetImage represents a structured data type

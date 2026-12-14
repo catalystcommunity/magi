@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -96,6 +97,25 @@ pub struct App {
     pub operator: Option<Arc<dyn crate::watch::Operator>>,
     /// The image of this process, or "unknown" (`KubeCluster::running_image`).
     pub controller_image: String,
+    /// Reads the image of a target for list-targets with a name. `None`
+    /// gives no image.
+    pub images: Option<Arc<dyn Images>>,
+}
+
+/// Reads the image that the container of a target has now. Magi takes the
+/// plugins of the egress proxy from that image when it rolls out a new
+/// proxy binary (magi/compose/release.go).
+pub trait Images: Send + Sync {
+    fn current_image<'a>(&'a self, t: &'a TargetConfig) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'a>>;
+}
+
+/// `Images` from a `Cluster`.
+pub struct ClusterImages<C>(pub C);
+
+impl<C: Cluster> Images for ClusterImages<C> {
+    fn current_image<'a>(&'a self, t: &'a TargetConfig) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'a>> {
+        Box::pin(self.0.current_image(t))
+    }
 }
 
 fn can_operate(p: &Principal) -> bool {
@@ -249,6 +269,22 @@ impl api::ReleaseService for App {
 }
 
 impl App {
+    /// list-targets: the targets, and for a request with a name, the image
+    /// that the target has now. The read of the Deployment is the reason
+    /// that a list of all targets has no image: Magi lists them each minute.
+    pub async fn targets_now(&self, p: &Principal, input: api::ListTargetsRequest) -> Result<api::ListTargetsResponse, ServiceError> {
+        let named = input.name.is_some();
+        let mut res = api::ReleaseService::list_targets(self, p, input)?;
+        let (true, Some(images)) = (named, &self.images) else { return Ok(res) };
+        for t in &mut res.targets {
+            let Some(cfg) = self.targets.get(&t.name) else { continue };
+            let image = images.current_image(cfg).await
+                .map_err(|e| err(502, format!("read the image of target {}: {e:#}", t.name)))?;
+            t.image = Some(image);
+        }
+        Ok(res)
+    }
+
     /// The operator, when `subject` is a workload that the watch saw. A
     /// caller cannot name another pod of the cluster.
     fn watched(&self, subject: &str) -> Result<&Arc<dyn crate::watch::Operator>, ServiceError> {

@@ -14,6 +14,7 @@ class Target:
     container: str
     health_path: Optional[str] = None
     health_port: Optional[int] = None
+    image: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -29,12 +30,14 @@ class Target:
             result['health_path'] = self.health_path
         if hasattr(self, 'health_port') and self.health_port is not None:
             result['health_port'] = self.health_port
+        if hasattr(self, 'image') and self.image is not None:
+            result['image'] = self.image
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Target':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), namespace=data.get('namespace'), deployment=data.get('deployment'), container=data.get('container'), health_path=data.get('health_path'), health_port=data.get('health_port'))
+        return cls(name=data.get('name'), namespace=data.get('namespace'), deployment=data.get('deployment'), container=data.get('container'), health_path=data.get('health_path'), health_port=data.get('health_port'), image=data.get('image'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

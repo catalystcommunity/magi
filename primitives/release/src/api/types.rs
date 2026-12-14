@@ -10,6 +10,7 @@ pub struct Target {
     pub container: String,
     pub health_path: Option<String>,
     pub health_port: Option<u64>,
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

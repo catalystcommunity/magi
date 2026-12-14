@@ -24,7 +24,7 @@ gives the runtime only one thread for each CPU.
 | `get` | `release:read`, or the owner | One release. |
 | `list` | `release:read` (all), else the caller's own releases | Newest first. Default limit 50, maximum 500. |
 | `rollback` | `release:operate` | Starts a new release that restores the previous images of a `succeeded` release. When it succeeds, the old release becomes `rolled-back`. |
-| `list-targets` | `release:read` | The configured targets. |
+| `list-targets` | `release:read` | The configured targets. With `name`, the target also has `image`: the image that its container has now. |
 | `health-status` | `release:read` | The workloads that the controller watches (database instances and services), as the watch saw them last. A service whose Deployment or StatefulSet has `spec.replicas` 0 is ready, with the state `scaled to 0`. A service with a missing pod is not ready, with a state such as `no pod, 1 wanted`. `controller_image` is the image of the controller pod (see [The image of the controller](#the-image-of-the-controller)). |
 | `list-incidents` | `release:read` | The incidents of the watch after a sequence number, the oldest first. |
 | `diagnose` | `release:read` | The facts of the pods of one workload: state, last exit, the last 40 lines of the log of each container, the last 10 events. For a service also the facts of its Deployment or StatefulSet (`workload`): the replicas, the conditions, the conditions of the newest ReplicaSet, and the last 10 events of these objects. A service with no pod has only these facts. |

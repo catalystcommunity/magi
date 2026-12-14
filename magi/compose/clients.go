@@ -16,6 +16,7 @@ import (
 
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -50,10 +51,9 @@ var serviceScopes = []string{
 	"release:read",        // reads the releases, the targets, and the incidents
 	"speech:lexicon",      // changes the household lexicon
 	// The egress proxy setup adds the two egress scopes (deploy/README.md,
-	// "Egress proxy"). No call of Magi checks them now; the token of the
-	// installation has them.
+	// "Egress proxy"). The token of the installation has them.
 	"egress:review",
-	"egress:read",
+	"egress:read",      // list-flows: the dependency check of the egress proxy (CheckDeps)
 	"identity:act-as",  // begin-grant and the credentials for a person (calendar, Longhouse)
 	"identity:present", // presents the grants of a person
 	"identity:roles",   // list-users: the names of the people in the knowledge admin
@@ -344,6 +344,8 @@ type System struct {
 	Speech       *speechapi.SpeechClient
 	Workflow     *workflowapi.WorkflowClient
 	Release      *releaseapi.ReleaseClient
+	// Egress is the API of the egress proxy; nil when Cfg.Egress is "".
+	Egress *egressapi.EgressClient
 	// Models is the model catalog; nil when Cfg.Models is "".
 	Models *modelsapi.ModelClient
 	// Router selects models from the catalog (models.go); nil without it.
@@ -426,6 +428,9 @@ func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 	}
 	if cfg.Models != "" {
 		sys.Models = modelsapi.NewModelClient(c(cfg.Models))
+	}
+	if cfg.Egress != "" {
+		sys.Egress = egressapi.NewEgressClient(c(cfg.Egress))
 	}
 	if cfg.Identity != "" {
 		sys.Identity = identityapi.NewIdentityClient(c(cfg.Identity))

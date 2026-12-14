@@ -4,7 +4,7 @@ use std::sync::Arc;
 use magi_release::auth::Verifier;
 use magi_release::cluster::{GuardSpec, KubeCluster, run_guard};
 use magi_release::config::{Settings, load_targets};
-use magi_release::controller::{App, Worker, is_terminal};
+use magi_release::controller::{App, ClusterImages, Worker, is_terminal};
 use magi_release::watch::{Blocking, Incidents, KubeWorkloads, Operator, Watch};
 use magi_release::server::{Server, router};
 use magi_release::store::Store;
@@ -57,10 +57,11 @@ async fn run() -> anyhow::Result<()> {
         let releasing = move || releases.all().iter().any(|r| !is_terminal(&r.release.status));
         tokio::spawn(magi_release::watch::run(k, rules, incidents.clone(), std::time::Duration::from_secs(15), releasing))
     });
+    let images = Arc::new(ClusterImages(cluster.clone()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let worker = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: cfg.timeout, stabilize: cfg.stabilize };
     let worker = tokio::spawn(worker.run(rx));
-    let server = Arc::new(Server { app: App { store, targets, queue: tx, incidents, operator, controller_image: controller_image.clone() }, verifier });
+    let server = Arc::new(Server { app: App { store, targets, queue: tx, incidents, operator, controller_image: controller_image.clone(), images: Some(images) }, verifier });
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!(listen = %cfg.listen, image = %controller_image, "release controller started");
     axum::serve(listener, router(server)).with_graceful_shutdown(shutdown()).await?;

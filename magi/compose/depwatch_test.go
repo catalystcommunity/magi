@@ -181,11 +181,26 @@ func (c *noticeConv) ListNotices(_ context.Context, r conversationapi.ListNotice
 	defer c.mu.Unlock()
 	out := conversationapi.ListNoticesResponse{Notices: []conversationapi.Notice{}}
 	for i := len(c.notices) - 1; i >= 0; i-- {
-		if n := c.notices[i]; r.Persona == nil || n.Persona == "" || n.Persona == *r.Persona {
+		n := c.notices[i]
+		if deref(r.Open) && n.AckedMs != nil {
+			continue
+		}
+		if r.Persona == nil || n.Persona == "" || n.Persona == *r.Persona {
 			out.Notices = append(out.Notices, n)
 		}
 	}
 	return out, nil
+}
+
+// ack acknowledges the notice id, as the person does on a device.
+func (c *noticeConv) ack(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.notices {
+		if c.notices[i].Id == id {
+			c.notices[i].AckedMs = ptr(nowMs())
+		}
+	}
 }
 
 func (c *noticeConv) ListAnnotations(context.Context, conversationapi.ListAnnotationsRequest) (conversationapi.ListAnnotationsResponse, error) {

@@ -475,6 +475,7 @@ export function csilTsToText(d: Date): string {
 export function toTargetCborValue(v: Target): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("name", v.name);
+  if (v.image !== undefined) csilMap.set("image", v.image);
   csilMap.set("container", v.container);
   csilMap.set("namespace", v.namespace);
   csilMap.set("deployment", v.deployment);
@@ -491,6 +492,7 @@ export function fromTargetCborValue(value: CborValue): Target {
     container: asString(requireKey(value, "container")),
     healthPath: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "health_path")),
     healthPort: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "health_port")),
+    image: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "image")),
   };
 }
 

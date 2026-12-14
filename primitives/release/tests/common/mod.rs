@@ -8,7 +8,7 @@ use std::time::Duration;
 use magi_release::api;
 use magi_release::auth::Verifier;
 use magi_release::config::TargetConfig;
-use magi_release::controller::{App, Cluster, Worker, is_terminal};
+use magi_release::controller::{App, Cluster, ClusterImages, Worker, is_terminal};
 use magi_release::server::{Server, router};
 use magi_release::store::Store;
 
@@ -28,13 +28,13 @@ pub struct Running {
 }
 
 /// Starts the controller with `cluster`. Durations are in seconds.
-pub async fn start<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64) -> Running {
+pub async fn start<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64) -> Running {
     start_with(cluster, targets, timeout, stabilize, None, "unknown").await
 }
 
 /// `start` with the calls of the API that act on the cluster, and the
 /// image of the controller.
-pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
+pub async fn start_with<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     start_on(dir, store, cluster, targets, timeout, stabilize, operator, image).await
@@ -42,16 +42,17 @@ pub async fn start_with<C: Cluster>(cluster: C, targets: Vec<TargetConfig>, time
 
 /// `start_with` on a store that the test made in `dir`, for example a store
 /// on a slow disk.
-pub async fn start_on<C: Cluster>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
+pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
     let store = Arc::new(store);
     let targets: Arc<HashMap<_, _>> = Arc::new(targets.into_iter().map(|t| (t.name.clone(), t)).collect());
+    let images = Arc::new(ClusterImages(cluster.clone()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let w = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: Duration::from_secs(timeout), stabilize: Duration::from_secs(stabilize) };
     tokio::spawn(w.run(rx));
     let incidents = Arc::new(magi_release::watch::Incidents::open(None).unwrap());
     let mut v = Verifier::default();
     v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
-    let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator, controller_image: image.into() }, verifier: Some(v) });
+    let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator, controller_image: image.into(), images: Some(images) }, verifier: Some(v) });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router(srv)).await.unwrap() });
