@@ -484,6 +484,51 @@ func CommitMessage(vars map[string]string) string {
 	return msg
 }
 
+// MainMovedNote is the text for a work round whose task commits did not
+// rebase onto the newest default branch. The tree stays on its old base
+// (base), and the worker learns that the default branch moved to newBase
+// and which files conflict. The merge step rebases the change later, so
+// the worker does not rebase.
+func MainMovedNote(defaultBranch, base, newBase string, files []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%[1]s MOVED. Commits landed on %[1]s after the base of this task (%.12[2]s). The newest %[1]s is commit %.12[3]s. "+
+		"The runner tried to rebase the change of this task onto it, and the rebase met a conflict. The work directory keeps the old base. "+
+		"The newest %[1]s is the ref refs/remotes/upstream/%[1]s. Read `git log %.12[2]s..refs/remotes/upstream/%[1]s` and "+
+		"`git diff %.12[2]s refs/remotes/upstream/%[1]s -- <file>` for each file below. Make the change fit the code of those commits. "+
+		"Do not merge or rebase the branch yourself: the merge step rebases the change onto the newest %[1]s.\n",
+		defaultBranch, base, newBase)
+	if len(files) == 0 {
+		b.WriteString("Git named no file with a conflict.\n")
+		return b.String()
+	}
+	b.WriteString("Files with a conflict:\n")
+	for _, f := range files {
+		b.WriteString("- " + f + "\n")
+	}
+	return b.String()
+}
+
+// CheckerBaseNote is the part of the checker prompt about the history of
+// the tree: its base commit, and the commits of the default branch that
+// the tree does not have (newer, one "<short hash> <subject>" on each
+// line). Without it, the checker read a statement "done in commit X" of a
+// task as false, because commit X landed on the default branch after the
+// base of the tree (2026-12-14). failure is the reason when the runner
+// could not read the newest default branch, else "".
+func CheckerBaseNote(defaultBranch, base, newer, failure string) string {
+	note := fmt.Sprintf("The tree of the change starts at commit %.12s of %s. The diff shows only the change of the task against that commit.", base, defaultBranch)
+	newer = strings.TrimSpace(newer)
+	switch {
+	case failure != "":
+		return note + " The runner could not read the newest " + defaultBranch + " (" + failure + "), so the tree can lack commits that landed after its base."
+	case newer == "":
+		return note + " The tree has each commit of the newest " + defaultBranch + "."
+	}
+	return note + " These commits landed on " + defaultBranch + " after that base, and the tree does not have them (short hash and subject):\n" + newer +
+		"\nDo not report that code is missing, or that a statement about one of these commits is false, when one of these commits has that code. " +
+		"Do not report the content of these commits as a defect of the change."
+}
+
 // rebaseNote gives the part of the review request after a merge conflict
 // (RebaseNote), and keeps the range diff as an artifact (rebase.range_diff).
 // The rebase is done when its checks pass: a later work round gets no brief.

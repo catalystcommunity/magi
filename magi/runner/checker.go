@@ -103,8 +103,9 @@ func parseCheckerResult(body []byte) (checkerResult, error) {
 
 // runChecker runs the checker command on a copy of the tree of the change.
 // tree is a gzip tar of the files at the head of the branch; patch is the
-// diff from the base.
-func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tree []byte, patch string) (checkerResult, error) {
+// diff from the base; history tells the base of the tree and the newer
+// commits of the default branch (treeHistory).
+func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tree []byte, patch, history string) (checkerResult, error) {
 	var res checkerResult
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "checker-")
 	if err != nil {
@@ -149,7 +150,8 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = work, env
-	cmd.Stdin = strings.NewReader(strings.ReplaceAll(checkerPrompt, "{diff}", filepath.Join(dir, "CHANGE.diff")) + "\n" + task + "\n")
+	prompt := strings.NewReplacer("{diff}", filepath.Join(dir, "CHANGE.diff"), "{history}", history).Replace(checkerPrompt)
+	cmd.Stdin = strings.NewReader(prompt + "\n" + task + "\n")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

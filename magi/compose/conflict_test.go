@@ -345,3 +345,48 @@ func TestConflictScriptWithARemovedFile(t *testing.T) {
 		t.Fatalf("keep.txt.rej stays: %v", err)
 	}
 }
+
+// A work round whose rebase onto the newest default branch met a conflict
+// learns that the default branch moved, the conflict files, and that it
+// does not rebase itself.
+func TestMainMovedNote(t *testing.T) {
+	base, up := "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	got := MainMovedNote("main", base, up, []string{"a.go", "docs/b.md"})
+	for _, want := range []string{
+		"main MOVED. Commits landed on main after the base of this task (111111111111). The newest main is commit 222222222222.",
+		"The work directory keeps the old base. The newest main is the ref refs/remotes/upstream/main.",
+		"`git log 111111111111..refs/remotes/upstream/main`",
+		"Do not merge or rebase the branch yourself: the merge step rebases the change onto the newest main.\n",
+		"Files with a conflict:\n- a.go\n- docs/b.md\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the note has no %q:\n%s", want, got)
+		}
+	}
+	if got := MainMovedNote("main", base, up, nil); !strings.HasSuffix(got, "Git named no file with a conflict.\n") || strings.Contains(got, "Files with a conflict") {
+		t.Fatalf("a conflict with no file: %q", got)
+	}
+}
+
+// The checker learns the base of the tree, and the commits of the default
+// branch that the tree does not have, so that it does not call their code
+// missing.
+func TestCheckerBaseNote(t *testing.T) {
+	base := "1111111111111111111111111111111111111111"
+	got := CheckerBaseNote("main", base, "8202877 a sandbox with no proxy route fails closed\nabc1234 Raise the limit\n", "")
+	want := "The tree of the change starts at commit 111111111111 of main. The diff shows only the change of the task against that commit. " +
+		"These commits landed on main after that base, and the tree does not have them (short hash and subject):\n" +
+		"8202877 a sandbox with no proxy route fails closed\nabc1234 Raise the limit\n" +
+		"Do not report that code is missing, or that a statement about one of these commits is false, when one of these commits has that code. " +
+		"Do not report the content of these commits as a defect of the change."
+	if got != want {
+		t.Fatalf("note =\n%s\nwant\n%s", got, want)
+	}
+	if got := CheckerBaseNote("main", base, "\n", ""); got != "The tree of the change starts at commit 111111111111 of main. "+
+		"The diff shows only the change of the task against that commit. The tree has each commit of the newest main." {
+		t.Fatalf("no newer commit: %q", got)
+	}
+	if got := CheckerBaseNote("main", base, "", "no bundle"); !strings.HasSuffix(got, " The runner could not read the newest main (no bundle), so the tree can lack commits that landed after its base.") {
+		t.Fatalf("a failure: %q", got)
+	}
+}
