@@ -45,8 +45,16 @@ func evalUpstream(t *testing.T) (up, base, head string) {
 
 // prepareVars runs the prepare step of a run against the upstream, with the
 // given vars. It returns the runner, the outputs of the step, and the fake
-// Magi that collects the notes.
+// Magi that collects the notes. The fake Magi has no egress proxy, so the
+// runner permits the host network.
 func prepareVars(t *testing.T, up string, vars map[string]string) (*Runner, map[string]string, *fakeMagi, error) {
+	t.Helper()
+	return prepareWith(t, up, vars, func(r *Runner, _ *fakeMagi) { r.Cfg.Sandbox.AllowHostNetwork = true })
+}
+
+// prepareWith is prepareVars, with set to change the runner and the fake
+// Magi before the step.
+func prepareWith(t *testing.T, up string, vars map[string]string, set func(*Runner, *fakeMagi)) (*Runner, map[string]string, *fakeMagi, error) {
 	t.Helper()
 	box := sandbox.Config{}
 	if p, err := exec.LookPath("bwrap"); err == nil {
@@ -74,6 +82,7 @@ func prepareVars(t *testing.T, up string, vars map[string]string) (*Runner, map[
 		Magi:   magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok))),
 		Boxes:  &sandbox.Sandboxes{Cfg: box},
 		Source: &sourceserver.Service{Dir: filepath.Join(state, "repos"), AllowFileUpstream: true}}
+	set(r, fake)
 	ctx := context.Background()
 	if err := r.ensureRepos(ctx); err != nil {
 		t.Fatal(err)
@@ -129,5 +138,49 @@ func TestPrepareWithBase(t *testing.T) {
 	}
 	if !hasNote(fake.notes, "Eval run (base "+base[:7]+"): it ends at review; approve and revise are refused, and the runner releases its environment.") {
 		t.Fatalf("no note of the eval run: %q", fake.notes)
+	}
+}
+
+// A sandbox with no route through the egress proxy fails closed: prepare
+// fails with a refusal and starts no sandbox, unless the runner
+// configuration sets sandbox.allow_host_network.
+func TestPrepareWithNoProxyRouteFailsClosed(t *testing.T) {
+	up, _, _ := evalUpstream(t)
+	vars := map[string]string{"repo": "r", "title": "Say hello"}
+
+	r, _, _, err := prepareWith(t, up, vars, func(*Runner, *fakeMagi) {})
+	want := "the sandbox did not start: Magi has no egress proxy for runners. A sandbox gets the network of the runner machine only when the runner configuration permits it. Set MAGI_EGRESS_PROXY on Magi, or set sandbox.allow_host_network to true in the runner configuration"
+	if err == nil || err.Error() != want {
+		t.Fatalf("no egress proxy: %v\nwant: %s", err, want)
+	}
+	if r.Boxes.Exists("run_1") {
+		t.Fatal("a refused step started a sandbox")
+	}
+
+	// A sandbox kind that cannot use the proxy (Seatbelt) fails the same
+	// way when Magi has a proxy. The refusal comes before the sandbox
+	// starts, so the test needs no sandbox-exec.
+	r, _, _, err = prepareWith(t, up, vars, func(r *Runner, f *fakeMagi) {
+		r.Boxes.Cfg.SandboxExec = "/no-such-dir/sandbox-exec"
+		f.proxy = &magiapi.RunnerEgressProxy{Environment: "run_1", Credential: "cred", Ca: []byte("ca")}
+	})
+	want = "the sandbox did not start: this sandbox kind (Seatbelt) shares the network of the runner machine and cannot use the egress proxy. A sandbox gets the network of the runner machine only when the runner configuration permits it. Use a task VM (sandbox.vm), or set sandbox.allow_host_network to true in the runner configuration"
+	if err == nil || err.Error() != want {
+		t.Fatalf("a sandbox kind with no proxy: %v\nwant: %s", err, want)
+	}
+	if r.Boxes.Exists("run_1") {
+		t.Fatal("a refused step started a sandbox")
+	}
+
+	// With the setting, the sandbox starts on the host network.
+	r, _, fake, err := prepareVars(t, up, vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Boxes.Alive("run_1") || r.Boxes.Proxied("run_1") {
+		t.Fatalf("the sandbox must run with no proxy: alive %v, proxied %v", r.Boxes.Alive("run_1"), r.Boxes.Proxied("run_1"))
+	}
+	if !hasNote(fake.notes, "The environment uses the network of the runner machine (no egress proxy).") {
+		t.Fatalf("no note of the host network: %q", fake.notes)
 	}
 }

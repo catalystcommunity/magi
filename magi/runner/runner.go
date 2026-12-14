@@ -189,6 +189,11 @@ type Config struct {
 		// When it fails, the round does not start: the task waits in step
 		// "blocked", and no model call is spent on a broken environment.
 		Preflight string `json:"preflight"`
+		// AllowHostNetwork lets a sandbox use the network of the runner
+		// machine when Magi has no egress proxy for runners or this
+		// sandbox kind cannot use it (Seatbelt). Without it, prepare
+		// fails before the sandbox starts (egress.go).
+		AllowHostNetwork bool `json:"allow_host_network"`
 
 		ReadOnly []string          `json:"read_only"`
 		Shared   []string          `json:"shared"`
