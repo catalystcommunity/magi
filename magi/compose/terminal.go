@@ -292,7 +292,10 @@ func (s *System) dialTerminal(ctx context.Context, tg termTarget, cols, rows uin
 	}
 	c, err := envd.DialUpgrade(ctx, s.Cfg.Execution, "/v1/pty?"+q.Encode(), s.Cfg.ServiceToken)
 	if err != nil {
-		return nil, rpc.Unavailable("the execution service did not open the terminal: %v", err)
+		// The error can name the host of the execution service, or have the
+		// text of a gateway: the log has it, the person gets a fixed text.
+		s.Log.Warn("terminal dial", "environment", tg.env, "err", err)
+		return nil, rpc.Unavailable("the execution service did not open the terminal")
 	}
 	return c, nil
 }

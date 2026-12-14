@@ -217,7 +217,9 @@ func (s *Service) Create(ctx context.Context, req api.CreateRequest) (api.Enviro
 	if err := s.Backends[name].Create(ctx, rec.Env.Id, spec, rec.Token); err != nil {
 		s.log().Error("environment create failed", "id", rec.Env.Id, "err", err)
 		s.DB.SetState(context.WithoutCancel(ctx), rec.Env.Id, StatusFailed, "create: "+err.Error(), "", s.now())
-		return api.Environment{}, rpc.Unavailable("create environment %s: %v", rec.Env.Id, err)
+		// The error of the backend can name a host, an address, or a path:
+		// the log has it, the answer does not.
+		return api.Environment{}, rpc.Unavailable("the sandbox of environment %s did not start", rec.Env.Id)
 	}
 	if req.WaitReadyMs != nil && *req.WaitReadyMs > 0 {
 		wait := min(time.Duration(*req.WaitReadyMs)*time.Millisecond, maxWait)
@@ -252,7 +254,8 @@ func (s *Service) refresh(ctx context.Context, rec store.Record) (store.Record, 
 	}
 	st, err := be.Status(ctx, rec.Env.Id)
 	if err != nil {
-		return rec, rpc.Unavailable("environment status: %v", err)
+		s.log().Warn("environment status failed", "id", rec.Env.Id, "err", err)
+		return rec, rpc.Unavailable("the backend did not give the status of environment %s", rec.Env.Id)
 	}
 	status, msg := StatusCreating, st.Message
 	switch st.State {
@@ -363,7 +366,8 @@ func (s *Service) destroy(ctx context.Context, rec store.Record) (store.Record, 
 	}
 	if be, ok := s.Backends[rec.Backend]; ok {
 		if err := be.Destroy(ctx, rec.Env.Id); err != nil {
-			return rec, rpc.Unavailable("destroy environment: %v", err)
+			s.log().Warn("environment destroy failed", "id", rec.Env.Id, "err", err)
+			return rec, rpc.Unavailable("the backend did not destroy environment %s", rec.Env.Id)
 		}
 	}
 	s.log().Info("environment destroyed", "id", rec.Env.Id)
@@ -440,14 +444,17 @@ func (s *Service) agentError(ctx context.Context, rec store.Record, err error) e
 		case http.StatusForbidden:
 			return rpc.Denied("%s", e.Message)
 		}
-		return rpc.Unavailable("envd: %s", e.Message)
+		// A proxy in front of envd can give this answer, with its own text.
+		s.log().Warn("envd failed", "id", rec.Env.Id, "code", e.Code, "message", e.Message)
+		return rpc.Unavailable("the daemon of environment %s failed (%d)", rec.Env.Id, e.Code)
 	}
 	if ctx.Err() == nil {
 		if st, serr := s.Backends[rec.Backend].Status(ctx, rec.Env.Id); serr == nil && (st.State == backend.Failed || st.State == backend.Gone) {
 			s.DB.SetState(context.WithoutCancel(ctx), rec.Env.Id, StatusFailed, "environment lost: "+st.Message, "", s.now())
 		}
 	}
-	return rpc.Unavailable("environment %s is not reachable: %v", rec.Env.Id, err)
+	s.log().Warn("envd is not reachable", "id", rec.Env.Id, "err", err)
+	return rpc.Unavailable("environment %s is not reachable", rec.Env.Id)
 }
 
 func checkPath(p string) error {

@@ -72,7 +72,7 @@ func (s *Service) GetSpeakerProfile(ctx context.Context, req api.GetSpeakerProfi
 	}
 	p, err := s.Profiles.Profile(ctx, owner, req.Model)
 	if err != nil {
-		return api.SpeakerProfile{}, rpc.Unavailable("speaker profile: %v", err)
+		return api.SpeakerProfile{}, s.storeFailed("speaker profile", err)
 	}
 	return p, nil
 }
@@ -118,7 +118,7 @@ func (s *Service) PutSpeakerProfile(ctx context.Context, req api.PutSpeakerProfi
 	}
 	out, err := s.Profiles.PutProfile(ctx, p, sample, sampleType)
 	if err != nil {
-		return api.SpeakerProfile{}, rpc.Unavailable("speaker profile: %v", err)
+		return api.SpeakerProfile{}, s.storeFailed("speaker profile", err)
 	}
 	return out, nil
 }
@@ -133,7 +133,7 @@ func (s *Service) DeleteSpeakerProfile(ctx context.Context, req api.DeleteSpeake
 	}
 	n, err := s.Profiles.DeleteProfiles(ctx, p.Subject, strings.TrimSpace(deref(req.Model)))
 	if err != nil {
-		return api.DeleteSpeakerProfileResponse{}, rpc.Unavailable("speaker profile: %v", err)
+		return api.DeleteSpeakerProfileResponse{}, s.storeFailed("speaker profile", err)
 	}
 	return api.DeleteSpeakerProfileResponse{Deleted: n}, nil
 }
@@ -154,7 +154,7 @@ func (s *Service) VerifySpeaker(ctx context.Context, req api.VerifySpeakerReques
 	}
 	p, err := s.Profiles.Profile(ctx, owner, req.Model)
 	if err != nil {
-		return api.VerifySpeakerResponse{}, rpc.Unavailable("speaker profile: %v", err)
+		return api.VerifySpeakerResponse{}, s.storeFailed("speaker profile", err)
 	}
 	mean, ok := meanPrint(p.Prints, speakerModels[req.Model])
 	if !ok {
@@ -165,7 +165,7 @@ func (s *Service) VerifySpeaker(ctx context.Context, req api.VerifySpeakerReques
 	if req.Extract != nil && *req.Extract && p.HasSample {
 		sample, _, err := s.Profiles.Sample(ctx, owner, req.Model)
 		if err != nil {
-			return api.VerifySpeakerResponse{}, rpc.Unavailable("speaker profile: %v", err)
+			return api.VerifySpeakerResponse{}, s.storeFailed("speaker profile", err)
 		}
 		if len(sample) > 0 {
 			in["sample"] = sample

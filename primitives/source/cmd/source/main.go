@@ -54,7 +54,7 @@ func run(listen, keys, dir string, log *slog.Logger) error {
 		return err
 	}
 	s := &rpc.Server{Verifier: v, MaxBody: server.MaxRequest, Log: log}
-	h := server.Handler(s, &server.Service{Dir: dir})
+	h := server.Handler(s, &server.Service{Dir: dir, Log: log})
 	log.Info("source listening", "addr", listen, "dir", dir)
 	return rpc.ListenAndServe(ctx, listen, h)
 }

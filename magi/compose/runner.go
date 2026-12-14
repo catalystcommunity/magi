@@ -558,7 +558,8 @@ func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, nam
 	if err != nil {
 		router.log().Warn("model catalog", "task", "step."+CodeChange+".work", "err", err)
 		if sel != nil {
-			return nil, rpc.Errorf(http.StatusBadGateway, "the model catalog did not answer for model %q: %s", name, err)
+			// The log has the error; it can name the host of the catalog.
+			return nil, rpc.Errorf(http.StatusBadGateway, "the model catalog did not answer for model %q", name)
 		}
 		return fixed(), nil
 	}

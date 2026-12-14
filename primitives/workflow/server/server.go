@@ -319,7 +319,11 @@ func (s *Service) Claim(ctx context.Context, req api.ClaimRequest) (api.ClaimRes
 	for {
 		d, err := s.Queue.Claim(ctx, req.Queue)
 		if err != nil {
-			return api.ClaimResponse{}, rpc.Unavailable("queue: %v", err)
+			// The error of the queue client can name the queue host.
+			if s.Log != nil {
+				s.Log.Warn("queue claim failed", "queue", req.Queue, "err", err)
+			}
+			return api.ClaimResponse{}, rpc.Unavailable("the queue did not answer")
 		}
 		if d != nil {
 			a, err := s.accept(ctx, req, d, lease)

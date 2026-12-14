@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -797,4 +799,50 @@ func TestExclusiveCompletion(t *testing.T) {
 			t.Fatalf("at the same time: %d passed, %d refused", passed, refused)
 		}
 	})
+}
+
+// claimFails is a queue whose client cannot reach its server.
+type claimFails struct{ MemQueue }
+
+func (*claimFails) Claim(context.Context, string) (*Delivery, error) {
+	return nil, errors.New("dial tcp db.example.local:5432: connect: connection refused")
+}
+
+// syncBuffer is the log of a service; the rpc server writes from other
+// goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// An error of the queue client goes to the log, not into the answer.
+func TestClaimHidesTheQueueError(t *testing.T) {
+	var logs syncBuffer
+	svc := &Service{Queue: &claimFails{}, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	rs := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": testPub}}}
+	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
+	hs := httptest.NewServer(rpc.Mux(rs, nil))
+	t.Cleanup(hs.Close)
+	e := &env{url: hs.URL, issuer: &authn.Issuer{Name: "test", KeyID: "k1", Key: testPriv}}
+	w := e.as(t, "service:apprentice", ScopeWorker)
+	_, err := w.Claim(context.Background(), api.ClaimRequest{Queue: "builds", Worker: "w1"})
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != 503 || re.Message != "the queue did not answer" {
+		t.Fatalf("claim: got %v, want 503 the queue did not answer", err)
+	}
+	if !strings.Contains(logs.String(), "db.example.local:5432") {
+		t.Fatalf("the log does not have the queue error:\n%s", logs.String())
+	}
 }

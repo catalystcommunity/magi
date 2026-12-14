@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,6 +22,24 @@ type Engine struct {
 	URL   string
 	Token string
 	HTTP  *http.Client
+	// Log gets the errors that an answer does not show (default
+	// slog.Default()).
+	Log *slog.Logger
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.Default()
+}
+
+// failed logs err and gives the answer about path. The error of a dial or
+// the text of the engine can name a host, an address, or a file, so the
+// answer does not have it.
+func (e *Engine) failed(path, what string, err error) error {
+	e.log().Warn("speech engine", "path", path, "err", err)
+	return rpc.Unavailable("speech engine %s %s", path, what)
 }
 
 // NewEngine returns a client for the engine at url.
@@ -50,12 +70,12 @@ func (e *Engine) do(ctx context.Context, method, path, ctype string, body []byte
 	}
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
-		return nil, rpc.Unavailable("speech engine %s unreachable: %v", path, err)
+		return nil, e.failed(path, "is not reachable", err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, rpc.Unavailable("speech engine %s: read reply: %v", path, err)
+		return nil, e.failed(path, "gave no complete reply", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		var msg struct{ Error string }
@@ -65,7 +85,7 @@ func (e *Engine) do(ctx context.Context, method, path, ctype string, body []byte
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
 			return nil, rpc.Invalid("speech engine: %s", msg.Error)
 		}
-		return nil, rpc.Unavailable("speech engine %s failed (%d): %s", path, resp.StatusCode, msg.Error)
+		return nil, e.failed(path, fmt.Sprintf("failed (%d)", resp.StatusCode), errors.New(msg.Error))
 	}
 	r := &engineResult{Body: b, Header: resp.Header}
 	r.AudioMs, _ = strconv.ParseUint(resp.Header.Get("X-Audio-Ms"), 10, 64)
@@ -86,7 +106,7 @@ func (e *Engine) json(ctx context.Context, method, path string, in, out any) err
 		return err
 	}
 	if err := json.Unmarshal(r.Body, out); err != nil {
-		return rpc.Unavailable("speech engine %s: bad reply: %v", path, err)
+		return e.failed(path, "gave a bad reply", err)
 	}
 	return nil
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +51,26 @@ type env struct {
 	tokens                 map[string]string
 	alice, bob, magi, anon *api.SourceClient
 	admin                  *api.SourceClient
+	logs                   *syncBuffer
+}
+
+// syncBuffer is the log of the service; the rpc server writes from other
+// goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func newEnv(t *testing.T) *env {
@@ -57,8 +80,8 @@ func newEnv(t *testing.T) *env {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
 	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: MaxRequest}
-	e := &env{dir: t.TempDir(), tokens: map[string]string{}}
-	ts := httptest.NewServer(Handler(s, &Service{Dir: e.dir, AllowFileUpstream: true}))
+	e := &env{dir: t.TempDir(), tokens: map[string]string{}, logs: &syncBuffer{}}
+	ts := httptest.NewServer(Handler(s, &Service{Dir: e.dir, AllowFileUpstream: true, Log: slog.New(slog.NewTextHandler(e.logs, nil))}))
 	t.Cleanup(ts.Close)
 	e.url = ts.URL
 	client := func(p authn.Principal) *api.SourceClient {
@@ -501,4 +524,45 @@ func TestUpstreamSyncAndPublish(t *testing.T) {
 	if _, err := e.alice.Publish(ctx, api.PublishRequest{Repo: "r", Branch: ptr("magi/x"), Commit: ptr("--all")}); rpc.CodeOf(err) != 400 {
 		t.Fatalf("commit option: %v", err)
 	}
+}
+
+// The output of a failed fetch can have the upstream URL with its host and
+// credentials. The answer does not have it; the log of the service has it.
+func TestUpstreamFetchErrorStaysInTheLog(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const host = "db.example.local:5432"
+	check := func(what string, err error) {
+		t.Helper()
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != 503 || re.Message != "fetch from upstream failed" {
+			t.Fatalf("%s: got %v, want 503 fetch from upstream failed", what, err)
+		}
+		if !strings.Contains(e.logs.String(), host) {
+			t.Fatalf("%s: the log does not have the Git error:\n%s", what, e.logs.String())
+		}
+	}
+	// A file URL stands in for a remote upstream: its path has the host.
+	up := filepath.Join(t.TempDir(), host, "up.git")
+	missing := "file://" + up
+	_, err := e.admin.CreateRepo(ctx, api.CreateRepoRequest{Name: "gone", Upstream: &missing})
+	check("create", err)
+
+	if err := os.MkdirAll(up, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitOK(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
+	work := t.TempDir()
+	gitOK(t, work, "clone", "-q", up, work)
+	commitFile(t, work, "a.txt", "one\n", "one")
+	gitOK(t, work, "push", "-q", "origin", "HEAD:main")
+	must(e.admin.CreateRepo(ctx, api.CreateRepoRequest{Name: "r", Owner: ptr(alice), Upstream: &missing}))
+	if err := os.RemoveAll(up); err != nil {
+		t.Fatal(err)
+	}
+	e.logs.mu.Lock()
+	e.logs.b.Reset()
+	e.logs.mu.Unlock()
+	_, err = e.alice.Sync(ctx, api.SyncRequest{Repo: "r"})
+	check("sync", err)
 }

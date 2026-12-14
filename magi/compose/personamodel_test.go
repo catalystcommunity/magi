@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -569,4 +570,39 @@ func TestModelChoiceThinkingOverEndpoint(t *testing.T) {
 			t.Errorf("thinking %q: calls %v, want %s", tc.thinking, got, tc.want)
 		}
 	}
+}
+
+// A catalog or a decision model that cannot be reached: the answer says
+// what failed, and the log has the error of the call.
+func TestModelCallErrorsStayInTheLog(t *testing.T) {
+	store := &choiceStore{}
+	sys, client, as, _ := choiceEnv(t, safeOps(conversationapi.ConversationServiceOps(choiceConversation{choiceStore: store})), &choiceModels{})
+	logs := &logBuffer{}
+	sys.Log = slog.New(slog.NewTextHandler(logs, nil))
+	alice := as(turnOwner)
+	check := func(what string, err error, want string) {
+		t.Helper()
+		var e *rpc.Error
+		if !errors.As(err, &e) || e.Code != 503 || e.Message != want {
+			t.Fatalf("%s: got %v, want 503 %q", what, err, want)
+		}
+		hiddenUpstream(t, what, e.Message, logs)
+	}
+
+	// The decision model does not answer; the catalog answers.
+	sys.Router.Transport = upstreamDown{}
+	_, err := client.Decision(alice, magiapi.DecisionRequest{State: "s", Model: &magiapi.ModelSelector{Name: ptr("any")},
+		Questions: []magiapi.DecisionQuestion{{Id: "q", Type: "noul", Question: "Yes?"}}})
+	// The catalog has no task "decide": its model for the selector alone is
+	// "default-".
+	check("decision", err, "no decision model answered (default-)")
+
+	// The catalog does not answer.
+	cat := rpc.NewClient("http://"+upstreamAddr, rpc.StaticToken("t"))
+	cat.HTTP.Transport = upstreamDown{}
+	sys.Router.Catalog = modelsapi.NewModelClient(cat)
+	_, err = client.GetPersonaModel(alice, magiapi.GetPersonaModelRequest{Persona: "persona:butler"})
+	check("get-persona-model", err, "the model catalog did not answer")
+	_, err = client.SetPersonaModel(alice, magiapi.SetPersonaModelRequest{Persona: "persona:butler", Model: "glm-5.3"})
+	check("set-persona-model", err, "the model catalog did not answer")
 }

@@ -101,7 +101,9 @@ func (s *System) choosable(ctx context.Context, name string) error {
 	case rpc.CodeOf(err) == 404:
 		return rpc.Invalid("the model catalog has no model %q (magi persona-model PERSONA lists the models)", name)
 	case err != nil:
-		return rpc.Unavailable("the model catalog did not answer: %v", err)
+		// The error of the call can name the host of the catalog.
+		s.Log.Warn("model catalog", "model", name, "err", err)
+		return rpc.Unavailable("the model catalog did not answer")
 	case !mod.Enabled:
 		return rpc.Invalid("the model %q is disabled in the model catalog", name)
 	}
@@ -118,7 +120,8 @@ func (s *System) personaModelInfo(ctx context.Context, persona string, res conve
 	defer cancel()
 	ml, err := s.Router.Catalog.ListModels(cctx, modelsapi.ListModelsRequest{})
 	if err != nil {
-		return out, rpc.Unavailable("the model catalog did not answer: %v", err)
+		s.Log.Warn("model catalog", "persona", persona, "err", err)
+		return out, rpc.Unavailable("the model catalog did not answer")
 	}
 	for _, mod := range ml.Models {
 		if !mod.Enabled {

@@ -65,6 +65,20 @@ const (
 
 var _ api.SpeechService = (*Service)(nil)
 
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+// storeFailed logs an error of the database of what ("lexicon", "speaker
+// profile") and gives the answer. A database error can name its host.
+func (s *Service) storeFailed(what string, err error) error {
+	s.log().Warn(what, "err", err)
+	return rpc.Unavailable("the %s database did not answer", what)
+}
+
 // Register adds the service operations to s.
 func Register(s *rpc.Server, svc *Service) {
 	ops := map[string]rpc.Op{}
@@ -238,7 +252,7 @@ func (s *Service) ListLexicon(ctx context.Context, _ api.ListLexiconRequest) (ap
 	}
 	lex, err := s.Lexicon.List(ctx)
 	if err != nil {
-		return api.ListLexiconResponse{}, rpc.Unavailable("lexicon: %v", err)
+		return api.ListLexiconResponse{}, s.storeFailed("lexicon", err)
 	}
 	if lex == nil {
 		lex = []api.LexiconEntry{}
@@ -294,13 +308,13 @@ func (s *Service) PutLexiconEntry(ctx context.Context, req api.PutLexiconEntryRe
 	}
 	lex, err := s.Lexicon.List(ctx)
 	if err != nil {
-		return api.LexiconEntry{}, rpc.Unavailable("lexicon: %v", err)
+		return api.LexiconEntry{}, s.storeFailed("lexicon", err)
 	}
 	if len(lex) >= maxLexicon {
 		return api.LexiconEntry{}, rpc.Invalid("the lexicon has the maximum of %d entries", maxLexicon)
 	}
 	if err := s.Lexicon.Put(ctx, e); err != nil {
-		return api.LexiconEntry{}, rpc.Unavailable("lexicon: %v", err)
+		return api.LexiconEntry{}, s.storeFailed("lexicon", err)
 	}
 	return e, nil
 }
@@ -311,7 +325,7 @@ func (s *Service) DeleteLexiconEntry(ctx context.Context, req api.DeleteLexiconE
 	}
 	ok, err := s.Lexicon.Delete(ctx, strings.TrimSpace(req.Written))
 	if err != nil {
-		return api.DeleteLexiconEntryResponse{}, rpc.Unavailable("lexicon: %v", err)
+		return api.DeleteLexiconEntryResponse{}, s.storeFailed("lexicon", err)
 	}
 	return api.DeleteLexiconEntryResponse{Deleted: ok}, nil
 }

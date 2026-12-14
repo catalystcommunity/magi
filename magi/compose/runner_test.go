@@ -526,3 +526,79 @@ func TestModelProxySampling(t *testing.T) {
 		t.Fatalf("the body of the runner changed: %v", body)
 	}
 }
+
+// upstreamAddr is a private address in the error of an outside system: an
+// answer must not have it, and the log must have it.
+const upstreamAddr = "db.example.local:5432"
+
+var errUpstream = errors.New("dial tcp " + upstreamAddr + ": connect: connection refused")
+
+// upstreamDown is a transport whose dial fails.
+type upstreamDown struct{}
+
+func (upstreamDown) RoundTrip(*http.Request) (*http.Response, error) { return nil, errUpstream }
+
+// logBuffer is the log of a test system; servers write from other
+// goroutines.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// take returns the log and empties it.
+func (l *logBuffer) take() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.b.String()
+	l.b.Reset()
+	return s
+}
+
+// hiddenUpstream checks that the answer text has no upstream address and
+// that the log has it.
+func hiddenUpstream(t *testing.T, what, answer string, logs *logBuffer) {
+	t.Helper()
+	if strings.Contains(answer, upstreamAddr) {
+		t.Fatalf("%s: the answer has the upstream address: %s", what, answer)
+	}
+	if l := logs.take(); !strings.Contains(l, upstreamAddr) {
+		t.Fatalf("%s: the log does not have the upstream error:\n%s", what, l)
+	}
+}
+
+// A catalog that does not answer is a bad gateway for the runner. The
+// error of the call goes to the log, not into the answer.
+func TestRunnerModelsHideTheCatalogError(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	logs := &logBuffer{}
+	cat := rpc.NewClient("http://"+upstreamAddr, rpc.StaticToken("t"))
+	cat.HTTP.Transport = upstreamDown{}
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(cat), Log: slog.New(slog.NewTextHandler(logs, nil))}
+	fixed := &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model"}
+	pm := http.NewServeMux()
+	pm.Handle("/runner/v1/models/", RunnerModelLimits(ver, fixed, router))
+	proxy := httptest.NewServer(pm)
+	t.Cleanup(proxy.Close)
+	runner, _ := iss.Issue(authn.Principal{Subject: "runner:ht0", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
+	req, _ := http.NewRequest("GET", proxy.URL+"/runner/v1/models/careful", nil)
+	req.Header.Set("Authorization", "Bearer "+runner)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Error struct{ Message string } }
+	json.NewDecoder(resp.Body).Decode(&out)
+	if want := `the model catalog did not answer for model "careful"`; resp.StatusCode != 502 || out.Error.Message != "rpc 502: "+want {
+		t.Fatalf("got %d %q, want 502 %q", resp.StatusCode, out.Error.Message, want)
+	}
+	hiddenUpstream(t, "runner models", out.Error.Message, logs)
+}
