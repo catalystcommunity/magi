@@ -2,17 +2,24 @@ package compose
 
 import (
 	"context"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/catalystcommunity/magi/lib/authn"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -167,5 +174,110 @@ func TestGateLimitsTheResult(t *testing.T) {
 	assertRefusal(t, res, "read_page reads only")
 	if res.Call["tool"] != "read_page" || res.Call["result"] != res.Out {
 		t.Fatalf("read_page: %+v", res)
+	}
+}
+
+// originKnowledge keeps the origin of each knowledge write. It makes each
+// entity that a write names and gives no existing records.
+type originKnowledge struct {
+	knowledgeapi.KnowledgeService
+	mu      sync.Mutex
+	origins []string // "operation origin"
+}
+
+func (f *originKnowledge) keep(op string, origin *string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.origins = append(f.origins, op+" "+deref(origin))
+}
+
+func (f *originKnowledge) Self(_ context.Context, r knowledgeapi.SelfRequest) (knowledgeapi.Entity, error) {
+	f.keep("self", r.Origin)
+	return knowledgeapi.Entity{Id: "ent_me", Kind: "person", Label: "Alice", Aliases: []string{"me"}, Owners: []string{deref(r.ActFor)}}, nil
+}
+
+func (f *originKnowledge) PutEntity(_ context.Context, r knowledgeapi.PutEntityRequest) (knowledgeapi.Entity, error) {
+	f.keep("put-entity", r.Origin)
+	return knowledgeapi.Entity{Id: "ent_" + strings.ToLower(r.Label), Kind: r.Kind, Label: r.Label, Owners: []string{deref(r.ActFor)}}, nil
+}
+
+func (f *originKnowledge) Assert(_ context.Context, r knowledgeapi.AssertRequest) (knowledgeapi.Claim, error) {
+	f.keep("assert", r.Origin)
+	return knowledgeapi.Claim{Id: "clm_1", Subject: r.Subject, Relation: r.Relation, Object: r.Object, Value: r.Value, Status: "current"}, nil
+}
+
+func (f *originKnowledge) Search(context.Context, knowledgeapi.SearchRequest) (knowledgeapi.SearchResponse, error) {
+	return knowledgeapi.SearchResponse{}, nil
+}
+
+func (f *originKnowledge) About(_ context.Context, r knowledgeapi.AboutRequest) (knowledgeapi.AboutResponse, error) {
+	return knowledgeapi.AboutResponse{Entity: knowledgeapi.Entity{Id: r.Id}}, nil
+}
+
+// writes gives the origins of the writes since the last call, as maps.
+func (f *originKnowledge) writes(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]map[string]string{}
+	for _, w := range f.origins {
+		op, origin, _ := strings.Cut(w, " ")
+		var o map[string]string
+		if err := json.Unmarshal([]byte(origin), &o); err != nil {
+			t.Fatalf("%s: origin %q: %v", op, origin, err)
+		}
+		out[op] = o
+	}
+	f.origins = nil
+	return out
+}
+
+// Each knowledge write of a tool call has the origin of the call: the
+// persona, the tool, the utterance, the run, and the note taker.
+func TestGateGivesKnowledgeOrigin(t *testing.T) {
+	f := &originKnowledge{}
+	var buf strings.Builder
+	sys := lessonRepoSystem(t, f, &buf)
+	owner := "user:alice@example.local"
+	turn := func(by string) *toolTurn {
+		return &toolTurn{a: workflowapi.Assignment{Run: "run_7", Owner: owner}, as: conversationLens{person: owner, persona: "magi"},
+			utt: conversationapi.Utterance{Id: "utt_3"}, ts: &turnState{effects: map[string]effect{}}, tools: []string{"remember"}, by: by}
+	}
+	args := map[string]string{"subject": "me", "relation": "sister", "object": "Dana", "object_kind": "person"}
+	if out := sys.toolGate(context.Background(), turn(""), "remember", args).Out; !strings.HasPrefix(out, "Recorded") {
+		t.Fatalf("remember: %s", out)
+	}
+	w := f.writes(t)
+	want := map[string]string{"persona": "magi", "tool": "remember", "utterance": "utt_3", "run": "run_7"}
+	for _, op := range []string{"self", "put-entity", "assert"} {
+		if !maps.Equal(w[op], want) {
+			t.Errorf("%s: origin %v, want %v", op, w[op], want)
+		}
+	}
+	// The note taker uses the same gate, and the origin names it.
+	sys.toolGate(context.Background(), turn("note-taker"), "remember", args)
+	if got := f.writes(t)["assert"]; got["by"] != "note-taker" || got["persona"] != "magi" || got["tool"] != "remember" {
+		t.Errorf("note taker: origin %v", got)
+	}
+	// An API method names the operation and the caller.
+	ctx := authn.With(context.Background(), authn.Principal{Subject: owner, Kind: authn.KindUser})
+	if _, err := (&Service{S: sys}).Remember(ctx, magiapi.RememberRequest{Subject: "me", Relation: "dentist", Object: ptr("Dr. Rivera")}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.writes(t)["assert"], map[string]string{"tool": "remember", "by": owner}; !maps.Equal(got, want) {
+		t.Errorf("API: origin %v, want %v", got, want)
+	}
+}
+
+// An origin value is cut to maxOriginValue bytes between two characters, so
+// that the origin stays below the limit of the knowledge primitive.
+func TestKnowledgeOriginLimit(t *testing.T) {
+	long := strings.Repeat("é", maxOriginValue)
+	o := knowledgeOrigin(withKnowledgeOrigin(context.Background(), map[string]string{"persona": long, "tool": long, "utterance": long, "run": long, "by": long, "empty": " "}))
+	if o == nil || len(*o) > 2048 || !utf8.ValidString(*o) || strings.Contains(*o, "empty") {
+		t.Fatalf("origin of %d bytes: %v", len(deref(o)), o)
+	}
+	if knowledgeOrigin(context.Background()) != nil {
+		t.Fatal("a context with no origin gave one")
 	}
 }

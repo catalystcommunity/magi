@@ -139,6 +139,7 @@ func (s *System) ImportBaseKnowledge(ctx context.Context) error {
 		return err
 	}
 	ctx = s.AsService(ctx)
+	origin := knowledgeOrigin(withKnowledgeOrigin(ctx, map[string]string{"by": "base-knowledge"}))
 	// The graph is read before the writes. put-entity returns a new entity
 	// with the fields of the file, so only this list tells a new lesson from
 	// an unchanged one.
@@ -154,7 +155,7 @@ func (s *System) ImportBaseKnowledge(ctx context.Context) error {
 		was := have[l.ID]
 		e, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: lessonKind, Label: l.Title, Summary: optional(l.Text),
 			Properties: map[string]string{"lesson_id": l.ID, "area": l.Area, "source": l.Source},
-			External:   &knowledgeapi.ExternalRef{System: lessonSystem, Locator: l.Locator()}, Owners: []string{lessonOwner}})
+			External:   &knowledgeapi.ExternalRef{System: lessonSystem, Locator: l.Locator()}, Owners: []string{lessonOwner}, Origin: origin})
 		if err != nil {
 			return fmt.Errorf("put lesson %s: %w", l.ID, err)
 		}
@@ -174,7 +175,7 @@ func (s *System) ImportBaseKnowledge(ctx context.Context) error {
 			// put-entity returns an existing entity as it is; the file is the
 			// authority, so the differences are errors of the copy.
 			if _, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set,
-				Reason: optional("changed in review-lessons.md")}); err != nil {
+				Reason: optional("changed in review-lessons.md"), Origin: origin}); err != nil {
 				return fmt.Errorf("fix lesson %s: %w", l.ID, err)
 			}
 		}
@@ -193,7 +194,7 @@ func (s *System) ImportBaseKnowledge(ctx context.Context) error {
 			continue
 		}
 		if _, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "retract",
-			Reason: optional("removed from review-lessons.md")}); err != nil {
+			Reason: optional("removed from review-lessons.md"), Origin: origin}); err != nil {
 			return fmt.Errorf("retract lesson %s: %w", e.Id, err)
 		}
 		retracted++

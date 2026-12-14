@@ -110,10 +110,11 @@ func (m *Service) ProposeLesson(ctx context.Context, req magiapi.ProposeLessonRe
 	}
 	id := proposalID(req.Title)
 	text := strings.Join(strings.Fields(req.Text), " ")
+	origin := knowledgeOrigin(apiOrigin(ctx, "propose-lesson"))
 	e, err := m.S.Knowledge.PutEntity(m.S.AsService(ctx), knowledgeapi.PutEntityRequest{Kind: lessonKind, Label: strings.TrimSpace(req.Title),
 		Summary:    optional(text),
 		Properties: map[string]string{"lesson_id": id, "area": strings.TrimSpace(req.Area), "source": strings.TrimSpace(req.Source), "status": lessonProposed},
-		External:   &knowledgeapi.ExternalRef{System: proposalSystem, Locator: "proposal/" + id}, Owners: []string{lessonOwner}})
+		External:   &knowledgeapi.ExternalRef{System: proposalSystem, Locator: "proposal/" + id}, Owners: []string{lessonOwner}, Origin: origin})
 	if err != nil {
 		return magiapi.Lesson{}, err
 	}
@@ -138,7 +139,7 @@ func (m *Service) ProposeLesson(ctx context.Context, req magiapi.ProposeLessonRe
 	}
 	if len(set) > 0 {
 		res, err := m.S.Knowledge.Change(m.S.AsService(ctx), knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set,
-			Reason: optional("proposed again")})
+			Reason: optional("proposed again"), Origin: origin})
 		if err != nil {
 			return magiapi.Lesson{}, err
 		}
@@ -199,7 +200,7 @@ func (m *Service) DecideLesson(ctx context.Context, req magiapi.DecideLessonRequ
 			return magiapi.Lesson{}, err
 		}
 		res, err := m.S.Knowledge.Change(sctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set,
-			Reason: optional(req.Decision + " by " + p.Subject)})
+			Reason: optional(req.Decision + " by " + p.Subject), Origin: knowledgeOrigin(apiOrigin(ctx, "decide-lesson"))})
 		if err != nil {
 			return magiapi.Lesson{}, err
 		}

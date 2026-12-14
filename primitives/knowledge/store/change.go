@@ -322,7 +322,7 @@ func (s *Store) update(ctx context.Context, tx pgx.Tx, w Who, owners []string, i
 		return "", err
 	}
 	id, _, err := s.change(ctx, tx, c.Id, "update", w, owners, in.Reason, in.Utterance,
-		map[string]any{"relation": c.Relation, "object": c.Object, "value": c.Value},
+		map[string]any{"relation": c.Relation, "object": c.Object, "value": c.Value, "valid_to_ms": c.ValidToMs},
 		map[string]any{"replaced_by": n.Id, "valid_to_ms": at, "relation": n.Relation, "object": n.Object, "value": n.Value})
 	return id, err
 }
@@ -358,6 +358,35 @@ func (s *Store) retract(ctx context.Context, tx pgx.Tx, w Who, t string, owners 
 		}
 	}
 	after := map[string]any{"records": ids, "erased": in.Erase}
+	// The statuses before the retraction: an entity takes current and
+	// ended claims with it, and only this row tells which one was which.
+	// An erase keeps no content in the history, so it keeps no statuses.
+	var before any
+	status := map[string]string{}
+	if !in.Erase {
+		before = map[string]any{"status": status}
+		switch t {
+		case "procedure", "evidence":
+			// They have no status column; a retracted one cannot be retracted.
+			status[in.ID] = "current"
+		case "entity", "episode":
+			var st string
+			if err := tx.QueryRow(ctx, `SELECT status FROM `+columnOf(t)+` WHERE id = $1`, in.ID).Scan(&st); err != nil {
+				return "", err
+			}
+			status[in.ID] = st
+		}
+		if t == "entity" || t == "claim" {
+			rows, err := tx.Query(ctx, `SELECT id, status FROM claims WHERE id = ANY($1)`, claims)
+			if err != nil {
+				return "", err
+			}
+			var id, st string
+			if _, err := pgx.ForEachRow(rows, []any{&id, &st}, func() error { status[id] = st; return nil }); err != nil {
+				return "", err
+			}
+		}
+	}
 	if in.Erase {
 		for _, q := range []struct {
 			sql string
@@ -403,19 +432,20 @@ func (s *Store) retract(ctx context.Context, tx pgx.Tx, w Who, t string, owners 
 					return "", err
 				} else if gone {
 					after["removed"] = []string{*obj}
+					status[*obj] = "current"
 				}
 			}
 		}
 	}
-	id, _, err := s.change(ctx, tx, in.ID, "retract", w, owners, in.Reason, in.Utterance, nil, after)
+	id, _, err := s.change(ctx, tx, in.ID, "retract", w, owners, in.Reason, in.Utterance, before, after)
 	return id, err
 }
 
-const changeCols = `h.id, h.record, h.operation, h.actor, h.reason, h.before, h.after, h.utterance, h.at_ms`
+const changeCols = `h.id, h.record, h.operation, h.actor, h.via, h.reason, h.before, h.after, h.utterance, h.origin::text, h.undoes, h.at_ms`
 
 func scanChange(r pgx.Row) (api.Change, error) {
 	var c api.Change
-	err := r.Scan(&c.Id, &c.Record, &c.Operation, &c.Actor, &c.Reason, &c.Before, &c.After, &c.Utterance, &c.AtMs)
+	err := r.Scan(&c.Id, &c.Record, &c.Operation, &c.Actor, &c.Via, &c.Reason, &c.Before, &c.After, &c.Utterance, &c.Origin, &c.Undoes, &c.AtMs)
 	return c, notFound(err)
 }
 
@@ -573,6 +603,9 @@ func (s *Store) Unmerge(ctx context.Context, w Who, change string) (api.Change, 
 		}
 		id, _, err := s.change(ctx, tx, m.Merge, "unmerge", w, owners, nil, nil, nil, map[string]any{"merge_change": change})
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE changes SET undoes = $2 WHERE id = $1`, id, change); err != nil {
 			return err
 		}
 		out, err = scanChange(tx.QueryRow(ctx, `SELECT `+changeCols+` FROM changes h WHERE id = $1`, id))

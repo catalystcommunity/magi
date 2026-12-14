@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -768,4 +769,198 @@ func TestRecordEpisodeKey(t *testing.T) {
 	// The key of an episode that the caller cannot see gives no episode.
 	_, err := e.bob.RecordEpisode(ctx, api.RecordEpisodeRequest{Key: ptr("turn/utt_1/abc"), Kind: "event", Title: "Other"})
 	code(t, err, 409)
+}
+
+// lastChange is the newest change of record id, as alice reads it.
+func lastChange(t *testing.T, c *api.KnowledgeClient, id string) (api.Change, int) {
+	t.Helper()
+	h := must(c.History(ctx, api.HistoryRequest{Id: id}))
+	if len(h.Changes) == 0 {
+		t.Fatalf("no history of %s", id)
+	}
+	return h.Changes[len(h.Changes)-1], len(h.Changes)
+}
+
+func jsonOf(t *testing.T, s *string) map[string]any {
+	t.Helper()
+	if s == nil {
+		t.Fatal("no JSON")
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(*s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestAuditRows checks the history rows of the writes that change a record
+// in place: one row when a field changes, and none for the same write again.
+func TestAuditRows(t *testing.T) {
+	e := newEnv(t)
+	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Utterance: ptr("utt_1")}))
+	if _, n := lastChange(t, e.alice, dana.Id); n != 1 {
+		t.Fatalf("%d rows after the create", n)
+	}
+	time.Sleep(2 * time.Millisecond)
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Aliases: []string{"sis"}, Utterance: ptr("utt_2")}))
+	c, n := lastChange(t, e.alice, dana.Id)
+	if n != 2 || c.Operation != "edit" || *c.Utterance != "utt_2" {
+		t.Fatalf("edit row: %d rows, %+v", n, c)
+	}
+	if b, a := jsonOf(t, c.Before), jsonOf(t, c.After); fmt.Sprint(b) != "map[aliases:[]]" || fmt.Sprint(a) != "map[aliases:[sis]]" {
+		t.Fatalf("edit before %v, after %v", b, a)
+	}
+	stamp := must(e.alice.Get(ctx, api.GetRequest{Id: dana.Id})).Entity.UpdatedMs
+	if stamp <= dana.UpdatedMs {
+		t.Fatalf("the edit did not change updated_ms %d", stamp)
+	}
+	time.Sleep(2 * time.Millisecond)
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Aliases: []string{"sis"}}))
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "sis"}))
+	if _, n := lastChange(t, e.alice, dana.Id); n != 2 {
+		t.Fatalf("the same put again wrote a row: %d rows", n)
+	}
+	if got := must(e.alice.Get(ctx, api.GetRequest{Id: dana.Id})); got.Entity.UpdatedMs != stamp {
+		t.Fatal("the same put again changed updated_ms")
+	}
+	// A summary of an entity with no summary is a change; a second summary is not.
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Summary: ptr("My sister")}))
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Summary: ptr("Other")}))
+	if c, n := lastChange(t, e.alice, dana.Id); n != 3 || !strings.Contains(*c.After, "My sister") {
+		t.Fatalf("summary edit: %d rows, %+v", n, c)
+	}
+
+	// An episode: an edit row only for a change. The same refs again add nothing.
+	ep := must(e.alice.RecordEpisode(ctx, api.RecordEpisodeRequest{Kind: "task", Title: "Plan the party"}))
+	edit := api.RecordEpisodeRequest{Id: &ep.Id, Outcome: ptr("done"), Refs: []api.Ref{{Kind: "workflow-run", Ref: "run_1"}}}
+	must(e.alice.RecordEpisode(ctx, edit))
+	c, n = lastChange(t, e.alice, ep.Id)
+	if n != 2 || c.Operation != "edit" || jsonOf(t, c.After)["outcome"] != "done" || jsonOf(t, c.Before)["outcome"] != nil {
+		t.Fatalf("episode edit: %d rows, %+v", n, c)
+	}
+	if _, ok := jsonOf(t, c.After)["title"]; ok {
+		t.Fatalf("the edit names a field that did not change: %s", *c.After)
+	}
+	again := must(e.alice.RecordEpisode(ctx, edit))
+	if _, n := lastChange(t, e.alice, ep.Id); n != 2 || len(again.Refs) != 1 {
+		t.Fatalf("the same edit again: %d rows, refs %+v", n, again.Refs)
+	}
+	_, err := e.bob.RecordEpisode(ctx, api.RecordEpisodeRequest{Id: &ep.Id, Outcome: ptr("failed")})
+	code(t, err, 404)
+
+	// Evidence: create, edit, and nothing for the same link.
+	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	ref := api.Ref{Kind: "url", Ref: "https://example.local/dana"}
+	v := must(e.alice.LinkEvidence(ctx, api.LinkEvidenceRequest{Subject: lives.Id, Ref: ref}))
+	if c, n := lastChange(t, e.alice, v.Id); n != 1 || c.Operation != "create" || c.Record != v.Id {
+		t.Fatalf("evidence create: %d rows, %+v", n, c)
+	}
+	must(e.alice.LinkEvidence(ctx, api.LinkEvidenceRequest{Subject: lives.Id, Ref: ref, Stance: ptr("contradicts")}))
+	c, n = lastChange(t, e.alice, v.Id)
+	if n != 2 || c.Operation != "edit" || jsonOf(t, c.Before)["stance"] != "supports" || jsonOf(t, c.After)["stance"] != "contradicts" {
+		t.Fatalf("evidence edit: %d rows, %+v", n, c)
+	}
+	must(e.alice.LinkEvidence(ctx, api.LinkEvidenceRequest{Subject: lives.Id, Ref: ref, Stance: ptr("contradicts")}))
+	if _, n := lastChange(t, e.alice, v.Id); n != 2 {
+		t.Fatalf("the same link again wrote a row: %d rows", n)
+	}
+
+	// A group: create, edit, and nothing for the same put. A removed owner
+	// still reads the history of the change.
+	g := api.PutGroupRequest{Id: "group:house", Label: "House", Members: []string{alice, bob}, Owners: []string{alice, bob}}
+	must(e.alice.PutGroup(ctx, g))
+	if c, n := lastChange(t, e.alice, g.Id); n != 1 || c.Operation != "create" {
+		t.Fatalf("group create: %d rows, %+v", n, c)
+	}
+	must(e.alice.PutGroup(ctx, g))
+	if _, n := lastChange(t, e.alice, g.Id); n != 1 {
+		t.Fatalf("the same group again wrote a row: %d rows", n)
+	}
+	g.Members, g.Owners = []string{alice}, []string{alice}
+	must(e.alice.PutGroup(ctx, g))
+	c, n = lastChange(t, e.bob, g.Id)
+	if n != 2 || c.Operation != "edit" || !strings.Contains(*c.Before, bob) || strings.Contains(*c.After, `"label"`) {
+		t.Fatalf("group edit: %d rows, %+v", n, c)
+	}
+
+	// An update keeps the old end of the claim in before.
+	visit := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "visits", Value: ptr("May"), ValidToMs: ptr(uint64(4102444800000))}))
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: visit.Id, Operation: "update", Set: map[string]string{"value": "June"}}))
+	c, _ = lastChange(t, e.alice, visit.Id)
+	if b := jsonOf(t, c.Before); c.Operation != "update" || b["valid_to_ms"] != float64(4102444800000) {
+		t.Fatalf("update before: %+v", c)
+	}
+
+	// A retraction keeps the statuses: the entity takes a current and an
+	// ended claim with it.
+	ended := must(e.alice.Get(ctx, api.GetRequest{Id: visit.Id})).Claim
+	if ended.Status != "ended" {
+		t.Fatalf("claim status %s, want ended", ended.Status)
+	}
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: dana.Id, Operation: "retract"}))
+	c, _ = lastChange(t, e.alice, dana.Id)
+	st, _ := jsonOf(t, c.Before)["status"].(map[string]any)
+	if c.Operation != "retract" || st[dana.Id] != "current" || st[lives.Id] != "current" || st[visit.Id] != "ended" {
+		t.Fatalf("retraction before: %+v", c)
+	}
+	// An erase keeps no statuses.
+	me := must(e.alice.Self(ctx, api.SelfRequest{}))
+	pw := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: pw.Id, Operation: "retract", Erase: ptr(true)}))
+	if c, _ := lastChange(t, e.alice, pw.Id); c.Before != nil {
+		t.Fatalf("an erase kept the statuses: %s", *c.Before)
+	}
+
+	// An unmerge names the merge that it undoes.
+	a := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dr. Rivera"}))
+	b := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Doctor Rivera"}))
+	m := must(e.alice.Merge(ctx, api.MergeRequest{Keep: a.Id, Merge: b.Id}))
+	u := must(e.alice.Unmerge(ctx, api.UnmergeRequest{Change: m.Id}))
+	if u.Undoes == nil || *u.Undoes != m.Id || m.Undoes != nil {
+		t.Fatalf("unmerge undoes %v, merge undoes %v", u.Undoes, m.Undoes)
+	}
+}
+
+// TestAuditOrigin checks via and origin over HTTP with the generated client.
+func TestAuditOrigin(t *testing.T) {
+	e := newEnv(t)
+	// A service that acts for a person: the person is the actor, the
+	// service is via.
+	x := must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Tucson", ActFor: ptr(alice)}))
+	c, _ := lastChange(t, e.alice, x.Id)
+	if c.Actor != alice || c.Via == nil || *c.Via != "service:magi" {
+		t.Fatalf("act_for: actor %s, via %v", c.Actor, c.Via)
+	}
+	y := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Phoenix"}))
+	if c, _ := lastChange(t, e.alice, y.Id); c.Actor != alice || c.Via != nil {
+		t.Fatalf("own write: actor %s, via %v", c.Actor, c.Via)
+	}
+
+	// The origin: a JSON object of at most 2048 bytes.
+	pad := func(n int) string { return `{"note":"` + strings.Repeat("x", n-len(`{"note":""}`)) + `"}` }
+	_, err := e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Mesa", ActFor: ptr(alice), Origin: ptr(pad(maxOrigin + 1))})
+	code(t, err, 400)
+	if !strings.Contains(err.Error(), "origin is longer than 2048 bytes") {
+		t.Fatalf("2049 bytes: %v", err)
+	}
+	for _, bad := range []string{`["persona"]`, `"magi"`, `null`, `{"a":1} x`, `{"a":"\u0000"}`} {
+		_, err = e.magi.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "near", Value: ptr("Mesa"), ActFor: ptr(alice), Origin: ptr(bad)})
+		code(t, err, 400)
+		if !strings.Contains(err.Error(), "origin must be a JSON object") {
+			t.Fatalf("origin %s: %v", bad, err)
+		}
+	}
+	if s := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("Mesa")})); len(s.Hits) != 0 {
+		t.Fatalf("a write with a bad origin made a record: %+v", s.Hits)
+	}
+	full := pad(maxOrigin)
+	z := must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Mesa", ActFor: ptr(alice), Origin: &full}))
+	if c, _ := lastChange(t, e.alice, z.Id); len(jsonOf(t, c.Origin)["note"].(string)) != maxOrigin-len(`{"note":""}`) {
+		t.Fatalf("2048 bytes: origin %v", c.Origin)
+	}
+	origin := `{"persona": "magi", "tool": "change_knowledge", "utterance": "utt_7"}`
+	r := must(e.magi.Change(ctx, api.ChangeRequest{Id: z.Id, Operation: "fix", Set: map[string]string{"summary": "A city"}, ActFor: ptr(alice), Origin: &origin}))
+	if o := jsonOf(t, r.Change.Origin); o["persona"] != "magi" || o["tool"] != "change_knowledge" || o["utterance"] != "utt_7" {
+		t.Fatalf("change origin: %v", o)
+	}
 }

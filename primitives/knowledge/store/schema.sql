@@ -136,6 +136,17 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_record ON changes (record, at_ms);
 CREATE INDEX IF NOT EXISTS changes_at ON changes (at_ms);
+-- via: the caller that acted for the actor (act_for). origin: the JSON
+-- object of the write request (persona, tool, utterance, run). undoes: the
+-- change that this change reverts. seq: the order of the changes, also of
+-- two changes in the same millisecond. A row of the schema before seq gets
+-- a number when the column is added.
+ALTER TABLE changes ADD COLUMN IF NOT EXISTS via text;
+ALTER TABLE changes ADD COLUMN IF NOT EXISTS origin jsonb;
+ALTER TABLE changes ADD COLUMN IF NOT EXISTS undoes text;
+ALTER TABLE changes ADD COLUMN IF NOT EXISTS seq bigint GENERATED ALWAYS AS IDENTITY;
+-- History and timeline filter the changes by owners.
+CREATE INDEX IF NOT EXISTS changes_owners ON changes USING gin (owners);
 
 CREATE TABLE IF NOT EXISTS disputes (
   id         text PRIMARY KEY,

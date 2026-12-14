@@ -745,12 +745,15 @@ export function fromEvidenceCbor(bytes: Uint8Array): Evidence {
 export function toChangeCborValue(v: Change): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
+  if (v.via !== undefined) csilMap.set("via", v.via);
   csilMap.set("actor", v.actor);
   if (v.after !== undefined) csilMap.set("after", v.after);
   csilMap.set("at_ms", v.atMs);
   if (v.before !== undefined) csilMap.set("before", v.before);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   csilMap.set("record", v.record);
+  if (v.undoes !== undefined) csilMap.set("undoes", v.undoes);
   csilMap.set("operation", v.operation);
   if (v.utterance !== undefined) csilMap.set("utterance", v.utterance);
   return csilMap;
@@ -762,10 +765,13 @@ export function fromChangeCborValue(value: CborValue): Change {
     record: asString(requireKey(value, "record")),
     operation: asString(requireKey(value, "operation")),
     actor: asString(requireKey(value, "actor")),
+    via: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "via")),
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
     before: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "before")),
     after: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "after")),
     utterance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "utterance")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
+    undoes: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "undoes")),
     atMs: asNumber(requireKey(value, "at_ms")),
   };
 }
@@ -848,6 +854,7 @@ export function toPutEntityRequestCborValue(v: PutEntityRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("kind", v.kind);
   csilMap.set("label", v.label);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.owners !== undefined) csilMap.set("owners", v.owners);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.aliases !== undefined) csilMap.set("aliases", v.aliases);
@@ -872,6 +879,7 @@ export function fromPutEntityRequestCborValue(value: CborValue): PutEntityReques
     readers: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
     confidence: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "confidence")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
     utterance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "utterance")),
   };
 }
@@ -887,6 +895,7 @@ export function fromPutEntityRequestCbor(bytes: Uint8Array): PutEntityRequest {
 export function toSelfRequestCborValue(v: SelfRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.label !== undefined) csilMap.set("label", v.label);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   return csilMap;
 }
@@ -895,6 +904,7 @@ export function fromSelfRequestCborValue(value: CborValue): SelfRequest {
   return {
     label: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "label")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -910,6 +920,7 @@ export function toAssertRequestCborValue(v: AssertRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.value !== undefined) csilMap.set("value", v.value);
   if (v.object !== undefined) csilMap.set("object", v.object);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.owners !== undefined) csilMap.set("owners", v.owners);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.readers !== undefined) csilMap.set("readers", v.readers);
@@ -940,6 +951,7 @@ export function fromAssertRequestCborValue(value: CborValue): AssertRequest {
     owners: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "owners")),
     readers: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
     utterance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "utterance")),
   };
 }
@@ -958,6 +970,7 @@ export function toChangeRequestCborValue(v: ChangeRequest): CborValue {
   if (v.set !== undefined) csilMap.set("set", new Map<CborValue, CborValue>(Object.entries(v.set).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   if (v.atMs !== undefined) csilMap.set("at_ms", v.atMs);
   if (v.erase !== undefined) csilMap.set("erase", v.erase);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   csilMap.set("operation", v.operation);
@@ -974,6 +987,7 @@ export function fromChangeRequestCborValue(value: CborValue): ChangeRequest {
     erase: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "erase")),
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
     utterance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "utterance")),
   };
 }
@@ -1018,6 +1032,7 @@ export function toMergeRequestCborValue(v: MergeRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("keep", v.keep);
   csilMap.set("merge", v.merge);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.utterance !== undefined) csilMap.set("utterance", v.utterance);
@@ -1031,6 +1046,7 @@ export function fromMergeRequestCborValue(value: CborValue): MergeRequest {
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
     utterance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "utterance")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -1045,6 +1061,7 @@ export function fromMergeRequestCbor(bytes: Uint8Array): MergeRequest {
 export function toUnmergeRequestCborValue(v: UnmergeRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("change", v.change);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   return csilMap;
 }
@@ -1053,6 +1070,7 @@ export function fromUnmergeRequestCborValue(value: CborValue): UnmergeRequest {
   return {
     change: asString(requireKey(value, "change")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -1071,6 +1089,7 @@ export function toRecordEpisodeRequestCborValue(v: RecordEpisodeRequest): CborVa
   csilMap.set("kind", v.kind);
   if (v.refs !== undefined) csilMap.set("refs", v.refs.map((csilE): CborValue => toRefCborValue(csilE)));
   csilMap.set("title", v.title);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.owners !== undefined) csilMap.set("owners", v.owners);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.outcome !== undefined) csilMap.set("outcome", v.outcome);
@@ -1101,6 +1120,7 @@ export function fromRecordEpisodeRequestCborValue(value: CborValue): RecordEpiso
     owners: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "owners")),
     readers: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -1118,6 +1138,7 @@ export function toPutProcedureRequestCborValue(v: PutProcedureRequest): CborValu
   csilMap.set("name", v.name);
   csilMap.set("steps", v.steps);
   if (v.inputs !== undefined) csilMap.set("inputs", new Map<CborValue, CborValue>(Object.entries(v.inputs).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.owners !== undefined) csilMap.set("owners", v.owners);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   if (v.status !== undefined) csilMap.set("status", v.status);
@@ -1140,6 +1161,7 @@ export function fromPutProcedureRequestCborValue(value: CborValue): PutProcedure
     owners: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "owners")),
     readers: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
   };
 }
@@ -1156,6 +1178,7 @@ export function toLinkEvidenceRequestCborValue(v: LinkEvidenceRequest): CborValu
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("ref", toRefCborValue(v.ref));
   if (v.note !== undefined) csilMap.set("note", v.note);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.stance !== undefined) csilMap.set("stance", v.stance);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   csilMap.set("subject", v.subject);
@@ -1169,6 +1192,7 @@ export function fromLinkEvidenceRequestCborValue(value: CborValue): LinkEvidence
     stance: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "stance")),
     note: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "note")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -1182,6 +1206,7 @@ export function fromLinkEvidenceRequestCbor(bytes: Uint8Array): LinkEvidenceRequ
 
 export function toDisputeRequestCborValue(v: DisputeRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   csilMap.set("reason", v.reason);
   csilMap.set("record", v.record);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
@@ -1195,6 +1220,7 @@ export function fromDisputeRequestCborValue(value: CborValue): DisputeRequest {
     reason: asString(requireKey(value, "reason")),
     proposed: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "proposed")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 
@@ -1278,6 +1304,7 @@ export function toPutGroupRequestCborValue(v: PutGroupRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
   csilMap.set("label", v.label);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
   if (v.owners !== undefined) csilMap.set("owners", v.owners);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   csilMap.set("members", v.members);
@@ -1291,6 +1318,7 @@ export function fromPutGroupRequestCborValue(value: CborValue): PutGroupRequest 
     members: asArray(requireKey(value, "members")).map((csilE) => asString(csilE)),
     owners: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "owners")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
   };
 }
 

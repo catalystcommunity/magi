@@ -383,10 +383,13 @@ class Change:
     operation: str
     actor: str
     at_ms: int
+    via: Optional[str] = None
     reason: Optional[str] = None
     before: Optional[str] = None
     after: Optional[str] = None
     utterance: Optional[str] = None
+    origin: Optional[str] = None
+    undoes: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -398,6 +401,8 @@ class Change:
             result['operation'] = self.operation
         if hasattr(self, 'actor') and self.actor is not None:
             result['actor'] = self.actor
+        if hasattr(self, 'via') and self.via is not None:
+            result['via'] = self.via
         if hasattr(self, 'reason') and self.reason is not None:
             result['reason'] = self.reason
         if hasattr(self, 'before') and self.before is not None:
@@ -406,6 +411,10 @@ class Change:
             result['after'] = self.after
         if hasattr(self, 'utterance') and self.utterance is not None:
             result['utterance'] = self.utterance
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
+        if hasattr(self, 'undoes') and self.undoes is not None:
+            result['undoes'] = self.undoes
         if hasattr(self, 'at_ms') and self.at_ms is not None:
             result['at_ms'] = self.at_ms
         return result
@@ -413,7 +422,7 @@ class Change:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Change':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), record=data.get('record'), operation=data.get('operation'), actor=data.get('actor'), reason=data.get('reason'), before=data.get('before'), after=data.get('after'), utterance=data.get('utterance'), at_ms=data.get('at_ms'))
+        return cls(id=data.get('id'), record=data.get('record'), operation=data.get('operation'), actor=data.get('actor'), via=data.get('via'), reason=data.get('reason'), before=data.get('before'), after=data.get('after'), utterance=data.get('utterance'), origin=data.get('origin'), undoes=data.get('undoes'), at_ms=data.get('at_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -526,6 +535,7 @@ class PutEntityRequest:
     readers: Optional[List[str]] = None
     confidence: Optional[float] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     utterance: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -550,6 +560,8 @@ class PutEntityRequest:
             result['confidence'] = self.confidence
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         if hasattr(self, 'utterance') and self.utterance is not None:
             result['utterance'] = self.utterance
         return result
@@ -557,7 +569,7 @@ class PutEntityRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'PutEntityRequest':
         """Create instance from dictionary."""
-        return cls(kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), external=(None if data.get('external') is None else ExternalRef.from_dict(data['external'])), owners=data.get('owners'), readers=data.get('readers'), confidence=data.get('confidence'), act_for=data.get('act_for'), utterance=data.get('utterance'))
+        return cls(kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), external=(None if data.get('external') is None else ExternalRef.from_dict(data['external'])), owners=data.get('owners'), readers=data.get('readers'), confidence=data.get('confidence'), act_for=data.get('act_for'), origin=data.get('origin'), utterance=data.get('utterance'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -573,6 +585,7 @@ class PutEntityRequest:
 class SelfRequest:
     label: Optional[str] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -580,12 +593,14 @@ class SelfRequest:
             result['label'] = self.label
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'SelfRequest':
         """Create instance from dictionary."""
-        return cls(label=data.get('label'), act_for=data.get('act_for'))
+        return cls(label=data.get('label'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -612,6 +627,7 @@ class AssertRequest:
     owners: Optional[List[str]] = None
     readers: Optional[List[str]] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     utterance: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -642,6 +658,8 @@ class AssertRequest:
             result['readers'] = self.readers
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         if hasattr(self, 'utterance') and self.utterance is not None:
             result['utterance'] = self.utterance
         return result
@@ -649,7 +667,7 @@ class AssertRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AssertRequest':
         """Create instance from dictionary."""
-        return cls(subject=data.get('subject'), relation=data.get('relation'), object=data.get('object'), value=data.get('value'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), confidence=data.get('confidence'), authored_by=data.get('authored_by'), derived_from=data.get('derived_from'), evidence=(None if data.get('evidence') is None else [Ref.from_dict(item0) for item0 in data['evidence']]), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), utterance=data.get('utterance'))
+        return cls(subject=data.get('subject'), relation=data.get('relation'), object=data.get('object'), value=data.get('value'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), confidence=data.get('confidence'), authored_by=data.get('authored_by'), derived_from=data.get('derived_from'), evidence=(None if data.get('evidence') is None else [Ref.from_dict(item0) for item0 in data['evidence']]), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), origin=data.get('origin'), utterance=data.get('utterance'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -670,6 +688,7 @@ class ChangeRequest:
     erase: Optional[bool] = None
     reason: Optional[str] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     utterance: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -688,6 +707,8 @@ class ChangeRequest:
             result['reason'] = self.reason
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         if hasattr(self, 'utterance') and self.utterance is not None:
             result['utterance'] = self.utterance
         return result
@@ -695,7 +716,7 @@ class ChangeRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ChangeRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), operation=data.get('operation'), set=data.get('set'), at_ms=data.get('at_ms'), erase=data.get('erase'), reason=data.get('reason'), act_for=data.get('act_for'), utterance=data.get('utterance'))
+        return cls(id=data.get('id'), operation=data.get('operation'), set=data.get('set'), at_ms=data.get('at_ms'), erase=data.get('erase'), reason=data.get('reason'), act_for=data.get('act_for'), origin=data.get('origin'), utterance=data.get('utterance'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -751,6 +772,7 @@ class MergeRequest:
     reason: Optional[str] = None
     act_for: Optional[str] = None
     utterance: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -764,12 +786,14 @@ class MergeRequest:
             result['act_for'] = self.act_for
         if hasattr(self, 'utterance') and self.utterance is not None:
             result['utterance'] = self.utterance
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'MergeRequest':
         """Create instance from dictionary."""
-        return cls(keep=data.get('keep'), merge=data.get('merge'), reason=data.get('reason'), act_for=data.get('act_for'), utterance=data.get('utterance'))
+        return cls(keep=data.get('keep'), merge=data.get('merge'), reason=data.get('reason'), act_for=data.get('act_for'), utterance=data.get('utterance'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -785,6 +809,7 @@ class MergeRequest:
 class UnmergeRequest:
     change: str
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -792,12 +817,14 @@ class UnmergeRequest:
             result['change'] = self.change
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'UnmergeRequest':
         """Create instance from dictionary."""
-        return cls(change=data.get('change'), act_for=data.get('act_for'))
+        return cls(change=data.get('change'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -826,6 +853,7 @@ class RecordEpisodeRequest:
     owners: Optional[List[str]] = None
     readers: Optional[List[str]] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -859,12 +887,14 @@ class RecordEpisodeRequest:
             result['readers'] = self.readers
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RecordEpisodeRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), key=data.get('key'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), key=data.get('key'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -888,6 +918,7 @@ class PutProcedureRequest:
     owners: Optional[List[str]] = None
     readers: Optional[List[str]] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     reason: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -912,6 +943,8 @@ class PutProcedureRequest:
             result['readers'] = self.readers
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         if hasattr(self, 'reason') and self.reason is not None:
             result['reason'] = self.reason
         return result
@@ -919,7 +952,7 @@ class PutProcedureRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'PutProcedureRequest':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), goal=data.get('goal'), inputs=data.get('inputs'), steps=data.get('steps'), definition=data.get('definition'), status=data.get('status'), entities=data.get('entities'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), reason=data.get('reason'))
+        return cls(name=data.get('name'), goal=data.get('goal'), inputs=data.get('inputs'), steps=data.get('steps'), definition=data.get('definition'), status=data.get('status'), entities=data.get('entities'), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), origin=data.get('origin'), reason=data.get('reason'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -938,6 +971,7 @@ class LinkEvidenceRequest:
     stance: Optional[str] = None
     note: Optional[str] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -951,12 +985,14 @@ class LinkEvidenceRequest:
             result['note'] = self.note
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'LinkEvidenceRequest':
         """Create instance from dictionary."""
-        return cls(subject=data.get('subject'), ref=(None if data.get('ref') is None else Ref.from_dict(data['ref'])), stance=data.get('stance'), note=data.get('note'), act_for=data.get('act_for'))
+        return cls(subject=data.get('subject'), ref=(None if data.get('ref') is None else Ref.from_dict(data['ref'])), stance=data.get('stance'), note=data.get('note'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -974,6 +1010,7 @@ class DisputeRequest:
     reason: str
     proposed: Optional[str] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -985,12 +1022,14 @@ class DisputeRequest:
             result['proposed'] = self.proposed
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'DisputeRequest':
         """Create instance from dictionary."""
-        return cls(record=data.get('record'), reason=data.get('reason'), proposed=data.get('proposed'), act_for=data.get('act_for'))
+        return cls(record=data.get('record'), reason=data.get('reason'), proposed=data.get('proposed'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -1096,6 +1135,7 @@ class PutGroupRequest:
     members: List[str]
     owners: Optional[List[str]] = None
     act_for: Optional[str] = None
+    origin: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1109,12 +1149,14 @@ class PutGroupRequest:
             result['owners'] = self.owners
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'PutGroupRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), label=data.get('label'), members=data.get('members'), owners=data.get('owners'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), label=data.get('label'), members=data.get('members'), owners=data.get('owners'), act_for=data.get('act_for'), origin=data.get('origin'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

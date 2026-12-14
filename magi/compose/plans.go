@@ -146,7 +146,8 @@ func (s *System) todoFinish(ctx context.Context, a workflowapi.Assignment, note 
 		ended := nowMs()
 		ep := knowledgeapi.RecordEpisodeRequest{Kind: "task", Title: a.Vars["title"], Outcome: optional(outcome),
 			StartedMs: ptr(run.CreatedMs), EndedMs: &ended, Owners: []string{a.Owner}, ActFor: &a.Owner,
-			Refs: []knowledgeapi.Ref{{Kind: "workflow-run", Ref: a.Run}}}
+			Refs:   []knowledgeapi.Ref{{Kind: "workflow-run", Ref: a.Run}},
+			Origin: knowledgeOrigin(withKnowledgeOrigin(ctx, map[string]string{"run": a.Run, "by": "plan"}))}
 		if p := a.Vars["plan"]; p != "" {
 			ep.Summary = ptr("Part of the plan " + p + ".")
 		}

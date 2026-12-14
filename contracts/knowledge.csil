@@ -122,18 +122,28 @@ Evidence = {
   created_ms: uint,
 }
 
-;;; One change of a record. operation is "create", "fix", "update",
-;;; "retract", "merge", "unmerge", or "dispute". before and after are JSON
-;;; text of the changed fields; an erased retraction keeps neither.
+;;; One change of a record. operation is "create", "edit", "fix",
+;;; "update", "retract", "merge", "unmerge", or "dispute". "edit" is a
+;;; put-entity, a record-episode, a link-evidence, or a put-group that
+;;; changed a field of an existing record. before and after are JSON text of
+;;; the changed fields; an erased retraction keeps neither. The before of a
+;;; retraction has the statuses of the retracted records. actor is the
+;;; subject that the change is for. via is the caller that acted for the
+;;; actor (act_for). origin is the JSON object of the write request.
+;;; undoes is the change that this change reverts (an unmerge gives its
+;;; merge).
 Change = {
   id: text,
   record: text,
   operation: text,
   actor: text,
+  ? via: text,
   ? reason: text,
   ? before: text,
   ? after: text,
   ? utterance: text,
+  ? origin: text,
+  ? undoes: text,
   at_ms: uint,
 }
 
@@ -156,7 +166,9 @@ Group = { id: text, label: text, members: [* text], owners: [* text], updated_ms
 ;;; Common fields of a write. act_for: the subject that the call acts for (needs
 ;;; knowledge:act-as). utterance: the utterance that asked for the write;
 ;;; it goes into the history and, for a new record, into the evidence.
-;;; reason: text for the history.
+;;; reason: text for the history. origin: a JSON object of at most 2048
+;;; bytes that tells where the write came from, for the history (for
+;;; example {"persona": "magi", "tool": "remember", "run": "run_1"}).
 
 ;;; Makes an entity, or returns the entity with the same external system and
 ;;; locator, or with the same kind and label (or alias), for the same owners.
@@ -173,11 +185,12 @@ PutEntityRequest = {
   ? readers: [* text],
   ? confidence: float,
   ? act_for: text,
+  ? origin: text,
   ? utterance: text,
 }
 
 ;;; The self entity of the caller (or of "act_for"): kind person, alias "me".
-SelfRequest = { ? label: text, ? act_for: text }
+SelfRequest = { ? label: text, ? act_for: text, ? origin: text }
 
 ;;; Makes a claim, or returns the current claim with the same subject,
 ;;; relation, and object or value (and adds the evidence). Give object or
@@ -196,6 +209,7 @@ AssertRequest = {
   ? owners: [* text],
   ? readers: [* text],
   ? act_for: text,
+  ? origin: text,
   ? utterance: text,
 }
 
@@ -217,6 +231,7 @@ ChangeRequest = {
   ? erase: bool,
   ? reason: text,
   ? act_for: text,
+  ? origin: text,
   ? utterance: text,
 }
 ChangeResponse = { change: Change, ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedure: Procedure }
@@ -224,8 +239,8 @@ ChangeResponse = { change: Change, ? entity: Entity, ? claim: Claim, ? episode: 
 ;;; Merges entity merge into entity keep. The claims, episodes, and evidence
 ;;; of merge move to keep; its label becomes an alias of keep. Both must
 ;;; have the same owners. unmerge reverts a merge by its change id.
-MergeRequest = { keep: text, merge: text, ? reason: text, ? act_for: text, ? utterance: text }
-UnmergeRequest = { change: text, ? act_for: text }
+MergeRequest = { keep: text, merge: text, ? reason: text, ? act_for: text, ? utterance: text, ? origin: text }
+UnmergeRequest = { change: text, ? act_for: text, ? origin: text }
 
 ;;; key, on a new episode, makes the request safe to send again: a second
 ;;; request with the same key records nothing and gives the first episode.
@@ -245,6 +260,7 @@ RecordEpisodeRequest = {
   ? owners: [* text],
   ? readers: [* text],
   ? act_for: text,
+  ? origin: text,
 }
 
 PutProcedureRequest = {
@@ -258,20 +274,21 @@ PutProcedureRequest = {
   ? owners: [* text],
   ? readers: [* text],
   ? act_for: text,
+  ? origin: text,
   ? reason: text,
 }
 
-LinkEvidenceRequest = { subject: text, ref: Ref, ? stance: text, ? note: text, ? act_for: text }
+LinkEvidenceRequest = { subject: text, ref: Ref, ? stance: text, ? note: text, ? act_for: text, ? origin: text }
 
 ;;; A person who can read a record and does not agree with it.
-DisputeRequest = { record: text, reason: text, ? proposed: text, ? act_for: text }
+DisputeRequest = { record: text, reason: text, ? proposed: text, ? act_for: text, ? origin: text }
 ;;; An owner accepts or rejects a dispute. Accepting does not change the
 ;;; record; do the change, then resolve.
 ResolveDisputeRequest = { id: text, accept: bool, ? resolution: text, ? act_for: text }
 ListDisputesRequest = { ? state: text, ? act_for: text }
 ListDisputesResponse = { disputes: [* Dispute] }
 
-PutGroupRequest = { id: text, label: text, members: [* text], ? owners: [* text], ? act_for: text }
+PutGroupRequest = { id: text, label: text, members: [* text], ? owners: [* text], ? act_for: text, ? origin: text }
 
 ;;; types selects record types ("entity", "claim", "episode", "procedure");
 ;;; all by default. kind filters entity, episode kinds. at_ms: claims true

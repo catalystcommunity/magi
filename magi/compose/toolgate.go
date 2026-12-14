@@ -306,6 +306,7 @@ func gateArgs(raw string) (map[string]string, bool) {
 // arguments were not valid.
 func (s *System) toolGate(ctx context.Context, t *toolTurn, name string, args map[string]string) toolResult {
 	start := time.Now()
+	ctx = withKnowledgeOrigin(ctx, map[string]string{"persona": t.as.persona, "tool": name, "utterance": t.utt.Id, "run": t.a.Run, "by": t.by})
 	out, ref, refused := s.gated(ctx, t, name, args)
 	// A handler refuses with the same form as the gate.
 	refused = refused || strings.HasPrefix(out, refusalMark)
