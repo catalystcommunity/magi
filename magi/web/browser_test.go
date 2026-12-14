@@ -1,10 +1,13 @@
 package web
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -862,6 +866,7 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 	result := make(chan string, 1)
 	report := `new MutationObserver(() => { const t = document.body.textContent;
   if (t !== "RUNNING" && t !== "WAITING") fetch("/result", { method: "POST", body: t }); }).observe(document.body, { childList: true, characterData: true, subtree: true });`
+	var seen pageSeen
 	mux := http.NewServeMux()
 	mux.Handle("/", h)
 	for p, hh := range handlers {
@@ -869,7 +874,7 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 	}
 	mux.HandleFunc("/test", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte("<!doctype html><html><head>" + m + `<script type="module">` + strings.ReplaceAll(script, "/s/@/", prefix) +
+		w.Write([]byte("<!doctype html><html><head><script>" + pageLog + "</script>" + m + `<script type="module">` + strings.ReplaceAll(script, "/s/@/", prefix) +
 			"</script></head><body>RUNNING<script>" + report + "</script></body></html>"))
 	})
 	mux.HandleFunc("POST /result", func(w http.ResponseWriter, r *http.Request) {
@@ -879,7 +884,17 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 		default:
 		}
 	})
-	srv := httptest.NewServer(mux)
+	mux.HandleFunc("POST /log", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen.note(string(b))
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/log" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		seen.serve(mux, w, r)
+	}))
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	// Not t.TempDir: helper processes of the browser can still write to
@@ -894,20 +909,183 @@ func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Hand
 	// sandbox can lack. The browser loads only the pages of this test
 	// server, so --no-sandbox is safe here. Use it only in this harness.
 	args := append([]string{headlessFlag(b), "--disable-gpu", "--disable-dev-shm-usage", "--no-sandbox", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir=" + profile}, flags...)
+		"--no-default-browser-check", "--enable-logging=stderr", "--user-data-dir=" + profile}, flags...)
 	cmd := exec.CommandContext(ctx, b, append(args, srv.URL+"/test")...)
+	var output tailBuffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	// Helper processes of the browser keep the pipe of the output open after
+	// the end of the browser.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("%s: %v", b, err)
 	}
-	defer func() { cancel(); cmd.Wait() }()
-	// The overlap case can wait 30 s for its end state, after the start of
-	// the browser: a loaded host needs time for both.
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	defer func() { cancel(); <-exited }()
 	select {
 	case got := <-result:
 		return got
-	case <-time.After(60 * time.Second):
-		return "no result in 60 s"
+	case err := <-exited:
+		exited <- err
+		select {
+		case got := <-result:
+			return got
+		default:
+		}
+		return fmt.Sprintf("the browser %s exited before a result (%v). A Chrome of /opt, for example, stops at its start in the sandbox of a coding agent: "+
+			"set MAGI_TEST_BROWSER to chrome-headless-shell (TOOLS/browser/chrome of tools/install-runner-tools.sh).%s", b, err, seen.tell(output.lines(20)))
+	case <-time.After(resultWait):
+		return fmt.Sprintf("no result in %d s.%s", int(resultWait.Seconds()), seen.tell(output.lines(20)))
 	}
+}
+
+// resultWait is the time that runInBrowser waits for a result. The overlap
+// case can wait 30 s for its end state, after the start of the browser: a
+// loaded host needs time for both.
+var resultWait = 60 * time.Second
+
+// pageLog sends the console messages and the errors of the test page to
+// the test server, before the import map and the script of the case: an
+// import that fails, an exception, a rejected promise, and a file that does
+// not load (the error event of an element comes to window only in the
+// capture phase).
+const pageLog = `(() => {
+  const text = (a) => { if (a instanceof Error) return a.stack || String(a); if (typeof a === "string") return a; try { return JSON.stringify(a); } catch { return String(a); } };
+  const send = (kind, args) => { try { fetch("/log", { method: "POST", body: kind + ": " + args.map(text).join(" ") }); } catch {} };
+  for (const k of ["log", "info", "warn", "error", "debug"]) { const f = console[k]; console[k] = (...a) => { send("console." + k, a); f.apply(console, a); }; }
+  addEventListener("error", (e) => {
+    const el = e.target;
+    if (el && el !== window && el.tagName) send("error", ["the " + el.tagName.toLowerCase() + " " + (el.src || el.href || "in the page") + " did not load"]);
+    else send("error", [e.error || e.message, "at " + e.filename + ":" + e.lineno]);
+  }, true);
+  addEventListener("unhandledrejection", (e) => send("unhandled rejection", [e.reason]));
+})();`
+
+// pageSeen is what the test server saw of the page: the messages of
+// pageLog and the requests, the last 30 of each.
+type pageSeen struct {
+	mu       sync.Mutex
+	log      []string
+	requests []*seenRequest
+}
+
+type seenRequest struct {
+	line   string
+	status int
+	done   bool
+}
+
+func (s *pageSeen) note(line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.log = append(s.log, line); len(s.log) > 30 {
+		s.log = s.log[len(s.log)-30:]
+	}
+}
+
+// serve notes the request r and serves it with h. A request that does not
+// end shows with no status.
+func (s *pageSeen) serve(h http.Handler, w http.ResponseWriter, r *http.Request) {
+	q := &seenRequest{line: r.Method + " " + r.URL.RequestURI()}
+	s.mu.Lock()
+	if s.requests = append(s.requests, q); len(s.requests) > 30 {
+		s.requests = s.requests[len(s.requests)-30:]
+	}
+	s.mu.Unlock()
+	h.ServeHTTP(&statusWriter{ResponseWriter: w, seen: s, q: q}, r)
+	s.mu.Lock()
+	q.done, q.status = true, cmp.Or(q.status, http.StatusOK)
+	s.mu.Unlock()
+}
+
+func (s *pageSeen) status(q *seenRequest, code int) {
+	s.mu.Lock()
+	q.status = cmp.Or(q.status, code)
+	s.mu.Unlock()
+}
+
+// tell gives the output of the browser, the console and the errors of the
+// page, and the last requests to the test server: the cause of a missing
+// result is in one of them.
+func (s *pageSeen) tell(output []string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var b strings.Builder
+	part := func(head string, lines []string, none string) {
+		b.WriteString("\n" + head + ":")
+		if len(lines) == 0 {
+			b.WriteString(" " + none)
+		}
+		for _, l := range lines {
+			b.WriteString("\n  " + l)
+		}
+	}
+	part("the browser wrote (last lines)", output, "nothing")
+	part("the console and the errors of the page", s.log, "none")
+	var reqs []string
+	for _, q := range s.requests {
+		switch {
+		case q.done || q.status == http.StatusSwitchingProtocols:
+			reqs = append(reqs, fmt.Sprintf("%s %d", q.line, q.status))
+		case q.status != 0:
+			reqs = append(reqs, fmt.Sprintf("%s %d (not at its end)", q.line, q.status))
+		default:
+			reqs = append(reqs, q.line+" (no answer yet)")
+		}
+	}
+	part("the last requests to the test server", reqs, "none: the browser did not load the page")
+	return b.String()
+}
+
+// statusWriter keeps the status of an answer in pageSeen. It can be
+// hijacked for a WebSocket.
+type statusWriter struct {
+	http.ResponseWriter
+	seen *pageSeen
+	q    *seenRequest
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.seen.status(w.q, code)
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.seen.status(w.q, http.StatusOK)
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Flush() { http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.seen.status(w.q, http.StatusSwitchingProtocols)
+	return http.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+// tailBuffer keeps the last 16 KiB of the output of the browser.
+type tailBuffer struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.b = append(t.b, p...); len(t.b) > 16<<10 {
+		t.b = t.b[len(t.b)-16<<10:]
+	}
+	return len(p), nil
+}
+
+// lines gives the last n lines of the output.
+func (t *tailBuffer) lines(n int) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	l := strings.Split(strings.TrimRight(string(t.b), "\n"), "\n")
+	if len(l) == 1 && l[0] == "" {
+		return nil
+	}
+	return l[max(0, len(l)-n):]
 }
 
 // endTB records how browser ends a test, and does not end this test.
@@ -964,6 +1142,74 @@ func TestBrowserRequired(t *testing.T) {
 	t.Setenv("MAGI_TEST_BROWSER", "/tools/browser/chrome")
 	if b, e = browserOf(t); b != "/tools/browser/chrome" || e.fatal != "" || e.skip != "" {
 		t.Fatalf("MAGI_TEST_BROWSER: browser %q, fatal %q, skip %q", b, e.fatal, e.skip)
+	}
+}
+
+// A browser that stops at its start (the Chrome of /opt in the sandbox of
+// a coding agent) fails the test at once, with the output of the browser
+// and the hint to MAGI_TEST_BROWSER, and not after the wait for a result.
+func TestBrowserExitTellsTheCause(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "chrome")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho 'starting'\necho '[FATAL:process_singleton_posix.cc(297)] Check failed: . socket() failed: Operation not permitted (1)' >&2\nexit 134\n"), 0o755)
+	t.Setenv("MAGI_TEST_BROWSER", fake)
+	start := time.Now()
+	got := runInBrowser(t, pageCases)
+	if time.Since(start) > resultWait/2 {
+		t.Errorf("the test waited %v for a browser that had stopped", time.Since(start))
+	}
+	for _, want := range []string{
+		"the browser " + fake + " exited before a result (exit status 134)",
+		"set MAGI_TEST_BROWSER to chrome-headless-shell",
+		"the browser wrote (last lines):\n  starting\n  [FATAL:process_singleton_posix.cc(297)] Check failed: . socket() failed: Operation not permitted (1)",
+		"the console and the errors of the page: none",
+		"the last requests to the test server: none: the browser did not load the page",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+}
+
+// noResultCase sends no result. It writes to the console, throws, rejects a
+// promise, adds a script that is not there, and imports a module that is
+// not there.
+const noResultCase = `
+document.body.textContent = "WAITING";
+console.warn("before the import", { n: 1 });
+setTimeout(() => { throw new Error("thrown later"); }, 0);
+Promise.reject(new Error("rejected"));
+const s = document.createElement("script");
+s.src = "/s/@/js/no-such-script.js";
+document.head.append(s);
+await import("/s/@/js/no-such-module.js");
+`
+
+// With no result, the failure tells what the page did: its console, its
+// errors, and the requests with their status.
+func TestNoResultTellsWhatThePageDid(t *testing.T) {
+	before := resultWait
+	resultWait = 20 * time.Second
+	defer func() { resultWait = before }()
+	got := runInBrowser(t, noResultCase)
+	if !strings.HasPrefix(got, "no result in 20 s.\n") {
+		t.Fatalf("not a missing result:\n%s", got)
+	}
+	for _, want := range []string{
+		`console.warn: before the import {"n":1}`,
+		"Error: thrown later",
+		"unhandled rejection: Error: rejected",
+		"no-such-script.js did not load",
+		"no-such-module.js",
+		"GET /test 200",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	for _, re := range []string{`GET /s/[0-9a-f]{16}/js/no-such-script\.js 404`, `GET /s/[0-9a-f]{16}/js/no-such-module\.js 404`} {
+		if !regexp.MustCompile(re).MatchString(got) {
+			t.Errorf("no request %s in:\n%s", re, got)
+		}
 	}
 }
 

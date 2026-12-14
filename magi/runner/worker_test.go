@@ -408,11 +408,34 @@ func fastLooks(t *testing.T) {
 // not change the diff that goes to the task.
 func TestOutsideWorkerChangesGiveStatusLines(t *testing.T) {
 	fastLooks(t)
-	r, vars, seen, fake := workerSetup(t, "here=$(dirname \"$0\")\n"+
-		"printf 'one\\n' > greeting.txt\n: > package.json\n"+
+	r, vars, seen, fake := workerSetup(t, "here=$(dirname \"$0\")\n: > package.json\n"+
+		"while [ ! -f \"$here/first\" ]; do sleep 0.02; done\n"+
+		"printf 'one\\n' > greeting.txt\n: > \"$here/first.done\"\n"+
 		"while [ ! -f \"$here/second\" ]; do sleep 0.02; done\n"+
-		"printf 'two\\nthree\\n' >> greeting.txt\nprintf 'new\\n' > new.txt\n"+
+		"printf 'two\\nthree\\n' >> greeting.txt\nprintf 'new\\n' > new.txt\n: > \"$here/second.done\"\n"+
 		"while [ ! -f \"$here/end\" ]; do sleep 0.02; done", 0, nil)
+	// The worker makes each change while a look waits between its list and
+	// its add. A look with only a part of a change gives one more line, and
+	// with looks each 20 ms a loaded host makes such a look.
+	dir := filepath.Dir(seen)
+	changes := make(chan string, 1)
+	lookListed = func() {
+		select {
+		case c := <-changes:
+			if err := os.WriteFile(filepath.Join(dir, c), nil, 0o600); err != nil {
+				t.Error(err)
+				return
+			}
+			for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(dir, c+".done")); err == nil {
+					return
+				}
+			}
+			t.Errorf("the worker did not make the change %q in a minute", c)
+		default:
+		}
+	}
+	t.Cleanup(func() { lookListed = func() {} })
 	a := magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars}
 	type result struct {
 		res Result
@@ -431,12 +454,11 @@ func TestOutsideWorkerChangesGiveStatusLines(t *testing.T) {
 			}
 		}
 	}
+	changes <- "first"
 	if lines := waitLines(1); len(lines) != 1 || lines[0] != "step 1 (outside worker claude-agent): 1 files changed, +1 -1" {
 		t.Fatalf("status lines after the first change: %q", lines)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(seen), "second"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	changes <- "second"
 	waitLines(2)
 	// More looks with no change.
 	time.Sleep(10 * workerLookEvery)

@@ -302,6 +302,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	shareRust(&c)
 	testBrowser(&c)
+	shareBrowser(&c)
 	if c.Server == "" || c.Name == "" || c.TokenFile == "" || c.StateDir == "" {
 		return c, fmt.Errorf("%s: server, name, token_file, and state_dir are required", path)
 	}
@@ -422,6 +423,43 @@ func testBrowser(c *Config) {
 				return
 			}
 		}
+	}
+}
+
+// shareBrowser gives the checker and each outside worker the browser of
+// the sandbox: MAGI_TEST_BROWSER, and its directory in their view. Without
+// it, their browser tests find the Chrome of /opt on the PATH. That Chrome
+// stops at its start in the sandbox of a coding agent (no Unix socket for
+// its process singleton), and each browser test fails with no result. An
+// agent with its own MAGI_TEST_BROWSER keeps it.
+func shareBrowser(c *Config) {
+	b := c.Sandbox.Env["MAGI_TEST_BROWSER"]
+	if b == "" {
+		return
+	}
+	share := func(a *AgentCommand) {
+		if len(a.Command) == 0 {
+			return
+		}
+		if _, ok := a.Env["MAGI_TEST_BROWSER"]; ok {
+			return
+		}
+		env := map[string]string{}
+		for k, v := range a.Env {
+			env[k] = v
+		}
+		env["MAGI_TEST_BROWSER"] = b
+		a.Env = env
+		// The link TOOLS/browser/chrome names a file in its own directory. A
+		// name with no directory is a program on the PATH of the view.
+		if d := filepath.Dir(b); filepath.IsAbs(d) && !slices.Contains(a.ReadOnly, d) {
+			a.ReadOnly = append(a.ReadOnly, d)
+		}
+	}
+	share(&c.Checker)
+	for name, w := range c.Workers {
+		share(&w.AgentCommand)
+		c.Workers[name] = w
 	}
 }
 

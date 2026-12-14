@@ -808,6 +808,14 @@ configuration that exists, add
 `~/.local/share/magi-runner-tools/browser` to `sandbox.read_only`. A
 `MAGI_TEST_BROWSER` in `sandbox.env` stays as it is.
 
+The checker and each outside worker get the same browser: the runner
+sets their `MAGI_TEST_BROWSER` to the value of `sandbox.env`, and it adds
+the directory of the browser to their view. Without it, their browser
+tests find `/usr/bin/google-chrome-stable` on the `PATH`. That Chrome
+stops at its start in the sandbox of a coding agent: the sandbox refuses
+the Unix socket of its process singleton. Then each browser test fails.
+An agent with its own `MAGI_TEST_BROWSER` in `env` keeps it.
+
 The check step of a change in `magi/web/` sets `MAGI_REQUIRE_BROWSER=1`
 when the runner has the browser. Then a browser test with no browser
 fails. It does not skip. On a runner with no browser, the step tells it in
