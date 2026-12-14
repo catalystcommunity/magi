@@ -147,6 +147,23 @@ class TestReaders(unittest.TestCase):
         ]))
         self.assertEqual(got, {"checker": "approve", "model_review": None})
 
+    def test_answered_findings_have_their_own_verdict(self):
+        """The words of the verdict "answered" have a "; " in them: the model
+        review after them is still a verdict of its own."""
+        answered = ("the checker found defects in an earlier round; the worker answered them in round 2 "
+                    "(the checker did not read the change again)")
+        got = R.readers(task("waiting", [step("check", "done", [
+            "Checks passed. Readers of the change: " + answered + ". Waiting for review."], outcome="pass")]))
+        self.assertEqual(got, {"checker": "answered", "model_review": None})
+        got = R.readers(task("waiting", [step("check", "done", [
+            "Checks passed. Readers of the change: " + answered + "; the model review found defects. Waiting for review."],
+            outcome="pass")]))
+        self.assertEqual(got, {"checker": "answered", "model_review": "revise"})
+        got = R.readers(task("waiting", [step("check", "done", [
+            "Checks passed. Readers of the change: " + answered.replace("round 2", "a later round") +
+            "; the model review found no defect. Waiting for review."], outcome="pass")]))
+        self.assertEqual(got, {"checker": "answered", "model_review": "approve"})
+
 
 def result(readers=None, **more):
     r = {"id": "long1", "status": "waiting", "check": {"outcome": "pass", "attempts": 2, "step_outcome": "pass"},
@@ -168,6 +185,13 @@ class TestSummaryLine(unittest.TestCase):
         line = R.summary_line(result({"checker": "approve", "model_review": None}))
         self.assertIn(" pass (2) ", line)
         self.assertNotIn("readers", line)
+
+    def test_answered_findings_are_not_a_clean_pass(self):
+        line = R.summary_line(result({"checker": "answered", "model_review": "approve"}))
+        self.assertIn(" pass (2, readers: answered) ", line)
+        # An open finding of a reader is the stronger word.
+        line = R.summary_line(result({"checker": "answered", "model_review": "revise"}))
+        self.assertIn(" pass (2, readers: revise) ", line)
 
     def test_an_old_result_file_without_readers(self):
         """A result.json of a run before the readers were recorded."""

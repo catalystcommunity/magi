@@ -266,6 +266,59 @@ func TestCheckPassNotesTheVerdictsOfTheReaders(t *testing.T) {
 	}
 }
 
+// The three states of the checker at a pass give three notes: a clean pass,
+// findings that the worker answered and the checker did not read again, and
+// findings that are open at the review.
+func TestCheckPassNotesAnsweredFindings(t *testing.T) {
+	last := func(f *fakeMagi) string {
+		if len(f.notes) == 0 {
+			return ""
+		}
+		return f.notes[len(f.notes)-1]
+	}
+	const approve = `{"verdict": "approve", "findings": []}`
+	// A clean pass of the checker, also after its findings went back.
+	for _, rounds := range []string{"", "1"} {
+		res, _, fake := checkWithVars(t, approve, map[string]string{"checker.rounds": rounds, "checker.for": "none", "work.round": "2"})
+		want := "Checks passed. Readers of the change: the checker found no defect. Waiting for review."
+		if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "approve" || last(fake) != want {
+			t.Fatalf("clean, rounds %q: %+v, notes %q", rounds, res, fake.notes)
+		}
+	}
+	// The checker sent its findings back, the worker answered them in round
+	// 2, and the checker did not read the change of round 2.
+	res, _, fake := checkWithVars(t, `not json`, map[string]string{"checker.rounds": "1", "checker.for": "none", "work.round": "2"})
+	want := "Checks passed. Readers of the change: the checker found defects in an earlier round; the worker answered them in round 2 " +
+		"(the checker did not read the change again). Waiting for review."
+	if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "answered" || res.Outputs["checker.answered"] != "2" || last(fake) != want {
+		t.Fatalf("answered: %+v, notes %q", res, fake.notes)
+	}
+	// A run that started before the work step counted its rounds.
+	res, _, fake = checkWithVars(t, `not json`, map[string]string{"checker.rounds": "1", "checker.for": "none"})
+	want = "Checks passed. Readers of the change: the checker found defects in an earlier round; the worker answered them in a later round " +
+		"(the checker did not read the change again). Waiting for review."
+	if res.Outputs["checker.verdict"] != "answered" || last(fake) != want {
+		t.Fatalf("answered with no round: %+v, notes %q", res, fake.notes)
+	}
+	// The findings went back for an earlier comment of a person: the worker
+	// did not answer findings of this comment.
+	res, _, fake = checkWithVars(t, `not json`, map[string]string{"checker.rounds": "1", "checker.for": "none", "review.comment": "add the name", "work.round": "3"})
+	if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "" || last(fake) != "Checks passed. Waiting for review." {
+		t.Fatalf("a new comment: %+v, notes %q", res, fake.notes)
+	}
+	// The checker read the change again and still finds defects: they are open.
+	res, _, fake = checkWithVars(t, checkerRevise, map[string]string{"checker.rounds": "1", "checker.for": "none", "work.round": "2"})
+	want = "Checks passed. Readers of the change: the checker found defects. Waiting for review."
+	if res.Outcome != "pass" || res.Outputs["checker.verdict"] != "revise" || last(fake) != want {
+		t.Fatalf("open: %+v, notes %q", res, fake.notes)
+	}
+	// Answered findings are not an approval: a person reviews the pull request.
+	res, _, _ = checkWith(t, `not json`, map[string]string{"base": "-", "gate": GateCI, "checker.rounds": "1", "checker.for": "none", "work.round": "2"}, nil)
+	if res.Outcome != "gated" || res.Outputs["gate"] != GateReview || res.Outputs["checker.verdict"] != "answered" {
+		t.Fatalf("gate ci with answered findings: %+v", res)
+	}
+}
+
 // A note tells only the readers that ran: with no checker command the
 // note has no words for the checker.
 func TestCheckPassNotesNoCheckerThatDidNotRun(t *testing.T) {

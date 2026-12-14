@@ -49,6 +49,11 @@ the model review still finds defects. `run.py` writes these verdicts to
 `readers` in `result.json`, and the summary line shows
 "pass (2, readers: revise)". The probes decide the grade.
 
+A pass with the checker verdict "answered" is not a clean pass either.
+The checker sent its findings back, the worker answered them, and the
+checker did not read the change again. The summary line shows
+"pass (2, readers: answered)".
+
 ## Results: Qwen3.6-35B-A3B on an RTX 3090 with MTP, model review on (2026-11-18)
 
 The candidate is `qwen3.6-35b-a3b-vr1` (MTP n3, about 200 tokens/s), with
