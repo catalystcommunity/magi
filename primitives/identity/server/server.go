@@ -26,6 +26,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -50,8 +51,44 @@ const (
 	DefaultSessionIdle = 24 * time.Hour
 	LoginTTL           = 10 * time.Minute
 	MaxPollWait        = 30 * time.Second
-	maxServiceTTL      = 365 * 24 * time.Hour
 )
+
+// Lifetime caps of a minted token (the command identity mint and
+// IssueServiceToken). There is no revocation list: a short lifetime and
+// StopMachine limit the use of a leaked token. A machine token has the cap
+// MachineTokenTTL, because the machine renews it.
+const (
+	MaxMintTTL     = 365 * 24 * time.Hour
+	StrongScopeTTL = 7 * 24 * time.Hour
+)
+
+// StrongScope reports whether a token with scope s can administer or
+// operate a primitive: s ends in ":admin" or ":operate", or s has a
+// wildcard (Principal.Has accepts x:* for each scope of x).
+func StrongScope(s string) bool {
+	return strings.HasSuffix(s, ":admin") || strings.HasSuffix(s, ":operate") || strings.Contains(s, "*")
+}
+
+// MintCap returns the lifetime cap of a minted token for subject with
+// scopes, and the reason of the cap for an error message. The shortest
+// cap that applies wins: a strong scope, then a machine subject, then
+// MaxMintTTL.
+func MintCap(subject string, scopes []string) (time.Duration, string) {
+	for _, s := range scopes {
+		if StrongScope(s) {
+			return StrongScopeTTL, fmt.Sprintf("the strong scope %q", s)
+		}
+	}
+	if machineSubject(subject) {
+		return MachineTokenTTL, "the machine subject " + subject + " (a machine renews its own token)"
+	}
+	return MaxMintTTL, "a minted token"
+}
+
+// CapDays formats a cap in days for an error message.
+func CapDays(d time.Duration) string {
+	return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+}
 
 // Service implements api.IdentityService.
 type Service struct {
@@ -311,13 +348,14 @@ func (s *Service) IssueServiceToken(ctx context.Context, req api.IssueServiceTok
 	if !p.Has(ScopeAdmin) {
 		return api.TokenResponse{}, rpc.Denied("%s is required", ScopeAdmin)
 	}
-	name, ok := strings.CutPrefix(req.Subject, "service:")
+	kind, name, ok := strings.Cut(req.Subject, ":")
+	ok = ok && (kind == "service" || machineSubject(req.Subject))
 	if !ok || name == "" || len(req.Subject) > 128 || strings.ContainsAny(name, " @/\t\n") {
-		return api.TokenResponse{}, rpc.Invalid("subject must be service:<name>")
+		return api.TokenResponse{}, rpc.Invalid("subject must be service:<name>, runner:<name>, or inference:<name>")
 	}
 	ttl := time.Duration(req.TtlSeconds) * time.Second
-	if ttl <= 0 || ttl > maxServiceTTL {
-		return api.TokenResponse{}, rpc.Invalid("ttl_seconds must be 1 to %d", int(maxServiceTTL.Seconds()))
+	if limit, why := MintCap(req.Subject, req.Scopes); ttl <= 0 || ttl > limit {
+		return api.TokenResponse{}, rpc.Invalid("ttl_seconds must be 1 to %d (%s) for %s", int(limit.Seconds()), CapDays(limit), why)
 	}
 	now := s.now()
 	tok, err := s.issuer(now).Issue(authn.Principal{Subject: req.Subject, Kind: authn.KindService, Scopes: req.Scopes}, ttl)
@@ -358,7 +396,11 @@ const MachineTokenTTL = 30 * 24 * time.Hour
 // machine reports whether p is a host that renews its own token: an
 // inference host (inference:<name>) or a task runner (runner:<name>).
 func machine(p authn.Principal) bool {
-	return p.Kind == authn.KindService && (strings.HasPrefix(p.Subject, "inference:") || strings.HasPrefix(p.Subject, "runner:"))
+	return p.Kind == authn.KindService && machineSubject(p.Subject)
+}
+
+func machineSubject(subject string) bool {
+	return strings.HasPrefix(subject, "inference:") || strings.HasPrefix(subject, "runner:")
 }
 
 // renewMachine issues a new token with the same subject and scopes. It

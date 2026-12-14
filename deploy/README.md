@@ -42,11 +42,16 @@ Make the issuer key and the service tokens with the identity command:
 
 ```sh
 identity keygen --issuer magi --out issuer.json --public issuer-public.json
-identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
+identity mint --key issuer.json --subject service:magi --ttl 168h --out token-magi \
   --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,models:measure
 identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
   --scopes workflow:worker,execution:act-as,artifacts:act-as
 ```
+
+The token of `service:magi` has strong scopes (`conversation:admin`,
+`release:operate`). Thus it lives at most 7 days (`--ttl 168h`). Mint it
+again before it expires (`primitives/identity/README.md`, "Bootstrap
+commands").
 
 The scopes of `service:magi` are the list `serviceScopes` in
 `magi/compose/clients.go`, with the call of Magi that needs each scope. A

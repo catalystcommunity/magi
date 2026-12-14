@@ -525,7 +525,7 @@ host, so dev and production runners on one machine do not share files.
    installs PostgreSQL for the database tests of `tools/test-db.sh`, Cloud
    Hypervisor, and virtiofsd when the system has none, for task VMs.
 2. Make a runner token: `identity mint --subject runner:NAME --scopes
-   magi:runner --ttl 2160h --out runner-NAME.token`.
+   magi:runner --ttl 720h --out runner-NAME.token`.
 3. Install the runner:
 
    ```sh
@@ -1070,8 +1070,14 @@ answer".
 Operator calls (`put-runner-package`, `set-runner-release`,
 `put-app-release`, `put-persona`, `put-model-file-part`,
 `put-model-file`, `admin-reset-need`) need the scope `magi:operate`, or a user subject in
-`ADMINS` (`MAGI_ADMINS`). Any signed-in person can read the app release
-and the list of runners. `get-access` tells a client if the caller is an
+`ADMINS` (`MAGI_ADMINS`). A minted token with `magi:operate` lives at most
+7 days (`primitives/identity/README.md`, "Bootstrap commands"):
+
+```sh
+identity mint --key issuer.json --subject service:operator --scopes magi:operate --ttl 168h --out operator.token
+```
+
+Any signed-in person can read the app release and the list of runners. `get-access` tells a client if the caller is an
 operator. Clients use it to show the admin views.
 
 Calls for a person's own records use that person's token. Background work

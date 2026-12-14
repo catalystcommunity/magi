@@ -71,13 +71,15 @@ func TestMintLimits(t *testing.T) {
 		want        string // empty: the mint passes
 	}{
 		{"a", "8760h", nil, ""},
-		{"a", "8761h", nil, "at most 8760h0m0s (365 days)"},
+		{"a", "8761h", nil, "at most 8760h0m0s (365 days) for a minted token"},
 		{"a", "0s", nil, "more than 0"},
 		{"a", "-1h", nil, "more than 0"},
-		{"*", "720h", nil, `scope "*" is a wildcard: give --allow-wildcard`},
-		{"a,magi:*", "720h", nil, `scope "magi:*" is a wildcard: give --allow-wildcard`},
-		{"*", "720h", []string{"--allow-wildcard"}, ""},
-		{"magi:*", "720h", []string{"--allow-wildcard"}, ""},
+		{"*", "168h", nil, `scope "*" is a wildcard: give --allow-wildcard`},
+		{"a,magi:*", "168h", nil, `scope "magi:*" is a wildcard: give --allow-wildcard`},
+		{"*", "168h", []string{"--allow-wildcard"}, ""},
+		{"magi:*", "168h", []string{"--allow-wildcard"}, ""},
+		{"magi:*", "169h", []string{"--allow-wildcard"}, `at most 168h0m0s (7 days) for the strong scope "magi:*"`},
+		{"a,magi:operate", "169h", nil, `at most 168h0m0s (7 days) for the strong scope "magi:operate"`},
 		{"magi:runner", "720h", nil, ""},
 	} {
 		err := run(c.scopes, c.ttl, c.more...)
@@ -87,9 +89,10 @@ func TestMintLimits(t *testing.T) {
 	}
 }
 
-// The cap of mint is the cap of IssueServiceToken: the admin RPC (real
-// HTTP transport, generated client) accepts maxMintTTL and refuses one
-// second more.
+// The cap of mint is the cap of IssueServiceToken for each class of token:
+// a machine subject, a strong scope, and the others. mint and the admin RPC
+// (real HTTP transport, generated client) accept the cap and refuse one
+// second more, with an error that names the cap and the reason.
 func TestMintTTLCap(t *testing.T) {
 	keys := testenv.NewKeys(t)
 	s := &rpc.Server{Verifier: keys.Verifier(t)}
@@ -98,11 +101,44 @@ func TestMintTTLCap(t *testing.T) {
 	t.Cleanup(hs.Close)
 	admin := api.NewIdentityClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:ops", server.ScopeAdmin))))
 	ctx := context.Background()
-	limit := uint64(maxMintTTL / time.Second)
-	if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: "service:x", TtlSeconds: limit}); err != nil {
-		t.Fatalf("ttl %d: %v", limit, err)
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key.json")
+	if err := keygen([]string{"--out", key}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: "service:x", TtlSeconds: limit + 1}); rpc.CodeOf(err) != 400 {
-		t.Fatalf("ttl %d err = %v, want 400", limit+1, err)
+	n := 0
+	for _, c := range []struct {
+		subject string
+		scopes  []string
+		limit   time.Duration
+		why     string
+	}{
+		{"runner:x", []string{"magi:runner"}, 720 * time.Hour, "the machine subject runner:x"},
+		{"inference:y", []string{"inference:host"}, 720 * time.Hour, "the machine subject inference:y"},
+		{"service:x", []string{"a", "magi:operate"}, 168 * time.Hour, `the strong scope "magi:operate"`},
+		{"service:x", []string{"x:admin"}, 168 * time.Hour, `the strong scope "x:admin"`},
+		{"runner:x", []string{"*"}, 168 * time.Hour, `the strong scope "*"`},
+		{"service:x", []string{"a"}, 8760 * time.Hour, "a minted token"},
+	} {
+		secs := uint64(c.limit / time.Second)
+		if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs}); err != nil {
+			t.Errorf("rpc %s %v ttl %d: %v", c.subject, c.scopes, secs, err)
+		}
+		_, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs + 1})
+		if want := fmt.Sprintf("ttl_seconds must be 1 to %d (%d days) for %s", secs, c.limit/(24*time.Hour), c.why); rpc.CodeOf(err) != 400 || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("rpc %s %v ttl %d: err = %v, want 400 %q", c.subject, c.scopes, secs+1, err, want)
+		}
+		mintTTL := func(ttl time.Duration) error {
+			n++
+			return mint([]string{"--key", key, "--subject", c.subject, "--scopes", strings.Join(c.scopes, ","), "--ttl", ttl.String(),
+				"--allow-wildcard", "--out", filepath.Join(dir, fmt.Sprint("t", n))})
+		}
+		if err := mintTTL(c.limit); err != nil {
+			t.Errorf("mint %s %v --ttl %s: %v", c.subject, c.scopes, c.limit, err)
+		}
+		err = mintTTL(c.limit + time.Second)
+		if want := fmt.Sprintf("at most %s (%d days) for %s", c.limit, c.limit/(24*time.Hour), c.why); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("mint %s %v --ttl %s: err = %v, want %q", c.subject, c.scopes, c.limit+time.Second, err, want)
+		}
 	}
 }

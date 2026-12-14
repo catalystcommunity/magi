@@ -138,7 +138,7 @@ func mint(args []string) error {
 			sc = append(sc, s)
 		}
 	}
-	if err := checkMint(sc, *ttl, *wildcard); err != nil {
+	if err := checkMint(*subject, sc, *ttl, *wildcard); err != nil {
 		return err
 	}
 	iss, err := authn.LoadIssuer(*key)
@@ -156,17 +156,14 @@ func mint(args []string) error {
 	return nil
 }
 
-// maxMintTTL is the lifetime cap of a minted token. It is the cap of
-// IssueServiceToken, so the command makes no token that the admin RPC
-// refuses (TestMintTTLCap checks that the two are equal).
-const maxMintTTL = 365 * 24 * time.Hour
-
-// checkMint refuses a lifetime outside 0 < ttl <= maxMintTTL and, without
-// allowWildcard, the scope * and each scope x:*. Principal.Has accepts x:*
-// for every scope of x, so magi:* is as strong as * for that primitive.
-func checkMint(scopes []string, ttl time.Duration, allowWildcard bool) error {
-	if ttl <= 0 || ttl > maxMintTTL {
-		return fmt.Errorf("--ttl must be more than 0 and at most %s (365 days)", maxMintTTL)
+// checkMint refuses a lifetime outside 0 < ttl <= server.MintCap and,
+// without allowWildcard, the scope * and each scope x:*. Principal.Has
+// accepts x:* for every scope of x, so magi:* is as strong as * for that
+// primitive. The cap is the cap of IssueServiceToken, so the command makes
+// no token that the admin RPC refuses.
+func checkMint(subject string, scopes []string, ttl time.Duration, allowWildcard bool) error {
+	if limit, why := server.MintCap(subject, scopes); ttl <= 0 || ttl > limit {
+		return fmt.Errorf("--ttl must be more than 0 and at most %s (%s) for %s", limit, server.CapDays(limit), why)
 	}
 	for _, s := range scopes {
 		if !allowWildcard && (s == "*" || strings.HasSuffix(s, ":*")) {
