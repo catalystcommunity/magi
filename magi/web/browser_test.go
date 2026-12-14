@@ -242,6 +242,29 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// imageCases: the page renderer makes no image. An image loads its URL
+// without a click, so a URL with data in it is a way to steal the data
+// (docs/prompt-injection.md, section 3.5). A Markdown image and an HTML img
+// tag give no img element and no element with a src.
+const imageCases = `
+import { markdown } from "/s/@/js/magi/web/src/markdown.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const cases = ["![x](https://example.local/p?d=1)", "<img src=\"https://example.local/p\">"];
+for (const text of cases) {
+  for (const md of [text, "- " + text, "| A |\n|---|\n| " + text + " |", "> " + text]) {
+    const root = document.createElement("div");
+    markdown(root, md);
+    check(!root.querySelector("img") && !root.querySelector("[src]"), "an image from " + JSON.stringify(md) + ": " + root.innerHTML);
+  }
+}
+const root = document.createElement("div");
+markdown(root, cases[1]);
+check(root.textContent === cases[1], "the img tag stays text: " + JSON.stringify(root.textContent));
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // stepsCases: the steps of a task show the output of a failed step as
 // text (markup in it stays text), its last 40 lines first, and all lines
 // after a click. A step with no output has no output block.
@@ -584,6 +607,14 @@ func TestTaskStepsInBrowser(t *testing.T) {
 func TestPageInBrowser(t *testing.T) {
 	if got := runInBrowser(t, pageCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("page cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestNoImageInBrowser(t *testing.T) {
+	if got := runInBrowser(t, imageCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("image cases: %s", got)
 	} else {
 		t.Log(got)
 	}
