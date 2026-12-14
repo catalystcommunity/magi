@@ -837,6 +837,40 @@ class UnmergeRequest:
 
 
 @dataclass
+class UndoRequest:
+    change: str
+    reason: Optional[str] = None
+    act_for: Optional[str] = None
+    origin: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'change') and self.change is not None:
+            result['change'] = self.change
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        if hasattr(self, 'act_for') and self.act_for is not None:
+            result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'UndoRequest':
+        """Create instance from dictionary."""
+        return cls(change=data.get('change'), reason=data.get('reason'), act_for=data.get('act_for'), origin=data.get('origin'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'UndoRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class RecordEpisodeRequest:
     kind: str
     title: str
@@ -1595,6 +1629,7 @@ class GetResponse:
     episode: Optional[Episode] = None
     procedure: Optional[Procedure] = None
     evidence: Optional[Evidence] = None
+    change: Optional[Change] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1608,12 +1643,14 @@ class GetResponse:
             result['procedure'] = self.procedure.to_dict()
         if hasattr(self, 'evidence') and self.evidence is not None:
             result['evidence'] = self.evidence.to_dict()
+        if hasattr(self, 'change') and self.change is not None:
+            result['change'] = self.change.to_dict()
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'GetResponse':
         """Create instance from dictionary."""
-        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claim=(None if data.get('claim') is None else Claim.from_dict(data['claim'])), episode=(None if data.get('episode') is None else Episode.from_dict(data['episode'])), procedure=(None if data.get('procedure') is None else Procedure.from_dict(data['procedure'])), evidence=(None if data.get('evidence') is None else Evidence.from_dict(data['evidence'])))
+        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claim=(None if data.get('claim') is None else Claim.from_dict(data['claim'])), episode=(None if data.get('episode') is None else Episode.from_dict(data['episode'])), procedure=(None if data.get('procedure') is None else Procedure.from_dict(data['procedure'])), evidence=(None if data.get('evidence') is None else Evidence.from_dict(data['evidence'])), change=(None if data.get('change') is None else Change.from_dict(data['change'])))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

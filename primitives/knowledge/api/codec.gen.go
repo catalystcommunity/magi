@@ -2794,6 +2794,78 @@ func DecodeUnmergeRequest(csilData []byte) (UnmergeRequest, error) {
 	return csilDecUnmergeRequest(csilRoot)
 }
 
+// csilEncUndoRequest builds the canonical CBOR value tree for a UndoRequest.
+func csilEncUndoRequest(csilV UndoRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("change"), cborText(csilV.Change)})
+	if csilV.Origin != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("origin"), cborText((*csilV.Origin))})
+	}
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	if csilV.ActFor != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecUndoRequest reconstructs a UndoRequest from a decoded CBOR value tree.
+func csilDecUndoRequest(csilRoot cborValue) (UndoRequest, error) {
+	var csilOut UndoRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "change")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Change = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "act_for"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "origin"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Origin = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeUndoRequest encodes a UndoRequest to canonical CSIL CBOR bytes.
+func EncodeUndoRequest(csilV UndoRequest) ([]byte, error) {
+	return cborEncodeE(csilEncUndoRequest(csilV, 0))
+}
+
+// DecodeUndoRequest decodes canonical CSIL CBOR bytes into a UndoRequest.
+func DecodeUndoRequest(csilData []byte) (UndoRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero UndoRequest
+		return csilZero, csilErr
+	}
+	return csilDecUndoRequest(csilRoot)
+}
+
 // csilEncRecordEpisodeRequest builds the canonical CBOR value tree for a RecordEpisodeRequest.
 func csilEncRecordEpisodeRequest(csilV RecordEpisodeRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
@@ -4535,9 +4607,12 @@ func csilEncGetResponse(csilV GetResponse, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	if csilV.Claim != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("claim"), csilE.val(csilEncClaim((*csilV.Claim), csilDepth+1))})
+	}
+	if csilV.Change != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("change"), csilE.val(csilEncChange((*csilV.Change), csilDepth+1))})
 	}
 	if csilV.Entity != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("entity"), csilE.val(csilEncEntity((*csilV.Entity), csilDepth+1))})
@@ -4591,6 +4666,13 @@ func csilDecGetResponse(csilRoot cborValue) (GetResponse, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Evidence = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "change"); csilOk {
+		csilVal, csilErr := (csilDecChange)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Change = &csilVal
 	}
 	return csilOut, nil
 }

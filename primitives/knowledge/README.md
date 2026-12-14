@@ -28,6 +28,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `assert` | Returns the current claim with the same owners, subject, relation, and object or value, and adds the evidence. Otherwise it makes a claim. |
 | `change` | `fix`, `update`, or `retract` of a record (see "Changes"). |
 | `merge`, `unmerge` | Moves the claims, episodes, procedures, and evidence of one entity to another. The label becomes an alias. `unmerge` reverts it. |
+| `undo` | Reverts one `create`, `fix`, `update`, `retract`, or `merge`: the record gets its state from before the change (`docs/knowledge.md`, "Audit and undo"). |
 | `record-episode` | Makes an episode. With `id`, changes it and adds to its lists. With `key`, a second request with the same key makes nothing and gives the first episode. |
 | `put-procedure` | Adds the next revision of a procedure. |
 | `link-evidence` | Adds or changes evidence of a record. |
@@ -38,7 +39,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `neighbors` | The entities at most `depth` (maximum 3) claims from an entity. |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
-| `get` | One record of any type. |
+| `get` | One record of any type. A change id (`chg_`) gives the change, when the caller owns it. |
 
 ### Changes
 
@@ -53,7 +54,8 @@ A `put-entity`, a `record-episode` with `id`, a `link-evidence`, or a
 has the old and the new values of the changed fields. A put that changes
 no field writes no row. Each row of the history has `via` (the caller that
 used `act_for`), `origin` (a JSON object of at most 2048 bytes from the
-request), and `undoes` (the merge that an unmerge reverts).
+request), and `undoes` (the change that an undo reverts, or the merge that
+an unmerge reverts).
 
 A change of a claim marks the claims that have it in `derived_from` as
 `stale`. A claim with no supporting evidence and no `authored_by` has
@@ -71,6 +73,10 @@ that time. `include_ended` also gives the ended claims.
   member of. A caller with `knowledge:act-as` acts for the subject in
   `act_for` and can set all owners.
 - `knowledge:admin` permits all operations.
+- `undo`: a person undoes the changes of their own records. Another caller
+  needs `knowledge:admin` or the exact scope `knowledge:undo` (a wildcard
+  of another scope does not give it). The current owners of the record
+  decide.
 - `knowledge:read-all` permits `all` on `search`, `about`, and `neighbors`:
   the records of all owners. It permits no write. The admin views of an
   operator use it (decision record 0022). `all` without the scope gives

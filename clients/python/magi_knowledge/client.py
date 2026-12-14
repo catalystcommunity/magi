@@ -55,6 +55,10 @@ class KnowledgeClient:
         """unmerge"""
         return Change.from_cbor(self._transport.call("KnowledgeService", "unmerge", req.to_cbor()))
 
+    def undo(self, req: UndoRequest) -> Change:
+        """undo"""
+        return Change.from_cbor(self._transport.call("KnowledgeService", "undo", req.to_cbor()))
+
     def record_episode(self, req: RecordEpisodeRequest) -> Episode:
         """record-episode"""
         return Episode.from_cbor(self._transport.call("KnowledgeService", "record-episode", req.to_cbor()))

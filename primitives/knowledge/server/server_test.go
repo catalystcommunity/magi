@@ -84,6 +84,8 @@ type env struct {
 	alice, bob, carol, magi *api.KnowledgeClient
 	// operator reads with knowledge:read-all (the admin views of Magi).
 	operator *api.KnowledgeClient
+	// client gives a client with the token of another principal.
+	client func(authn.Principal) *api.KnowledgeClient
 }
 
 const (
@@ -107,7 +109,7 @@ func newEnv(t *testing.T, setup ...string) env {
 		}
 		return api.NewKnowledgeClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok)))
 	}
-	return env{st: st,
+	return env{st: st, client: client,
 		alice:    client(authn.Principal{Subject: alice, Kind: authn.KindUser}),
 		bob:      client(authn.Principal{Subject: bob, Kind: authn.KindUser}),
 		carol:    client(authn.Principal{Subject: carol, Kind: authn.KindUser}),

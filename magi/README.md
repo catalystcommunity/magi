@@ -1680,9 +1680,9 @@ records. Each persona reply keeps the records that it got (the records of
 the prompt and the `recall` results) as attachments of kind
 `knowledge-record`: the record ID, and the line of the record as the title.
 At most 60 are kept. They are not links. For each turn, Magi gets each
-`fix`, `update`, `retract`, `merge`, and `unmerge` of the person's knowledge
-since the oldest message of the history (`timeline`). A retract also covers
-the records in its `after.records`.
+`fix`, `update`, `retract`, `merge`, `unmerge`, and `undo` of the person's
+knowledge since the oldest message of the history (`timeline`). A retract
+and an undo also cover the records in their `after.records`.
 
 - An earlier answer that used a record that changed after the answer: Magi
   does not give its text to the model. It gives a note in its place, for

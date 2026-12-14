@@ -55,6 +55,10 @@ class KnowledgeAsyncClient:
         """unmerge"""
         return Change.from_cbor(await self._transport.call("KnowledgeService", "unmerge", req.to_cbor()))
 
+    async def undo(self, req: UndoRequest) -> Change:
+        """undo"""
+        return Change.from_cbor(await self._transport.call("KnowledgeService", "undo", req.to_cbor()))
+
     async def record_episode(self, req: RecordEpisodeRequest) -> Episode:
         """record-episode"""
         return Episode.from_cbor(await self._transport.call("KnowledgeService", "record-episode", req.to_cbor()))

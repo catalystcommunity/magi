@@ -101,8 +101,8 @@ Each row of the history also has these fields:
 - `origin`: a JSON object from the request that tells where the write came
   from. Magi gives the persona, the tool, the utterance, the run, and the
   caller (`by`, for example `note-taker`). The limit is 2048 bytes.
-- `undoes`: the change that this change reverts. An unmerge gives its
-  merge.
+- `undoes`: the change that this change reverts. An undo gives the
+  change. An unmerge gives its merge.
 
 A put that changes an existing record writes an `edit` row with the old
 and the new values of the changed fields: `put-entity`, `record-episode`
@@ -110,7 +110,66 @@ with an `id`, `link-evidence`, and `put-group`. The same put again changes
 no field and writes no row. The `before` of a retraction keeps the status
 of each record that it retracted, because an entity takes current and ended
 claims with it. An erase keeps no statuses. The `before` of an update keeps
-the old `valid_to_ms`.
+the old `valid_to_ms`. The `after` of a fix, an update, or a retraction
+keeps `stale`: the derived claims that the change marked as stale.
+
+### Audit and undo
+
+The history is the audit log (`history` with no `id`). The operation
+`undo` reverts one change of it. The record gets the state that it had
+before the change, and the history gets a row with the operation `undo`
+and `undoes` set to the change.
+
+| Change | The undo |
+| --- | --- |
+| `fix` | Writes the old values back. An old object that the fix removed comes back. |
+| `update` | Makes the old claim current with its old end, and retracts the claim that replaced it. |
+| `retract` | Gives each retracted record its status from before the retraction. |
+| `create` | Retracts the record. |
+| `merge` | Does an unmerge (the row has the operation `unmerge`). |
+
+An undo also clears the `stale` marks that the change set. A mark from
+another change stays.
+
+The knowledge service refuses an undo, and tells why, in these cases:
+
+- The change is undone already. An unmerge also undoes its merge.
+- The change is an undo, an edit, a dispute, or a change of a group.
+- A record of the change has a later change that is not undone. Undo the
+  later changes first, newest first.
+- The change is a `create` of an entity, and a claim or a merged entity
+  needs the entity.
+- The change is the `create` of a claim that an update made. Undo the
+  update.
+- The record was erased. An erase keeps nothing to restore.
+
+The undo locks the row of the record before it looks for later changes.
+A `change` of the same record also locks the row first. Thus a fix and an
+undo at the same time occur one after the other, and the fix is not lost.
+
+Who can undo: the current owners of the record decide, not the owners in
+the row of the change.
+
+- A person can undo the changes of their own records (a user token with
+  no `act_for`, or `act_for` the person).
+- A service needs the scope `knowledge:undo` itself, or `knowledge:admin`.
+  A wildcard of another scope does not give it. `knowledge:act-as` alone
+  is not sufficient: a service writes for a person, but the person
+  decides an undo.
+
+The Magi service has `knowledge:undo`. It undoes a change only when the
+person decides it:
+
+- `change-knowledge` with the operation `undo` and the change id as `id`
+  needs the token of a person. Magi refuses a service token.
+- The command `magi undo CHANGE [-m REASON]` sends this request.
+- The persona tool `change_knowledge` has the operation `undo` (owner
+  decision O5, `docs/decisions/0026-hardening-decisions.md`). The tool
+  gate holds each undo in each turn: it never runs in the turn. It waits
+  as a held call (`magi/compose/heldcall.go`). The person sees "Undo the
+  change CHANGE: " and the change in short words, and confirms or rejects
+  it in the web app or the Android app. A confirmed undo runs one time,
+  for the person.
 
 ## Access
 

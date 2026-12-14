@@ -73,4 +73,4 @@ content. A person decides what cannot be undone.
 | Is a part of the installation that is not ready restarted? | Code: the rules of the watch. Then the model, one more time, in the limits of code | record 0015 |
 | Is a release rolled back because a part broke after it? | The model selects it; code permits it only for the newest release of that part in the last 2 hours | record 0015 |
 | Is a new version of the release controller live? | Code: the controller rolls out itself last, and the old version comes back when the new one does not get ready. A person applies a change of its Role: the controller cannot change its own Role | `primitives/release/README.md` |
-| Is a remembered fact changed or retracted? | The note taker proposes; code applies the change rules; a person reviews the queue | `docs/knowledge.md` |
+| Is a remembered fact changed or retracted? | The note taker proposes; code applies the change rules; a person reviews the queue; a person undoes a change (a persona can propose the undo, and the person confirms it in the app) | `docs/knowledge.md`, "Audit and undo" |

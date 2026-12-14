@@ -93,6 +93,9 @@ var usage = `usage: magi [--server URL] <command> [args]
                              (-erase: keep no copy in the history)
   merge KEEP MERGE [-m REASON]   two entities are the same thing: move the
                              facts of MERGE to KEEP (unmerge CHANGE reverts it)
+  undo CHANGE [-m REASON]    take back a change of your knowledge: the record
+                             gets its state from before it (history gives
+                             the CHANGE ids)
   history [ID] [-days N] [-n N]   the changes of a record; no ID: the changes
                              of all your records, newest first (-days: of
                              the last N days; -n: at most N, default 100)
@@ -884,6 +887,20 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		fmt.Printf("%s %s %s\n", r.Change.Id, r.Change.Operation, r.Change.Record)
+		if r.Item != nil {
+			printKnowledge([]magiapi.KnowledgeItem{*r.Item}, nil)
+		}
+	case "undo":
+		if len(args) < 1 {
+			return errors.New("undo CHANGE [-m REASON]")
+		}
+		reason := fs.String("m", "", "")
+		fs.Parse(args[1:])
+		r, err := c.magi.ChangeKnowledge(c.ctx, magiapi.ChangeKnowledgeRequest{Id: args[0], Operation: "undo", Reason: optional(*reason)})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s %s %s undoes %s\n", r.Change.Id, r.Change.Operation, r.Change.Record, deref(r.Change.Undoes))
 		if r.Item != nil {
 			printKnowledge([]magiapi.KnowledgeItem{*r.Item}, nil)
 		}

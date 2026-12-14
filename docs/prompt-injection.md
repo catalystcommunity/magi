@@ -473,6 +473,10 @@ Actions, in order:
     `investigate`, `send_notice`, each Longhouse write, and
     `create_event` or `change_event` for an event with a guest other than
     the person. `decide_task` keeps its own check.
+  - In each turn, also in a turn that is not marked, the gate holds an
+    undo (`change_knowledge` with the operation `undo`, owner decision
+    O5). The person sees the change in short words and decides the undo
+    (`docs/knowledge.md`, "Audit and undo").
   - A held call does not run. Magi keeps it in the artifact store for 24
     hours (it lives through a restart), with the arguments and the marks.
     The answer to the model names the held call and tells the model to

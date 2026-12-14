@@ -489,7 +489,13 @@ func (ts *turnState) marked() bool { return len(ts.untrusted)+len(ts.carried) > 
 // from one of the text. A call that the person confirmed in the app is not
 // held again.
 func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolRule, args map[string]string) bool {
-	if t.confirmed != "" || !t.ts.marked() {
+	if t.confirmed != "" {
+		return false
+	}
+	if heldAlways(name, args) != "" {
+		return true
+	}
+	if !t.ts.marked() {
 		return false
 	}
 	switch rule.held {
@@ -499,6 +505,17 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 		return s.eventHasGuests(ctx, t.a.Owner, name, args)
 	}
 	return false
+}
+
+// heldAlways gives the rule of a call that the gate holds in each turn,
+// also in a turn that read no text of others, or "". An undo takes back
+// what the person did or confirmed: the persona can propose it, and the
+// person decides it (owner decision O5, docs/decisions/0026).
+func heldAlways(name string, args map[string]string) string {
+	if name == "change_knowledge" && args["operation"] == "undo" {
+		return "An undo of a knowledge change waits for the person: Magi undoes it only after the person confirms it in the Magi app (owner decision O5)."
+	}
+	return ""
 }
 
 // doubtText tells the model that Magi does not know the result of an

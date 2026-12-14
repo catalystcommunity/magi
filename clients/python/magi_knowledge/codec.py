@@ -1233,6 +1233,41 @@ def _unmerge_request_from_cbor(data: bytes) -> "UnmergeRequest":
 UnmergeRequest.to_cbor = _unmerge_request_to_cbor
 UnmergeRequest.from_cbor = staticmethod(_unmerge_request_from_cbor)
 
+def _encode_undo_request_value(v: "UndoRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["change"] = v.change
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    return csil_m
+
+def _decode_undo_request_value(tree: Any) -> "UndoRequest":
+    tree = _csil_expect_map(tree)
+    return UndoRequest(
+        change=_csil_expect_text(tree["change"]),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
+    )
+
+
+def _undo_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_undo_request_value(self))
+
+
+def _undo_request_from_cbor(data: bytes) -> "UndoRequest":
+    return _decode_undo_request_value(cbor_decode(data))
+
+
+UndoRequest.to_cbor = _undo_request_to_cbor
+UndoRequest.from_cbor = staticmethod(_undo_request_from_cbor)
+
 def _encode_record_episode_request_value(v: "RecordEpisodeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_x = v.id
@@ -1990,6 +2025,9 @@ def _encode_get_response_value(v: "GetResponse") -> Dict[Any, Any]:
     csil_x = v.claim
     if csil_x is not None:
         csil_m["claim"] = _encode_claim_value(csil_x)
+    csil_x = v.change
+    if csil_x is not None:
+        csil_m["change"] = _encode_change_value(csil_x)
     csil_x = v.entity
     if csil_x is not None:
         csil_m["entity"] = _encode_entity_value(csil_x)
@@ -2012,6 +2050,7 @@ def _decode_get_response_value(tree: Any) -> "GetResponse":
         episode=(None if tree.get("episode") is None else _decode_episode_value(tree["episode"])),
         procedure=(None if tree.get("procedure") is None else _decode_procedure_value(tree["procedure"])),
         evidence=(None if tree.get("evidence") is None else _decode_evidence_value(tree["evidence"])),
+        change=(None if tree.get("change") is None else _decode_change_value(tree["change"])),
     )
 
 

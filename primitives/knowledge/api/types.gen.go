@@ -223,6 +223,14 @@ type UnmergeRequest struct {
 	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
+// UndoRequest represents a structured data type
+type UndoRequest struct {
+	Change string  `json:"change" yaml:"change"`
+	Reason *string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
+}
+
 // RecordEpisodeRequest represents a structured data type
 type RecordEpisodeRequest struct {
 	Id           *string  `json:"id,omitempty" yaml:"id,omitempty"`
@@ -414,4 +422,5 @@ type GetResponse struct {
 	Episode   *Episode   `json:"episode,omitempty" yaml:"episode,omitempty"`
 	Procedure *Procedure `json:"procedure,omitempty" yaml:"procedure,omitempty"`
 	Evidence  *Evidence  `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+	Change    *Change    `json:"change,omitempty" yaml:"change,omitempty"`
 }

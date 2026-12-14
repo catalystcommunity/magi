@@ -765,6 +765,15 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		}
 		return note, &conversationapi.Ref{Kind: "knowledge-node", Ref: c.Subject, Title: ptr(args["subject"])}
 	case "change_knowledge":
+		if args["operation"] == "undo" {
+			// The gate holds each undo (heldAlways): this runs only for a
+			// held call that the person confirmed.
+			c, _, err := s.undoKnowledge(ctx, a.Owner, args["id"], args["reason"])
+			if err != nil {
+				return "error: " + err.Error(), nil
+			}
+			return fmt.Sprintf("Undone: the change %s. The record %s has its state from before it (the change %s).", args["id"], c.Record, c.Id), nil
+		}
 		r, err := s.changeRecord(ctx, a.Owner, displayName(a), args["id"], args["operation"], args["field"], args["value"], args["reason"], false, &utt.Id)
 		if err != nil {
 			return "error: " + err.Error(), nil

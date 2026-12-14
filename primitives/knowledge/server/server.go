@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	"github.com/catalystcommunity/magi/primitives/knowledge/store"
@@ -27,6 +28,10 @@ const (
 	// ScopeReadAll permits "all" on search, about, and neighbors: an
 	// operator view of the records of all owners, with no write.
 	ScopeReadAll = "knowledge:read-all"
+	// ScopeUndo permits undo for a caller that is not the person of the
+	// records (the Magi service for a person). Only the exact scope
+	// counts: a wildcard does not give it.
+	ScopeUndo = "knowledge:undo"
 
 	defaultLimit = 50
 	maxLimit     = 500
@@ -370,6 +375,30 @@ func (s *Service) Unmerge(ctx context.Context, req api.UnmergeRequest) (api.Chan
 	}
 	c, err := s.Store.Unmerge(ctx, w, req.Change)
 	return c, mapErr(err, "merge")
+}
+
+// Undo reverts a change. A person can undo the changes of their own
+// records; another caller needs knowledge:admin or the exact scope
+// knowledge:undo, also with knowledge:act-as: act-as alone lets a
+// service write for a person, not take back what the person did.
+func (s *Service) Undo(ctx context.Context, req api.UndoRequest) (api.Change, error) {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return api.Change{}, err
+	}
+	self := p.Kind == authn.KindUser && (req.ActFor == nil || *req.ActFor == "" || *req.ActFor == p.Subject)
+	if !self && !p.Has(ScopeAdmin) && !slices.Contains(p.Scopes, ScopeUndo) {
+		return api.Change{}, rpc.Denied("undo is for a person and their own records; another caller needs %s or %s", ScopeUndo, ScopeAdmin)
+	}
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
+	if err != nil {
+		return api.Change{}, err
+	}
+	if err := errors.Join(required("change", req.Change), long("reason", req.Reason)); err != nil {
+		return api.Change{}, err
+	}
+	c, err := s.Store.Undo(ctx, w, req.Change, req.Reason)
+	return c, mapErr(err, "change")
 }
 
 func (s *Service) RecordEpisode(ctx context.Context, req api.RecordEpisodeRequest) (api.Episode, error) {

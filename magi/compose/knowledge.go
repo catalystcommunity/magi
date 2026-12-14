@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,8 +54,8 @@ func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func
 			"also":         boolean("True when the fact is in addition to an existing fact with the same relation (for example a second sister)."),
 		}, "subject", "relation")},
 		{Name: "change_knowledge", Description: "Fix, update, or retract a record that recall gave (by id).", Parameters: obj(map[string]any{
-			"id":        str("The id of the fact or thing, from recall."),
-			"operation": map[string]any{"type": "string", "enum": []string{"fix", "update", "end", "retract"}, "description": "fix: it was wrong. update: it was true and changed. end: it stopped being true and nothing replaces it (kept as a past fact). retract: it was never true, or forget it."},
+			"id":        str("The id of the fact or thing, from recall. For undo: the id of the change (chg_)."),
+			"operation": map[string]any{"type": "string", "enum": []string{"fix", "update", "end", "retract", "undo"}, "description": "fix: it was wrong. update: it was true and changed. end: it stopped being true and nothing replaces it (kept as a past fact). retract: it was never true, or forget it. undo: take back an earlier change; it waits until the person confirms it in the Magi app."},
 			"value":     str("The new value or the new name of the object (for fix and update)."),
 			"field":     str("Optional. For a fact: value, object, or relation. For a thing: label, summary, or kind."),
 			"reason":    str("The words of the person, short."),
@@ -581,6 +584,75 @@ func knowledgeChange(c knowledgeapi.Change) magiapi.KnowledgeChange {
 		Origin: c.Origin, Undoes: c.Undoes, AtMs: c.AtMs}
 }
 
+// undoKnowledge undoes the change of a record of owner, and gives the
+// item of the record when the undo leaves it visible. The token of Magi
+// has knowledge:undo for it; the callers let only the person decide an
+// undo (the API with the token of the person, or a held call that the
+// person confirmed).
+func (s *System) undoKnowledge(ctx context.Context, owner, change, reason string) (knowledgeapi.Change, *magiapi.KnowledgeItem, error) {
+	c, err := s.Knowledge.Undo(ctx, knowledgeapi.UndoRequest{Change: change, Reason: optional(reason), ActFor: &owner, Origin: knowledgeOrigin(ctx)})
+	if err != nil {
+		return c, nil, err
+	}
+	g, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: c.Record, ActFor: &owner})
+	if err != nil {
+		return c, nil, nil
+	}
+	return c, s.changedItem(ctx, owner, knowledgeapi.ChangeResponse{Entity: g.Entity, Claim: g.Claim}), nil
+}
+
+// describeChange tells a change of the history in short words for a person:
+// the operation, the record, and what changed.
+func describeChange(c knowledgeapi.Change) string {
+	var before, after map[string]any
+	if c.Before != nil {
+		json.Unmarshal([]byte(*c.Before), &before)
+	}
+	if c.After != nil {
+		json.Unmarshal([]byte(*c.After), &after)
+	}
+	word := func(v any) string {
+		switch x := v.(type) {
+		case nil:
+			return "nothing"
+		case string:
+			return strconv.Quote(x)
+		}
+		return fmt.Sprint(v)
+	}
+	out := c.Operation + " of " + c.Record
+	var parts []string
+	switch c.Operation {
+	case "fix", "update", "edit":
+		for _, k := range slices.Sorted(maps.Keys(after)) {
+			// These name the records that the change touched, not a field.
+			if k == "removed" || k == "stale" || k == "replaced_by" || reflect.DeepEqual(before[k], after[k]) {
+				continue
+			}
+			parts = append(parts, k+" "+word(before[k])+" to "+word(after[k]))
+		}
+	case "create":
+		for _, k := range slices.Sorted(maps.Keys(after)) {
+			if after[k] != nil {
+				parts = append(parts, k+" "+word(after[k]))
+			}
+		}
+	case "retract":
+		if rs, ok := after["records"].([]any); ok && len(rs) > 1 {
+			parts = append(parts, fmt.Sprintf("with %d more records", len(rs)-1))
+		}
+	case "merge":
+		out = fmt.Sprintf("merge of %v into %v", after["merge"], after["keep"])
+	}
+	if len(parts) > 0 {
+		out += " (" + strings.Join(parts, "; ") + ")"
+	}
+	if c.Reason != nil && strings.TrimSpace(*c.Reason) != "" {
+		out += ", reason: " + strconv.Quote(*c.Reason)
+	}
+	return out
+}
+
 // changedItem is the item of the entity that a change response names.
 func (s *System) changedItem(ctx context.Context, owner string, r knowledgeapi.ChangeResponse) *magiapi.KnowledgeItem {
 	id := ""
@@ -635,7 +707,7 @@ const staleMark = "[Before a change of the records: this answer can be out of da
 const recordRefKind = "knowledge-record"
 
 // changeOps are the operations that can make an earlier answer wrong.
-var changeOps = []string{"fix", "update", "retract", "merge", "unmerge"}
+var changeOps = []string{"fix", "update", "retract", "merge", "unmerge", "undo"}
 
 var recordID = regexp.MustCompile(`\[((?:clm|ent)_[^\]\s]+)\]`)
 
@@ -701,6 +773,7 @@ var opWords = map[string]string{
 	"update":  "updates it: it changed",
 	"merge":   "merges it with another record of the same thing",
 	"unmerge": "separates it from a record that it was merged with",
+	"undo":    "undoes an earlier change of it: it has its state from before that change",
 }
 
 // supersededPrefix starts the note that replaces an earlier answer.
