@@ -135,6 +135,41 @@ func TestRememberThatChangesNothing(t *testing.T) {
 	}
 }
 
+// A fact that is already there does not stop the new fact that its object
+// holds: "Dr. Rivera at Smile Dental" after "Dr. Rivera" records Dr. Rivera
+// works-at Smile Dental, and the API answers recorded true.
+func TestRememberKeepsTheFactsOfTheObject(t *testing.T) {
+	s := graphSystem(t)
+	ctx := s.AsService(context.Background())
+	first, note, err := s.remember(ctx, graphOwner, "Kim", fact{subject: "me", relation: "dentist", object: "Dr. Rivera"}, true, nil)
+	if err != nil || !strings.HasPrefix(note, "Recorded [") {
+		t.Fatalf("the first remember: %q, %v", note, err)
+	}
+	_, note, err = s.remember(ctx, graphOwner, "Kim", fact{subject: "me", relation: "dentist", object: "Dr. Rivera at Smile Dental"}, true, nil)
+	if err != nil || !strings.HasPrefix(note, "Already recorded ["+first.Id+"] Kim dentist Dr. Rivera: nothing changed. Recorded [") ||
+		!strings.Contains(note, "Dr. Rivera works-at Smile Dental.") {
+		t.Fatalf("the second remember: %q, %v", note, err)
+	}
+	if kc := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Rivera work?"); !strings.Contains(kc, "Dr. Rivera works-at Smile Dental") {
+		t.Fatalf("the works-at fact is not in the graph:\n%s", kc)
+	}
+
+	_, mc := magiOverHTTP(t, s)
+	physician := magiapi.RememberRequest{Subject: "me", Relation: "physician", Object: ptr("Dr. Patel")}
+	if r, err := mc(personToken(t)).Remember(context.Background(), physician); err != nil || !r.Recorded {
+		t.Fatalf("the first remember over HTTP: %+v, %v", r, err)
+	}
+	physician.Object = ptr("Dr. Patel at Elm Clinic")
+	r, err := mc(personToken(t)).Remember(context.Background(), physician)
+	if err != nil || !r.Recorded || r.Note == nil || !strings.HasPrefix(*r.Note, "Already recorded [") || !strings.Contains(*r.Note, "Dr. Patel works-at Elm Clinic.") {
+		t.Fatalf("remember over HTTP: %+v, %v", r, err)
+	}
+	r, err = mc(personToken(t)).Remember(context.Background(), physician)
+	if err != nil || r.Recorded || r.Note == nil || strings.Contains(*r.Note, "Recorded [") {
+		t.Fatalf("the same request again over HTTP: %+v, %v", r, err)
+	}
+}
+
 // magiOverHTTP serves the Magi API of s with rpc.Mux, and gives a client
 // for a token.
 func magiOverHTTP(t *testing.T, s *System) (*httptest.Server, func(string) *magiapi.MagiClient) {

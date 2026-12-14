@@ -230,12 +230,13 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 	if other == "" {
 		other = f.value
 	}
+	msg := fmt.Sprintf("Recorded [%s] %s %s %s.", c.Id, subj.Label, f.relation, other)
 	if c.Unchanged != nil && *c.Unchanged {
 		// The write did nothing: the person and the model must not think
-		// that a new fact is there.
-		return c, fmt.Sprintf("Already recorded [%s] %s %s %s: nothing changed.", c.Id, subj.Label, f.relation, other), nil
+		// that a new fact is there. The facts that the object held can
+		// still be new ("Dr. Rivera at Smile Dental" after "Dr. Rivera").
+		msg = fmt.Sprintf("Already recorded [%s] %s %s %s: nothing changed.", c.Id, subj.Label, f.relation, other)
 	}
-	msg := fmt.Sprintf("Recorded [%s] %s %s %s.", c.Id, subj.Label, f.relation, other)
 	for _, m := range more {
 		if _, note, err := s.remember(ctx, owner, ownerName, m, authored, utt); err == nil && note != "" && !strings.HasPrefix(note, "Not recorded") {
 			msg += " " + note
