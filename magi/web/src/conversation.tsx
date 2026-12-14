@@ -3,7 +3,7 @@
 // relates to, and the view shows those links under the message.
 import { createSignal, createEffect, createRoot, onCleanup } from "solid-js";
 import { For, Show, aria } from "./flow.ts";
-import type { Message, MessageLink, Notice, PersonaModelChoice, PersonaModelInfo } from "../../../clients/typescript/magi/types.gen.ts";
+import type { HeldCall, Message, MessageLink, Notice, PersonaModelChoice, PersonaModelInfo } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, me, persona, setPersona, personas, personaName, loadPersonas, refreshCounts, go, route, store, fail, errText, time, day, shortDay, who, SYSTEM_FEED } from "./api.ts";
 import { tray } from "./attention.ts";
 import { speak, speaking, word, unlock, interrupt, ack } from "./speech.ts";
@@ -378,6 +378,51 @@ export function SystemFeed() {
   </section>;
 }
 
+// --- Held calls ------------------------------------------------------------
+// A persona that read text of other people or systems (a page, an event, a
+// Longhouse item) cannot keep knowledge, start work, or send text to others
+// in that turn and the next: Magi holds the call (docs/prompt-injection.md).
+// The person confirms it here, and it runs one time, or rejects it. The
+// call goes with the token of the person; a persona cannot confirm.
+export function HeldCalls(props: { persona: string }) {
+  const [calls, setCalls] = createSignal<HeldCall[]>([]);
+  const [busy, setBusy] = createSignal("");
+  const load = () => magi.listHeldCalls({ persona: props.persona }).then((r) => setCalls(r.calls), () => { /* the next load tries again */ });
+  // A new reply can say that a call waits: read the list again then, and
+  // each minute for a call that expired.
+  createEffect(() => { void messages().length; load(); });
+  const t = setInterval(load, 60_000);
+  onCleanup(() => clearInterval(t));
+  const decide = async (c: HeldCall, confirm: boolean) => {
+    setBusy(c.id);
+    try {
+      if (confirm) await magi.confirmHeldCall({ id: c.id });
+      else await magi.rejectHeldCall({ id: c.id });
+    } catch (e) { fail(confirm ? "Could not confirm the call" : "Could not reject the call")(e); }
+    setBusy("");
+    load();
+  };
+  // The root is an element, not the <Show>: in a <For>, a component whose
+  // root is reactive is made again each time that its value changes, and
+  // each new one reads the list again.
+  return <div class="held-calls"><Show when={() => calls().length > 0}>
+    <section class="held" aria-label="Calls that wait for you">
+      <For each={calls}>{(c: HeldCall) =>
+        <article class="held-call">
+          <p class="held-head">{personaName(c.persona)} wants to do this. It read text of others before ({c.marks.join(", ")}), so it waits for you.</p>
+          <p class="held-tool">Tool: <code>{c.tool}</code></p>
+          <p class="held-summary">{c.summary}</p>
+          <p class="quiet held-until">Waits until {shortDay(c.expiresMs)}, {time(c.expiresMs)}.</p>
+          <div class="held-actions">
+            <button class="primary held-confirm" type="button" disabled={() => busy() === c.id} onClick={() => decide(c, true)}>Confirm</button>
+            <button class="held-reject" type="button" disabled={() => busy() === c.id} onClick={() => decide(c, false)}>Reject</button>
+          </div>
+        </article>}
+      </For>
+    </section>
+  </Show></div>;
+}
+
 // --- The menu of a persona -------------------------------------------------
 // "Model for me": the model and the thinking level of the turns of this
 // person with the persona. Other people of the persona keep their own.
@@ -470,6 +515,7 @@ export function Conversation() {
           onClick={() => setMenu(menuOpen() ? "" : persona())}>Menu</button>
       </header>
       <For each={() => (menuOpen() ? [persona()] : [])}>{(id: string) => <PersonaMenu persona={id} />}</For>
+      <For each={() => [persona()]}>{(id: string) => <HeldCalls persona={id} />}</For>
       <div class="scroller" ref={(el: HTMLElement) => (scroller = el)}>
         <Show when={hasEarlier}><button class="earlier" onClick={loadEarlier}>Show earlier messages</button></Show>
         <Show when={loadError}><p class="error">Could not read the conversation: {loadError}</p></Show>

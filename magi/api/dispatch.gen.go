@@ -970,6 +970,39 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeInjectionDetection(resp)
 		},
+		"list-held-calls": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeListHeldCallsRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.ListHeldCalls(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeListHeldCallsResponse(resp)
+		},
+		"confirm-held-call": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeConfirmHeldCallRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.ConfirmHeldCall(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeHeldCall(resp)
+		},
+		"reject-held-call": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeRejectHeldCallRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.RejectHeldCall(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeHeldCall(resp)
+		},
 		"connect": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeConnectRequest(b)
 			if err != nil {

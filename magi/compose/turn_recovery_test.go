@@ -19,6 +19,7 @@ import (
 	lh "github.com/catalystcommunity/longhouse/clients/go"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -303,17 +304,36 @@ const turnOwner = "user:a@example.local"
 // and the assignment of its turn.
 func turnEnv(t *testing.T, text string, m model.Chatter) (*System, *turnWorld, workflowapi.Assignment) {
 	t.Helper()
+	return turnEnvWith(t, text, m, nil)
+}
+
+// turnEnvWith is turnEnv with more fake services.
+func turnEnvWith(t *testing.T, text string, m model.Chatter, more map[string]map[string]func(context.Context, []byte) ([]byte, error)) (*System, *turnWorld, workflowapi.Assignment) {
+	t.Helper()
+	sys, w, a, _, _ := turnEnvAPI(t, text, m, more)
+	return sys, w, a
+}
+
+// turnEnvAPI is turnEnvWith with the Magi API of the system on the real
+// HTTP transport: a generated client, and a context with the user token of
+// a subject.
+func turnEnvAPI(t *testing.T, text string, m model.Chatter, more map[string]map[string]func(context.Context, []byte) ([]byte, error)) (*System, *turnWorld, workflowapi.Assignment, *magiapi.MagiClient, func(subject string, scopes ...string) context.Context) {
+	t.Helper()
 	w := &turnWorld{keys: map[string]string{}, runs: map[string]workflowapi.Run{}}
 	w.utts = []conversationapi.Utterance{{Id: "utt_1", Stream: "str_1", Seq: 1, Author: turnOwner, AuthorKind: "human", Modality: "text",
 		Text: text, Attachments: []conversationapi.Ref{}}}
-	sys, _, _ := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+	services := map[string]map[string]func(context.Context, []byte) ([]byte, error){
 		"ConversationService": safeOps(conversationapi.ConversationServiceOps(w)),
 		"WorkflowService":     safeOps(workflowapi.WorkflowServiceOps(turnWorkflow{w: w})),
-	})
+	}
+	for name, ops := range more {
+		services[name] = safeOps(ops)
+	}
+	sys, mc, as := adminEnv(t, Config{}, services)
 	sys.Model = m
 	a := workflowapi.Assignment{Run: "run_turn", Step: "reply", Attempt: 1, Owner: turnOwner,
 		Vars: map[string]string{"stream": "str_1", "utterance": "utt_1", "persona": Assistant, dispatchVar: testDispatch(turnOwner, Assistant)}}
-	return sys, w, a
+	return sys, w, a, mc, as
 }
 
 func (w *turnWorld) replies() []string {
@@ -894,7 +914,9 @@ func TestRestartAfterALonghouseCommentFindsIt(t *testing.T) {
 	ctx1, stop := context.WithCancel(context.Background())
 	m := restartModel("update_longhouse_task", `{"task":"tsk_1","comment":"The paint is bought."}`)
 	sys, w, a, l := lhEnv(t, "Note on the gate task that the paint is bought.", m)
-	l.tasks = []lh.Task{{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Paint the gate", Assignees: []lh.MemberID{}}}
+	// The title has no word of the message: the Longhouse context would
+	// mark the turn, and the gate would hold the comment.
+	l.tasks = []lh.Task{{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Fix the fence", Assignees: []lh.MemberID{}}}
 	l.lose = map[string]func(context.Context){"create-comment": loseAnswer(stop)}
 	twoStarts(t, sys, w, a, ctx1)
 	if _, _, comments := l.count(); comments != 1 {
@@ -973,7 +995,8 @@ func TestRestartWithAFullPageOfTasksKeepsTheActionInDoubt(t *testing.T) {
 	m := restartModel("add_longhouse_task", `{"title":"Fix the gate"}`)
 	sys, w, a, l := lhEnv(t, "Add a task to fix the gate.", m)
 	for i := range lhPage {
-		l.tasks = append(l.tasks, lh.Task{TaskId: lh.TaskID(fmt.Sprintf("tsk_old_%d", i)), HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: fmt.Sprintf("Old task %d", i), Assignees: []lh.MemberID{}})
+		// No word of the message: see TestRestartAfterALonghouseCommentFindsIt.
+		l.tasks = append(l.tasks, lh.Task{TaskId: lh.TaskID(fmt.Sprintf("tsk_old_%d", i)), HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: fmt.Sprintf("Old item %d", i), Assignees: []lh.MemberID{}})
 	}
 	l.lose = map[string]func(context.Context){"create-task": loseAnswer(stop)}
 	twoStarts(t, sys, w, a, ctx1)
@@ -1033,7 +1056,9 @@ func TestRestartWithAFullPageOfCommentsKeepsTheActionInDoubt(t *testing.T) {
 	ctx1, stop := context.WithCancel(context.Background())
 	m := restartModel("update_longhouse_task", `{"task":"tsk_1","comment":"The paint is bought."}`)
 	sys, w, a, l := lhEnv(t, "Note on the gate task that the paint is bought.", m)
-	l.tasks = []lh.Task{{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Paint the gate", Assignees: []lh.MemberID{}}}
+	// The title has no word of the message: the Longhouse context would
+	// mark the turn, and the gate would hold the comment.
+	l.tasks = []lh.Task{{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Fix the fence", Assignees: []lh.MemberID{}}}
 	for i := range lhPage {
 		l.comments = append(l.comments, lh.Comment{CommentId: lh.CommentID(fmt.Sprintf("cmt_old_%d", i)), TargetType: "task", TargetId: "tsk_1", MemberId: lhTestMember, Body: fmt.Sprintf("Old comment %d", i)})
 	}
@@ -1108,6 +1133,29 @@ func (c *calWorld) serve(t *testing.T) *httptest.Server {
 			}
 			resp = csilrpc.NewRpcResponseOk("CreateEventReceipt", cal.EncodeCreateEventReceipt(cal.CreateEventReceipt{CalendarId: e.CalendarId,
 				IdempotencyKey: in.IdempotencyKey, EventId: e.EventId, State: "live", Created: !ok, Event: &e}))
+		case "get-event":
+			id, err := cal.DecodeEventGetEventRequest(req.Payload)
+			if err != nil {
+				t.Error(err)
+			}
+			resp = csilrpc.NewRpcResponseTransportError(csilrpc.StatusUnknownServiceOrOp, "no event "+string(id))
+			for _, e := range c.events {
+				if e.EventId == id {
+					resp = csilrpc.NewRpcResponseOk("Event", cal.EncodeEvent(e))
+				}
+			}
+		case "search-events":
+			in, err := cal.DecodeSearchEventsRequest(req.Payload)
+			if err != nil {
+				t.Error(err)
+			}
+			found := cal.EventList{Events: []cal.Event{}}
+			for _, e := range c.events {
+				if strings.Contains(strings.ToLower(e.Title), strings.ToLower(in.Query)) {
+					found.Events = append(found.Events, e)
+				}
+			}
+			resp = csilrpc.NewRpcResponseOk("EventList", cal.EncodeEventList(found))
 		}
 		f := c.lose[req.Op]
 		delete(c.lose, req.Op)

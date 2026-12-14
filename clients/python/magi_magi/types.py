@@ -6544,6 +6544,161 @@ class DismissInjectionDetectionRequest:
 
 
 @dataclass
+class HeldCall:
+    id: str
+    persona: str
+    stream: str
+    tool: str
+    args: Dict[str, str]
+    summary: str
+    marks: List[str]
+    state: str
+    created_ms: int
+    expires_ms: int
+    result: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        if hasattr(self, 'stream') and self.stream is not None:
+            result['stream'] = self.stream
+        if hasattr(self, 'tool') and self.tool is not None:
+            result['tool'] = self.tool
+        if hasattr(self, 'args') and self.args is not None:
+            result['args'] = self.args
+        if hasattr(self, 'summary') and self.summary is not None:
+            result['summary'] = self.summary
+        if hasattr(self, 'marks') and self.marks is not None:
+            result['marks'] = self.marks
+        if hasattr(self, 'state') and self.state is not None:
+            result['state'] = self.state
+        if hasattr(self, 'created_ms') and self.created_ms is not None:
+            result['created_ms'] = self.created_ms
+        if hasattr(self, 'expires_ms') and self.expires_ms is not None:
+            result['expires_ms'] = self.expires_ms
+        if hasattr(self, 'result') and self.result is not None:
+            result['result'] = self.result
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'HeldCall':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), persona=data.get('persona'), stream=data.get('stream'), tool=data.get('tool'), args=data.get('args'), summary=data.get('summary'), marks=data.get('marks'), state=data.get('state'), created_ms=data.get('created_ms'), expires_ms=data.get('expires_ms'), result=data.get('result'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'HeldCall':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ListHeldCallsRequest:
+    persona: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'persona') and self.persona is not None:
+            result['persona'] = self.persona
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ListHeldCallsRequest':
+        """Create instance from dictionary."""
+        return cls(persona=data.get('persona'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ListHeldCallsRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ListHeldCallsResponse:
+    calls: List[HeldCall]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'calls') and self.calls is not None:
+            result['calls'] = [item0.to_dict() for item0 in self.calls]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ListHeldCallsResponse':
+        """Create instance from dictionary."""
+        return cls(calls=(None if data.get('calls') is None else [HeldCall.from_dict(item0) for item0 in data['calls']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ListHeldCallsResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ConfirmHeldCallRequest:
+    id: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ConfirmHeldCallRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ConfirmHeldCallRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class RejectHeldCallRequest:
+    id: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'RejectHeldCallRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'RejectHeldCallRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class RunnerClaimRequest:
     queue: str
     wait_ms: Optional[int] = None

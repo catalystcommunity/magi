@@ -6743,6 +6743,145 @@ def _dismiss_injection_detection_request_from_cbor(data: bytes) -> "DismissInjec
 DismissInjectionDetectionRequest.to_cbor = _dismiss_injection_detection_request_to_cbor
 DismissInjectionDetectionRequest.from_cbor = staticmethod(_dismiss_injection_detection_request_from_cbor)
 
+def _encode_held_call_value(v: "HeldCall") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_m["args"] = v.args
+    csil_m["tool"] = v.tool
+    csil_m["marks"] = v.marks
+    csil_m["state"] = v.state
+    csil_x = v.result
+    if csil_x is not None:
+        csil_m["result"] = csil_x
+    csil_m["stream"] = v.stream
+    csil_m["persona"] = v.persona
+    csil_m["summary"] = v.summary
+    csil_m["created_ms"] = v.created_ms
+    csil_m["expires_ms"] = v.expires_ms
+    return csil_m
+
+def _decode_held_call_value(tree: Any) -> "HeldCall":
+    tree = _csil_expect_map(tree)
+    return HeldCall(
+        id=_csil_expect_text(tree["id"]),
+        persona=_csil_expect_text(tree["persona"]),
+        stream=_csil_expect_text(tree["stream"]),
+        tool=_csil_expect_text(tree["tool"]),
+        args={_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["args"]).items()},
+        summary=_csil_expect_text(tree["summary"]),
+        marks=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["marks"])],
+        state=_csil_expect_text(tree["state"]),
+        created_ms=_csil_expect_uint(tree["created_ms"]),
+        expires_ms=_csil_expect_uint(tree["expires_ms"]),
+        result=(None if tree.get("result") is None else _csil_expect_text(tree["result"])),
+    )
+
+
+def _held_call_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_held_call_value(self))
+
+
+def _held_call_from_cbor(data: bytes) -> "HeldCall":
+    return _decode_held_call_value(cbor_decode(data))
+
+
+HeldCall.to_cbor = _held_call_to_cbor
+HeldCall.from_cbor = staticmethod(_held_call_from_cbor)
+
+def _encode_list_held_calls_request_value(v: "ListHeldCallsRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.persona
+    if csil_x is not None:
+        csil_m["persona"] = csil_x
+    return csil_m
+
+def _decode_list_held_calls_request_value(tree: Any) -> "ListHeldCallsRequest":
+    tree = _csil_expect_map(tree)
+    return ListHeldCallsRequest(
+        persona=(None if tree.get("persona") is None else _csil_expect_text(tree["persona"])),
+    )
+
+
+def _list_held_calls_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_list_held_calls_request_value(self))
+
+
+def _list_held_calls_request_from_cbor(data: bytes) -> "ListHeldCallsRequest":
+    return _decode_list_held_calls_request_value(cbor_decode(data))
+
+
+ListHeldCallsRequest.to_cbor = _list_held_calls_request_to_cbor
+ListHeldCallsRequest.from_cbor = staticmethod(_list_held_calls_request_from_cbor)
+
+def _encode_list_held_calls_response_value(v: "ListHeldCallsResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["calls"] = [_encode_held_call_value(csil_e) for csil_e in v.calls]
+    return csil_m
+
+def _decode_list_held_calls_response_value(tree: Any) -> "ListHeldCallsResponse":
+    tree = _csil_expect_map(tree)
+    return ListHeldCallsResponse(
+        calls=[_decode_held_call_value(csil_e) for csil_e in _csil_expect_array(tree["calls"])],
+    )
+
+
+def _list_held_calls_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_list_held_calls_response_value(self))
+
+
+def _list_held_calls_response_from_cbor(data: bytes) -> "ListHeldCallsResponse":
+    return _decode_list_held_calls_response_value(cbor_decode(data))
+
+
+ListHeldCallsResponse.to_cbor = _list_held_calls_response_to_cbor
+ListHeldCallsResponse.from_cbor = staticmethod(_list_held_calls_response_from_cbor)
+
+def _encode_confirm_held_call_request_value(v: "ConfirmHeldCallRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    return csil_m
+
+def _decode_confirm_held_call_request_value(tree: Any) -> "ConfirmHeldCallRequest":
+    tree = _csil_expect_map(tree)
+    return ConfirmHeldCallRequest(
+        id=_csil_expect_text(tree["id"]),
+    )
+
+
+def _confirm_held_call_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_confirm_held_call_request_value(self))
+
+
+def _confirm_held_call_request_from_cbor(data: bytes) -> "ConfirmHeldCallRequest":
+    return _decode_confirm_held_call_request_value(cbor_decode(data))
+
+
+ConfirmHeldCallRequest.to_cbor = _confirm_held_call_request_to_cbor
+ConfirmHeldCallRequest.from_cbor = staticmethod(_confirm_held_call_request_from_cbor)
+
+def _encode_reject_held_call_request_value(v: "RejectHeldCallRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    return csil_m
+
+def _decode_reject_held_call_request_value(tree: Any) -> "RejectHeldCallRequest":
+    tree = _csil_expect_map(tree)
+    return RejectHeldCallRequest(
+        id=_csil_expect_text(tree["id"]),
+    )
+
+
+def _reject_held_call_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reject_held_call_request_value(self))
+
+
+def _reject_held_call_request_from_cbor(data: bytes) -> "RejectHeldCallRequest":
+    return _decode_reject_held_call_request_value(cbor_decode(data))
+
+
+RejectHeldCallRequest.to_cbor = _reject_held_call_request_to_cbor
+RejectHeldCallRequest.from_cbor = staticmethod(_reject_held_call_request_from_cbor)
+
 def _encode_runner_claim_request_value(v: "RunnerClaimRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["queue"] = v.queue

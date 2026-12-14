@@ -28,6 +28,8 @@ func activityOf(tool string, args map[string]string) string {
 		"query_knowledge": "looking in the notes", "magi_system": "checking the Magi system", "list_runners": "checking the runners", "list_devices": "checking the devices",
 		"investigate":       "asking an apprentice to look into it",
 		"start_code_change": "starting a task", "send_notice": "sending a notice", "quiet_mode": "setting quiet mode", "connect_account": "making a link",
+		"start_task_queue": "working through the tasks of a Longhouse project", "record_event": "recording an event",
+		"decide_task": "deciding on a task", "cancel_task": "cancelling a task", "make_page": "making a page",
 	}
 	w, ok := words[tool]
 	if !ok {

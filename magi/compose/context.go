@@ -22,6 +22,11 @@ func (l conversationLens) v() *string { return &l.persona }
 // are not in recent: matches of its words, with the utterances that they
 // link to and from, so that a match brings its answer or its question.
 func (s *System) relatedContext(ctx context.Context, as conversationLens, utt conversationapi.Utterance, recent []conversationapi.Utterance, now time.Time) string {
+	return describeUtterances(s.relatedUtterances(ctx, as, utt, recent), as.person, now)
+}
+
+// relatedUtterances are the earlier messages of relatedContext.
+func (s *System) relatedUtterances(ctx context.Context, as conversationLens, utt conversationapi.Utterance, recent []conversationapi.Utterance) []conversationapi.Utterance {
 	skip := map[string]bool{}
 	before := utt.CreatedMs
 	for _, u := range recent {
@@ -32,7 +37,7 @@ func (s *System) relatedContext(ctx context.Context, as conversationLens, utt co
 		Person: as.p(), Persona: as.v()})
 	if err != nil {
 		s.Log.Warn("related search", "err", err)
-		return ""
+		return nil
 	}
 	found := map[string]conversationapi.Utterance{}
 	for _, h := range res.Hits {
@@ -56,7 +61,13 @@ func (s *System) relatedContext(ctx context.Context, as conversationLens, utt co
 	if len(list) > 14 {
 		list = list[len(list)-14:]
 	}
-	return describeUtterances(list, as.person, now)
+	return list
+}
+
+// fromOthers is true when a message of us has a person other than person
+// as its author: a member of the household who shared it.
+func fromOthers(us []conversationapi.Utterance, person string) bool {
+	return slices.ContainsFunc(us, func(u conversationapi.Utterance) bool { return u.AuthorKind == "human" && u.Author != person })
 }
 
 // describeUtterances writes one line for each utterance: id, time, who,

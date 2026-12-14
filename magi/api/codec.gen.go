@@ -15322,6 +15322,334 @@ func DecodeDismissInjectionDetectionRequest(csilData []byte) (DismissInjectionDe
 	return csilDecDismissInjectionDetectionRequest(csilRoot)
 }
 
+// csilEncHeldCall builds the canonical CBOR value tree for a HeldCall.
+func csilEncHeldCall(csilV HeldCall, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 11)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	csilEntries = append(csilEntries, cborEntry{cborText("args"), csilE.val(cborEncMap(csilV.Args, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("tool"), cborText(csilV.Tool)})
+	csilEntries = append(csilEntries, cborEntry{cborText("marks"), csilE.val(cborEncArray(csilV.Marks, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	csilEntries = append(csilEntries, cborEntry{cborText("state"), cborText(csilV.State)})
+	if csilV.Result != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("result"), cborText((*csilV.Result))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("stream"), cborText(csilV.Stream)})
+	csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText(csilV.Persona)})
+	csilEntries = append(csilEntries, cborEntry{cborText("summary"), cborText(csilV.Summary)})
+	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
+	csilEntries = append(csilEntries, cborEntry{cborText("expires_ms"), cborUint(csilV.ExpiresMs)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecHeldCall reconstructs a HeldCall from a decoded CBOR value tree.
+func csilDecHeldCall(csilRoot cborValue) (HeldCall, error) {
+	var csilOut HeldCall
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "persona")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "stream")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Stream = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "tool")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Tool = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "args")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) (map[string]string, error) { return cborDecMap(csilV, cborAsText, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Args = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "summary")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Summary = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "marks")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Marks = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "state")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.State = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "created_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CreatedMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "expires_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ExpiresMs = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "result"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Result = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeHeldCall encodes a HeldCall to canonical CSIL CBOR bytes.
+func EncodeHeldCall(csilV HeldCall) ([]byte, error) {
+	return cborEncodeE(csilEncHeldCall(csilV, 0))
+}
+
+// DecodeHeldCall decodes canonical CSIL CBOR bytes into a HeldCall.
+func DecodeHeldCall(csilData []byte) (HeldCall, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero HeldCall
+		return csilZero, csilErr
+	}
+	return csilDecHeldCall(csilRoot)
+}
+
+// csilEncListHeldCallsRequest builds the canonical CBOR value tree for a ListHeldCallsRequest.
+func csilEncListHeldCallsRequest(csilV ListHeldCallsRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	if csilV.Persona != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("persona"), cborText((*csilV.Persona))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecListHeldCallsRequest reconstructs a ListHeldCallsRequest from a decoded CBOR value tree.
+func csilDecListHeldCallsRequest(csilRoot cborValue) (ListHeldCallsRequest, error) {
+	var csilOut ListHeldCallsRequest
+	if csilField, csilOk := cborMapGet(csilRoot, "persona"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Persona = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeListHeldCallsRequest encodes a ListHeldCallsRequest to canonical CSIL CBOR bytes.
+func EncodeListHeldCallsRequest(csilV ListHeldCallsRequest) ([]byte, error) {
+	return cborEncodeE(csilEncListHeldCallsRequest(csilV, 0))
+}
+
+// DecodeListHeldCallsRequest decodes canonical CSIL CBOR bytes into a ListHeldCallsRequest.
+func DecodeListHeldCallsRequest(csilData []byte) (ListHeldCallsRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ListHeldCallsRequest
+		return csilZero, csilErr
+	}
+	return csilDecListHeldCallsRequest(csilRoot)
+}
+
+// csilEncListHeldCallsResponse builds the canonical CBOR value tree for a ListHeldCallsResponse.
+func csilEncListHeldCallsResponse(csilV ListHeldCallsResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("calls"), csilE.val(cborEncArray(csilV.Calls, func(csilElem HeldCall) (cborValue, error) { return csilEncHeldCall(csilElem, csilDepth+1) }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecListHeldCallsResponse reconstructs a ListHeldCallsResponse from a decoded CBOR value tree.
+func csilDecListHeldCallsResponse(csilRoot cborValue) (ListHeldCallsResponse, error) {
+	var csilOut ListHeldCallsResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "calls")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]HeldCall, error) { return cborDecArray(csilV, csilDecHeldCall) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Calls = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeListHeldCallsResponse encodes a ListHeldCallsResponse to canonical CSIL CBOR bytes.
+func EncodeListHeldCallsResponse(csilV ListHeldCallsResponse) ([]byte, error) {
+	return cborEncodeE(csilEncListHeldCallsResponse(csilV, 0))
+}
+
+// DecodeListHeldCallsResponse decodes canonical CSIL CBOR bytes into a ListHeldCallsResponse.
+func DecodeListHeldCallsResponse(csilData []byte) (ListHeldCallsResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ListHeldCallsResponse
+		return csilZero, csilErr
+	}
+	return csilDecListHeldCallsResponse(csilRoot)
+}
+
+// csilEncConfirmHeldCallRequest builds the canonical CBOR value tree for a ConfirmHeldCallRequest.
+func csilEncConfirmHeldCallRequest(csilV ConfirmHeldCallRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	return csilEntries, nil
+}
+
+// csilDecConfirmHeldCallRequest reconstructs a ConfirmHeldCallRequest from a decoded CBOR value tree.
+func csilDecConfirmHeldCallRequest(csilRoot cborValue) (ConfirmHeldCallRequest, error) {
+	var csilOut ConfirmHeldCallRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeConfirmHeldCallRequest encodes a ConfirmHeldCallRequest to canonical CSIL CBOR bytes.
+func EncodeConfirmHeldCallRequest(csilV ConfirmHeldCallRequest) ([]byte, error) {
+	return cborEncodeE(csilEncConfirmHeldCallRequest(csilV, 0))
+}
+
+// DecodeConfirmHeldCallRequest decodes canonical CSIL CBOR bytes into a ConfirmHeldCallRequest.
+func DecodeConfirmHeldCallRequest(csilData []byte) (ConfirmHeldCallRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ConfirmHeldCallRequest
+		return csilZero, csilErr
+	}
+	return csilDecConfirmHeldCallRequest(csilRoot)
+}
+
+// csilEncRejectHeldCallRequest builds the canonical CBOR value tree for a RejectHeldCallRequest.
+func csilEncRejectHeldCallRequest(csilV RejectHeldCallRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	return csilEntries, nil
+}
+
+// csilDecRejectHeldCallRequest reconstructs a RejectHeldCallRequest from a decoded CBOR value tree.
+func csilDecRejectHeldCallRequest(csilRoot cborValue) (RejectHeldCallRequest, error) {
+	var csilOut RejectHeldCallRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeRejectHeldCallRequest encodes a RejectHeldCallRequest to canonical CSIL CBOR bytes.
+func EncodeRejectHeldCallRequest(csilV RejectHeldCallRequest) ([]byte, error) {
+	return cborEncodeE(csilEncRejectHeldCallRequest(csilV, 0))
+}
+
+// DecodeRejectHeldCallRequest decodes canonical CSIL CBOR bytes into a RejectHeldCallRequest.
+func DecodeRejectHeldCallRequest(csilData []byte) (RejectHeldCallRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero RejectHeldCallRequest
+		return csilZero, csilErr
+	}
+	return csilDecRejectHeldCallRequest(csilRoot)
+}
+
 // csilEncRunnerClaimRequest builds the canonical CBOR value tree for a RunnerClaimRequest.
 func csilEncRunnerClaimRequest(csilV RunnerClaimRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

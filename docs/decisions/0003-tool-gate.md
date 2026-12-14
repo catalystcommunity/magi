@@ -12,11 +12,18 @@ order:
 2. Parse the arguments. Refuse arguments that are not valid.
 3. Check the authority: the principal of the turn, the grants, and the
    limits of the place.
-4. Run the handler.
-5. Limit the size of the result.
-6. Put the result in the fence for untrusted text. This includes error
+4. Hold a call that text of other people or systems can have caused
+   (`toolRule.held`). The call does not run. It waits for a confirmation
+   of the person in the Magi app (`magi/compose/heldcall.go`,
+   docs/prompt-injection.md).
+5. Run the handler.
+6. Limit the size of the result.
+7. Mark the turn after a result that can have text of others
+   (`toolRule.untrusted`).
+8. Put the result in the fence for untrusted text. This includes error
    text.
-7. Record the call: tool, principal, result or refusal, duration.
+9. Record the call: tool, principal, result or refusal, held call,
+   duration.
 
 A refusal has three parts (record 0005).
 

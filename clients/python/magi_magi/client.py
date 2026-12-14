@@ -355,6 +355,18 @@ class MagiClient:
         """dismiss-injection-detection"""
         return InjectionDetection.from_cbor(self._transport.call("MagiService", "dismiss-injection-detection", req.to_cbor()))
 
+    def list_held_calls(self, req: ListHeldCallsRequest) -> ListHeldCallsResponse:
+        """list-held-calls"""
+        return ListHeldCallsResponse.from_cbor(self._transport.call("MagiService", "list-held-calls", req.to_cbor()))
+
+    def confirm_held_call(self, req: ConfirmHeldCallRequest) -> HeldCall:
+        """confirm-held-call"""
+        return HeldCall.from_cbor(self._transport.call("MagiService", "confirm-held-call", req.to_cbor()))
+
+    def reject_held_call(self, req: RejectHeldCallRequest) -> HeldCall:
+        """reject-held-call"""
+        return HeldCall.from_cbor(self._transport.call("MagiService", "reject-held-call", req.to_cbor()))
+
     def connect(self, req: ConnectRequest) -> ConnectResponse:
         """connect"""
         return ConnectResponse.from_cbor(self._transport.call("MagiService", "connect", req.to_cbor()))

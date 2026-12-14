@@ -334,6 +334,16 @@ button.about:hover { color: var(--harbor); }
 .feed-title { font-size: 1rem; margin: 0.2rem 0 0; }
 .feed-text { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Held calls: what a persona wants to do after it read text of others. They
+   wait above the conversation for a confirm or a reject of the person. */
+.held { max-width: 52rem; width: 100%; margin: 0 auto; padding: 0 1.5rem 0.75rem; display: grid; gap: 0.5rem; max-height: 40vh; overflow-y: auto; }
+.held-call { background: var(--peach); border: 1px solid var(--line); border-left: 6px solid var(--apricot); border-radius: 14px; padding: 0.6rem 0.85rem; }
+.held-head { margin: 0; font-weight: 600; }
+.held-tool { margin: 0.25rem 0 0; font-size: 0.85rem; }
+.held-summary { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.held-until { margin: 0.25rem 0 0; font-size: 0.85rem; }
+.held-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+
 /* --- Phones --- */
 @media (max-width: 760px) {
   .tray { top: calc(6.5rem + var(--pages-height, 0px)); bottom: auto; right: 1rem;
@@ -355,6 +365,7 @@ button.about:hover { color: var(--harbor); }
   .stream-head .orb.large { width: 40px; height: 40px; }
   .stream-name { font-size: 1.3rem; }
   .scroller { padding: 0.5rem 1rem 1rem; }
+  .held { padding: 0 1rem 0.5rem; }
   .composer { padding: 0.5rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); }
   .composer .mic, .composer .send { padding: 0 0.85rem; }
   .talk { grid-template-columns: 1fr; position: relative; }

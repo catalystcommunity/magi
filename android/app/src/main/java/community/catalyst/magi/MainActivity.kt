@@ -39,6 +39,7 @@ import community.catalyst.magi.client.identity.PollLoginRequest
 import community.catalyst.magi.client.identity.RefreshRequest
 import community.catalyst.magi.client.magi.ActivityRequest
 import community.catalyst.magi.client.magi.CancelTaskRequest
+import community.catalyst.magi.client.magi.ConfirmHeldCallRequest
 import community.catalyst.magi.client.magi.DecideEgressReviewRequest
 import community.catalyst.magi.client.magi.DecideRequest
 import community.catalyst.magi.client.magi.EgressReview
@@ -46,9 +47,11 @@ import community.catalyst.magi.client.magi.GetAccessRequest
 import community.catalyst.magi.client.magi.GetAttentionRequest
 import community.catalyst.magi.client.magi.GetAudioRequest
 import community.catalyst.magi.client.magi.GetTaskDiffRequest
+import community.catalyst.magi.client.magi.HeldCall
 import community.catalyst.magi.client.magi.PutAttentionRequest
 import community.catalyst.magi.client.magi.AnswerReviewRequest
 import community.catalyst.magi.client.magi.ListEgressReviewsRequest
+import community.catalyst.magi.client.magi.ListHeldCallsRequest
 import community.catalyst.magi.client.magi.ListLinksRequest
 import community.catalyst.magi.client.magi.ListNoticesRequest
 import community.catalyst.magi.client.magi.ListPersonasRequest
@@ -61,6 +64,7 @@ import community.catalyst.magi.client.magi.Message
 import community.catalyst.magi.client.magi.MessageLink
 import community.catalyst.magi.client.magi.PersonaInfo
 import community.catalyst.magi.client.magi.ReadRequest
+import community.catalyst.magi.client.magi.RejectHeldCallRequest
 import community.catalyst.magi.client.magi.ReviewItem
 import community.catalyst.magi.client.magi.SayRequest
 import community.catalyst.magi.client.magi.SetVisibilityRequest
@@ -128,6 +132,8 @@ class MainActivity : Activity() {
     private val backCallback: Any? =
         if (Build.VERSION.SDK_INT >= 33) android.window.OnBackInvokedCallback { back?.let { readGen++; it() } } else null
     private var noticeBar: LinearLayout? = null
+    /** The held calls of the persona on the screen, above the conversation. */
+    private var heldBar: LinearLayout? = null
     private val work = Executors.newCachedThreadPool()
 
     internal var persona = "persona:magi"
@@ -633,6 +639,8 @@ class MainActivity : Activity() {
         noticeViews.clear()
         allNotices = false
         moreNotices = null
+        val held0 = ui.column().apply { setPadding(ui.dp(10), 0, ui.dp(10), 0) }
+        heldBar = held0
         val root = ui.column().apply {
             addView(topBar(personaName(persona), avatar = true))
             addView(HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false; addView(personaRow) })
@@ -643,6 +651,13 @@ class MainActivity : Activity() {
                     super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST))
                 }
             }.apply { addView(bar0) })
+            // The held calls wait for the person above the conversation; at most a third of the page.
+            addView(object : ScrollView(this@MainActivity) {
+                override fun onMeasure(w: Int, h: Int) {
+                    val max = resources.displayMetrics.heightPixels / 3
+                    super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST))
+                }
+            }.apply { addView(held0) })
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(workingWrap)
             addView(status)
@@ -679,7 +694,56 @@ class MainActivity : Activity() {
                 follow(gen)
                 talkView.talkChanged()
             }
+            loadHeld(gen)
         }
+    }
+
+    /**
+     * Reads the open held calls of the persona on the screen and shows them
+     * above the conversation, each with Confirm and Reject. Worker thread.
+     */
+    private fun loadHeld(gen: Int) {
+        val calls = try {
+            Held.of(client().magi.listHeldCalls(ListHeldCallsRequest(persona = persona)).calls, persona)
+        } catch (_: Exception) {
+            // The conversation works without them; the next message reads them again.
+            return
+        }
+        runOnUiThread {
+            val bar = heldBar ?: return@runOnUiThread
+            if (gen != readGen) return@runOnUiThread
+            bar.removeAllViews()
+            calls.forEach { bar.addView(heldView(it, gen)) }
+        }
+    }
+
+    /** A held call: who wants it and why it waits, the tool, the call in short, and the buttons. */
+    private fun heldView(c: HeldCall, gen: Int): View {
+        val box = ui.card(
+            ui.text(Held.head(c, personaName(c.persona)), 14f, bold = true),
+            ui.text(Held.tool(c), 12f, ui.p.muted).apply { setTextIsSelectable(true); setPadding(0, ui.dp(4), 0, 0) },
+            ui.text(c.summary, 14f).apply { setTextIsSelectable(true); setPadding(0, ui.dp(4), 0, 0) },
+            ui.text("Waits until ${day(c.expiresMs)}.", 12f, ui.p.muted).apply { setPadding(0, ui.dp(4), 0, 0) },
+        )
+        box.background = ui.shape(ui.p.notice, 14)
+        val status = chatStatus
+        // The request goes with the token of the person. A refusal (the call
+        // expired, or another device confirmed it) shows in the status line.
+        fun decide(confirm: Boolean) = background(status) {
+            try {
+                if (confirm) client().magi.confirmHeldCall(ConfirmHeldCallRequest(id = c.id))
+                else client().magi.rejectHeldCall(RejectHeldCallRequest(id = c.id))
+            } finally {
+                loadHeld(gen)
+            }
+        }
+        val row = ui.row()
+        row.addView(ui.button(Held.CONFIRM, Kind.PRIMARY) { decide(true) })
+        row.addView(ui.gap(8))
+        row.addView(ui.button(Held.REJECT, Kind.TONAL) { decide(false) })
+        box.addView(ui.gap(10))
+        box.addView(actions(row))
+        return box
     }
 
     /** Reads the personas. Worker thread. */
@@ -869,6 +933,8 @@ class MainActivity : Activity() {
                     if (r.messages.isNotEmpty()) {
                         lastSeq = r.messages.last().seq
                         runOnUiThread { if (gen == readGen) r.messages.forEach { show(it, true) } }
+                        // A reply can say that a call waits for the person.
+                        if (r.messages.any { it.authorKind == "persona" }) loadHeld(gen)
                     }
                 } catch (e: Exception) {
                     if (e is RpcException && e.code == 401) {

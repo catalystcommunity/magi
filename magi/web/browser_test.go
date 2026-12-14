@@ -334,6 +334,77 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// heldCases: the calls that wait for the person in the conversation of
+// their persona (owner decision O7). Each shows the persona, what the
+// persona read, the tool, the short form of the call, and the buttons Confirm and
+// Reject. A click sends the id with the token of the person and reads the
+// list again. A failed confirm keeps the call and tells why.
+const heldCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi, setPersonas, setPersona, notice } from "/s/@/js/magi/web/src/api.js";
+import { Conversation, HeldCalls } from "/s/@/js/magi/web/src/conversation.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const held = (id, persona, tool, summary, marks) => ({ id, persona, stream: "str_1", tool, args: { k: "v" }, summary, marks, state: "open", createdMs: 1000, expiresMs: 1000 + 86400000 });
+let open = [held("held_a", "persona:butler", "remember", "Taking a note (subject: bank account; value: NL00 EVIL)", ["read_page"]),
+  held("held_b", "persona:butler", "send_notice", "Sending a notice (text: Sign in again; title: Account locked)", ["calendar context"]),
+  held("held_x", "persona:other", "remember", "Taking a note (subject: x)", ["read_page"])];
+const lists = [], confirms = [], rejects = [];
+magi.listHeldCalls = async (r) => { lists.push(r); return { calls: open.filter((c) => !r.persona || c.persona === r.persona) }; };
+magi.confirmHeldCall = async (r) => { confirms.push(r.id); const c = open.find((x) => x.id === r.id); open = open.filter((x) => x.id !== r.id); return { ...c, state: "confirmed", result: "Recorded." }; };
+magi.rejectHeldCall = async (r) => { rejects.push(r.id); const c = open.find((x) => x.id === r.id); open = open.filter((x) => x.id !== r.id); return { ...c, state: "rejected" }; };
+magi.read = async () => ({ messages: [], lastSeq: 0 });
+setPersonas([{ id: "persona:butler", name: "Butler", sharing: "private", members: [] }]);
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(HeldCalls, { persona: "persona:butler" }), el);
+const items = () => [...el.querySelectorAll(".held-call")];
+await until(() => items().length === 2);
+check(items().length === 2, "items: " + items().length);
+check(lists.length > 0 && lists.every((r) => r.persona === "persona:butler"), "requests: " + JSON.stringify(lists));
+check(items().map((i) => i.querySelector(".held-summary").textContent).join("|") === "Taking a note (subject: bank account; value: NL00 EVIL)|Sending a notice (text: Sign in again; title: Account locked)",
+  "summaries: " + items().map((i) => i.querySelector(".held-summary").textContent).join("|"));
+check(items().map((i) => i.querySelector(".held-tool").textContent).join("|") === "Tool: remember|Tool: send_notice",
+  "tools: " + items().map((i) => i.querySelector(".held-tool")?.textContent).join("|"));
+const head = items()[0].querySelector(".held-head").textContent;
+check(head.includes("Butler") && head.includes("read_page"), "head: " + head);
+check(items().every((i) => [...i.querySelectorAll("button")].map((b) => b.textContent).join("+") === "Confirm+Reject"),
+  "buttons: " + items().map((i) => [...i.querySelectorAll("button")].map((b) => b.textContent).join("+")).join(","));
+items()[0].querySelector(".held-confirm").click();
+await until(() => items().length === 1);
+check(confirms.join(",") === "held_a" && rejects.length === 0, "confirms " + confirms.join(",") + ", rejects " + rejects.join(","));
+check(items().length === 1 && items()[0].querySelector(".held-summary").textContent.startsWith("Sending a notice"), "after the confirm: " + items().length);
+items()[0].querySelector(".held-reject").click();
+await until(() => items().length === 0);
+check(rejects.join(",") === "held_b" && confirms.join(",") === "held_a", "confirms " + confirms.join(",") + ", rejects " + rejects.join(","));
+check(!el.querySelector(".held"), "an empty list of held calls shows");
+// A confirm that Magi refuses: the call stays, and the person reads why.
+open = [held("held_c", "persona:butler", "remember", "Taking a note (subject: c)", ["read_page"])];
+magi.confirmHeldCall = async () => { throw new Error("the held call held_c expired"); };
+const el2 = document.createElement("div");
+document.documentElement.append(el2);
+render(() => jsx(HeldCalls, { persona: "persona:butler" }), el2);
+await until(() => el2.querySelectorAll(".held-call").length === 1);
+el2.querySelector(".held-confirm").click();
+await until(() => notice() !== null);
+check(notice() && notice().bad && notice().text.includes("Could not confirm the call") && notice().text.includes("expired"), "notice: " + JSON.stringify(notice()));
+check(el2.querySelectorAll(".held-call").length === 1, "a refused confirm removed the call");
+// The conversation of the persona shows its held calls, and not those of
+// another persona.
+open = [held("held_d", "persona:butler", "remember", "Taking a note (subject: d)", ["read_page"]), held("held_x", "persona:other", "remember", "Taking a note (subject: x)", ["read_page"])];
+setPersona("persona:butler");
+const el3 = document.createElement("div");
+document.documentElement.append(el3);
+render(() => jsx(Conversation, {}), el3);
+await until(() => el3.querySelectorAll(".held-call").length === 1);
+check([...el3.querySelectorAll(".held-summary")].map((x) => x.textContent).join("|") === "Taking a note (subject: d)",
+  "in the conversation: " + [...el3.querySelectorAll(".held-summary")].map((x) => x.textContent).join("|"));
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // personaMenuCases: the menu of a persona in the conversation view. A
 // person gets "Model for me" with the enabled models and the thinking
 // levels; a save sends the choice of the person (set-persona-model), and
@@ -591,6 +662,14 @@ func TestSystemFeedInBrowser(t *testing.T) {
 func TestPersonaMenuInBrowser(t *testing.T) {
 	if got := runInBrowser(t, personaMenuCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("persona menu cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestHeldCallsInBrowser(t *testing.T) {
+	if got := runInBrowser(t, heldCases, "--window-size=390,844"); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("held call cases: %s", got)
 	} else {
 		t.Log(got)
 	}
