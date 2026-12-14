@@ -203,6 +203,63 @@ func TestNewConfigGivesTheSandboxTheBrowserOfTheRunnerTools(t *testing.T) {
 	}
 }
 
+// The checker and each outside worker get the browser of the sandbox:
+// MAGI_TEST_BROWSER and TOOLS/browser in their view. Without it, their
+// browser tests take the Chrome of /opt, which stops at its start in the
+// sandbox of a coding agent. A worker with its own MAGI_TEST_BROWSER keeps
+// it, and a runner with no browser gives none.
+func TestCheckerAndWorkersGetTheBrowserOfTheSandbox(t *testing.T) {
+	home := t.TempDir()
+	tools := fakeTools(t, home, true, "go")
+	link := fakeBrowser(t, tools)
+	write := func(home string) string {
+		t.Helper()
+		path, _ := newRunnerConfig(t, home)
+		var raw map[string]any
+		b, _ := os.ReadFile(path)
+		json.Unmarshal(b, &raw)
+		raw["checker"] = map[string]any{"command": []string{"claude", "-p"}, "env": map[string]string{"PATH": "/opt/agent/bin:/usr/bin:/bin"}}
+		raw["workers"] = map[string]any{
+			"agent": map[string]any{"command": []string{"agent"}, "read_only": []string{"/opt/agent"}},
+			"own":   map[string]any{"command": []string{"own"}, "env": map[string]string{"MAGI_TEST_BROWSER": "/usr/bin/chromium"}},
+		}
+		b, _ = json.Marshal(raw)
+		os.WriteFile(path, b, 0o600)
+		return path
+	}
+	c, err := LoadConfig(write(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(tools, "browser")
+	for name, a := range map[string]AgentCommand{"checker": c.Checker, "worker": c.Workers["agent"].AgentCommand} {
+		if a.Env["MAGI_TEST_BROWSER"] != link || !slices.Contains(a.ReadOnly, dir) {
+			t.Fatalf("%s: env %v, read_only %v", name, a.Env, a.ReadOnly)
+		}
+		env, err := checkerEnv(home, a.Env, nil)
+		if err != nil || !slices.Contains(env, "MAGI_TEST_BROWSER="+link) {
+			t.Fatalf("%s: the environment of the command %v %v", name, env, err)
+		}
+	}
+	if a := c.Workers["agent"]; !slices.Contains(a.ReadOnly, "/opt/agent") {
+		t.Fatalf("the worker lost its read_only: %v", a.ReadOnly)
+	}
+	if own := c.Workers["own"]; own.Env["MAGI_TEST_BROWSER"] != "/usr/bin/chromium" || slices.Contains(own.ReadOnly, dir) {
+		t.Fatalf("a worker with its own MAGI_TEST_BROWSER: %+v", own.AgentCommand)
+	}
+	if c.Planner.Env["MAGI_TEST_BROWSER"] != "" {
+		t.Fatalf("no planner, but env %v", c.Planner.Env)
+	}
+
+	c, err = LoadConfig(write(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, ok := c.Checker.Env["MAGI_TEST_BROWSER"]; ok || len(c.Checker.ReadOnly) != 0 {
+		t.Fatalf("no runner tools, but the checker has the browser %q, read_only %v", b, c.Checker.ReadOnly)
+	}
+}
+
 // A configuration that exists gets MAGI_TEST_BROWSER when the browser of the
 // runner tools is in one of its read-only directories: TOOLS/browser or
 // TOOLS. A browser that the sandbox cannot see, a link to no file, and a

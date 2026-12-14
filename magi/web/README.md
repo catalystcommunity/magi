@@ -63,7 +63,10 @@ Without the Solid compiler, a reactive value must be a function:
   It also tests the voice activity detector (`src/vad.ts`) and the whole
   hands-free microphone path (`src/listen.ts`, `src/capture-worklet.ts`)
   with the fake microphone of Chromium. The page sends its result to the
-  test server.
+  test server. When no result comes, or the browser stops first, the
+  failure shows the last output of the browser, the console messages and
+  the errors of the page, and the last requests to the test server with
+  their status.
 
 ## Design
 
