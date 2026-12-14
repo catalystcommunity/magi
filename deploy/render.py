@@ -458,7 +458,9 @@ def render(img, v):
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
         {"name": "MAGI_ENV_IMAGE", "value": v["ENV_IMAGE"]},
         # RUNNER: the default runner for code changes (RunnerService).
-        # PUBLISHER: the runner that pushes; default: one that can.
+        # PUBLISHER: the runner that pushes; default: one that can. A
+        # runner pushes and builds releases only with the scope
+        # magi:publish on its token (magi/README.md, "Runners").
         # ADMINS: user subjects that can make operator calls.
         # LEXICON_EDITORS: user subjects that can change the household
         # lexicon; empty means ADMINS.

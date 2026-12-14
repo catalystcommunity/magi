@@ -574,7 +574,16 @@ func (r *Runner) Run(ctx context.Context) error {
 	old, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json"))
 	r.keepOldCopies(ctx, old)
 	go r.giveBackOld(ctx, old)
+	// Magi refuses the publish queue to a runner without the scope, so
+	// that loop would only fail. A new token takes effect at the next start.
+	approved := r.approved()
+	if !approved {
+		r.Log.Warn(notApprovedLine)
+	}
 	for _, step := range Steps {
+		if step == "publish" && !approved {
+			continue
+		}
 		for range r.loopsOf(step) {
 			r.loops.Add(1)
 			go func() {

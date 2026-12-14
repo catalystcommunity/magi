@@ -248,7 +248,7 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: static.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	put := func(body []byte) string {
-		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body})
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body, Labels: approvedBuild("r")})
 		if err != nil {
 			t.Fatal(err)
 		}

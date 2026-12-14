@@ -296,7 +296,7 @@ func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 		s.Board = evalBoard{*c.Project}
 	}
 	if len(c.Repos) > 0 {
-		info := magiapi.RunnerInfo{Name: s.Cfg.Runner, Version: "eval", Os: "linux", Arch: "amd64", Repos: []string{"magi"}, Publishes: []string{"magi"},
+		info := magiapi.RunnerInfo{Name: s.Cfg.Runner, Version: "eval", Os: "linux", Arch: "amd64", Repos: []string{"magi"}, Publishes: []string{"magi"}, CanPublish: true,
 			SeenMs: uint64(time.Now().UnixMilli())}
 		for _, r := range c.Repos {
 			info.Repos, info.Publishes = append(info.Repos, r.Name), append(info.Publishes, r.Name)

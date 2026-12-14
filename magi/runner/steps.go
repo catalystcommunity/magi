@@ -1465,7 +1465,9 @@ git rev-parse HEAD`, repo.DefaultBranch, shellQuote(head), candidate(a.Run), she
 		return Result{}, fmt.Errorf("upload merge: %w", err)
 	}
 	out["merge.bundle"] = md.Digest
-	if repo.Build {
+	if repo.Build && !r.approved() {
+		r.note(ctx, st, "No release build of the merged change: "+notApprovedLine+".")
+	} else if repo.Build {
 		if failed, err := r.buildRelease(ctx, a, env, workdir, commit, "the merged change", "Nothing was released or published.", st, out); failed != nil || err != nil {
 			return deref(failed), err
 		}
@@ -1571,6 +1573,10 @@ func (r *Runner) rebuild(ctx context.Context, a magiapi.RunnerAssignment, st mag
 		return Result{}, err
 	}
 	if !repo.Build {
+		return Result{Outcome: "skipped"}, nil
+	}
+	if !r.approved() {
+		r.note(ctx, st, "No release build of the newest "+repo.DefaultBranch+": "+notApprovedLine+".")
 		return Result{Outcome: "skipped"}, nil
 	}
 	commit, dir, err := r.checkoutDefault(ctx, env, workdir, name, repo.DefaultBranch)

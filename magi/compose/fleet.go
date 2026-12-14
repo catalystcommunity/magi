@@ -335,7 +335,10 @@ func (s *System) runnerNames() string {
 
 // chooseRunners picks the runner that works on a change and the runner
 // that publishes it. An explicit runner must be connected and have the
-// repository.
+// repository. The publisher must be approved: its token has the scope
+// ScopePublish. The Publishes list of a runner tells only that its
+// configuration can push the repository; a runner reports it, so it does
+// not approve the runner.
 func (s *System) chooseRunners(runner, repo string) (string, string, error) {
 	runner, err := s.chooseRunner(runner, repo)
 	if err != nil {
@@ -344,21 +347,28 @@ func (s *System) chooseRunners(runner, repo string) (string, string, error) {
 	if runner == "" {
 		return "", "", nil
 	}
+	can := func(r magiapi.RunnerInfo) bool { return r.CanPublish && slices.Contains(r.Publishes, repo) }
 	publisher := s.Cfg.Publisher
-	if publisher == "" {
-		if info, ok := s.fleet.get(runner); !ok || slices.Contains(info.Publishes, repo) {
-			publisher = runner
-		} else {
-			for _, r := range s.fleet.connected() {
-				if slices.Contains(r.Publishes, repo) {
-					publisher = r.Name
-					break
-				}
+	if publisher != "" {
+		if info, ok := s.fleet.get(publisher); ok && !info.CanPublish {
+			return "", "", rpc.Invalid("the publisher %s (PUBLISHER) cannot publish %s: its token has no scope %s", publisher, repo, ScopePublish)
+		}
+	} else if info, ok := s.fleet.get(runner); !ok || can(info) {
+		// A runner that is not connected now can be back when the step
+		// starts. Magi does not know its token yet: Claim refuses the
+		// publish step to a runner without ScopePublish.
+		publisher = runner
+	} else {
+		for _, r := range s.fleet.connected() {
+			if can(r) {
+				publisher = r.Name
+				break
 			}
 		}
 	}
 	if publisher == "" {
-		return "", "", rpc.Invalid("no connected runner can publish %s (connected: %s)", repo, s.runnerNames())
+		return "", "", rpc.Invalid("no connected runner can publish %s: a publisher has \"publish\": true for the repository and a token with the scope %s (connected: %s)",
+			repo, ScopePublish, s.runnerNames())
 	}
 	return runner, publisher, nil
 }

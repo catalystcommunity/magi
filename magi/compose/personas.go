@@ -899,8 +899,13 @@ func describeRunners(rs []magiapi.RunnerInfo, started, now time.Time) string {
 		if len(r.Repos) > 0 {
 			var repos []string
 			for _, name := range r.Repos {
-				if slices.Contains(r.Publishes, name) {
+				switch {
+				case slices.Contains(r.Publishes, name) && r.CanPublish:
 					name += " (publishes)"
+				case slices.Contains(r.Publishes, name):
+					// The configuration can push, but Magi does not approve
+					// the runner: no release builds, no publish step.
+					name += " (cannot publish: its token has no scope " + ScopePublish + ")"
 				}
 				repos = append(repos, name)
 			}

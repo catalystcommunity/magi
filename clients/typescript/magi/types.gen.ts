@@ -1181,6 +1181,10 @@ export interface RepoFacts {
  * runs. update_error tells why the last update was rolled back. status
  * tells why the runner waits, for example "update waiting: 2 runs in
  * flight".
+ * publishes: the repositories that the configuration of the runner can
+ * push. can_publish: the token of the runner has the scope
+ * "magi:publish". Only then does the runner do release builds and the
+ * publish step. Magi reads it from the token, not from the runner.
  */
 export interface RunnerInfo {
   name: string;
@@ -1189,6 +1193,7 @@ export interface RunnerInfo {
   arch: string;
   repos: string[];
   publishes: string[];
+  canPublish: boolean;
   busy: boolean;
   seenMs: number;
   updateError?: string;
@@ -2031,7 +2036,9 @@ export interface DismissInjectionDetectionRequest {
  * A runner never listens on the network. A runner token has the scope
  * "magi:runner" and the subject "runner:<name>". The runner can claim only
  * from queues that start with "runner.<name>.", and can act only on a step
- * that it holds a claim for.
+ * that it holds a claim for. The publish queue, a release artifact (kind
+ * "build", "app-build", or "<program>-package-build"), and outputs that
+ * name one need the scope "magi:publish" too.
  */
 export interface RunnerClaimRequest {
   queue: string;

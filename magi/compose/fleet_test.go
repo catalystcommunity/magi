@@ -25,7 +25,7 @@ import (
 func TestChooseRunners(t *testing.T) {
 	s := &System{Cfg: Config{Runner: "studio"}}
 	now := uint64(time.Now().UnixMilli())
-	s.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi"}, Publishes: []string{"magi"}, SeenMs: now})
+	s.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi"}, Publishes: []string{"magi"}, CanPublish: true, SeenMs: now})
 	s.fleet.seen(magiapi.RunnerInfo{Name: "pi", Repos: []string{"magi"}, Publishes: []string{}, SeenMs: now})
 	s.fleet.seen(magiapi.RunnerInfo{Name: "gone", Repos: []string{"magi"}, SeenMs: now - uint64(time.Hour.Milliseconds())})
 	cases := []struct{ runner, repo, wantRunner, wantPub, err string }{
@@ -56,6 +56,30 @@ func TestChooseRunners(t *testing.T) {
 	s.Cfg.Publisher = "studio"
 	if _, p, _ := s.chooseRunners("pi", "magi"); p != "studio" {
 		t.Fatalf("publisher = %s", p)
+	}
+	// A runner that says that it publishes, with a token that has no scope
+	// magi:publish, is not a publisher: the default runner does the work,
+	// and the approved runner publishes.
+	s3 := &System{Cfg: Config{Runner: "laptop"}}
+	s3.fleet.seen(magiapi.RunnerInfo{Name: "laptop", Repos: []string{"magi"}, Publishes: []string{"magi"}, SeenMs: now})
+	if _, _, err := s3.chooseRunners("", "magi"); err == nil || !strings.Contains(err.Error(), "scope magi:publish") {
+		t.Fatalf("an unapproved runner publishes: %v", err)
+	}
+	s3.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi"}, Publishes: []string{"magi"}, CanPublish: true, SeenMs: now})
+	if r, p, err := s3.chooseRunners("", "magi"); err != nil || r != "laptop" || p != "studio" {
+		t.Fatalf("with an approved runner: %s, %s, %v", r, p, err)
+	}
+	// An approved runner that cannot push the repository is no publisher.
+	s4 := &System{Cfg: Config{Runner: "pi"}}
+	s4.fleet.seen(magiapi.RunnerInfo{Name: "pi", Repos: []string{"magi"}, Publishes: []string{}, CanPublish: true, SeenMs: now})
+	if _, _, err := s4.chooseRunners("", "magi"); err == nil {
+		t.Fatal("a runner without publish for the repository publishes")
+	}
+	// PUBLISHER that is connected without the scope: the task does not
+	// start.
+	s3.Cfg.Publisher = "laptop"
+	if _, _, err := s3.chooseRunners("", "magi"); err == nil || !strings.Contains(err.Error(), "PUBLISHER") {
+		t.Fatalf("an unapproved PUBLISHER: %v", err)
 	}
 }
 
@@ -330,7 +354,7 @@ func TestReleaseKeepsANewerRelease(t *testing.T) {
 	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	ctx := sys.AsService(context.Background())
-	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server of the task")})
+	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server of the task"), Labels: approvedBuild("r")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1118,6 +1118,8 @@ data class RunnerInfo(
     val arch: String,
     val repos: List<String>,
     val publishes: List<String>,
+    // wire key: can_publish
+    val canPublish: Boolean,
     val busy: Boolean,
     // wire key: seen_ms
     val seenMs: ULong,

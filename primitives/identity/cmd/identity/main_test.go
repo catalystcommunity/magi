@@ -116,6 +116,9 @@ func TestMintTTLCap(t *testing.T) {
 		why     string
 	}{
 		{"runner:x", []string{"magi:runner"}, 720 * time.Hour, "the machine subject runner:x"},
+		// An approved runner (magi/README.md, "Runners"): magi:publish is
+		// not a strong scope.
+		{"runner:x", []string{"magi:runner", "magi:publish"}, 720 * time.Hour, "the machine subject runner:x"},
 		{"inference:y", []string{"inference:host"}, 720 * time.Hour, "the machine subject inference:y"},
 		{"runner:x", []string{"magi:runner", "magi:operate"}, 168 * time.Hour, `the strong scope "magi:operate"`},
 		{"inference:y", []string{"x:admin"}, 168 * time.Hour, `the strong scope "x:admin"`},

@@ -245,7 +245,7 @@ func TestRetriedReleaseRunsAgain(t *testing.T) {
 	sys.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
-	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server")})
+	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server"), Labels: approvedBuild("r1")})
 	if err != nil {
 		t.Fatal(err)
 	}

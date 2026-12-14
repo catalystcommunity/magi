@@ -292,7 +292,7 @@ func TestTaskQueueTitleRule(t *testing.T) {
 	}
 	sys, _, wf, _, q := queueEnv(t, m, queueItem{ID: "t1", Title: "Wider cards"})
 	sys.Cfg.Runner = "studio"
-	sys.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi", "widgets"},
+	sys.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi", "widgets"}, CanPublish: true,
 		RepoFacts: []magiapi.RepoFacts{widgetsFacts()}, SeenMs: uint64(time.Now().UnixMilli())})
 	queueStep(t, sys, q, "next")
 	if o := queueStep(t, sys, q, "start"); o != "started" || m.calls != 2 {
@@ -313,7 +313,7 @@ func TestTaskQueueTitleRule(t *testing.T) {
 	m.calls = 0
 	sys, _, _, _, q = queueEnv(t, m, queueItem{ID: "t1", Title: "Wider cards"})
 	sys.Cfg.Runner = "studio"
-	sys.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi", "widgets"},
+	sys.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi", "widgets"}, CanPublish: true,
 		RepoFacts: []magiapi.RepoFacts{widgetsFacts()}, SeenMs: uint64(time.Now().UnixMilli())})
 	queueStep(t, sys, q, "next")
 	if o := queueStep(t, sys, q, "start"); o != "failed" || !strings.Contains(q.Vars["queue.why"], "the code change did not start") {

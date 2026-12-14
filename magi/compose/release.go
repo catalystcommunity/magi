@@ -120,6 +120,11 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		if err != nil {
 			return Result{}, fmt.Errorf("read build %s: %w", d, err)
 		}
+		if why := unapprovedBuild(got.Artifact); why != "" {
+			msg := "I did not release this change: the build of magi-server " + why + " Nothing was released or published."
+			s.report(ctx, a, "normal", "Release failed", msg)
+			return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
+		}
 		// The merge step built this binary. The release can come much
 		// later (the gate of a pull request). A release of Magi that
 		// succeeded after the build has code that this build does not
@@ -185,6 +190,17 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	}
 	s.post(ctx, a, fmt.Sprintf("I built the merged change and started release %s. If the new version fails its health check, the controller rolls it back.", rel.Id))
 	return s.waitRelease(ctx, a, rel.Id, note)
+}
+
+// unapprovedBuild tells why a runner build must not be released, or ""
+// when it can be. Runners.PutArtifact stores a release artifact only from
+// a runner with ScopePublish and labels it; this check holds also when a
+// run variable names another artifact.
+func unapprovedBuild(a artifactsapi.Artifact) string {
+	if a.Labels["kind"] != "build" || a.Labels[labelApproved] == "" {
+		return fmt.Sprintf("(%s) is not a release build of a runner with the scope %s.", a.Digest, ScopePublish)
+	}
+	return ""
 }
 
 // releasesAt tells if a change with the gate releases at the step: at
@@ -464,6 +480,9 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["build.service."+n]})
 		if err != nil {
 			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
+		}
+		if why := unapprovedBuild(got.Artifact); why != "" {
+			return nil, "the build of " + n + " " + why, nil
 		}
 		bodies[n] = got.Body
 	}
