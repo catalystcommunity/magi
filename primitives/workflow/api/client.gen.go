@@ -198,3 +198,16 @@ func (c *WorkflowClient) Cancel(ctx context.Context, req CancelRequest) (Run, er
 	}
 	return DecodeRun(csilResp)
 }
+
+func (c *WorkflowClient) Reopen(ctx context.Context, req ReopenRequest) (Run, error) {
+	var csilZero Run
+	csilReq, csilErr := EncodeReopenRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "WorkflowService", "reopen", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeRun(csilResp)
+}

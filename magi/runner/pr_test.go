@@ -138,6 +138,14 @@ func TestSanitize(t *testing.T) {
 // task, and gives the vars of the publish step.
 func publishRepo(t *testing.T, r *Runner, fake *fakeMagi) map[string]string {
 	t.Helper()
+	vars, _ := publishUpstream(t, r, fake)
+	return vars
+}
+
+// publishUpstream is publishRepo, and it also gives the directory of the
+// upstream (a bare repository: the forge of the test).
+func publishUpstream(t *testing.T, r *Runner, fake *fakeMagi) (map[string]string, string) {
+	t.Helper()
 	up := t.TempDir()
 	git(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
 	work := t.TempDir()
@@ -164,7 +172,7 @@ func publishRepo(t *testing.T, r *Runner, fake *fakeMagi) map[string]string {
 		"title":              "fix: thank @bo",
 		"instructions":       "See ![x](https://example.local/x.png)<details>, ask @acme/core.",
 		"apprentice.summary": "```go\n@decorator\n```\nKept `List<T>`.",
-		"gate.findings":      "[docs](https://example.local/docs)"}
+		"gate.findings":      "[docs](https://example.local/docs)"}, up
 }
 
 // The sanitized title and text of a task reach the forge in the real

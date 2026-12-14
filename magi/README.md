@@ -76,6 +76,14 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
               +-- fail-checks+                   +--> work                 +-- conflict -> work (rebase round)
 ```
 
+After a failed release (with a runner):
+
+```text
+release --rolled-back--> keep (push magi/<run>) -> cleanup
+magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
+                                            +--main moved--> merge (rebase)
+```
+
 - `prepare` creates an environment, moves the repository in as a Git bundle,
   and makes branch `task/<run>`.
 - `work` is done by the apprentice (queue `apprentice`).
@@ -173,6 +181,50 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   `primitives/release/deploy/rbac.yaml`, the release step tells the
   person: "The Role of the release controller changed: apply
   primitives/release/deploy/rbac.yaml". The image still rolls out.
+- A release can fail for a cause outside the change, for example a
+  release controller that does not answer. The approved change is not
+  lost (`compose/retry.go`):
+  - With a runner, a failed release goes to the step `keep` before
+    `cleanup`. A failed release is a release that rolled back, failed,
+    has no known result, or did not build (`release-rolled-back`,
+    `release-failed`, `release-unknown`, `build-failed`), at `merge` or
+    at `release`. `keep` runs on the publishing runner. It pushes the
+    merged commit to the branch `magi/<run>` of the forge, as `publish`
+    does for a pull request. It opens no pull request. The default
+    branch does not change.
+  - The person gets the notice "Release failed: <cause>. The change is
+    kept on branch magi/<run>. Run magi retry-release <run> after the
+    cause is fixed." `magi task RUN` shows the same text.
+  - When the push fails, the notice tells why. The merge bundle of the
+    task (`merge.bundle`) still has the commit.
+  - After the cause is fixed, an operator runs `magi retry-release RUN`
+    (operation `retry-release`, scope `magi:operate`). The workflow
+    service starts the ended task again at `retry-turn` (operation
+    `reopen`).
+  - `retry-turn` takes the turn of the repository, as `merge-turn` does.
+    When another task holds the repository, the task waits in
+    `retry-wait`.
+  - The runner step `retry` gets an environment with the kept commit. It
+    uses the environment of the task when it is still there. Else it
+    makes a new one. The commit comes from the merge bundle of the task:
+    it is the commit on `magi/<run>`.
+  - When the commit is still a fast-forward of the newest default branch,
+    `retry` goes to `release`, which releases the build of the merge step
+    again. The new release has its own reason (`run:<run>/retry-<n>`).
+  - When the default branch moved, `retry` goes to `merge`. The merge
+    step rebases the commit onto the newest default branch and builds it.
+    A clean rebase needs no new review. A conflict goes to `work`, as
+    after a normal merge. A failed build at the merge step also goes to
+    `merge`.
+  - After the release, the task goes on as after a normal release:
+    `publish`, the `pr-*` steps, `rollout`, `deploy`, and `cleanup`. When
+    the release fails again, `keep` pushes the new commit to the same
+    branch.
+  - `retry-release` refuses (409, with the reason) a task that did not
+    end, a task that ended in a different state, a task with no runner,
+    a task with no merged commit, and a task with the gate `ci` or
+    `review`: that change is on the default branch already.
+  - Without runners, a failed release goes to `cleanup` as before.
 - A failed step shows its output in the task: the build output of a
   build that failed (`release.output`), or the reason of a failed check.
   `get-task` gives it in the field `output` of the step, as plain text
@@ -1451,6 +1503,7 @@ magi say -speak -audio question.wav
 magi tasks; magi task RUN; magi diff RUN; magi decide RUN approve
 magi task -full RUN            # all lines of the output of a failed step
 magi cancel RUN -m "not needed"   # stop a task; asks first at a risky step
+magi retry-release RUN         # operator: release the kept commit again after a failed release
 magi terminal RUN              # a shell in the sandbox of a running task
 magi know calendar; magi know -past dentist
 magi remember me dentist "Dr. Rivera" -object-kind person

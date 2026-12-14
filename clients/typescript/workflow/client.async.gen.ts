@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { Ack, CancelRequest, ClaimRequest, ClaimResponse, CompleteRequest, DecideRequest, Definition, GetDefinitionRequest, GetRunRequest, HeartbeatRequest, ListRunsRequest, ListRunsResponse, ProgressRequest, Run, StartRequest, WatchRunRequest } from "./types.gen.ts";
-import { fromAckCbor, fromClaimResponseCbor, fromDefinitionCbor, fromListRunsResponseCbor, fromRunCbor, toCancelRequestCbor, toClaimRequestCbor, toCompleteRequestCbor, toDecideRequestCbor, toDefinitionCbor, toGetDefinitionRequestCbor, toGetRunRequestCbor, toHeartbeatRequestCbor, toListRunsRequestCbor, toProgressRequestCbor, toStartRequestCbor, toWatchRunRequestCbor } from "./codec.gen.ts";
+import type { Ack, CancelRequest, ClaimRequest, ClaimResponse, CompleteRequest, DecideRequest, Definition, GetDefinitionRequest, GetRunRequest, HeartbeatRequest, ListRunsRequest, ListRunsResponse, ProgressRequest, ReopenRequest, Run, StartRequest, WatchRunRequest } from "./types.gen.ts";
+import { fromAckCbor, fromClaimResponseCbor, fromDefinitionCbor, fromListRunsResponseCbor, fromRunCbor, toCancelRequestCbor, toClaimRequestCbor, toCompleteRequestCbor, toDecideRequestCbor, toDefinitionCbor, toGetDefinitionRequestCbor, toGetRunRequestCbor, toHeartbeatRequestCbor, toListRunsRequestCbor, toProgressRequestCbor, toReopenRequestCbor, toStartRequestCbor, toWatchRunRequestCbor } from "./codec.gen.ts";
 
 export interface AsyncServiceTransport {
   call(service: string, op: string, req: Uint8Array): Promise<Uint8Array>;
@@ -121,6 +121,15 @@ export class WorkflowAsyncClient {
    */
   async cancel(req: CancelRequest): Promise<Run> {
     const csilResp = await this.t.call("WorkflowService", "cancel", toCancelRequestCbor(req));
+    return fromRunCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  async reopen(req: ReopenRequest): Promise<Run> {
+    const csilResp = await this.t.call("WorkflowService", "reopen", toReopenRequestCbor(req));
     return fromRunCbor(csilResp);
   }
 }

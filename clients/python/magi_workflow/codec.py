@@ -1117,3 +1117,36 @@ def _cancel_request_from_cbor(data: bytes) -> "CancelRequest":
 
 CancelRequest.to_cbor = _cancel_request_to_cbor
 CancelRequest.from_cbor = staticmethod(_cancel_request_from_cbor)
+
+def _encode_reopen_request_value(v: "ReopenRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_m["step"] = v.step
+    csil_x = v.vars
+    if csil_x is not None:
+        csil_m["vars"] = csil_x
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    return csil_m
+
+def _decode_reopen_request_value(tree: Any) -> "ReopenRequest":
+    tree = _csil_expect_map(tree)
+    return ReopenRequest(
+        id=_csil_expect_text(tree["id"]),
+        step=_csil_expect_text(tree["step"]),
+        vars=(None if tree.get("vars") is None else {_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["vars"]).items()}),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+    )
+
+
+def _reopen_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reopen_request_value(self))
+
+
+def _reopen_request_from_cbor(data: bytes) -> "ReopenRequest":
+    return _decode_reopen_request_value(cbor_decode(data))
+
+
+ReopenRequest.to_cbor = _reopen_request_to_cbor
+ReopenRequest.from_cbor = staticmethod(_reopen_request_from_cbor)

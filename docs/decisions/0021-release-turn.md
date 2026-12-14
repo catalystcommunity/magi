@@ -26,6 +26,9 @@ Code gives the turn of a repository to one change at a time:
   workflow"), and it takes the turn again at its next merge. A rebase
   round can take hours: the other changes of the repository merge in
   that time.
+- A task whose release failed gave the turn back when it ended. When
+  an operator starts its release again (`retry-release`), it takes the
+  turn again at the step `retry-turn`, before its release or its merge.
 - The workflow service gives the turn in one transaction (`complete`
   with `exclusive`). Two processes of Magi in a rollout cannot give it
   two times.

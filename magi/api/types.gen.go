@@ -687,6 +687,11 @@ type CancelTaskRequest struct {
 	Confirm *bool   `json:"confirm,omitempty" yaml:"confirm,omitempty"`
 }
 
+// RetryReleaseRequest represents a structured data type
+type RetryReleaseRequest struct {
+	Task string `json:"task" yaml:"task"`
+}
+
 // KnowledgeFact represents a structured data type
 type KnowledgeFact struct {
 	Id          string  `json:"id" yaml:"id"`

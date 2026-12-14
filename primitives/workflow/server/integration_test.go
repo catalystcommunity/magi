@@ -846,3 +846,86 @@ func TestClaimHidesTheQueueError(t *testing.T) {
 		t.Fatalf("the log does not have the queue error:\n%s", logs.String())
 	}
 }
+
+// An ended run starts again at a step of the newest revision of its
+// definition, with new vars. A run that did not end, a cancelled run, a
+// start variable, and a caller without act-as are refused. Of two reopens
+// at the same time, one passes.
+func TestReopen(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		e, alice, w := setup(t, q(t))
+		magi := e.as(t, "service:magi", ScopeActAs)
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		run := must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change", Vars: map[string]string{"repo": "magi"}}))
+
+		// A running run is refused.
+		_, err := magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "build"})
+		code(t, err, 409)
+		a := claim(t, w, "builds", 60000)
+		must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "ok", Outputs: map[string]string{"result": "rolled-back"}}))
+		ended := must[api.Run](t)(alice.Decide(ctx, api.DecideRequest{Run: run.Id, Step: "review", Outcome: "reject"}))
+		if ended.Status != RunSucceeded {
+			t.Fatalf("ended run: %+v", ended)
+		}
+
+		// A newer revision adds the step of the retry.
+		d2 := testDef()
+		d2.Steps = append(d2.Steps, api.Step{Id: "retry", Kind: "task", Queue: ptr("retries"), Next: map[string]string{"ok": "review"}})
+		must[api.Definition](t)(alice.PutDefinition(ctx, d2))
+
+		_, err = alice.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "retry"})
+		code(t, err, 403) // the owner has no act-as
+		_, err = magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "nope"})
+		code(t, err, 400)
+		_, err = magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "retry", Vars: map[string]string{"repo": "other"}})
+		code(t, err, 400) // a start variable
+		_, err = magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "retry", Vars: map[string]string{StartKeysVar: ""}})
+		code(t, err, 400)
+
+		// Two reopens at the same time: one passes.
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "retry", Vars: map[string]string{"result": "", "tries": "1"}, Reason: ptr("retry for user:op")})
+				errs <- err
+			}()
+		}
+		var passed, refused int
+		for range 2 {
+			switch err := <-errs; {
+			case err == nil:
+				passed++
+			case rpc.CodeOf(err) == 409:
+				refused++
+			default:
+				t.Fatal(err)
+			}
+		}
+		if passed != 1 || refused != 1 {
+			t.Fatalf("at the same time: %d passed, %d refused", passed, refused)
+		}
+		r := must[api.Run](t)(alice.GetRun(ctx, api.GetRunRequest{Id: run.Id}))
+		cur := r.History[len(r.History)-1]
+		if r.Status != RunRunning || r.CurrentStep != "retry" || r.Revision != 2 || r.Vars["result"] != "" || r.Vars["tries"] != "1" ||
+			r.Vars["repo"] != "magi" || cur.Status != StepPending || len(cur.Progress) != 1 || cur.Progress[0].Note != "retry for user:op" {
+			t.Fatalf("reopened run: %+v", r)
+		}
+		// The step goes to its queue, and the run goes on with the new revision.
+		a = claim(t, w, "retries", 60000)
+		if a.Run != run.Id || a.Step != "retry" || a.Vars["tries"] != "1" {
+			t.Fatalf("assignment: %+v", a)
+		}
+		r = must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "ok"}))
+		if r.Status != RunWaiting || r.CurrentStep != "review" {
+			t.Fatalf("after the retry: %+v", r)
+		}
+
+		// A cancelled run stays cancelled.
+		must[api.Run](t)(alice.Cancel(ctx, api.CancelRequest{Id: run.Id}))
+		_, err = magi.Reopen(ctx, api.ReopenRequest{Id: run.Id, Step: "retry"})
+		code(t, err, 409)
+		_, err = magi.Reopen(ctx, api.ReopenRequest{Id: "run_none", Step: "retry"})
+		code(t, err, 404)
+	})
+}

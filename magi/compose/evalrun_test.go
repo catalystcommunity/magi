@@ -28,6 +28,8 @@ type evalWorkflow struct {
 	workflowapi.WorkflowService
 	run workflowapi.Run
 	dec []workflowapi.DecideRequest
+	// reopened: the reopen calls (retry_test.go).
+	reopened []workflowapi.ReopenRequest
 }
 
 func (f *evalWorkflow) GetRun(_ context.Context, r workflowapi.GetRunRequest) (workflowapi.Run, error) {

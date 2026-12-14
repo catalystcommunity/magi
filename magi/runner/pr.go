@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
 )
 
@@ -45,22 +46,33 @@ var gh = func(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func (r *Runner) proposePR(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, repo Repo) (Result, error) {
+// pushMerged pushes the merged commit of a task (merge.commit, from the
+// merge bundle) to branch of the upstream with this machine's Git
+// credentials. A push again replaces the branch only when it is still the
+// commit that this runner pushed before. Publish uses it for the branch of
+// a pull request, and keep for the branch that keeps the change after a
+// failed release.
+func (r *Runner) pushMerged(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, branch string) (sourceapi.PublishResult, error) {
 	name, commit := a.Vars["repo"], a.Vars["merge.commit"]
+	mb, err := r.Magi.GetArtifact(ctx, magiapi.RunnerGetArtifactRequest{Step: st, Digest: a.Vars["merge.bundle"]})
+	if err != nil {
+		return sourceapi.PublishResult{}, fmt.Errorf("get merge bundle: %w", err)
+	}
+	if _, err := r.Source.PushBundle(sourceCtx(ctx), sourceapi.PushBundleRequest{Repo: name, Bundle: mb.Body, Force: ptr(true)}); err != nil {
+		return sourceapi.PublishResult{}, fmt.Errorf("store merge: %w", err)
+	}
+	return r.Source.Publish(sourceCtx(ctx), sourceapi.PublishRequest{Repo: name, Branch: &branch, Commit: &commit})
+}
+
+func (r *Runner) proposePR(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, repo Repo) (Result, error) {
+	commit := a.Vars["merge.commit"]
 	full := githubRepo(repo.Upstream)
 	star, _, onStar := r.vcsOf(repo.Upstream)
 	if full == "" && !onStar {
 		return Result{}, fmt.Errorf("pull requests need an upstream on GitHub or on a forge of this runner; %s is not one", repo.Upstream)
 	}
-	mb, err := r.Magi.GetArtifact(ctx, magiapi.RunnerGetArtifactRequest{Step: st, Digest: a.Vars["merge.bundle"]})
-	if err != nil {
-		return Result{}, fmt.Errorf("get merge bundle: %w", err)
-	}
-	if _, err := r.Source.PushBundle(sourceCtx(ctx), sourceapi.PushBundleRequest{Repo: name, Bundle: mb.Body, Force: ptr(true)}); err != nil {
-		return Result{}, fmt.Errorf("store merge: %w", err)
-	}
-	branch := "magi/" + st.Run
-	p, err := r.Source.Publish(sourceCtx(ctx), sourceapi.PublishRequest{Repo: name, Branch: &branch, Commit: &commit})
+	branch := compose.KeptBranch(st.Run)
+	p, err := r.pushMerged(ctx, a, st, branch)
 	if err != nil {
 		return Result{}, err
 	}

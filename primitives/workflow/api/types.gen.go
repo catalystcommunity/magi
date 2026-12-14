@@ -174,3 +174,11 @@ type CancelRequest struct {
 	Id     string  `json:"id" yaml:"id"`
 	Reason *string `json:"reason,omitempty" yaml:"reason,omitempty"`
 }
+
+// ReopenRequest represents a structured data type
+type ReopenRequest struct {
+	Id     string            `json:"id" yaml:"id"`
+	Step   string            `json:"step" yaml:"step"`
+	Vars   map[string]string `json:"vars,omitempty" yaml:",inline"`
+	Reason *string           `json:"reason,omitempty" yaml:"reason,omitempty"`
+}

@@ -37,8 +37,8 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	task := func(id, queue string, next map[string]string, attempts uint64) workflowapi.Step {
 		if runners {
 			switch id {
-			case "release", "pr-release", "rollout", "backup", "merge-turn", "rebuild-turn":
-			case "publish", "pr-check", "deploy":
+			case "release", "pr-release", "rollout", "backup", "merge-turn", "rebuild-turn", "retry-turn":
+			case "publish", "pr-check", "deploy", "keep":
 				queue = "runner.${publisher}." + id
 			default:
 				queue = "runner.${runner}." + id
@@ -49,10 +49,14 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 	// The deployment of a repository that Magi does not deploy (deploy) is
 	// a step of a runner: without runners the task ends at the rollout.
 	afterRollout := "cleanup"
+	// After a failed release of a merged change, the keep step of the
+	// publishing runner pushes the merged commit to the branch magi/<run>
+	// of the forge (retry.go). Without runners there is no forge push.
+	failedRelease := "cleanup"
 	if runners {
-		afterRollout = "deploy"
+		afterRollout, failedRelease = "deploy", "keep"
 	}
-	return workflowapi.Definition{
+	d := workflowapi.Definition{
 		Name:        CodeChange,
 		Description: ptr("An apprentice changes a repository in an environment. Checks run, the gate of the repository approves the change (a person, or the checks of a pull request), and Magi merges."),
 		Start:       "prepare",
@@ -99,8 +103,8 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			// and the review again. "blocked": the task had
 			// MaxConflictRounds such rounds, and a person decides. A run of
 			// an older revision of this definition still ends at a conflict.
-			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "work", "blocked": "blocked", "build-failed": "cleanup"}, 2),
-			task("release", "magi.release", map[string]string{"done": "publish", "skipped": "publish", "build-failed": "cleanup", "rolled-back": "cleanup", "fail": "cleanup"}, 3),
+			task("merge", "magi.merge", map[string]string{"done": "release", "conflict": "work", "blocked": "blocked", "build-failed": failedRelease}, 2),
+			task("release", "magi.release", map[string]string{"done": "publish", "skipped": "publish", "build-failed": failedRelease, "rolled-back": failedRelease, "fail": failedRelease}, 3),
 			// Only a change that released and stayed healthy (or that has
 			// no release) goes to the upstream.
 			// A runner with pull_requests opens a pull request instead
@@ -159,6 +163,26 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 				Next: map[string]string{"check": "pr-merge", "closed": "cleanup"}},
 		},
 	}
+	if !runners {
+		return d
+	}
+	d.Steps = append(d.Steps,
+		// keep runs on the publishing runner: it has the credentials of the
+		// forge. It tells the person how to start the release again.
+		task("keep", "magi.keep", map[string]string{"done": "cleanup", "skipped": "cleanup", "fail": "cleanup"}, 3),
+		// retry-release (an operator) reopens an ended run at retry-turn.
+		// The retry takes the turn of the repository like a merge, gets an
+		// environment with the kept commit (retry), and then releases it
+		// again ("release": the commit is a fast-forward of the newest
+		// default branch) or rebases it ("merge": the default branch
+		// moved). "fail": the task ends as before, and the commit stays.
+		task("retry-turn", "magi.merge-turn", map[string]string{"go": "retry", "wait": "retry-wait"}, 3),
+		workflowapi.Step{Id: "retry-wait", Kind: "human", Prompt: ptr("Another task of this repository (merge.after) is between its merge and the default branch. The retry of this release starts after it. Magi looks again in one minute. No decision is necessary. stop: Magi stops this task."),
+			Outcomes: []string{"check", "stop"}, WaitMs: ptr(uint64(60 * 1000)), TimeoutOutcome: ptr("check"),
+			Next: map[string]string{"check": "retry-turn", "stop": "cleanup"}},
+		task("retry", "magi.retry", map[string]string{"release": "release", "merge": "merge", "fail": "cleanup"}, 2),
+	)
+	return d
 }
 
 // InstallDefinitions writes the workflow definitions that Magi uses.

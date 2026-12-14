@@ -73,7 +73,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	if !releasesAt(a.Step, a.Vars["gate"]) {
 		return Result{Outcome: "skipped"}, nil
 	}
-	reason := "run:" + a.Run
+	reason := releaseReason(a.Vars, a.Run)
 	// The rollout of Magi replaces this process, and the next process
 	// resumes here: a controller that does not answer must not give a
 	// second release.
@@ -132,7 +132,8 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		}
 		if r.ExitCode != 0 {
 			s.report(ctx, a, "normal", "Release failed", "The release build failed. Nothing was released.")
-			return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": tail(string(r.Stdout)+string(r.Stderr), 4000)}}, nil
+			return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": tail(string(r.Stdout)+string(r.Stderr), 4000),
+				"release.cause": "the release build failed"}}, nil
 		}
 		bin, err := s.Execution.ReadFile(ctx, executionapi.ReadFileRequest{Environment: envID, Path: "/work/out/app", MaxBytes: ptr(uint64(64 << 20))})
 		if err != nil || bin.Truncated {
@@ -151,7 +152,8 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	if refused != "" {
 		msg := "I did not release this change: " + refused + " Nothing was released or published."
 		s.report(ctx, a, "normal", "Release failed", msg)
-		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
+		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed",
+			"release.cause": "Magi did not release the change: " + refused}}, nil
 	}
 	digest, err := pushImage(ctx, rc, rc.BaseImage, "magi/magi", tag, body)
 	if err != nil {
@@ -524,7 +526,8 @@ func (s *System) releaseUnknown(ctx context.Context, a workflowapi.Assignment, i
 	}
 	msg := fmt.Sprintf("The release controller did not answer for %s. %s Look at the Deployment \"release\" and its log. The change is not published.", releaseAway, what)
 	s.report(ctx, a, "normal", "Release result not known", msg)
-	out := map[string]string{"release.status": "unknown", "task.result": "release-unknown"}
+	out := map[string]string{"release.status": "unknown", "task.result": "release-unknown",
+		"release.cause": fmt.Sprintf("the release controller did not answer for %s", releaseAway)}
 	if id != "" {
 		out["release.id"] = id
 	}
@@ -580,6 +583,10 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 			}
 			s.report(ctx, a, "normal", "Release failed", fmt.Sprintf("Release %s did not pass and is %s: %s", id, rel.Status, strings.TrimSpace(msg)))
 			out["task.result"] = "release-" + rel.Status
+			out["release.cause"] = fmt.Sprintf("release %s is %s", id, rel.Status)
+			if m := strings.TrimSpace(msg); m != "" {
+				out["release.cause"] += ": " + clip(m, 500)
+			}
 			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "rolled-back", Outputs: out}, nil
 		}

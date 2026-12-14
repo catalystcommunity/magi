@@ -79,3 +79,7 @@ class WorkflowClient:
         """cancel"""
         return Run.from_cbor(self._transport.call("WorkflowService", "cancel", req.to_cbor()))
 
+    def reopen(self, req: ReopenRequest) -> Run:
+        """reopen"""
+        return Run.from_cbor(self._transport.call("WorkflowService", "reopen", req.to_cbor()))
+

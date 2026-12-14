@@ -863,6 +863,11 @@ data class CancelTaskRequest(
     val confirm: Boolean? = null
 )
 
+/** RetryReleaseRequest record. */
+data class RetryReleaseRequest(
+    val task: String
+)
+
 /** KnowledgeFact record. */
 data class KnowledgeFact(
     val id: String,

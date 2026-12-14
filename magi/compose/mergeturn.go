@@ -47,7 +47,8 @@ func (s *System) mergeTurn(ctx context.Context, a workflowapi.Assignment, note f
 	// merge-turn: a change that releases before the default branch (the
 	// gate "task") takes the turn for its merge. rebuild-turn: a change
 	// that releases after it (the gates "ci" and "review") takes the turn
-	// for its build of the newest default branch.
+	// for its build of the newest default branch. retry-turn: a retry of a
+	// failed release (retry.go) takes the turn like merge-turn.
 	releases := "release"
 	if a.Step == "rebuild-turn" {
 		releases = "pr-release"

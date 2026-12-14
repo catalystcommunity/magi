@@ -21,4 +21,5 @@ type WorkflowService interface {
 	Complete(ctx context.Context, req CompleteRequest) (Run, error)
 	Decide(ctx context.Context, req DecideRequest) (Run, error)
 	Cancel(ctx context.Context, req CancelRequest) (Run, error)
+	Reopen(ctx context.Context, req ReopenRequest) (Run, error)
 }

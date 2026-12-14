@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { Ack, Assignment, CancelRequest, ClaimRequest, ClaimResponse, CompleteRequest, DecideRequest, Definition, GetDefinitionRequest, GetRunRequest, HeartbeatRequest, ListRunsRequest, ListRunsResponse, Progress, ProgressRequest, Run, StartRequest, Step, StepState, WatchRunRequest } from "./types.gen.ts";
+import type { Ack, Assignment, CancelRequest, ClaimRequest, ClaimResponse, CompleteRequest, DecideRequest, Definition, GetDefinitionRequest, GetRunRequest, HeartbeatRequest, ListRunsRequest, ListRunsResponse, Progress, ProgressRequest, ReopenRequest, Run, StartRequest, Step, StepState, WatchRunRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1014,5 +1014,31 @@ export function toCancelRequestCbor(v: CancelRequest): Uint8Array {
 
 export function fromCancelRequestCbor(bytes: Uint8Array): CancelRequest {
   return fromCancelRequestCborValue(decode(bytes));
+}
+
+export function toReopenRequestCborValue(v: ReopenRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("id", v.id);
+  csilMap.set("step", v.step);
+  if (v.vars !== undefined) csilMap.set("vars", new Map<CborValue, CborValue>(Object.entries(v.vars).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
+  if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  return csilMap;
+}
+
+export function fromReopenRequestCborValue(value: CborValue): ReopenRequest {
+  return {
+    id: asString(requireKey(value, "id")),
+    step: asString(requireKey(value, "step")),
+    vars: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : Object.fromEntries(Array.from(asMap(csilV), ([csilK, csilV]): [string, string] => [asString(csilK), asString(csilV)])))(mapGet(value, "vars")),
+    reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+  };
+}
+
+export function toReopenRequestCbor(v: ReopenRequest): Uint8Array {
+  return encodeValue(toReopenRequestCborValue(v));
+}
+
+export function fromReopenRequestCbor(bytes: Uint8Array): ReopenRequest {
+  return fromReopenRequestCborValue(decode(bytes));
 }
 

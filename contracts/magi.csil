@@ -541,6 +541,19 @@ DecideRequest = { task: text, outcome: text, ? comment: text }
 ;;; tells the risk. Send confirm true to stop it after the person agrees.
 CancelTaskRequest = { task: text, ? reason: text, ? confirm: bool }
 
+;;; Operator call (scope "magi:operate", or a subject in MAGI_ADMINS).
+;;; Starts the release of a code change again after a failed release:
+;;; the task status is "release-rolled-back", "release-failed",
+;;; "release-unknown", or "build-failed", and the task has its merged
+;;; commit (the keep step pushes it to the branch magi/<task> of the
+;;; forge). The task takes the turn of its repository and gets an
+;;; environment with that commit. When the commit is still a fast-forward
+;;; of the newest default branch, the release step runs again; else the
+;;; merge step rebases the commit onto the newest default branch. The
+;;; steps after the release are as after a normal release. A task in a
+;;; different state is refused with code 409 and the reason.
+RetryReleaseRequest = { task: text }
+
 ;;; A fact: one claim, seen from the entity that it is listed under.
 ;;; direction "out": entity relation other (or value); "in": other
 ;;; relation entity. status is "current" or "ended". mine: the caller owns
@@ -1164,6 +1177,7 @@ service MagiService {
   decide: DecideRequest -> Task,
   decision: DecisionRequest -> DecisionResponse,
   cancel-task: CancelTaskRequest -> Task,
+  retry-release: RetryReleaseRequest -> Task,
   query-knowledge: QueryKnowledgeRequest -> QueryKnowledgeResponse,
   remember: RememberRequest -> RememberResponse,
   change-knowledge: ChangeKnowledgeRequest -> ChangeKnowledgeResponse,
