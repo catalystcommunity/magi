@@ -453,6 +453,9 @@ type Runner struct {
 	// loops counts the step loops, so that Run can wait for them.
 	loops    sync.WaitGroup
 	updating atomic.Bool // an update waits or is in work: only the runs in flight get steps
+	// updateSince is the start of the update wait (UnixNano), for
+	// updateGrace.
+	updateSince atomic.Int64
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
 	// heartbeatEvery replaces the time between two heartbeats in a test.
@@ -644,15 +647,30 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 // so that the update waits only for the end of these runs, and no run
 // waits behind the update for a step that it needs. When no step runs,
 // the update starts, and no claim opens. A prepare does not open: it
-// starts a new run.
+// starts a new run. After updateGrace, no claim opens: the steps that run
+// end, and the update starts.
 func (r *Runner) openClaim(queue string) bool {
 	r.claimMu.Lock()
 	defer r.claimMu.Unlock()
-	if r.updating.Load() && (len(r.running) == 0 || strings.HasSuffix(queue, ".prepare")) {
+	if r.updating.Load() && (len(r.running) == 0 || strings.HasSuffix(queue, ".prepare") || r.updateOverdue()) {
 		return false
 	}
 	r.open++
 	return true
+}
+
+// updateGrace is the time that the runs in flight get new steps while an
+// update waits. On a busy runner the steps of the runs in flight overlap,
+// so a moment with no step that runs does not come: the update waited, and
+// each new run waited behind it, for hours (dev, 2026-12-13). After this
+// time the runner opens no claim, the update waits only for the steps that
+// run, and then starts. A variable, so that a test can make it short.
+var updateGrace = 10 * time.Minute
+
+// updateOverdue tells if an update waits for longer than updateGrace.
+func (r *Runner) updateOverdue() bool {
+	since := r.updateSince.Load()
+	return r.updating.Load() && since != 0 && time.Since(time.Unix(0, since)) > updateGrace
 }
 
 // hold keeps the claim of a step that a claim gave during an update wait

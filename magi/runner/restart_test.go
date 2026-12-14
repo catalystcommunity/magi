@@ -506,6 +506,99 @@ func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
 	}
 }
 
+// The steps of runs in flight overlap on a busy runner: before one ends,
+// the next one starts. After updateGrace, no claim opens, also not for a
+// run in flight; the update waits only for the steps that run, and then
+// starts. Before, the update waited, and each new run waited behind it,
+// for hours (dev, 2026-12-13).
+func TestUpdateWaitEndsAfterGraceWhenStepsOverlap(t *testing.T) {
+	old := updateGrace
+	updateGrace = 300 * time.Millisecond
+	t.Cleanup(func() { updateGrace = old })
+	r, fake := restartRunner(t)
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	for _, run := range []string{"run_a", "run_b"} {
+		if err := os.Mkdir(filepath.Join(root, run), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offers := make(chan *magiapi.RunnerAssignment, 4)
+	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+		select {
+		case a := <-offers:
+			return a
+		case <-time.After(20 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	// step runs a step of a run in flight until its end channel closes.
+	step := func(run, name string) (claimed bool, end chan struct{}) {
+		started, end := make(chan struct{}), make(chan struct{})
+		offers <- &magiapi.RunnerAssignment{Run: run, Step: name, Claim: "c-" + run + "-" + name, Attempt: 1}
+		got := make(chan bool, 1)
+		go func() {
+			got <- r.claimAndRun(context.Background(), "runner.test."+name, func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+				close(started)
+				<-end
+				return Result{Outcome: "done"}, nil
+			})
+		}()
+		select {
+		case <-started:
+			return true, end
+		case ok := <-got:
+			if ok {
+				t.Fatalf("%s %s: claimed, but it did not start", run, name)
+			}
+			<-offers // the offer stays with Magi
+			return false, end
+		}
+	}
+	claimed, endA := step("run_a", "work")
+	if !claimed {
+		t.Fatal("the first step did not run")
+	}
+	r.updateSince.Store(time.Now().UnixNano())
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+	// In the grace time, a step of a different run in flight starts, and
+	// then the first step ends: one step runs at each moment.
+	claimed, endB := step("run_b", "check")
+	if !claimed {
+		t.Fatal("a step of a run in flight did not start in the grace time")
+	}
+	close(endA)
+	waitComplete(t, fake)
+	time.Sleep(updateGrace + 100*time.Millisecond)
+	if s := r.status(); s != "update waiting: 1 runs in flight, no new steps" {
+		t.Fatalf("the status after the grace time: %q", s)
+	}
+	// After the grace time, the next step of run_a does not start.
+	if claimed, _ := step("run_a", "check"); claimed {
+		t.Fatal("a step started after the grace time")
+	}
+	select {
+	case err := <-updated:
+		t.Fatalf("the update started while a step runs: %v", err)
+	default:
+	}
+	// The last step ends: the update starts.
+	close(endB)
+	waitComplete(t, fake)
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after the grace time and the last step")
+	}
+}
+
 // While an update waits and a step runs, a claim can give a step of a run
 // with no environment on this runner: for example a publish, when this
 // runner publishes a run that a different runner worked on. The runner

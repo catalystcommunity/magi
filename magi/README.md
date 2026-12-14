@@ -978,7 +978,9 @@ links to one release in `releases/`.
 1. A published change that built new runner packages becomes the runner
    release (step `rollout`). An operator can also set one: `go run
    ./cmd/runner-package -out DIR`, then `magi runner-release VERSION DIR`.
-2. The runner stops claiming, waits until no step runs, downloads the
+2. The runner starts no new run. For 10 minutes, the runs in flight still
+   get their steps. After that time, the runner claims no step. When no
+   step runs, the runner downloads the
    package for its platform, checks the SHA-256 digest, unpacks it, and runs
    its self-test (a sandbox command, the Rust targets of the repository in
    the sandbox, the apprentice import, and the token).
