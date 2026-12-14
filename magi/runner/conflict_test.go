@@ -258,43 +258,8 @@ func TestLaterRoundStartsOnTheNewestDefaultBranch(t *testing.T) {
 	}
 }
 
-// A rebase that meets a conflict is aborted: the tree, its commits, and its
-// uncommitted work stay as they were, and the worker learns that main moved
-// and which files conflict. The note is for this round only.
-func TestLaterRoundKeepsTheTreeWhenTheRebaseConflicts(t *testing.T) {
-	lr := startLaterRound(t, false)
-	base, head := lr.vars["base_commit"], lr.vars["head_commit"]
-	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
-	lr.write(t, "draft.txt", "draft\n")
-	lr.vars["check_output"] = "FAIL: TestGreeting"
-	res := lr.step(t, "work", lr.r.work)
-	if _, ok := res.Outputs["base_commit"]; ok || res.Outcome != "done" || lr.vars["base_commit"] != base {
-		t.Fatalf("the round = %+v, base %s", res, lr.vars["base_commit"])
-	}
-	if _, ok := res.Outputs[mainMoved]; ok {
-		t.Fatalf("the note is an output: %+v", res.Outputs)
-	}
-	for _, want := range []string{"main MOVED. Commits landed on main after the base of this task (" + base[:12] + "). The newest main is commit " + newMain[:12] + ".",
-		"Files with a conflict:\n- greeting.txt\n"} {
-		if !strings.Contains(res.Outputs["apprentice.summary"], want) {
-			t.Fatalf("the instructions have no %q:\n%s", want, res.Outputs["apprentice.summary"])
-		}
-	}
-	if !hasNote(lr.fake.notes, "main moved after the earlier round, and the rebase of the task onto it ("+newMain[:12]+") met a conflict in greeting.txt. The round works on the old tree.") {
-		t.Fatalf("notes = %q", lr.fake.notes)
-	}
-	got := lr.sh(t, `git rev-parse HEAD; cat greeting.txt; git status --porcelain; ls -d "$(git rev-parse --git-path rebase-merge)" 2>/dev/null || echo no rebase`)
-	if want := head + "\nhello there\n?? draft.txt\nno rebase"; got != want {
-		t.Fatalf("the tree after the conflict: %q, want %q", got, want)
-	}
-	if !hasNote(lr.fake.notes, "The worker did not rebase the task onto the newest main ("+newMain[:12]+"). The change stays on the old base.") {
-		t.Fatalf("notes = %q", lr.fake.notes)
-	}
-}
-
 // workerRuns makes the fake apprentice of the later rounds run script in
-// the work directory of the task, as a worker that follows the note that
-// main moved.
+// the work directory of the task. A script that fails makes the step fail.
 func (lr *laterRound) workerRuns(t *testing.T, script string) {
 	t.Helper()
 	dir := lr.r.Boxes.WorkDir("run_1") + "/repo"
@@ -302,70 +267,110 @@ func (lr *laterRound) workerRuns(t *testing.T, script string) {
 		`(__import__("subprocess").run(["sh", "-ec", %q], cwd=%q, check=True, stdout=__import__("subprocess").DEVNULL), %s)[1]`, script, dir, echoInstructions))
 }
 
-// The worker of a round whose rebase met a conflict rebases the change and
-// resolves the conflict, as the note tells it. The round then has the new
-// base, the uncommitted work stays uncommitted, and the change merges at
-// the merge step with no extra round. The review diff has only the change
-// of the task.
-func TestWorkerResolvesTheConflictOfTheRebase(t *testing.T) {
-	lr := startLaterRound(t, false)
-	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
-	lr.write(t, "draft.txt", "draft\n")
-	lr.vars["check_output"] = "FAIL: TestGreeting"
-	lr.workerRuns(t, `git add -A
-git -c commit.gpgsign=false commit -q --no-verify -m '`+compose.WIPSubject+`'
-if git -c commit.gpgsign=false rebase -q refs/remotes/upstream/main; then exit 1; fi
-printf 'hello there, world\n' > greeting.txt
-git add -A && git -c commit.gpgsign=false -c core.editor=true rebase --continue`)
-	res := lr.step(t, "work", lr.r.work)
-	if res.Outcome != "done" || res.Outputs["base_commit"] != newMain {
+// conflictRoundBrief has parts of the brief of a round whose rebase met a
+// conflict on greeting.txt.
+var conflictRoundBrief = []string{
+	"main MOVED, AND THE REBASE OF THIS TASK MET A CONFLICT.",
+	"Rebase the change onto the newest main. Keep the intent of the change. Keep the changes of the commits below. Remove each conflict marker.",
+	"Edit the files: you do not need a git command for this.",
+	"Do not merge a generated file by hand.",
+	"Files with a conflict:\n- greeting.txt\n",
+	"Greet the world",
+}
+
+// checkConflictRound checks a later round whose rebase met a conflict: the
+// base of the round is the newest default branch (newMain), the worker got
+// the brief (in text) with no git command, and the note tells the person.
+// After the round, the change of the worker passes its check, the review
+// diff has only the change of the task, and the change merges with no
+// conflict.
+func (lr *laterRound) checkConflictRound(t *testing.T, res Result, text, newMain string) {
+	t.Helper()
+	if res.Outcome != "done" || res.Outputs["base_commit"] != newMain || lr.vars["base_commit"] != newMain {
 		t.Fatalf("the round = %+v, want the base %s", res, newMain)
 	}
-	if !strings.Contains(res.Outputs["apprentice.summary"], "Rebase the change onto the newest main") {
-		t.Fatalf("the worker got no note: %q", res.Outputs["apprentice.summary"])
+	// The brief is for this round only.
+	if _, ok := res.Outputs["conflict.brief"]; ok {
+		t.Fatalf("the brief is an output: %+v", res.Outputs)
 	}
-	if !hasNote(lr.fake.notes, "The worker rebased the task onto the newest main ("+newMain[:12]+").") {
+	for _, want := range append(conflictRoundBrief, "The work directory now has the newest main (commit "+newMain[:12]+")") {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the worker got no %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "`git ") {
+		t.Fatalf("the worker got a git command:\n%s", text)
+	}
+	if !hasNote(lr.fake.notes, "main moved after the earlier round, and the rebase of the task onto it ("+newMain[:12]+") met a conflict in greeting.txt. "+
+		"The round works on the newest main with the change applied as far as it applies, and conflict markers.") {
 		t.Fatalf("notes = %q", lr.fake.notes)
 	}
-	if got := lr.sh(t, "git merge-base --is-ancestor "+newMain+" HEAD && cat greeting.txt && git log -1 --format=%s && git status --porcelain"); got != "hello there, world\nSay hello\n?? draft.txt" {
-		t.Fatalf("the tree after the round: %q", got)
+	if hasNote(lr.fake.posts, "after a merge conflict") {
+		t.Fatalf("the person learns of a merge conflict: %q", lr.fake.posts)
 	}
 	if res := lr.step(t, "check", lr.r.check); res.Outcome != "pass" {
 		t.Fatalf("check = %+v", res)
 	}
 	patch := string(lr.fake.artifacts[lr.vars["patch"]])
-	if !strings.Contains(patch, "-hello world\n+hello there, world") || !strings.Contains(patch, "+++ b/draft.txt") {
+	if !strings.Contains(patch, "-hello world\n+hello there, world") || !strings.Contains(patch, "+++ b/draft.txt") || strings.Contains(patch, "<<<<<<<") {
 		t.Fatalf("the review diff = %q", patch)
 	}
-	if got := lr.sh(t, "git log --format=%s "+newMain+"..HEAD"); got != "Say hello\nSay hello" {
-		t.Fatalf("the commits of the task on the new base: %q", got)
+	if res := lr.step(t, "merge", lr.r.merge); res.Outcome != "done" {
+		t.Fatalf("merge = %+v", res)
 	}
 }
 
-// A rebase that the worker did not complete is aborted after the round: the
-// check step commits on the branch, not in the middle of a rebase. The tree
-// keeps the old base, and the temporary commit of the uncommitted work is
-// uncommitted work again.
-func TestIncompleteRebaseOfTheWorkerIsAborted(t *testing.T) {
+// A later round whose rebase meets a conflict works as the round after a
+// merge conflict. The apprentice gets the tree on the newest default branch
+// with the change of the task and conflict markers, and the brief. It
+// removes the markers with no git command. The tree before the rebase
+// stays in a ref.
+func TestLaterRoundRebaseConflictGivesTheTreeWithMarkers(t *testing.T) {
 	lr := startLaterRound(t, false)
-	base, head := lr.vars["base_commit"], lr.vars["head_commit"]
+	head := lr.vars["head_commit"]
 	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
 	lr.write(t, "draft.txt", "draft\n")
 	lr.vars["check_output"] = "FAIL: TestGreeting"
-	lr.workerRuns(t, `git add -A
-git -c commit.gpgsign=false commit -q --no-verify -m '`+compose.WIPSubject+`'
-if git -c commit.gpgsign=false rebase -q refs/remotes/upstream/main; then exit 1; fi`)
+	lr.workerRuns(t, `test "$(git rev-parse HEAD)" = `+newMain+`
+grep -q '^<<<<<<<' greeting.txt
+grep -q 'hello world' greeting.txt
+grep -q 'hello there' greeting.txt
+test "$(cat draft.txt)" = draft
+printf 'hello there, world\n' > greeting.txt`)
 	res := lr.step(t, "work", lr.r.work)
-	if _, ok := res.Outputs["base_commit"]; ok || res.Outcome != "done" || lr.vars["base_commit"] != base {
-		t.Fatalf("the round = %+v, base %s", res, lr.vars["base_commit"])
-	}
-	if !hasNote(lr.fake.notes, "The worker did not complete the rebase of the task onto the newest main ("+newMain[:12]+"). The runner aborted it, and the change stays on the old base.") {
-		t.Fatalf("notes = %q", lr.fake.notes)
-	}
-	got := lr.sh(t, `git rev-parse HEAD; cat greeting.txt; git status --porcelain; ls -d "$(git rev-parse --git-path rebase-merge)" 2>/dev/null || echo no rebase`)
-	if want := head + "\nhello there\n?? draft.txt\nno rebase"; got != want {
+	got := lr.sh(t, `git rev-parse HEAD `+compose.RoundStartRef+`^; git show `+compose.RoundStartRef+`:draft.txt; git status --porcelain; ls -d "$(git rev-parse --git-path rebase-merge)" 2>/dev/null || echo no rebase`)
+	if want := newMain + "\n" + head + "\ndraft\n M greeting.txt\n?? draft.txt\nno rebase"; got != want {
 		t.Fatalf("the tree after the round: %q, want %q", got, want)
 	}
+	lr.checkConflictRound(t, res, res.Outputs["apprentice.summary"], newMain)
+}
+
+// An outside worker has no git directory in its view. It gets the same tree
+// with conflict markers and the same brief, and the round has the same base.
+func TestLaterRoundRebaseConflictForAnOutsideWorker(t *testing.T) {
+	lr := startLaterRound(t, false)
+	newMain := lr.land(t, "greeting.txt", "hello world\n", "Greet the world")
+	lr.write(t, "draft.txt", "draft\n")
+	lr.vars["check_output"] = "FAIL: TestGreeting"
+	command, seen := fakeWorker(t, `cp greeting.txt "$(dirname "$0")/seen.greeting"
+printf 'hello there, world\n' > greeting.txt`, 0)
+	lr.r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{Command: command, Writable: []string{filepath.Dir(seen)}}}}
+	lr.r.Cfg.Apprentice.Workers = []string{"claude-agent"}
+	res := lr.step(t, "work", lr.r.work)
+	if res.Outputs["apprentice.worker"] != "claude-agent" {
+		t.Fatalf("the round = %+v", res)
+	}
+	if tree, _ := os.ReadFile(seen + ".tree"); !strings.Contains(string(tree), "draft.txt\n") || strings.Contains(string(tree), ".git\n") {
+		t.Fatalf("the tree of the worker: %q", tree)
+	}
+	if g, _ := os.ReadFile(seen + ".greeting"); !strings.Contains(string(g), "<<<<<<<") || !strings.Contains(string(g), "hello world") || !strings.Contains(string(g), "hello there") {
+		t.Fatalf("greeting.txt of the worker = %q", g)
+	}
+	if got := lr.sh(t, "git rev-parse HEAD; cat greeting.txt"); got != newMain+"\nhello there, world" {
+		t.Fatalf("the tree after the round: %q", got)
+	}
+	task, _ := os.ReadFile(seen + ".task")
+	lr.checkConflictRound(t, res, string(task), newMain)
 }
 
 // An eval run stays on its base in each round: its grade needs the tree of
@@ -384,21 +389,5 @@ func TestLaterRoundOfAnEvalRunStaysOnItsBase(t *testing.T) {
 	}
 	if got := lr.sh(t, "git rev-parse HEAD; cat greeting.txt"); got != head+"\nhello there" {
 		t.Fatalf("the tree of the eval run: %q", got)
-	}
-}
-
-// The work round whose rebase met a conflict gives the note to the
-// apprentice and to an outside worker.
-func TestWorkersGetTheNoteThatMainMoved(t *testing.T) {
-	note := "main MOVED. Commits landed on main after the base of this task.\nFiles with a conflict:\n- a.go\n"
-	res, _, _, _ := apprenticeStep(t, "work", echoInstructions, map[string]string{mainMoved: note}, Config{})
-	if !strings.Contains(res.Outputs["apprentice.summary"], "do it\n\n"+note) {
-		t.Fatalf("the instructions of the round = %q", res.Outputs["apprentice.summary"])
-	}
-	if got := workerTask(magiapi.RunnerAssignment{Vars: map[string]string{"title": "Raise the limit", mainMoved: note}}, ""); !strings.Contains(got, "TASK:\n\nRaise the limit\n\n"+note) {
-		t.Fatalf("the task of the worker = %q", got)
-	}
-	if got := workerTask(magiapi.RunnerAssignment{Vars: map[string]string{"title": "Raise the limit"}}, ""); strings.Contains(got, "MOVED") {
-		t.Fatalf("a round with no conflict: %q", got)
 	}
 }

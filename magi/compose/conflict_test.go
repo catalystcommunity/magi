@@ -256,10 +256,16 @@ func TestMergeConflictRound(t *testing.T) {
 	// branch with their files, and the instruction.
 	brief := vars["conflict.brief"]
 	for _, want := range []string{"conflict round 1 of 3", "Files with a conflict:\n- a.go\n", "+<<<<<<<", "Raise the limit of the queue", "c.go",
-		"Rebase the change onto the newest main. Keep the intent of the change.", "git diff " + base[:12] + " refs/magi/approved"} {
+		"Rebase the change onto the newest main. Keep the intent of the change.", "The ref refs/magi/approved keeps the change that passed its review (its base is commit " + base[:12] + ").",
+		"Do not merge a generated file by hand."} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("the brief has no %q:\n%s", want, brief)
 		}
+	}
+	// An outside worker has no git directory: the brief tells it to run no
+	// git command.
+	if strings.Contains(brief, "`git ") {
+		t.Fatalf("the brief names a git command:\n%s", brief)
 	}
 
 	// The work round resolves the conflict. The check then shows the range
@@ -321,7 +327,7 @@ func TestConflictScriptWithARemovedFile(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "-am", "Remove gone.txt")
 	gitIn(t, repo, "checkout", "-q", "task/run_1")
 
-	cmd := exec.Command("bash", "-c", ConflictScript(base, head, "task/run_1", "main", filepath.Join(t.TempDir(), "approved.patch")))
+	cmd := exec.Command("bash", "-c", ConflictScript(base, head, "task/run_1", "main", filepath.Join(t.TempDir(), "approved.patch"), ApprovedRef))
 	cmd.Dir = repo
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.Output()
@@ -347,33 +353,65 @@ func TestConflictScriptWithARemovedFile(t *testing.T) {
 }
 
 // A work round whose rebase onto the newest default branch met a conflict
-// learns that the default branch moved, the conflict files, and that it
-// rebases the change and resolves the conflicts itself, as after a merge
-// conflict. A change that stays on the old base meets the same conflict at
-// the merge step.
-func TestMainMovedNote(t *testing.T) {
-	base, up := "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
-	got := MainMovedNote("main", base, up, []string{"a.go", "docs/b.md"})
+// at its start gets the vars of the tree of ConflictScript: the new base,
+// and a brief of the same kind as after a merge conflict. The brief has no
+// conflict round and no approved change, and it names no git command.
+func TestRoundConflict(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	writeIn(t, repo, "a.go", "package a\n\nconst Limit = 3\n")
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-q", "-m", "start")
+	base := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "checkout", "-q", "-b", "task/run_1")
+	writeIn(t, repo, "a.go", "package a\n\nconst Limit = 5\n")
+	gitIn(t, repo, "commit", "-q", "-am", "Raise the limit")
+	head := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "checkout", "-q", "main")
+	writeIn(t, repo, "a.go", "package a\n\nconst Limit = 4\n")
+	gitIn(t, repo, "commit", "-q", "-am", "Raise the limit of the queue")
+	up := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "checkout", "-q", "task/run_1")
+
+	cmd := exec.Command("bash", "-c", ConflictScript(base, "HEAD", "task/run_1", "main", filepath.Join(t.TempDir(), "round.patch"), RoundStartRef))
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("script: %v", err)
+	}
+	vars, files := RoundConflict("main", base, string(out))
+	if vars["base_commit"] != up || strings.Join(files, ",") != "a.go" || len(vars) != 2 {
+		t.Fatalf("vars %v, files %q", vars, files)
+	}
+	if got := gitIn(t, repo, "rev-parse", "HEAD", RoundStartRef); got != up+"\n"+head {
+		t.Fatalf("HEAD, the ref of the round start = %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "a.go")); !strings.Contains(string(b), "<<<<<<<") {
+		t.Fatalf("a.go = %q", b)
+	}
+	brief := vars["conflict.brief"]
 	for _, want := range []string{
-		"main MOVED. Commits landed on main after the base of this task (111111111111). The newest main is commit 222222222222.",
-		"The work directory keeps the old base. The newest main is the ref refs/remotes/upstream/main.",
-		"`git log 111111111111..refs/remotes/upstream/main`",
-		"Rebase the change onto the newest main before you do the other work of this round.",
-		"`git add -A && git commit -q --no-verify -m '" + WIPSubject + "'`",
-		"2. Run `git rebase refs/remotes/upstream/main`.\n",
-		"remove each conflict marker. Then run `git add -A && git -c core.editor=true rebase --continue` in one command.",
-		"After the rebase, the change of this task is `git diff refs/remotes/upstream/main`.",
-		"Files with a conflict:\n- a.go\n- docs/b.md\n",
+		"main MOVED, AND THE REBASE OF THIS TASK MET A CONFLICT. Commits landed on main after the base of this task (" + base[:12] + ").",
+		"The work directory now has the newest main (commit " + up[:12] + ") with the change of the task applied as far as it applies.",
+		"Rebase the change onto the newest main. Keep the intent of the change. Keep the changes of the commits below. Remove each conflict marker.",
+		"Edit the files: you do not need a git command for this.",
+		"Do not merge a generated file by hand. Resolve the conflict in its source (for example a contract). " +
+			"Then make the generated files again with the command of the repository that generates them, if it has one.",
+		"Then do the other work of this round.",
+		"Files with a conflict:\n- a.go\n", "+<<<<<<<", "Raise the limit of the queue",
 	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("the note has no %q:\n%s", want, got)
+		if !strings.Contains(brief, want) {
+			t.Fatalf("the brief has no %q:\n%s", want, brief)
 		}
 	}
-	if strings.Contains(got, "Do not merge or rebase") {
-		t.Fatalf("the note tells the worker not to rebase:\n%s", got)
-	}
-	if got := MainMovedNote("main", base, up, nil); !strings.HasSuffix(got, "Git named no file with a conflict.\n") || strings.Contains(got, "Files with a conflict") {
-		t.Fatalf("a conflict with no file: %q", got)
+	for _, not := range []string{"`git ", "conflict round", "passed its review", ApprovedRef} {
+		if strings.Contains(brief, not) {
+			t.Fatalf("the brief has %q:\n%s", not, brief)
+		}
 	}
 }
 

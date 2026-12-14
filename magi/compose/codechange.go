@@ -489,40 +489,6 @@ func CommitMessage(vars map[string]string) string {
 // makes it uncommitted work again after the rebase.
 const WIPSubject = "#magi-work-in-progress#"
 
-// MainMovedNote is the text for a work round whose task commits did not
-// rebase onto the newest default branch. The tree stays on its old base
-// (base), and the worker learns that the default branch moved to newBase
-// and which files conflict. The worker rebases the change and resolves the
-// conflicts, as in the round after a merge conflict (conflictBrief): a
-// change that stays on the old base meets the same conflict at the merge
-// step, and that costs a full extra round.
-func MainMovedNote(defaultBranch, base, newBase string, files []string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%[1]s MOVED. Commits landed on %[1]s after the base of this task (%.12[2]s). The newest %[1]s is commit %.12[3]s. "+
-		"The runner tried to rebase the change of this task onto it, and the rebase met a conflict. The work directory keeps the old base. "+
-		"The newest %[1]s is the ref refs/remotes/upstream/%[1]s. Read `git log %.12[2]s..refs/remotes/upstream/%[1]s` and "+
-		"`git diff %.12[2]s refs/remotes/upstream/%[1]s -- <file>` for each file below.\n\n"+
-		"Rebase the change onto the newest %[1]s before you do the other work of this round. Keep the intent of the change. "+
-		"Keep the changes of the commits of %[1]s. Do these steps:\n"+
-		"1. If `git status --porcelain` shows changes, commit them: `git add -A && git commit -q --no-verify -m '%[4]s'`. "+
-		"The runner makes this commit uncommitted work again after the round.\n"+
-		"2. Run `git rebase refs/remotes/upstream/%[1]s`.\n"+
-		"3. In each file with a conflict, remove each conflict marker. Then run `git add -A && git -c core.editor=true rebase --continue` in one command. "+
-		"Do step 3 again until the rebase is complete.\n"+
-		"After the rebase, the change of this task is `git diff refs/remotes/upstream/%[1]s`. "+
-		"If the rebase is not complete at the end of the round, the runner aborts it, and the change stays on the old base.\n",
-		defaultBranch, base, newBase, WIPSubject)
-	if len(files) == 0 {
-		b.WriteString("Git named no file with a conflict.\n")
-		return b.String()
-	}
-	b.WriteString("Files with a conflict:\n")
-	for _, f := range files {
-		b.WriteString("- " + f + "\n")
-	}
-	return b.String()
-}
-
 // CheckerBaseNote is the part of the checker prompt about the history of
 // the tree: its base commit, and the commits of the default branch that
 // the tree does not have (newer, one "<short hash> <subject>" on each
@@ -605,7 +571,7 @@ func (s *System) mergeConflict(ctx context.Context, a workflowapi.Assignment) (R
 	}
 	up := "refs/remotes/upstream/" + def
 	script := fmt.Sprintf("set -e\ngit fetch -q /work/upstream.bundle %s\n", shellQuote("+refs/heads/"+def+":"+up)) +
-		ConflictScript(a.Vars["base_commit"], firstNonEmpty(a.Vars["head_commit"], a.Vars["branch"]), a.Vars["branch"], up, "/work/approved.patch")
+		ConflictScript(a.Vars["base_commit"], firstNonEmpty(a.Vars["head_commit"], a.Vars["branch"]), a.Vars["branch"], up, "/work/approved.patch", ApprovedRef)
 	r, err := s.exec(ctx, a.Vars["environment"], a.Vars["workdir"], script, 120000)
 	if err != nil {
 		return Result{}, err
