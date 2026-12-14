@@ -1064,6 +1064,9 @@ def _encode_decide_request_value(v: "DecideRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["run"] = v.run
     csil_m["step"] = v.step
+    csil_x = v.vars
+    if csil_x is not None:
+        csil_m["vars"] = csil_x
     csil_x = v.comment
     if csil_x is not None:
         csil_m["comment"] = csil_x
@@ -1077,6 +1080,7 @@ def _decode_decide_request_value(tree: Any) -> "DecideRequest":
         step=_csil_expect_text(tree["step"]),
         outcome=_csil_expect_text(tree["outcome"]),
         comment=(None if tree.get("comment") is None else _csil_expect_text(tree["comment"])),
+        vars=(None if tree.get("vars") is None else {_csil_expect_text(csil_k): _csil_expect_text(csil_v) for csil_k, csil_v in _csil_expect_map(tree["vars"]).items()}),
     )
 
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 )
 
 // fakePlanner is a planner command: it keeps what it got and prints body.
@@ -78,6 +79,28 @@ func TestPlannerGetsTheWordsOfThePerson(t *testing.T) {
 	}
 	if got := taskText(map[string]string{"title": "Say hello", "instructions": "Write the greeting.", "request": " \n"}); got != "Say hello\n\nWrite the greeting." {
 		t.Fatalf("a task with no words of the person: %q", got)
+	}
+}
+
+// The task text has each comment of the person that changed the task,
+// oldest first. An approve message that is only the title (or empty) is not
+// a change of the task; an approve message with more text is. A task with
+// no comments has no heading.
+func TestTaskTextHasTheReviewComments(t *testing.T) {
+	list := ""
+	for _, c := range []compose.ReviewComment{{Decision: "revise", Text: "Build the confirm button O7."}, {Decision: "approve", Text: " say hello. "},
+		{Decision: "approve", Text: ""}, {Decision: "resume", Text: "Use the cache."}, {Decision: "approve", Text: "Approved, but keep the old label."}} {
+		list = compose.AddReviewComment(list, c)
+	}
+	got := taskText(map[string]string{"title": "Say hello", "instructions": "Write the greeting.", compose.ReviewCommentsVar: list})
+	want := "Say hello\n\nWrite the greeting.\n\n" + reviewHeading + "\n\nComment 1 (revise):\nBuild the confirm button O7.\n" +
+		"\nComment 2 (resume):\nUse the cache.\n\nComment 3 (approve):\nApproved, but keep the old label.\n"
+	if got != want {
+		t.Fatalf("task text:\n%q\nwant:\n%q", got, want)
+	}
+	only := compose.AddReviewComment("", compose.ReviewComment{Decision: "approve", Text: "Say hello"})
+	if got := taskText(map[string]string{"title": "Say hello", "instructions": "Write the greeting.", compose.ReviewCommentsVar: only}); got != "Say hello\n\nWrite the greeting." {
+		t.Fatalf("a task with only a plain approve: %q", got)
 	}
 }
 

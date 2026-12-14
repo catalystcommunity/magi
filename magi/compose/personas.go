@@ -491,7 +491,10 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		if comment != "" {
 			note = comment + "\n(" + note + ")"
 		}
-		if _, err := s.Workflow.Decide(s.AsService(ctx), workflowapi.DecideRequest{Run: run.Id, Step: run.CurrentStep, Outcome: outcome, Comment: &note}); err != nil {
+		// The list of comments gets the words of the person without the
+		// note: a plain approve is then not a change of the task.
+		if _, err := s.Workflow.Decide(s.AsService(ctx), workflowapi.DecideRequest{Run: run.Id, Step: run.CurrentStep, Outcome: outcome, Comment: &note,
+			Vars: reviewCommentVars(run, outcome, comment)}); err != nil {
 			return "error: " + err.Error(), nil, true
 		}
 		res := fmt.Sprintf("Task %s: %s.", run.Id, outcome)

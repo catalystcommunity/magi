@@ -9,6 +9,7 @@ import (
 	"time"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/compose"
 )
 
 // The gate of a task is the var that Magi wrote at its start. An eval
@@ -235,10 +236,15 @@ func TestPRCheckReadsTheReview(t *testing.T) {
 		"issues/7/comments": `[{"user":{"login":"ci[bot]","type":"Bot"},"body":"Coverage fell.","created_at":"` + t1 + `","author_association":"NONE"}]` +
 			`[{"user":{"login":"bo","type":"User"},"body":"Rename the flag.","created_at":"` + t2 + `","author_association":"OWNER"}]`,
 	})
-	res, fake := prCheckRun(t, map[string]string{"gate": GateReview})
+	earlier := compose.AddReviewComment("", compose.ReviewComment{Decision: "revise", Text: "Add a test."})
+	res, fake := prCheckRun(t, map[string]string{"gate": GateReview, compose.ReviewCommentsVar: earlier})
 	if res.Outcome != "revise" || res.Outputs["pr.feedback_at"] != t2 || !strings.Contains(res.Outputs["review.comment"], "Use the helper.") ||
 		!strings.Contains(res.Outputs["review.comment"], "Rename the flag.") || strings.Contains(res.Outputs["review.comment"], "Coverage") {
 		t.Fatalf("result = %+v", res)
+	}
+	// The review goes after the earlier comments of the person.
+	if want := compose.AddReviewComment(earlier, compose.ReviewComment{Decision: "revise", Text: res.Outputs["review.comment"]}); res.Outputs[compose.ReviewCommentsVar] != want {
+		t.Fatalf("review.comments = %s, want %s", res.Outputs[compose.ReviewCommentsVar], want)
 	}
 	if !hasNote(fake.posts, "ann, bo asked for changes on the pull request https://github.com/o/r/pull/7") {
 		t.Fatalf("reports = %q", fake.posts)

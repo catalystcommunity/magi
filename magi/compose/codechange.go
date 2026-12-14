@@ -29,6 +29,43 @@ const CodeChange = "code-change"
 
 const maxCheckAttempts = 3
 
+// ReviewCommentsVar keeps each comment of a person on a code change, oldest
+// first: a JSON list of ReviewComment. The var "review.comment" has only the
+// newest one, and after an approve that is the approve message. A later
+// round, for example after a merge conflict, must still see the comments
+// that added requirements to the task.
+const ReviewCommentsVar = "review.comments"
+
+// ReviewComment is one comment of a person. Decision is the decision that
+// it came with: "revise" or "approve" at the review (or a review on the
+// forge), or the answer at the step "blocked" ("resume", "check").
+type ReviewComment struct {
+	Decision string `json:"decision"`
+	Text     string `json:"text"`
+}
+
+// AddReviewComment gives the list (the value of ReviewCommentsVar) with c
+// at the end.
+func AddReviewComment(list string, c ReviewComment) string {
+	var all []ReviewComment
+	// A value that is not a list starts a new list: the newest comment must
+	// not get lost.
+	json.Unmarshal([]byte(list), &all)
+	b, _ := json.Marshal(append(all, c))
+	return string(b)
+}
+
+// reviewCommentVars gives the vars that keep the comment of a decision of a
+// person on a code change, nil for none. Only the comments of the review
+// and of the step "blocked" go to a work round.
+func reviewCommentVars(run workflowapi.Run, outcome, comment string) map[string]string {
+	comment = strings.TrimSpace(comment)
+	if run.Definition != CodeChange || comment == "" || (run.CurrentStep != "review" && run.CurrentStep != "blocked") {
+		return nil
+	}
+	return map[string]string{ReviewCommentsVar: AddReviewComment(run.Vars[ReviewCommentsVar], ReviewComment{Decision: outcome, Text: comment})}
+}
+
 // codeChangeDefinition returns the code-change workflow. With runners,
 // the steps that use the environment or the repository run on the runner
 // of the run (queues runner.${runner}.<step>), and publish runs on the

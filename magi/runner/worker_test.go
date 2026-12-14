@@ -257,6 +257,10 @@ func TestOutsideWorkerRound(t *testing.T) {
 			t.Errorf("the task of the worker has no %q:\n%s", s, task)
 		}
 	}
+	// A task with no list of review comments has no such heading.
+	if strings.Contains(string(task), reviewHeading) {
+		t.Errorf("the first pass has the heading of review comments:\n%s", task)
+	}
 	// The worker sees the files and no git directory.
 	if tree, _ := os.ReadFile(seen + ".tree"); !strings.Contains(string(tree), "greeting.txt") || strings.Contains(string(tree), ".git\n") {
 		t.Errorf("the tree of the worker: %q", tree)
@@ -271,6 +275,22 @@ func TestOutsideWorkerRound(t *testing.T) {
 	}
 	if m := r.reviewModel(map[string]string{}); m != "qwen" {
 		t.Errorf("review model after the apprentice: %q", m)
+	}
+}
+
+// The worker of the round after an approve and a merge conflict gets the
+// revise comment that added a requirement as a part of the task, and not
+// the approve message that is only the title.
+func TestOutsideWorkerConflictRoundGetsTheReviewComments(t *testing.T) {
+	res, err, _, _, seen, _ := workWithWorker(t, "printf 'hello there\\n' > greeting.txt", 0, conflictAfterApprove())
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	b, _ := os.ReadFile(seen + ".task")
+	task := string(b)
+	if !strings.Contains(task, "TASK:\n\nSay hello\n\nWrite the greeting.\n\n"+reviewHeading+"\n\nComment 1 (revise):\nBuild the confirm button O7 in this change.\n") ||
+		!strings.Contains(task, "Other tasks merged first.") || strings.Contains(task, "(approve)") {
+		t.Fatalf("the task of the worker:\n%s", task)
 	}
 }
 

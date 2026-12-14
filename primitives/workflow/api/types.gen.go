@@ -163,10 +163,11 @@ type CompleteRequest struct {
 
 // DecideRequest represents a structured data type
 type DecideRequest struct {
-	Run     string  `json:"run" yaml:"run"`
-	Step    string  `json:"step" yaml:"step"`
-	Outcome string  `json:"outcome" yaml:"outcome"`
-	Comment *string `json:"comment,omitempty" yaml:"comment,omitempty"`
+	Run     string            `json:"run" yaml:"run"`
+	Step    string            `json:"step" yaml:"step"`
+	Outcome string            `json:"outcome" yaml:"outcome"`
+	Comment *string           `json:"comment,omitempty" yaml:"comment,omitempty"`
+	Vars    map[string]string `json:"vars,omitempty" yaml:",inline"`
 }
 
 // CancelRequest represents a structured data type
