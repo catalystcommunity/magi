@@ -138,6 +138,10 @@ permission.
   API that accepts the attacker's own key, an open redirect).
 - Controls: show no remote images, permit exact destinations only, and do
   not let the model make a URL that contains data.
+- No client renders an image. The web client shows a Markdown image as a
+  link and an HTML tag as text. The Android app shows the text of a message
+  with links only. `TestNoImageInBrowser` in `magi/web/browser_test.go` is
+  the guard.
 
 ### 3.6 Confirmation by a person (weak at volume)
 
