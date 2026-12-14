@@ -257,13 +257,16 @@ func TestHistoryCommand(t *testing.T) {
 	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
 	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
 
-	start := time.Now()
+	// The command reads the clock between start and end: since is in that
+	// window, 7 days back (milliseconds, so start is truncated too).
+	start := time.Now().Truncate(time.Millisecond)
 	out := capture(t, func() error { return c.run("history", []string{"-days", "7", "-n", "20"}) })
+	end := time.Now()
 	r := f.historyReq
 	if r.Id != "" || r.Limit == nil || *r.Limit != 20 || r.SinceMs == nil {
 		t.Fatalf("history request %+v", r)
 	}
-	if since := time.UnixMilli(int64(*r.SinceMs)); since.After(start.Add(-7*24*time.Hour)) || since.Before(start.Add(-7*24*time.Hour-time.Minute)) {
+	if since := time.UnixMilli(int64(*r.SinceMs)); since.Before(start.Add(-7*24*time.Hour)) || since.After(end.Add(-7*24*time.Hour)) {
 		t.Fatalf("-days 7 gave since %v", since)
 	}
 	for _, want := range []string{"chg_2  unmerge", "record ent_dana", "via    service:magi", `origin {"by": "user:a@example.local", "tool": "unmerge-knowledge"}`,
