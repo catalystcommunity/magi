@@ -348,7 +348,9 @@ func TestConflictScriptWithARemovedFile(t *testing.T) {
 
 // A work round whose rebase onto the newest default branch met a conflict
 // learns that the default branch moved, the conflict files, and that it
-// does not rebase itself.
+// rebases the change and resolves the conflicts itself, as after a merge
+// conflict. A change that stays on the old base meets the same conflict at
+// the merge step.
 func TestMainMovedNote(t *testing.T) {
 	base, up := "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
 	got := MainMovedNote("main", base, up, []string{"a.go", "docs/b.md"})
@@ -356,12 +358,19 @@ func TestMainMovedNote(t *testing.T) {
 		"main MOVED. Commits landed on main after the base of this task (111111111111). The newest main is commit 222222222222.",
 		"The work directory keeps the old base. The newest main is the ref refs/remotes/upstream/main.",
 		"`git log 111111111111..refs/remotes/upstream/main`",
-		"Do not merge or rebase the branch yourself: the merge step rebases the change onto the newest main.\n",
+		"Rebase the change onto the newest main before you do the other work of this round.",
+		"`git add -A && git commit -q --no-verify -m '" + WIPSubject + "'`",
+		"2. Run `git rebase refs/remotes/upstream/main`.\n",
+		"remove each conflict marker. Then run `git add -A && git -c core.editor=true rebase --continue` in one command.",
+		"After the rebase, the change of this task is `git diff refs/remotes/upstream/main`.",
 		"Files with a conflict:\n- a.go\n- docs/b.md\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the note has no %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "Do not merge or rebase") {
+		t.Fatalf("the note tells the worker not to rebase:\n%s", got)
 	}
 	if got := MainMovedNote("main", base, up, nil); !strings.HasSuffix(got, "Git named no file with a conflict.\n") || strings.Contains(got, "Files with a conflict") {
 		t.Fatalf("a conflict with no file: %q", got)

@@ -95,7 +95,11 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   diff has only the change of the task. When the rebase meets a conflict,
   the runner aborts it and keeps the old tree. The worker then learns that
   the default branch moved and which files conflict
-  (`compose.MainMovedNote`). An eval run stays on its base. (2026-12-14:
+  (`compose.MainMovedNote`). The worker rebases the change and resolves
+  the conflicts, as in the round after a merge conflict. After the round,
+  the runner aborts a rebase that the worker did not complete. When the
+  tree has the newest default branch, its commit is the output
+  `base_commit`. An eval run stays on its base. (2026-12-14:
   a tree that was hours behind the default branch made the checker call a
   true statement about a newer commit false.)
 - `check` runs `./tools/check.sh`. On success it commits and moves the branch
