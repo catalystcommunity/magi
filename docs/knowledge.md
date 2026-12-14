@@ -141,7 +141,7 @@ The persona and programs use typed operations, not a query language:
 | `about` | One entity: its claims in the two directions, its recent episodes, the procedures about it, and open disputes. |
 | `neighbors` | The entities that are at most `depth` claims from an entity (a recursive query in PostgreSQL). |
 | `timeline` | Episodes, claims, and changes in a period. |
-| `history` | The changes of one record. Owners only. |
+| `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
 
 `search` ranks an entity by the sum of five parts (`entityScore` in
 `primitives/knowledge/store/query.go`):

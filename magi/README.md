@@ -1509,6 +1509,7 @@ magi know calendar; magi know -past dentist
 magi remember me dentist "Dr. Rivera" -object-kind person
 magi fix clm_x Phoenix -m "misheard"; magi update clm_y "Dr. Chen"; magi retract clm_z
 magi merge ent_keep ent_dup -m "the same dentist"; magi history clm_x
+magi history -days 7 -n 50     # audit: the changes of all your records, newest first
 magi usage -days 7             # your Magi replies by model
 magi words; magi speak "Read the README, it takes 4-6 minutes" -o test.wav
 magi word README -say readme; magi word Magi -heard Magei   # lexicon editor

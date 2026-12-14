@@ -7865,8 +7865,11 @@ func csilEncKnowledgeChange(csilV KnowledgeChange, csilDepth int) (cborValue, er
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 8)
+	csilEntries := make(cborMap, 0, 11)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Via != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("via"), cborText((*csilV.Via))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("actor"), cborText(csilV.Actor)})
 	if csilV.After != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("after"), cborText((*csilV.After))})
@@ -7875,10 +7878,16 @@ func csilEncKnowledgeChange(csilV KnowledgeChange, csilDepth int) (cborValue, er
 	if csilV.Before != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("before"), cborText((*csilV.Before))})
 	}
+	if csilV.Origin != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("origin"), cborText((*csilV.Origin))})
+	}
 	if csilV.Reason != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("record"), cborText(csilV.Record)})
+	if csilV.Undoes != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("undoes"), cborText((*csilV.Undoes))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("operation"), cborText(csilV.Operation)})
 	return csilEntries, nil
 }
@@ -7930,6 +7939,13 @@ func csilDecKnowledgeChange(csilRoot cborValue) (KnowledgeChange, error) {
 		}
 		csilOut.Actor = csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "via"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Via = &csilVal
+	}
 	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
 		csilVal, csilErr := (cborAsText)(csilField)
 		if csilErr != nil {
@@ -7950,6 +7966,20 @@ func csilDecKnowledgeChange(csilRoot cborValue) (KnowledgeChange, error) {
 			return csilOut, csilErr
 		}
 		csilOut.After = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "origin"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Origin = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "undoes"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Undoes = &csilVal
 	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "at_ms")
@@ -8144,8 +8174,14 @@ func csilEncKnowledgeHistoryRequest(csilV KnowledgeHistoryRequest, csilDepth int
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 1)
+	csilEntries := make(cborMap, 0, 3)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Limit != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("limit"), cborUint((*csilV.Limit))})
+	}
+	if csilV.SinceMs != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("since_ms"), cborUint((*csilV.SinceMs))})
+	}
 	return csilEntries, nil
 }
 
@@ -8162,6 +8198,20 @@ func csilDecKnowledgeHistoryRequest(csilRoot cborValue) (KnowledgeHistoryRequest
 			return csilOut, csilErr
 		}
 		csilOut.Id = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "since_ms"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.SinceMs = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "limit"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Limit = &csilVal
 	}
 	return csilOut, nil
 }

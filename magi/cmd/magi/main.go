@@ -93,7 +93,9 @@ var usage = `usage: magi [--server URL] <command> [args]
                              (-erase: keep no copy in the history)
   merge KEEP MERGE [-m REASON]   two entities are the same thing: move the
                              facts of MERGE to KEEP (unmerge CHANGE reverts it)
-  history ID                 the changes of a record
+  history [ID] [-days N] [-n N]   the changes of a record; no ID: the changes
+                             of all your records, newest first (-days: of
+                             the last N days; -n: at most N, default 100)
   audio DIGEST -o FILE       save the audio of a message
   voices                     list voices
   words                      list the household lexicon (how Magi says and
@@ -902,15 +904,41 @@ func (c *cli) run(cmd string, args []string) error {
 			printKnowledge([]magiapi.KnowledgeItem{*r.Item}, nil)
 		}
 	case "history":
-		if len(args) < 1 {
-			return errors.New("history ID")
+		id := ""
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			id, args = args[0], args[1:]
 		}
-		r, err := c.magi.KnowledgeHistory(c.ctx, magiapi.KnowledgeHistoryRequest{Id: args[0]})
+		days, n := fs.Uint64("days", 0, "only the changes of the last N days"), fs.Uint64("n", 0, "at most N changes (default 100, at most 1000)")
+		fs.Parse(args)
+		req := magiapi.KnowledgeHistoryRequest{Id: id}
+		if *days > 0 {
+			req.SinceMs = ptr(uint64(time.Now().Add(-time.Duration(*days) * 24 * time.Hour).UnixMilli()))
+		}
+		if *n > 0 {
+			req.Limit = n
+		}
+		r, err := c.magi.KnowledgeHistory(c.ctx, req)
 		if err != nil {
 			return err
 		}
+		if len(r.Changes) == 0 {
+			fmt.Println("no changes")
+		}
 		for _, h := range r.Changes {
-			fmt.Printf("%s  %-8s %s  %s", time.UnixMilli(int64(h.AtMs)).Format("2006-01-02 15:04"), h.Operation, h.Actor, deref(h.Reason))
+			fmt.Printf("%s  %s  %-8s %s  %s", time.UnixMilli(int64(h.AtMs)).Format("2006-01-02 15:04"), h.Id, h.Operation, h.Actor, deref(h.Reason))
+			// The audit log has the changes of many records: name each one.
+			if id == "" {
+				fmt.Printf("\n      record %s", h.Record)
+			}
+			if h.Via != nil {
+				fmt.Printf("\n      via    %s", *h.Via)
+			}
+			if h.Origin != nil {
+				fmt.Printf("\n      origin %s", *h.Origin)
+			}
+			if h.Undoes != nil {
+				fmt.Printf("\n      undoes %s", *h.Undoes)
+			}
 			if h.Before != nil {
 				fmt.Printf("\n      before %s", *h.Before)
 			}

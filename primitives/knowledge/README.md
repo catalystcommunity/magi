@@ -37,7 +37,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. |
 | `neighbors` | The entities at most `depth` (maximum 3) claims from an entity. |
 | `timeline` | Episodes, claims, and changes in a period. |
-| `history` | The changes of one record. Owners only. |
+| `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
 | `get` | One record of any type. |
 
 ### Changes

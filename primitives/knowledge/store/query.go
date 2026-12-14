@@ -485,10 +485,23 @@ func (s *Store) Timeline(ctx context.Context, w Who, entity string, from, to uin
 	return out, err
 }
 
-// History gives the changes of a record. The caller must own it.
-func (s *Store) History(ctx context.Context, w Who, id string) ([]api.Change, error) {
-	args := []any{id}
-	return collect(ctx, s.DB, scanChange, `SELECT `+changeCols+` FROM changes h WHERE h.record = $1 AND `+access(w, "h", true, &args)+` ORDER BY h.at_ms, h.seq`, args...)
+// History gives the newest limit changes at or after since of a record,
+// oldest first. An empty id gives the changes of all records, newest
+// first: the audit log of the caller. The caller must own the records.
+func (s *Store) History(ctx context.Context, w Who, id string, since uint64, limit int) ([]api.Change, error) {
+	args := []any{since}
+	where := `h.at_ms >= $1`
+	// A separate condition, not "$2 = '' OR", keeps the index on record.
+	if id != "" {
+		args = append(args, id)
+		where += ` AND h.record = $2`
+	}
+	cs, err := collect(ctx, s.DB, scanChange, `SELECT `+changeCols+` FROM changes h WHERE `+where+` AND `+access(w, "h", true, &args)+
+		fmt.Sprintf(` ORDER BY h.at_ms DESC, h.seq DESC LIMIT %d`, limit), args...)
+	if id != "" {
+		slices.Reverse(cs)
+	}
+	return cs, err
 }
 
 // Get gives one visible record of any type.

@@ -3546,6 +3546,9 @@ ChangeKnowledgeRequest.from_cbor = staticmethod(_change_knowledge_request_from_c
 def _encode_knowledge_change_value(v: "KnowledgeChange") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.via
+    if csil_x is not None:
+        csil_m["via"] = csil_x
     csil_m["actor"] = v.actor
     csil_x = v.after
     if csil_x is not None:
@@ -3554,10 +3557,16 @@ def _encode_knowledge_change_value(v: "KnowledgeChange") -> Dict[Any, Any]:
     csil_x = v.before
     if csil_x is not None:
         csil_m["before"] = csil_x
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
     csil_m["record"] = v.record
+    csil_x = v.undoes
+    if csil_x is not None:
+        csil_m["undoes"] = csil_x
     csil_m["operation"] = v.operation
     return csil_m
 
@@ -3568,9 +3577,12 @@ def _decode_knowledge_change_value(tree: Any) -> "KnowledgeChange":
         record=_csil_expect_text(tree["record"]),
         operation=_csil_expect_text(tree["operation"]),
         actor=_csil_expect_text(tree["actor"]),
+        via=(None if tree.get("via") is None else _csil_expect_text(tree["via"])),
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
         before=(None if tree.get("before") is None else _csil_expect_text(tree["before"])),
         after=(None if tree.get("after") is None else _csil_expect_text(tree["after"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
+        undoes=(None if tree.get("undoes") is None else _csil_expect_text(tree["undoes"])),
         at_ms=_csil_expect_uint(tree["at_ms"]),
     )
 
@@ -3668,12 +3680,20 @@ UnmergeKnowledgeRequest.from_cbor = staticmethod(_unmerge_knowledge_request_from
 def _encode_knowledge_history_request_value(v: "KnowledgeHistoryRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.limit
+    if csil_x is not None:
+        csil_m["limit"] = csil_x
+    csil_x = v.since_ms
+    if csil_x is not None:
+        csil_m["since_ms"] = csil_x
     return csil_m
 
 def _decode_knowledge_history_request_value(tree: Any) -> "KnowledgeHistoryRequest":
     tree = _csil_expect_map(tree)
     return KnowledgeHistoryRequest(
         id=_csil_expect_text(tree["id"]),
+        since_ms=(None if tree.get("since_ms") is None else _csil_expect_uint(tree["since_ms"])),
+        limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
     )
 
 

@@ -45,6 +45,15 @@ type fakePages struct {
 	// resets are the names of admin-reset-need, and wasMib its answer.
 	resets []string
 	wasMib *uint64
+	// history is the answer of knowledge-history, and historyReq its last
+	// request.
+	history    []magiapi.KnowledgeChange
+	historyReq magiapi.KnowledgeHistoryRequest
+}
+
+func (f *fakePages) KnowledgeHistory(_ context.Context, r magiapi.KnowledgeHistoryRequest) (magiapi.KnowledgeHistoryResponse, error) {
+	f.historyReq = r
+	return magiapi.KnowledgeHistoryResponse{Changes: f.history}, nil
 }
 
 func (f *fakePages) ListPages(context.Context, magiapi.ListPagesRequest) (magiapi.ListPagesResponse, error) {
@@ -233,5 +242,50 @@ func TestDevicesCommand(t *testing.T) {
 		if !found {
 			t.Fatalf("device %s: expected next line %q", p.id, p.want)
 		}
+	}
+}
+
+// history with no id prints the audit log: the record of each change, and
+// via, origin, and undoes. -days and -n cut the list.
+func TestHistoryCommand(t *testing.T) {
+	f := &fakePages{history: []magiapi.KnowledgeChange{
+		{Id: "chg_2", Record: "ent_dana", Operation: "unmerge", Actor: "user:a@example.local", Via: ptr("service:magi"),
+			Origin: ptr(`{"by": "user:a@example.local", "tool": "unmerge-knowledge"}`), Undoes: ptr("chg_1"), AtMs: 1770000060000},
+		{Id: "chg_1", Record: "ent_dana", Operation: "merge", Actor: "user:a@example.local", Reason: ptr("the same person"), AtMs: 1770000000000},
+	}}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+
+	start := time.Now()
+	out := capture(t, func() error { return c.run("history", []string{"-days", "7", "-n", "20"}) })
+	r := f.historyReq
+	if r.Id != "" || r.Limit == nil || *r.Limit != 20 || r.SinceMs == nil {
+		t.Fatalf("history request %+v", r)
+	}
+	if since := time.UnixMilli(int64(*r.SinceMs)); since.After(start.Add(-7*24*time.Hour)) || since.Before(start.Add(-7*24*time.Hour-time.Minute)) {
+		t.Fatalf("-days 7 gave since %v", since)
+	}
+	for _, want := range []string{"chg_2  unmerge", "record ent_dana", "via    service:magi", `origin {"by": "user:a@example.local", "tool": "unmerge-knowledge"}`,
+		"undoes chg_1", "chg_1  merge", "the same person"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("history output %q misses %q", out, want)
+		}
+	}
+	if strings.Index(out, "chg_2") > strings.Index(out, "chg_1") {
+		t.Fatalf("history output changed the order: %q", out)
+	}
+
+	// With an id: the changes of that record, with no time or count cut.
+	out = capture(t, func() error { return c.run("history", []string{"ent_dana"}) })
+	if r := f.historyReq; r.Id != "ent_dana" || r.Limit != nil || r.SinceMs != nil {
+		t.Fatalf("history ID request %+v", r)
+	}
+	if strings.Contains(out, "record ent_dana") {
+		t.Fatalf("the history of one record names the record: %q", out)
+	}
+	f.history = nil
+	if out := capture(t, func() error { return c.run("history", nil) }); out != "no changes\n" {
+		t.Fatalf("empty history output %q", out)
 	}
 }

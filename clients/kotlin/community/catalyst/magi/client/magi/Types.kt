@@ -966,9 +966,12 @@ data class KnowledgeChange(
     val record: String,
     val operation: String,
     val actor: String,
+    val via: String? = null,
     val reason: String? = null,
     val before: String? = null,
     val after: String? = null,
+    val origin: String? = null,
+    val undoes: String? = null,
     // wire key: at_ms
     val atMs: ULong
 )
@@ -993,7 +996,10 @@ data class UnmergeKnowledgeRequest(
 
 /** KnowledgeHistoryRequest record. */
 data class KnowledgeHistoryRequest(
-    val id: String
+    val id: String,
+    // wire key: since_ms
+    val sinceMs: ULong? = null,
+    val limit: ULong? = null
 )
 
 /** KnowledgeHistoryResponse record. */
