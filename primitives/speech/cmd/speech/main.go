@@ -57,12 +57,17 @@ func run(listen, keys, stt, tts, turn, speaker, tokenFile, dbURL string, log *sl
 		return err
 	}
 	token := strings.TrimSpace(string(b))
-	svc := &server.Service{STT: server.NewEngine(stt, token), TTS: server.NewEngine(tts, token), Log: log}
+	engine := func(url string) *server.Engine {
+		e := server.NewEngine(url, token)
+		e.Log = log
+		return e
+	}
+	svc := &server.Service{STT: engine(stt), TTS: engine(tts), Log: log}
 	if turn != "" {
-		svc.Turn = server.NewEngine(turn, token)
+		svc.Turn = engine(turn)
 	}
 	if speaker != "" {
-		svc.Speaker = server.NewEngine(speaker, token)
+		svc.Speaker = engine(speaker)
 	}
 	if dbURL != "" {
 		db, err := store.Open(ctx, dbURL)

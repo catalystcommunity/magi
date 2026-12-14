@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,12 +52,30 @@ type Service struct {
 	// needs a helper for the credentials of an upstream, for example
 	// GIT_ASKPASS.
 	UpstreamEnv []string
+	// Log gets the errors that an answer does not show (default
+	// slog.Default()).
+	Log *slog.Logger
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 }
 
 var _ api.SourceService = (*Service)(nil)
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+// upstreamFailed logs the error of a fetch from an upstream and gives the
+// answer. The output of Git can have the upstream URL with its
+// credentials, so the answer does not have it.
+func (s *Service) upstreamFailed(repo string, err error) error {
+	s.log().Warn("fetch from upstream failed", "repo", repo, "err", err)
+	return rpc.Unavailable("fetch from upstream failed")
+}
 
 // Register adds the service to s.
 func Register(s *rpc.Server, impl *Service) {
@@ -174,7 +193,7 @@ func (s *Service) CreateRepo(ctx context.Context, req api.CreateRepoRequest) (ap
 		os.Remove(bundle)
 	} else if upstream != "" {
 		if _, err := git(ctx, tmp, s.upEnv(), nil, nil, "fetch", "--quiet", "--no-tags", upstream, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
-			return api.Repository{}, rpc.Unavailable("fetch from upstream failed: %v", err)
+			return api.Repository{}, s.upstreamFailed(req.Name, err)
 		}
 	}
 	m := meta{Owner: owner, DefaultBranch: branch, CreatedMs: s.now(), Upstream: upstream}
@@ -552,7 +571,7 @@ func (s *Service) fetchUpstream(ctx context.Context, name string, m meta) (local
 	dir := s.repoDir(name)
 	track := "refs/upstream/" + m.DefaultBranch
 	if _, err := git(ctx, dir, s.upEnv(), nil, nil, "fetch", "--quiet", "--no-tags", m.Upstream, "+refs/heads/"+m.DefaultBranch+":"+track); err != nil {
-		return "", "", rpc.Unavailable("fetch from upstream failed: %v", err)
+		return "", "", s.upstreamFailed(name, err)
 	}
 	if up, err = resolve(ctx, dir, track); err != nil {
 		return "", "", err

@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,7 +262,7 @@ func TestEngineDown(t *testing.T) {
 	c := harness(t, svc)
 	ctx := context.Background()
 	_, err := c.Synthesize(ctx, api.SynthesizeRequest{Text: "hello"})
-	if rpc.CodeOf(err) != 503 || !strings.Contains(err.Error(), "unreachable") {
+	if rpc.CodeOf(err) != 503 || !strings.Contains(err.Error(), "speech engine /synthesize is not reachable") {
 		t.Fatalf("synthesize with engine down: %v", err)
 	}
 	if _, err := c.ListVoices(ctx, api.ListVoicesRequest{}); rpc.CodeOf(err) != 503 {
@@ -292,4 +295,120 @@ func TestNeedsToken(t *testing.T) {
 	if rpc.CodeOf(err) != 401 {
 		t.Fatalf("anonymous call: %v", err)
 	}
+}
+
+// upstreamAddr is a private address in the error of an outside system: an
+// answer must not have it, and the log must have it.
+const upstreamAddr = "db.example.local:5432"
+
+var errUpstream = errors.New("dial tcp " + upstreamAddr + ": connect: connection refused")
+
+// syncBuffer is the log of a service; the rpc server writes from other
+// goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func (s *syncBuffer) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.b.Reset()
+}
+
+// hiddenUpstream checks that err is a 503 with the message want and
+// without the upstream address, and that logs has the address.
+func hiddenUpstream(t *testing.T, what string, err error, want string, logs *syncBuffer) {
+	t.Helper()
+	var e *rpc.Error
+	if !errors.As(err, &e) || e.Code != 503 || e.Message != want {
+		t.Fatalf("%s: got %v, want 503 %q", what, err, want)
+	}
+	if !strings.Contains(logs.String(), upstreamAddr) {
+		t.Fatalf("%s: the log does not have the upstream error:\n%s", what, logs.String())
+	}
+	logs.reset()
+}
+
+type failTransport struct{}
+
+func (failTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, errUpstream }
+
+// brokenStore is a lexicon and a profile store whose database fails.
+type brokenStore struct{}
+
+func (brokenStore) List(context.Context) ([]api.LexiconEntry, error) { return nil, errUpstream }
+func (brokenStore) Put(context.Context, api.LexiconEntry) error      { return errUpstream }
+func (brokenStore) Delete(context.Context, string) (bool, error)     { return false, errUpstream }
+func (brokenStore) Profile(context.Context, string, string) (api.SpeakerProfile, error) {
+	return api.SpeakerProfile{}, errUpstream
+}
+func (brokenStore) PutProfile(context.Context, api.SpeakerProfile, []byte, string) (api.SpeakerProfile, error) {
+	return api.SpeakerProfile{}, errUpstream
+}
+func (brokenStore) Sample(context.Context, string, string) ([]byte, string, error) {
+	return nil, "", errUpstream
+}
+func (brokenStore) DeleteProfiles(context.Context, string, string) (uint64, error) {
+	return 0, errUpstream
+}
+
+// The error of an engine or of a database goes to the log, not into the
+// answer.
+func TestUpstreamErrorsStayInTheLog(t *testing.T) {
+	ctx := context.Background()
+	logs := &syncBuffer{}
+	log := slog.New(slog.NewTextHandler(logs, nil))
+
+	// The engine cannot be reached.
+	down := NewEngine("http://"+upstreamAddr, engineToken)
+	down.HTTP.Transport, down.Log = failTransport{}, log
+	c := harness(t, &Service{STT: down, TTS: down, Log: log})
+	_, err := c.Synthesize(ctx, api.SynthesizeRequest{Text: "hello"})
+	hiddenUpstream(t, "engine down", err, "speech engine /synthesize is not reachable", logs)
+
+	// The engine fails with its own text, or gives a reply that is not JSON.
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /synthesize", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		w.Write([]byte(`{"error":"cannot open /models/kokoro on ` + upstreamAddr + `"}`))
+	})
+	mux.HandleFunc("GET /voices", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("proxy " + upstreamAddr + " says hello"))
+	})
+	eng := httptest.NewServer(mux)
+	t.Cleanup(eng.Close)
+	bad := NewEngine(eng.URL, engineToken)
+	bad.Log = log
+	c = harness(t, &Service{STT: bad, TTS: bad, Log: log})
+	_, err = c.Synthesize(ctx, api.SynthesizeRequest{Text: "hello"})
+	hiddenUpstream(t, "engine error", err, "speech engine /synthesize failed (500)", logs)
+	_, err = c.ListVoices(ctx, api.ListVoicesRequest{})
+	var e *rpc.Error
+	if !errors.As(err, &e) || e.Code != 503 || e.Message != "speech engine /voices gave a bad reply" {
+		t.Fatalf("bad reply: got %v, want 503 speech engine /voices gave a bad reply", err)
+	}
+
+	// The database of the lexicon and of the speaker profiles fails.
+	c = harness(t, &Service{Lexicon: brokenStore{}, Profiles: brokenStore{}, Log: log})
+	_, err = c.ListLexicon(ctx, api.ListLexiconRequest{})
+	hiddenUpstream(t, "list lexicon", err, "the lexicon database did not answer", logs)
+	_, err = c.GetSpeakerProfile(ctx, api.GetSpeakerProfileRequest{Model: SpeakerModel})
+	hiddenUpstream(t, "get speaker profile", err, "the speaker profile database did not answer", logs)
+	_, err = c.DeleteSpeakerProfile(ctx, api.DeleteSpeakerProfileRequest{})
+	hiddenUpstream(t, "delete speaker profile", err, "the speaker profile database did not answer", logs)
+	_, err = c.VerifySpeaker(ctx, api.VerifySpeakerRequest{Model: SpeakerModel, Audio: testWav(1000)})
+	hiddenUpstream(t, "verify speaker", err, "the speaker profile database did not answer", logs)
 }

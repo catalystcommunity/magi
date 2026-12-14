@@ -61,12 +61,13 @@ func (s *System) Decide(ctx context.Context, task string, sel *modelsapi.Selecto
 		if c := rpc.CodeOf(err); c == 400 {
 			return magiapi.DecisionResponse{}, err
 		}
-		errs = append(errs, mdl.Name+": "+err.Error())
+		s.Log.Warn("decision model", "task", task, "model", mdl.Name, "err", err)
+		errs = append(errs, mdl.Name)
 	}
 	if len(ms) == 0 {
 		return magiapi.DecisionResponse{}, rpc.Unavailable("no decision model for task %s", task)
 	}
-	return magiapi.DecisionResponse{}, rpc.Unavailable("no decision model answered: %s", strings.Join(errs, "; "))
+	return magiapi.DecisionResponse{}, noAnswer(errs)
 }
 
 // HostDecisionTask is the task of the question about a new host
@@ -101,7 +102,8 @@ func (s *System) hostDecision(ctx context.Context, state string, q magiapi.Decis
 			err = fmt.Errorf("the decision model gave no probability")
 		}
 		if err != nil {
-			errs = append(errs, mdl.Name+": "+err.Error())
+			s.Log.Warn("decision model", "task", HostDecisionTask, "model", mdl.Name, "err", err)
+			errs = append(errs, mdl.Name)
 			continue
 		}
 		limit, _ := strconv.ParseFloat(mdl.Attributes[autoLimitAttribute], 64)
@@ -113,7 +115,14 @@ func (s *System) hostDecision(ctx context.Context, state string, q magiapi.Decis
 	if len(ms) == 0 {
 		return 0, "", 0, rpc.Unavailable("no decision model for task %s", HostDecisionTask)
 	}
-	return 0, "", 0, rpc.Unavailable("no decision model answered: %s", strings.Join(errs, "; "))
+	return 0, "", 0, noAnswer(errs)
+}
+
+// noAnswer is the answer when the models failed. The error of a model
+// call can name a host or an address, so the answer names only the
+// models; the log has each error.
+func noAnswer(models []string) error {
+	return rpc.Unavailable("no decision model answered (%s)", strings.Join(models, ", "))
 }
 
 func (s *System) decideWith(ctx context.Context, mdl modelsapi.Model, state string, qs []magiapi.DecisionQuestion) (magiapi.DecisionResponse, error) {

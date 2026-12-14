@@ -2,12 +2,17 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -333,4 +338,161 @@ func TestReaperAndLoss(t *testing.T) {
 		t.Fatalf("reaped environment directory remains: %v", err)
 	}
 	c.Destroy(ctx, api.DestroyRequest{Id: held.Id})
+}
+
+// upstreamErr is an error of an outside system. Its text names a private
+// address: an answer must not have it, and the log must have it.
+const upstreamAddr = "db.example.local:5432"
+
+var errUpstream = fmt.Errorf("dial tcp %s: connect: connection refused", upstreamAddr)
+
+// logBuffer collects the log of the service. The rpc server writes to it
+// from its own goroutines.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// faultyBackend is the local backend with failures that a test switches on.
+type faultyBackend struct {
+	*backend.Local
+	mu             sync.Mutex
+	create, status error
+	destroy        error
+	envd           string // "", "dial", or "proxy"
+}
+
+func (f *faultyBackend) fault(p *error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *p
+}
+
+func (f *faultyBackend) set(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
+}
+
+func (f *faultyBackend) Create(ctx context.Context, id string, spec api.EnvironmentSpec, token string) error {
+	if err := f.fault(&f.create); err != nil {
+		return err
+	}
+	return f.Local.Create(ctx, id, spec, token)
+}
+
+func (f *faultyBackend) Status(ctx context.Context, id string) (backend.Status, error) {
+	if err := f.fault(&f.status); err != nil {
+		return backend.Status{}, err
+	}
+	return f.Local.Status(ctx, id)
+}
+
+func (f *faultyBackend) Destroy(ctx context.Context, id string) error {
+	if err := f.fault(&f.destroy); err != nil {
+		return err
+	}
+	return f.Local.Destroy(ctx, id)
+}
+
+func (f *faultyBackend) HTTP() *http.Client { return &http.Client{Transport: f} }
+
+// RoundTrip reaches envd, or fails as a dial or a proxy in front of envd.
+func (f *faultyBackend) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	mode := f.envd
+	f.mu.Unlock()
+	switch mode {
+	case "dial":
+		return nil, errUpstream
+	case "proxy":
+		return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Request: r,
+			Body: io.NopCloser(strings.NewReader("upstream " + upstreamAddr + " refused the connection"))}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// An error of the backend or of the way to envd does not go into the
+// answer. The answer says what failed; the log of the service has the
+// error.
+func TestUpstreamErrorsStayInTheLog(t *testing.T) {
+	f := &faultyBackend{Local: localBackend(t)}
+	h := newHarness(t, map[string]backend.Backend{"local": f}, "local")
+	var logs logBuffer
+	h.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	c := h.client(alice)
+	ctx := context.Background()
+	check := func(what string, err error, want string) {
+		t.Helper()
+		var e *rpc.Error
+		if !errors.As(err, &e) || e.Code != 503 || e.Message != want {
+			t.Fatalf("%s: got %v, want 503 %q", what, err, want)
+		}
+		if strings.Contains(err.Error(), upstreamAddr) {
+			t.Fatalf("%s: the answer has the upstream address: %v", what, err)
+		}
+		if !strings.Contains(logs.String(), upstreamAddr) {
+			t.Fatalf("%s: the log does not have the upstream error:\n%s", what, logs.String())
+		}
+		logs.mu.Lock()
+		logs.b.Reset()
+		logs.mu.Unlock()
+	}
+
+	f.set(func() { f.create = errUpstream })
+	_, err := c.Create(ctx, api.CreateRequest{Spec: api.EnvironmentSpec{}})
+	var e *rpc.Error
+	if !errors.As(err, &e) || !strings.HasPrefix(e.Message, "the sandbox of environment env_") || !strings.HasSuffix(e.Message, " did not start") {
+		t.Fatalf("create: got %v, want 503 the sandbox of environment ... did not start", err)
+	}
+	check("create", err, e.Message)
+	f.set(func() { f.create = nil })
+
+	env, err := c.Create(ctx, api.CreateRequest{Spec: api.EnvironmentSpec{}})
+	if err != nil || env.Status != "creating" {
+		t.Fatalf("create: %+v %v", env, err)
+	}
+	f.set(func() { f.status = errUpstream })
+	_, err = c.Get(ctx, api.GetRequest{Id: env.Id})
+	check("status", err, "the backend did not give the status of environment "+env.Id)
+	f.set(func() { f.status = nil })
+
+	deadline := time.Now().Add(10 * time.Second)
+	for env.Status == "creating" && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		if env, err = c.Get(ctx, api.GetRequest{Id: env.Id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if env.Status != "ready" {
+		t.Fatalf("environment: %+v", env)
+	}
+
+	f.set(func() { f.envd = "dial" })
+	_, err = c.Exec(ctx, api.ExecRequest{Environment: env.Id, Argv: []string{"true"}})
+	check("exec without envd", err, "environment "+env.Id+" is not reachable")
+	f.set(func() { f.envd = "proxy" })
+	_, err = c.ReadFile(ctx, api.ReadFileRequest{Environment: env.Id, Path: "/etc/hostname"})
+	check("read through a proxy", err, "the daemon of environment "+env.Id+" failed (502)")
+	f.set(func() { f.envd = "" })
+
+	f.set(func() { f.destroy = errUpstream })
+	_, err = c.Destroy(ctx, api.DestroyRequest{Id: env.Id})
+	check("destroy", err, "the backend did not destroy environment "+env.Id)
+	f.set(func() { f.destroy = nil })
+	if env, err = c.Destroy(ctx, api.DestroyRequest{Id: env.Id}); err != nil || env.Status != "destroyed" {
+		t.Fatalf("destroy: %+v %v", env, err)
+	}
 }

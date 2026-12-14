@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ var termRuns = map[string]workflowapi.Run{
 		Vars: map[string]string{"runner": "ht0"}},
 	"run_turn": {Id: "run_turn", Definition: PersonaTurn, Owner: "user:owner@example.local", Status: "running",
 		Vars: map[string]string{"environment": "x"}},
+	// A sandbox of the execution service, with no runner.
+	"run_cluster": {Id: "run_cluster", Definition: CodeChange, Owner: "user:owner@example.local", Status: "running",
+		Vars: map[string]string{"environment": "env_cluster"}},
 }
 
 func (termWorkflow) GetRun(_ context.Context, r workflowapi.GetRunRequest) (workflowapi.Run, error) {
@@ -306,3 +310,24 @@ func TestTerminalLink(t *testing.T) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+// The execution service does not open the terminal: a gateway in front of
+// it answers with its own text. The person gets a fixed text; the log has
+// the answer of the gateway.
+func TestTerminalHidesTheExecutionError(t *testing.T) {
+	e := newTermEnv(t)
+	logs := &logBuffer{}
+	e.sys.Log = slog.New(slog.NewTextHandler(logs, nil))
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream "+upstreamAddr+" refused the connection", http.StatusBadGateway)
+	}))
+	t.Cleanup(gw.Close)
+	e.sys.Cfg.Execution = gw.URL
+	ws := dialTerm(t, e.url, "run_cluster", termHello{Token: e.tok("user:owner@example.local", authn.KindUser), Cols: 80, Rows: 24}, "")
+	defer ws.Close()
+	typ, msg := readMsg(t, ws, 5*time.Second)
+	if typ != envd.FrameError || !strings.Contains(msg, "the execution service did not open the terminal") {
+		t.Fatalf("%c %q, want an error that the execution service did not open the terminal", typ, msg)
+	}
+	hiddenUpstream(t, "terminal", msg, logs)
+}
