@@ -88,7 +88,7 @@ After a turn reads untrusted text, these tools wait for the person:
 Reason: Untrusted text can contain instructions. These tools keep text
 or send it out, so a person must see each call first.
 
-State: to do.
+State: done in commit cc5fce4.
 
 ### 7. Confirmation
 
@@ -101,7 +101,8 @@ Reason: Untrusted text can write "yes" into the conversation. Only a
 signed request from the app of the person proves the intent of the
 person.
 
-State: to do.
+State: done in commit cc5fce4 (the person confirms a held call in the web
+app or the Android app).
 
 ### 8. Limits for each person
 
@@ -134,7 +135,7 @@ other scope.
 Reason: A publish step puts software on the hosts of the installation.
 Only the runners that the owner selects can do it.
 
-State: to do.
+State: done in commit 36e97b9.
 
 ### 11. A change to its own check
 
@@ -144,7 +145,7 @@ reviewer. Code also writes this in the body of the pull request.
 Reason: A change can make its own check weaker and then pass it. The
 reviewer must know that the check itself changed.
 
-State: to do.
+State: done in commit 912b354.
 
 ### 12. Links in pull request text
 
