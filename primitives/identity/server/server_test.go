@@ -548,7 +548,8 @@ func TestRunnerStop(t *testing.T) {
 
 // MintCap gives each class of minted token its cap: 30 days for a machine
 // subject, 7 days for a strong scope, 365 days for the others. The
-// shortest cap that applies wins, and the reason names the class.
+// shortest cap that applies wins, and the reason names the class. A
+// service subject keeps 365 days with any scopes.
 func TestMintCap(t *testing.T) {
 	day := 24 * time.Hour
 	for _, c := range []struct {
@@ -562,17 +563,24 @@ func TestMintCap(t *testing.T) {
 		{"runner:x", []string{"magi:runner"}, 721 * time.Hour, false, "the machine subject runner:x"},
 		{"inference:y", []string{"inference:host"}, 720 * time.Hour, true, "the machine subject inference:y"},
 		{"inference:y", []string{"inference:host"}, 721 * time.Hour, false, "the machine subject inference:y"},
-		{"service:x", []string{"a", "magi:operate"}, 168 * time.Hour, true, `the strong scope "magi:operate"`},
-		{"service:x", []string{"a", "magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
+		{"user:a@example.local", []string{"a", "magi:operate"}, 168 * time.Hour, true, `the strong scope "magi:operate"`},
+		{"user:a@example.local", []string{"a", "magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
+		{"operator:b", []string{"magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
 		{"user:a@example.local", []string{"x:admin"}, 168 * time.Hour, true, `the strong scope "x:admin"`},
-		{"service:x", []string{"x:admin"}, 169 * time.Hour, false, `the strong scope "x:admin"`},
-		{"service:x", []string{"*"}, 168 * time.Hour, true, `the strong scope "*"`},
-		{"service:x", []string{"*"}, 169 * time.Hour, false, `the strong scope "*"`},
-		{"service:x", []string{"magi:*"}, 169 * time.Hour, false, `the strong scope "magi:*"`},
+		{"user:a@example.local", []string{"x:admin"}, 169 * time.Hour, false, `the strong scope "x:admin"`},
+		{"user:a@example.local", []string{"*"}, 168 * time.Hour, true, `the strong scope "*"`},
+		{"user:a@example.local", []string{"*"}, 169 * time.Hour, false, `the strong scope "*"`},
+		{"user:a@example.local", []string{"magi:*"}, 169 * time.Hour, false, `the strong scope "magi:*"`},
+		{"runner:x", []string{"magi:runner", "magi:admin"}, 169 * time.Hour, false, `the strong scope "magi:admin"`},
 		{"inference:y", []string{"inference:host", "x:operate"}, 169 * time.Hour, false, `the strong scope "x:operate"`},
-		{"service:x", []string{"a"}, 8760 * time.Hour, true, "a minted token"},
-		{"service:x", []string{"a"}, 8761 * time.Hour, false, "a minted token"},
-		{"service:x", []string{"x:administer", "x:operator"}, 8760 * time.Hour, true, "a minted token"},
+		{"user:a@example.local", []string{"a"}, 8760 * time.Hour, true, "a minted token"},
+		{"user:a@example.local", []string{"a"}, 8761 * time.Hour, false, "a minted token"},
+		{"user:a@example.local", []string{"x:administer", "x:operator"}, 8760 * time.Hour, true, "a minted token"},
+		{"service:x", []string{"a"}, 8760 * time.Hour, true, "the service subject service:x"},
+		{"service:x", []string{"a"}, 8761 * time.Hour, false, "the service subject service:x"},
+		{"service:magi", []string{"conversation:admin"}, 8760 * time.Hour, true, "the service subject service:magi"},
+		{"service:magi", []string{"conversation:admin", "release:operate"}, 8761 * time.Hour, false, "the service subject service:magi"},
+		{"service:x", []string{"*"}, 8760 * time.Hour, true, "the service subject service:x"},
 	} {
 		limit, why := server.MintCap(c.subject, c.scopes)
 		if ok := c.ttl <= limit; ok != c.ok || !strings.Contains(why, c.why) {

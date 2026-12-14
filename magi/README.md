@@ -1070,11 +1070,12 @@ answer".
 Operator calls (`put-runner-package`, `set-runner-release`,
 `put-app-release`, `put-persona`, `put-model-file-part`,
 `put-model-file`, `admin-reset-need`) need the scope `magi:operate`, or a user subject in
-`ADMINS` (`MAGI_ADMINS`). A minted token with `magi:operate` lives at most
-7 days (`primitives/identity/README.md`, "Bootstrap commands"):
+`ADMINS` (`MAGI_ADMINS`). A person holds the operator token. A minted
+token with `magi:operate` for a person lives at most 7 days
+(`primitives/identity/README.md`, "Bootstrap commands"):
 
 ```sh
-identity mint --key issuer.json --subject service:operator --scopes magi:operate --ttl 168h --out operator.token
+identity mint --key issuer.json --subject user:NAME@example.local --scopes magi:operate --ttl 168h --out operator.token
 ```
 
 Any signed-in person can read the app release and the list of runners. `get-access` tells a client if the caller is an

@@ -150,6 +150,9 @@ cap that applies is the cap:
 | A machine subject: `runner:<name>` or `inference:<name>` | 30 days (`720h`) |
 | Other tokens | 365 days (`8760h`) |
 
+A service subject (`service:<name>`) has no cap of 7 days: its token
+lives at most 365 days with any scopes.
+
 The error names the cap and its reason. There is no revocation list. A
 short lifetime and `stop-machine` limit the use of a leaked token. A
 machine renews its own token before the end (see "Machine tokens"). For
@@ -158,7 +161,7 @@ other tokens, mint a new token before the end.
 `mint` refuses the scope `*` and each scope `x:*`, unless you give
 `--allow-wildcard`. A token with `x:*` has every scope of `x`, so
 `magi:*` is as strong as `*` for Magi. `--allow-wildcard` does not change
-the cap of 7 days.
+the cap.
 
 `app-keys enroll` uses the API key of the runtime file. That key must belong
 to the application account (the account of the RP). `generate` refuses to
