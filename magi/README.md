@@ -93,15 +93,24 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   task onto it. The uncommitted work of the tree goes along and stays
   uncommitted. The new base is the output `base_commit`, so the review
   diff has only the change of the task. When the rebase meets a conflict,
-  the runner aborts it and keeps the old tree. The worker then learns that
-  the default branch moved and which files conflict
-  (`compose.MainMovedNote`). The worker rebases the change and resolves
-  the conflicts, as in the round after a merge conflict. After the round,
-  the runner aborts a rebase that the worker did not complete. When the
-  tree has the newest default branch, its commit is the output
-  `base_commit`. An eval run stays on its base. (2026-12-14:
-  a tree that was hours behind the default branch made the checker call a
-  true statement about a newer commit false.)
+  the runner aborts it. It then makes the tree that the merge step makes
+  after a merge conflict (`compose.ConflictScript`, below): the newest
+  default branch with the change of the task applied as far as it
+  applies, and conflict markers in the files with a conflict. The ref
+  `refs/magi/round-start` keeps the tree before the rebase. The newest
+  default branch is the output `base_commit`. The worker of the round
+  gets a brief of the same kind as after a merge conflict
+  (`compose.RoundConflict`): the files with a conflict, the conflict
+  hunks, and the commits of the default branch. The worker keeps the
+  intent of the change and the commits of the default branch, and removes
+  the markers. It does not need a git command, so an outside worker with
+  no git directory can do it. A generated file with a conflict is made
+  again from its source with the generate command of the repository (in
+  this repository, `tools/gen.sh`), not merged by hand. The brief is for
+  this round only. An eval run stays on its base. (2026-12-14: a tree that
+  was hours behind the default branch made the checker call a true
+  statement about a newer commit false. A later note told the worker to
+  rebase with git, and an outside worker could not run git.)
 - `check` runs `./tools/check.sh`. On success it commits and moves the branch
   out as a bundle (`push-bundle`). After three failures, the run goes to
   `backup`. A failure with an environment error in the output (for example

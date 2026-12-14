@@ -36,19 +36,22 @@ const conflictMark = "#magi-conflict#"
 // conflict gets conflict markers. When the three-way merge cannot start,
 // the hunks that apply are applied, and the others are in the output: the
 // rejected hunks, and the change of each file that git apply could not
-// open (the default branch removed it). The ref refs/magi/approved keeps
-// the approved change for RangeDiffScript. The script writes that change
-// to the file patch. Its output is the input
-// of MergeConflict. head is the checked commit (the var head_commit), not
-// the branch: the script moves the branch, and a second attempt of the step
-// must apply the same change.
-func ConflictScript(base, head, branch, upstream, patch string) string {
+// open (the default branch removed it). The ref keep keeps the change
+// head: the script moves the branch away from it. After a merge conflict
+// it is refs/magi/approved, for RangeDiffScript. The script writes that
+// change to the file patch. Its output is the input of MergeConflict and
+// of RoundConflict. After a merge conflict, head is the checked commit
+// (the var head_commit), not the branch: the script moves the branch, and
+// a second attempt of the step must apply the same change.
+// The work round on this tree is the same for each worker: it edits the
+// files and runs no git command, so a worker with no git directory can do it.
+func ConflictScript(base, head, branch, upstream, patch, keep string) string {
 	return fmt.Sprintf(`set -e
 base=$(git rev-parse --verify %[1]s^{commit})
 head=$(git rev-parse --verify %[8]s^{commit})
 up=$(git rev-parse --verify %[3]s^{commit})
 patch=%[4]s
-git update-ref refs/magi/approved "$head"
+git update-ref %[9]s "$head"
 git diff --binary --no-color "$base" "$head" > "$patch"
 echo '%[5]s new-base'
 echo "$up"
@@ -80,8 +83,16 @@ echo '%[5]s hunks'
 # Out of the pipe: head can end it early, and a .rej file that stays goes
 # into the commit of the check.
 printf '%%s\n' "$rejected" | while IFS= read -r f; do if [ -n "$f" ]; then rm -f "$f.rej"; fi; done
-git reset -q`, shellQuote(base), shellQuote(branch), shellQuote(upstream), shellQuote(patch), conflictMark, conflictCommitBytes, conflictHunkBytes, shellQuote(head))
+git reset -q`, shellQuote(base), shellQuote(branch), shellQuote(upstream), shellQuote(patch), conflictMark, conflictCommitBytes, conflictHunkBytes, shellQuote(head), shellQuote(keep))
 }
+
+// ApprovedRef keeps the approved change after a merge conflict.
+const ApprovedRef = "refs/magi/approved"
+
+// RoundStartRef keeps the tree of the task (its commits and its
+// uncommitted work) before the rebase at the start of a work round met a
+// conflict.
+const RoundStartRef = "refs/magi/round-start"
 
 // conflictSections splits the output of ConflictScript into its sections.
 func conflictSections(output string) map[string]string {
@@ -116,13 +127,8 @@ type ConflictRound struct {
 // ends after a conflict.
 func MergeConflict(vars map[string]string, defaultBranch, output string) ConflictRound {
 	sec := conflictSections(output)
+	files := conflictFiles(sec)
 	newBase, approved := strings.TrimSpace(sec["new-base"]), strings.TrimSpace(sec["approved"])
-	var files []string
-	for _, f := range strings.Split(sec["files"], "\n") {
-		if f != "" {
-			files = append(files, f)
-		}
-	}
 	rounds, _ := strconv.Atoi(vars["conflict.rounds"])
 	rounds++
 	text := fmt.Sprintf("I could not merge %s onto the newest %s (%.12s): there is a conflict in %s.", vars["branch"], defaultBranch, newBase, clip(strings.Join(files, ", "), 500))
@@ -132,8 +138,13 @@ func MergeConflict(vars map[string]string, defaultBranch, output string) Conflic
 	out := map[string]string{
 		"base_commit": newBase, "conflict.rounds": strconv.Itoa(rounds), "conflict.files": strings.Join(files, "\n"),
 		"conflict.approved_base": vars["base_commit"], "conflict.approved_head": approved,
-		"conflict.brief": conflictBrief(rounds, defaultBranch, newBase, vars["base_commit"], files, sec["hunks"], sec["commits"]),
-		"task.result":    "conflict", turnHeld: "",
+		"conflict.brief": conflictBrief(
+			fmt.Sprintf("THE MERGE MET A CONFLICT (conflict round %d of %d). The change of this task passed its review, but %s moved after the task started, "+
+				"and the change does not merge onto the newest %s.", rounds, MaxConflictRounds, defaultBranch, defaultBranch),
+			fmt.Sprintf("The ref %s keeps the change that passed its review (its base is commit %.12s). "+
+				"After this round, the change goes through the checks and the review again.", ApprovedRef, vars["base_commit"]),
+			defaultBranch, newBase, files, sec),
+		"task.result": "conflict", turnHeld: "",
 	}
 	if rounds > MaxConflictRounds {
 		why := fmt.Sprintf("The merge met a conflict %d times, and Magi starts at most %d rounds for conflicts with no person.", rounds, MaxConflictRounds)
@@ -144,16 +155,54 @@ func MergeConflict(vars map[string]string, defaultBranch, output string) Conflic
 	return ConflictRound{Outcome: "conflict", Outputs: out, Title: "Merge failed", Text: text}
 }
 
-// conflictBrief is the text for the work round after a merge conflict.
-func conflictBrief(rounds int, defaultBranch, newBase, oldBase string, files []string, hunks, commits string) string {
+// RoundConflict gives the vars of a work round whose rebase onto the
+// newest default branch met a conflict at its start, from the output of
+// ConflictScript: the new base_commit, and the brief of the round
+// (conflict.brief). It also gives the files with a conflict. The round is
+// not a round after a merge conflict: it has no conflict round, and the
+// change did not pass a review.
+func RoundConflict(defaultBranch, oldBase, output string) (vars map[string]string, files []string) {
+	sec := conflictSections(output)
+	files = conflictFiles(sec)
+	newBase := strings.TrimSpace(sec["new-base"])
+	brief := conflictBrief(
+		fmt.Sprintf("%[1]s MOVED, AND THE REBASE OF THIS TASK MET A CONFLICT. Commits landed on %[1]s after the base of this task (%.12[2]s). "+
+			"At the start of this round, the runner tried to rebase the change of this task onto the newest %[1]s, and the rebase met a conflict.",
+			defaultBranch, oldBase),
+		"Then do the other work of this round.", defaultBranch, newBase, files, sec)
+	return map[string]string{"base_commit": newBase, "conflict.brief": brief}, files
+}
+
+// conflictFiles gives the files with a conflict of the output of
+// ConflictScript.
+func conflictFiles(sec map[string]string) []string {
+	var files []string
+	for _, f := range strings.Split(sec["files"], "\n") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+// conflictBrief is the text for the work round on the tree of
+// ConflictScript (sections sec). why tells what met the conflict, and more
+// is the end of the instructions. The round is the same for each worker: an
+// outside worker has no git directory, so the brief names no git command.
+// A generated file with a conflict is made again from its source: a merge
+// by hand can differ from the output of the generator. The brief names no
+// command for it: each repository has its own.
+func conflictBrief(why, more, defaultBranch, newBase string, files []string, sec map[string]string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "THE MERGE MET A CONFLICT (conflict round %d of %d). The change of this task passed its review, but %s moved after the task started, "+
-		"and the change does not merge onto the newest %s. The work directory now has the newest %s (commit %.12s) "+
+	fmt.Fprintf(&b, "%s The work directory now has the newest %s (commit %.12s) "+
 		"with the change of the task applied as far as it applies. A file with a conflict has conflict markers.\n\n",
-		rounds, MaxConflictRounds, defaultBranch, defaultBranch, defaultBranch, newBase)
+		why, defaultBranch, newBase)
 	fmt.Fprintf(&b, "Rebase the change onto the newest %s. Keep the intent of the change. Keep the changes of the commits below. "+
-		"Remove each conflict marker. The change that passed its review is `git diff %.12s refs/magi/approved`. "+
-		"After this round, the change goes through the checks and the review again.\n\n", defaultBranch, oldBase)
+		"Remove each conflict marker. Edit the files: you do not need a git command for this. "+
+		"Do not merge a generated file by hand. Resolve the conflict in its source (for example a contract). "+
+		"Then make the generated files again with the command of the repository that generates them, if it has one. "+
+		"The instructions of the repository or its check command name such a command. %s\n\n", defaultBranch, more)
+	hunks, commits := sec["hunks"], sec["commits"]
 	if len(files) == 0 {
 		b.WriteString("No file has a conflict now. Make sure that the change still fits the commits below.\n")
 	} else {

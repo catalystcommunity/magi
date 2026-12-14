@@ -221,36 +221,30 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		return Result{Outcome: "environment", Outputs: map[string]string{"apprentice.status": "preflight", "apprentice.blocked": "true",
 			"apprentice.error": why, "apprentice.summary": "The environment check failed before the work started."}}, nil
 	}
+	// The post tells of a round after a merge conflict. The brief of a
+	// conflict of the rebase below is not such a round.
+	started := "The apprentice started." + rebaseRound(a.Vars)
 	if !ask {
 		if err := r.onTaskBranch(ctx, a); err != nil {
 			return Result{}, err
 		}
-		moved, up, rebaseErr := r.ontoNewestDefault(ctx, a, st)
+		moved, rebaseErr := r.ontoNewestDefault(ctx, a, st)
 		if rebaseErr != nil {
 			return Result{}, rebaseErr
 		}
 		if len(moved) > 0 {
 			a.Vars = maps.Clone(a.Vars)
 			maps.Copy(a.Vars, moved)
-			// The new base goes to the check step; the note of a conflict
-			// is for this round only. err is the result of the step.
+			// The new base goes to the check step; the brief of a conflict
+			// is for this round only.
 			defer func() {
 				if err != nil {
 					return
 				}
-				base := moved["base_commit"]
-				if moved[mainMoved] != "" {
-					if base, err = r.afterWorkerRebase(ctx, a, st, up); err != nil {
-						res = Result{}
-						return
-					}
+				if res.Outputs == nil {
+					res.Outputs = map[string]string{}
 				}
-				if base != "" {
-					if res.Outputs == nil {
-						res.Outputs = map[string]string{}
-					}
-					res.Outputs["base_commit"] = base
-				}
+				res.Outputs["base_commit"] = moved["base_commit"]
 			}()
 		}
 	}
@@ -290,9 +284,6 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	if c := a.Vars["conflict.brief"]; c != "" && !ask {
 		instructions += "\n\n" + c
-	}
-	if m := a.Vars[mainMoved]; m != "" && !ask {
-		instructions += "\n\n" + m
 	}
 	if err := os.WriteFile(instr, []byte(instructions), 0o600); err != nil {
 		return Result{}, err
@@ -369,7 +360,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
 	if !ask {
-		r.post(ctx, st, "The apprentice started."+rebaseRound(a.Vars))
+		r.post(ctx, st, started)
 	}
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
@@ -585,31 +576,31 @@ func (r *Runner) onTaskBranch(ctx context.Context, a magiapi.RunnerAssignment) e
 	return nil
 }
 
-// mainMoved is the var of the assignment of a work round whose task
-// commits did not rebase onto the newest default branch: the note for the
-// worker (compose.MainMovedNote). It is not an output of the step.
-const mainMoved = "main.moved"
-
 // ontoNewestDefault brings the commits of the task onto the newest default
 // branch at the start of a work round after the first (a revise, a round
 // after failed checks, a rebase after a merge conflict). A tree that is
 // hours behind the default branch made the checker call true statements
 // about newer commits false, and made approved changes meet a merge
 // conflict. The uncommitted work of the tree goes along in a temporary
-// commit. When the rebase applies, the outputs have the new base_commit.
-// When it conflicts, the rebase is aborted, the tree stays as it was, and
-// the outputs have the note for the worker (mainMoved): the worker rebases
-// and resolves the conflicts (afterWorkerRebase). An eval run stays on its
-// base, and the first round starts on the newest default branch. up is the
-// commit of the newest default branch.
-func (r *Runner) ontoNewestDefault(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (vars map[string]string, up string, err error) {
+// commit. When the rebase applies, the vars have the new base_commit.
+// When it conflicts, the rebase is aborted, and the tree becomes the tree
+// after a merge conflict (compose.ConflictScript): the newest default
+// branch with the change of the task applied as far as it applies, and
+// conflict markers. The vars then have the new base_commit and the brief
+// of the round (conflict.brief). The worker removes the markers with no
+// git command: an outside worker has no git directory (2026-12-14, a note
+// that told the worker to rebase left the change on the old base). An
+// eval run stays on its base, and the first round starts on the newest
+// default branch.
+func (r *Runner) ontoNewestDefault(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (vars map[string]string, err error) {
 	if a.Vars["apprentice.status"] == "" || a.Vars["base"] != "" {
-		return nil, "", nil
+		return nil, nil
 	}
 	def, up, err := r.fetchDefault(ctx, a, st)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
+	w := r.Boxes.Work(a.Vars["environment"])
 	// The first lines undo what an attempt that stopped during this script
 	// left: a rebase in progress, or the temporary commit.
 	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], fmt.Sprintf(`set -e
@@ -617,7 +608,6 @@ up=%[1]s
 if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then git rebase --abort; fi
 if [ "$(git log -1 --format=%%s)" = %[2]s ]; then git reset -q HEAD~1; fi
 if git merge-base --is-ancestor "$up" HEAD; then echo UP_TO_DATE; exit 0; fi
-orig=$(git rev-parse HEAD)
 git add -A
 wip=
 if ! git diff --cached --quiet; then git -c commit.gpgsign=false commit -q --no-verify -m %[2]s; wip=1; fi
@@ -626,66 +616,33 @@ if git -c commit.gpgsign=false rebase -q "$up" >/dev/null 2>&1; then
   echo REBASED
   exit 0
 fi
-echo CONFLICT
-git diff --name-only --diff-filter=U
 git rebase --abort 2>/dev/null || true
-git reset -q "$orig"`, shellQuote(up), shellQuote(compose.WIPSubject)), 120000)
+echo CONFLICT
+# HEAD has the commits of the task and the temporary commit of its
+# uncommitted work: the change that goes onto the newest default branch.
+%[3]s`, shellQuote(up), shellQuote(compose.WIPSubject),
+		compose.ConflictScript(a.Vars["base_commit"], "HEAD", a.Vars["branch"], up, w+"/round-start.patch", compose.RoundStartRef)), 120000)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if res.ExitCode != 0 {
-		return nil, "", fmt.Errorf("rebase onto the newest %s: %s", def, tail(string(res.Stdout)+string(res.Stderr), 2000))
+		return nil, fmt.Errorf("rebase onto the newest %s: %s", def, tail(string(res.Stdout)+string(res.Stderr), 2000))
 	}
-	lines := strings.Split(strings.TrimSpace(string(res.Stdout)), "\n")
-	switch lines[0] {
+	status, out, _ := strings.Cut(string(res.Stdout), "\n")
+	switch strings.TrimSpace(status) {
 	case "UP_TO_DATE":
 		// The tree has the newest default branch. An attempt before this one
 		// can have rebased the tree and lost its outputs, so the base is set.
-		return map[string]string{"base_commit": up}, up, nil
+		return map[string]string{"base_commit": up}, nil
 	case "REBASED":
 		r.note(ctx, st, fmt.Sprintf("%s moved after the earlier round. The commits of the task are now on the newest %s (%.12s).", def, def, up))
-		return map[string]string{"base_commit": up}, up, nil
+		return map[string]string{"base_commit": up}, nil
 	}
-	files := []string{}
-	for _, f := range lines[1:] {
-		if f = strings.TrimSpace(f); f != "" {
-			files = append(files, f)
-		}
-	}
-	r.note(ctx, st, fmt.Sprintf("%s moved after the earlier round, and the rebase of the task onto it (%.12s) met a conflict in %s. The round works on the old tree.",
-		def, up, firstNonEmpty(strings.Join(files, ", "), "no file that git names")))
-	return map[string]string{mainMoved: compose.MainMovedNote(def, a.Vars["base_commit"], up, files)}, up, nil
-}
-
-// afterWorkerRebase runs after a work round that got the note of
-// ontoNewestDefault (mainMoved): the worker was told to rebase the change
-// onto up and to resolve the conflicts. It gives up as the new base when
-// the tree has it, and "" when the tree stays on the old base. A rebase
-// that the worker did not complete is aborted: the check step commits on
-// the branch, not in the middle of a rebase. The temporary commit of the
-// uncommitted work (compose.WIPSubject) becomes uncommitted work again.
-func (r *Runner) afterWorkerRebase(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, up string) (string, error) {
-	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], fmt.Sprintf(`set -e
-if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then git rebase --abort; echo ABORTED; fi
-if [ "$(git log -1 --format=%%s)" = %[2]s ]; then git reset -q HEAD~1; fi
-if git merge-base --is-ancestor %[1]s HEAD; then echo ON_NEWEST; fi`, shellQuote(up), shellQuote(compose.WIPSubject)), 120000)
-	if err != nil {
-		return "", err
-	}
-	if res.ExitCode != 0 {
-		return "", fmt.Errorf("the state of the rebase after the round: %s", tail(string(res.Stdout)+string(res.Stderr), 2000))
-	}
-	out, def := string(res.Stdout), a.Vars["default_branch"]
-	if strings.Contains(out, "ON_NEWEST") {
-		r.note(ctx, st, fmt.Sprintf("The worker rebased the task onto the newest %s (%.12s).", def, up))
-		return up, nil
-	}
-	why := "The worker did not rebase the task onto the newest %s (%.12s). The change stays on the old base."
-	if strings.Contains(out, "ABORTED") {
-		why = "The worker did not complete the rebase of the task onto the newest %s (%.12s). The runner aborted it, and the change stays on the old base."
-	}
-	r.note(ctx, st, fmt.Sprintf(why, def, up))
-	return "", nil
+	vars, files := compose.RoundConflict(def, a.Vars["base_commit"], out)
+	r.note(ctx, st, fmt.Sprintf("%s moved after the earlier round, and the rebase of the task onto it (%.12s) met a conflict in %s. "+
+		"The round works on the newest %s with the change applied as far as it applies, and conflict markers.",
+		def, up, firstNonEmpty(strings.Join(files, ", "), "no file that git names"), def))
+	return vars, nil
 }
 
 // fetchDefault syncs the mirror of the repository with its upstream, puts
@@ -1453,7 +1410,7 @@ git rev-parse HEAD`, repo.DefaultBranch, shellQuote(head), candidate(a.Run), she
 	if strings.Contains(string(res.Stdout), "MERGE_CONFLICT") {
 		// The work round after the conflict works on the newest default
 		// branch with the change applied as far as it applies.
-		res, err := r.exec(ctx, env, workdir, compose.ConflictScript(a.Vars["base_commit"], head, branch, "refs/remotes/upstream/"+repo.DefaultBranch, w+"/approved.patch"), 120000)
+		res, err := r.exec(ctx, env, workdir, compose.ConflictScript(a.Vars["base_commit"], head, branch, "refs/remotes/upstream/"+repo.DefaultBranch, w+"/approved.patch", compose.ApprovedRef), 120000)
 		if err != nil {
 			return Result{}, err
 		}
