@@ -442,6 +442,66 @@ func TestOutsideWorkerChangesGiveStatusLines(t *testing.T) {
 	}
 }
 
+// The sandbox can make a placeholder between the list of the placeholders
+// and the add of a look: the agent writes greeting.txt, and package.json
+// comes while the look runs. The status line does not count it. A new
+// empty file in a directory is no placeholder.
+func TestWatchCopyLeavesOutAPlaceholderThatComesDuringTheLook(t *testing.T) {
+	fastLooks(t)
+	r, fake := reportRunner(t, nil)
+	ctx := context.Background()
+	work, gitDir := baseCopy(t)
+	late, made := "package.json", false
+	lookListed = func() {
+		if !made {
+			made = true
+			if err := os.WriteFile(filepath.Join(work, late), nil, 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { lookListed = func() {} })
+	if err := os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wctx, stop := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		r.watchCopy(wctx, magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}, "claude-agent", gitDir, work, nil)
+	}()
+	waitStepLines(t, fake, 1)
+	// More looks, with package.json in the list now.
+	time.Sleep(10 * workerLookEvery)
+	stop()
+	<-watched
+	if lines := stepNotes(fake); !slices.Equal(lines, []string{"step 1 (outside worker claude-agent): 1 files changed, +1 -1"}) {
+		t.Errorf("status lines = %q", lines)
+	}
+	patch, err := copyDiff(ctx, gitDir, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := numstatFiles(patch); !slices.Equal(files, []string{"greeting.txt"}) {
+		t.Errorf("files of the diff: %q", files)
+	}
+
+	late, made = ".env", false
+	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "sub", "__init__.py"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := lookCopy(ctx, gitDir, work, filepath.Join(gitDir, "test-index"))
+	if err != nil || !made {
+		t.Fatalf("look: %q, %v; the hook ran: %v", tree, err, made)
+	}
+	if b, _ := gitCopy(ctx, gitDir, work, "ls-tree", "-r", "--name-only", tree); string(b) != "greeting.txt\nsub/__init__.py\n" {
+		t.Errorf("files of the tree of the look: %q", b)
+	}
+}
+
 // An outside worker that only reads gives no status line after the start
 // message, also when its sandbox adds placeholders: the stall check still
 // stops it.

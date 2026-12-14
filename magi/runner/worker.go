@@ -507,6 +507,10 @@ func copyDiff(ctx context.Context, gitDir, work string) ([]byte, error) {
 // worker (watchCopy). Tests make it shorter.
 var workerLookEvery = 2 * time.Minute
 
+// lookListed runs in lookCopy between the list of the placeholders and the
+// add. A test uses it to make a placeholder at that time.
+var lookListed = func() {}
+
 // lookCopy gives the tree of the copy now, as copyDiff sees it: with no
 // placeholders. It uses the index file index, not the index of the copy,
 // and it changes no file of the copy. So the agent can work during the
@@ -518,6 +522,7 @@ func lookCopy(ctx context.Context, gitDir, work, index string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lookListed()
 	// The add must not read a placeholder: the sandbox can make it
 	// unreadable, and then the add fails. GIT_LITERAL_PATHSPECS would stop
 	// the exclude magic, so each name has its own literal magic.
@@ -527,6 +532,34 @@ func lookCopy(ctx context.Context, gitDir, work, index string) (string, error) {
 	}
 	if _, err := gitCopyEnv(ctx, env, gitDir, work, add...); err != nil {
 		return "", err
+	}
+	// The sandbox makes a placeholder while a command of the agent runs. A
+	// placeholder that came after the list is in the add, also when it went
+	// away after the add, and a status line must not count it. So a new
+	// empty file at the top of the index is a placeholder too: the diff of
+	// copyDiff has none.
+	added, err := gitCopyEnv(ctx, env, gitDir, work, "diff-index", "-z", "--cached", "--diff-filter=A", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	empty := ""
+	// With -z each entry is ":<modes> <old> <new> A", NUL, the name, NUL.
+	f := strings.Split(string(added), "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		meta, name := strings.Fields(f[i]), f[i+1]
+		if len(meta) != 5 || strings.Contains(name, "/") {
+			continue
+		}
+		if empty == "" {
+			b, err := gitCopy(ctx, gitDir, work, "hash-object", "-t", "blob", "/dev/null")
+			if err != nil {
+				return "", err
+			}
+			empty = strings.TrimSpace(string(b))
+		}
+		if meta[3] == empty {
+			names = append(names, name)
+		}
 	}
 	// An earlier look can have added a file that is a placeholder now.
 	if len(names) > 0 {
