@@ -43,6 +43,11 @@ func Merge(def, over api.Selector) api.Selector {
 	return out
 }
 
+// choiceOnly is the tag of a model that only a choice or a name uses, for
+// example a paid provider: a selection by tags, cost, or rank must not send
+// traffic to it that nobody chose.
+const choiceOnly = "choice-only"
+
 // mismatch tells why m does not match s, or "" when it matches. The name is
 // not a filter.
 func mismatch(m api.Model, s api.Selector) string {
@@ -78,11 +83,13 @@ func mismatch(m api.Model, s api.Selector) string {
 
 // Select orders the models for s:
 //
-//  1. The named model, when it is enabled. It need not match the other
-//     fields (a name is an explicit choice), except with strict.
+//  1. The named model, when it is enabled, also with the tag choice-only.
+//     It need not match the other fields (a name is an explicit choice),
+//     except with strict.
 //  2. With only_name, nothing more. Else the models that match all the
-//     other fields: with a rank_by score, the higher score first and the
-//     models with no score after them; then the lower cost; then the name.
+//     other fields and do not have the tag choice-only: with a rank_by
+//     score, the higher score first and the models with no score after
+//     them; then the lower cost; then the name.
 func Select(models []api.Model, s api.Selector, strict bool) []api.Candidate {
 	var out []api.Candidate
 	name := ""
@@ -105,7 +112,7 @@ func Select(models []api.Model, s api.Selector, strict bool) []api.Candidate {
 	}
 	var rest []api.Model
 	for _, m := range models {
-		if m.Name != name && mismatch(m, s) == "" {
+		if m.Name != name && mismatch(m, s) == "" && !slices.Contains(m.Tags, choiceOnly) {
 			rest = append(rest, m)
 		}
 	}

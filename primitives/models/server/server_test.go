@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +104,37 @@ type memCatalog struct {
 	server.Catalog
 	mu     sync.Mutex
 	models map[string]api.Model
+	tasks  map[string]api.TaskDefault
+}
+
+func (c *memCatalog) Models(context.Context) ([]api.Model, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []api.Model
+	for _, n := range slices.Sorted(maps.Keys(c.models)) {
+		out = append(out, c.models[n])
+	}
+	return out, nil
+}
+
+func (c *memCatalog) PutTask(_ context.Context, t api.TaskDefault) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tasks == nil {
+		c.tasks = map[string]api.TaskDefault{}
+	}
+	c.tasks[t.Task] = t
+	return nil
+}
+
+func (c *memCatalog) GetTask(_ context.Context, task string) (api.TaskDefault, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[task]
+	if !ok {
+		return api.TaskDefault{}, store.ErrNotFound
+	}
+	return t, nil
 }
 
 func (c *memCatalog) PutModel(_ context.Context, m api.Model) error {
@@ -185,6 +218,64 @@ func TestPutModelEndpoint(t *testing.T) {
 		_, err := adm.PutModel(ctx, api.PutModelRequest{Model: c.m})
 		if rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want 400 with %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A model with the tag choice-only is not in a selection by tags, cost, or
+// rank, also when it matches each field and is free. A selector that names
+// it gets it first, and its fallback has no other choice-only model.
+func TestSelectChoiceOnly(t *testing.T) {
+	ctx := context.Background()
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	server.Register(s, &server.Service{DB: &memCatalog{models: map[string]api.Model{}}})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	adm := api.NewModelClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:magi", server.ScopeAdmin))))
+	user := api.NewModelClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "user:alice@example.local"))))
+	paid := func(name string) api.Model {
+		return api.Model{Name: name, Endpoint: api.Endpoint{BaseUrl: ptr("https://gemini.example.local/v1beta/openai/"), Model: name, KeyRef: ptr("gemini")},
+			Tags: []string{"tools", "choice-only"}, Scores: map[string]float64{"persona/test": 0.99}, Enabled: true}
+	}
+	for _, m := range []api.Model{
+		paid("gemini-4-neon"),
+		paid("gemini-4-flash"),
+		{Name: "qwen-local", Endpoint: api.Endpoint{Model: "qwen-local", KeyRef: ptr("inference")}, Inference: &api.Inference{},
+			Tags: []string{"local", "tools"}, Enabled: true},
+		{Name: "glm-5.3", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "glm-5.3", KeyRef: ptr("zen")},
+			Tags: []string{"hosted", "tools"}, Enabled: true},
+	} {
+		if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := adm.PutTask(ctx, api.PutTaskRequest{Task: api.TaskDefault{Task: "persona-turn",
+		Selector: api.Selector{All: []string{"tools"}, None: []string{"hosted"}, RankBy: ptr("persona/test")}}}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		sel  *api.Selector
+		want string
+	}{
+		{"the task default", nil, "qwen-local (matches; no persona/test score; free)"},
+		{"tags only, no rank", &api.Selector{None: []string{}, RankBy: ptr("")}, "glm-5.3 (matches; free), qwen-local (matches; free)"},
+		{"named, with fallback", &api.Selector{Name: ptr("gemini-4-neon")},
+			"gemini-4-neon (named), qwen-local (matches; no persona/test score; free)"},
+		{"named, no fallback", &api.Selector{Name: ptr("gemini-4-neon"), OnlyName: ptr(true)}, "gemini-4-neon (named)"},
+	}
+	for _, c := range cases {
+		res, err := user.Select(ctx, api.SelectRequest{Task: ptr("persona-turn"), Selector: c.sel})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var got []string
+		for _, x := range res.Candidates {
+			got = append(got, x.Model.Name+" ("+x.Reason+")")
+		}
+		if strings.Join(got, ", ") != c.want {
+			t.Errorf("%s: %v, want %s", c.name, got, c.want)
 		}
 	}
 }

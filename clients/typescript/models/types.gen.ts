@@ -92,6 +92,8 @@ export interface NeedMeasure {
 /**
  * tags: classes and abilities, for example "local", "hosted", "small",
  * "chat", "tools", "schema", "vision", "decide", "notetaker".
+ * "choice-only": a paid or special model. Only a model choice for a
+ * persona or a selector that names it uses it.
  * attributes: facts with a value, for example "base": "gemma-4-12b",
  * "context": "32768". The GPU memory of a model of the inference hosts is
  * inference.need_mib.
@@ -115,6 +117,7 @@ export interface Model {
 /**
  * A selector. Each given field must match:
  * name: this model, then the other models that match the rest as fallback.
+ * Only a name gives a model with the tag "choice-only".
  * all: the model has each of these tags.
  * any: the model has at least one of these tags.
  * none: the model has none of these tags.
