@@ -909,6 +909,7 @@ type RunnerInfo struct {
 	Arch        string      `json:"arch" yaml:"arch"`
 	Repos       []string    `json:"repos" yaml:"repos"`
 	Publishes   []string    `json:"publishes" yaml:"publishes"`
+	CanPublish  bool        `json:"can_publish" yaml:"can_publish"`
 	Busy        bool        `json:"busy" yaml:"busy"`
 	SeenMs      uint64      `json:"seen_ms" yaml:"seen_ms"`
 	UpdateError *string     `json:"update_error,omitempty" yaml:"update_error,omitempty"`

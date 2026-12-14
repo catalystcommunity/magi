@@ -3145,6 +3145,7 @@ export function toRunnerInfoCborValue(v) {
     csilMap.set("publishes", v.publishes);
     if (v.repoFacts !== undefined)
         csilMap.set("repo_facts", v.repoFacts.map((csilE) => toRepoFactsCborValue(csilE)));
+    csilMap.set("can_publish", v.canPublish);
     if (v.updateError !== undefined)
         csilMap.set("update_error", v.updateError);
     return csilMap;
@@ -3157,6 +3158,7 @@ export function fromRunnerInfoCborValue(value) {
         arch: asString(requireKey(value, "arch")),
         repos: asArray(requireKey(value, "repos")).map((csilE) => asString(csilE)),
         publishes: asArray(requireKey(value, "publishes")).map((csilE) => asString(csilE)),
+        canPublish: asBool(requireKey(value, "can_publish")),
         busy: asBool(requireKey(value, "busy")),
         seenMs: asNumber(requireKey(value, "seen_ms")),
         updateError: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),

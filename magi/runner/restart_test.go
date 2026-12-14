@@ -134,8 +134,13 @@ func restartRunner(t *testing.T) (*Runner, *restartMagi) {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(ts.Close)
-	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
-	r := &Runner{Cfg: Config{StateDir: t.TempDir(), Name: "test"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	// An approved runner: it also claims the publish step.
+	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner", "magi:publish"}}, time.Hour)
+	state := t.TempDir()
+	if err := os.WriteFile(filepath.Join(state, "token"), []byte(tok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: Config{StateDir: state, Name: "test", TokenFile: filepath.Join(state, "token")}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Magi: magiapi.NewRunnerClient(Transport{Client: rpc.NewClient(ts.URL, rpc.StaticToken(tok))})}
 	r.heartbeatEvery = 20 * time.Millisecond
 	return r, fake
@@ -951,9 +956,12 @@ func TestStopGivesBackAHeldStep(t *testing.T) {
 // openClaims runs a runner with loops and gives the claims of its loops by
 // queue. Magi holds each claim open until the runner stops, so each loop
 // makes one claim. Want is the number of claims to wait for.
-func openClaims(t *testing.T, loops map[string]int, updating bool, want int) map[string]int {
+func openClaims(t *testing.T, loops map[string]int, updating bool, want int, setup ...func(*Runner)) map[string]int {
 	t.Helper()
 	r, fake := restartRunner(t)
+	for _, f := range setup {
+		f(r)
+	}
 	r.Cfg.Loops = loops
 	r.Cfg.NoRenew = true
 	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: filepath.Join(r.Cfg.StateDir, "envs")}}

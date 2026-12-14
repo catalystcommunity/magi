@@ -9003,7 +9003,7 @@ func csilEncRunnerInfo(csilV RunnerInfo, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 11)
+	csilEntries := make(cborMap, 0, 12)
 	csilEntries = append(csilEntries, cborEntry{cborText("os"), cborText(csilV.Os)})
 	csilEntries = append(csilEntries, cborEntry{cborText("arch"), cborText(csilV.Arch)})
 	csilEntries = append(csilEntries, cborEntry{cborText("busy"), cborBool(csilV.Busy)})
@@ -9018,6 +9018,7 @@ func csilEncRunnerInfo(csilV RunnerInfo, csilDepth int) (cborValue, error) {
 	if csilV.RepoFacts != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("repo_facts"), csilE.val(cborEncArray(csilV.RepoFacts, func(csilElem RepoFacts) (cborValue, error) { return csilEncRepoFacts(csilElem, csilDepth+1) }))})
 	}
+	csilEntries = append(csilEntries, cborEntry{cborText("can_publish"), cborBool(csilV.CanPublish)})
 	if csilV.UpdateError != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("update_error"), cborText((*csilV.UpdateError))})
 	}
@@ -9092,6 +9093,17 @@ func csilDecRunnerInfo(csilRoot cborValue) (RunnerInfo, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Publishes = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "can_publish")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CanPublish = csilVal
 	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "busy")

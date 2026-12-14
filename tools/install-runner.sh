@@ -7,7 +7,8 @@
 #     --upstream URL     upstream of the magi repository (default: origin of this checkout)
 #     --publish          the runner pushes merged changes with its Git credentials
 #     --token FILE       copy this runner token (subject runner:NAME, scope
-#                        magi:runner) to the target when it has none
+#                        magi:runner; with --publish also magi:publish) to
+#                        the target when it has none
 #     --service          install and start the service (systemd user unit on
 #                        Linux, launchd daemon on macOS; macOS needs root over SSH)
 #
@@ -25,7 +26,7 @@
 # exists keeps its settings: magi/README.md ("Runner tools") tells how to
 # add the settings of the runner tools to it.
 set -euo pipefail
-usage() { sed -n 2,26p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n 2,27p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 host=${1:-}; [[ -n $host && $host != -* ]] || usage; shift
 name="" ssh_target="" upstream="" publish=false token="" service=false
 while (( $# )); do

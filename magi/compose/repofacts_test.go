@@ -220,8 +220,14 @@ func TestChooseRunnerByRepository(t *testing.T) {
 }
 
 func TestDescribeRunnersShowsRepositories(t *testing.T) {
-	got := describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi"}}}, time.Time{}, time.Now())
+	got := describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi"}, CanPublish: true}}, time.Time{}, time.Now())
 	if want := "- studio: linux/amd64, idle, version v1. Repositories: magi (publishes), widgets\n"; got != want {
+		t.Fatalf("%q", got)
+	}
+	// A runner whose token has no scope magi:publish does not publish, also
+	// when its configuration can push.
+	got = describeRunners([]magiapi.RunnerInfo{{Name: "pi", Os: "linux", Arch: "arm64", Version: "v1", Repos: []string{"magi"}, Publishes: []string{"magi"}}}, time.Time{}, time.Now())
+	if want := "- pi: linux/arm64, idle, version v1. Repositories: magi (cannot publish: its token has no scope magi:publish)\n"; got != want {
 		t.Fatalf("%q", got)
 	}
 	// A runner whose update waits tells why.

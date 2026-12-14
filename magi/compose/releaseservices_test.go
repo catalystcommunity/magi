@@ -120,7 +120,7 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	put := func(body string) string {
-		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte(body)})
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte(body), Labels: approvedBuild("r")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +203,7 @@ func TestKeptReleaseNamesTheServices(t *testing.T) {
 	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	ctx := sys.AsService(context.Background())
-	bin, _ := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server")})
+	bin, _ := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server"), Labels: approvedBuild("r")})
 	rel.releases = []releaseapi.Release{{Id: "rel_newer", Status: "succeeded", CreatedMs: bin.CreatedMs + 60_000}}
 	a := workflowapi.Assignment{Run: "run_k", Step: "pr-release", Vars: map[string]string{"runner": "r", "gate": "review", "build.binary": bin.Digest,
 		"patch.files": `[{"path":"contracts/conversation.csil"}]`}}
@@ -305,7 +305,7 @@ func newReleaseWorld(t *testing.T, rel *servicesRelease) *releaseWorld {
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: base.String(), Target: "magi"}
 	w := &releaseWorld{sys: sys, host: host, base: base, rel: rel, conv: conv}
 	w.put = func(body []byte) string {
-		a, err := sys.Artifacts.Put(sys.AsService(context.Background()), artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body})
+		a, err := sys.Artifacts.Put(sys.AsService(context.Background()), artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body, Labels: approvedBuild("r")})
 		if err != nil {
 			t.Fatal(err)
 		}

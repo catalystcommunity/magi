@@ -4090,6 +4090,7 @@ def _encode_runner_info_value(v: "RunnerInfo") -> Dict[Any, Any]:
     csil_x = v.repo_facts
     if csil_x is not None:
         csil_m["repo_facts"] = [_encode_repo_facts_value(csil_e) for csil_e in csil_x]
+    csil_m["can_publish"] = v.can_publish
     csil_x = v.update_error
     if csil_x is not None:
         csil_m["update_error"] = csil_x
@@ -4104,6 +4105,7 @@ def _decode_runner_info_value(tree: Any) -> "RunnerInfo":
         arch=_csil_expect_text(tree["arch"]),
         repos=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["repos"])],
         publishes=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["publishes"])],
+        can_publish=_csil_expect_bool(tree["can_publish"]),
         busy=_csil_expect_bool(tree["busy"]),
         seen_ms=_csil_expect_uint(tree["seen_ms"]),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),

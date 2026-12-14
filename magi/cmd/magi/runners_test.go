@@ -11,7 +11,8 @@ import (
 )
 
 // TestRunnersCommand verifies that the runners command prints the gate
-// field for each repository.
+// field for each repository, and whether each runner can publish (its
+// token has the scope magi:publish).
 func TestRunnersCommand(t *testing.T) {
 	release := "v1.2.3"
 	started := ptr(uint64(time.Now().Add(-12 * time.Second).UnixMilli()))
@@ -21,14 +22,15 @@ func TestRunnersCommand(t *testing.T) {
 	f := &fakePages{
 		runners: []magiapi.RunnerInfo{
 			{
-				Name:      "pi",
-				Version:   "v1.2.3",
-				Os:        "linux",
-				Arch:      "arm64",
-				Busy:      false,
-				SeenMs:    1770000000000,
-				Repos:     []string{"magi", "tools", "widgets"},
-				Publishes: []string{"widgets"},
+				Name:       "pi",
+				Version:    "v1.2.3",
+				Os:         "linux",
+				Arch:       "arm64",
+				Busy:       false,
+				SeenMs:     1770000000000,
+				Repos:      []string{"magi", "tools", "widgets"},
+				Publishes:  []string{"widgets"},
+				CanPublish: true,
 				RepoFacts: []magiapi.RepoFacts{
 					{Name: "widgets", Gate: ptr("ci")},
 					{Name: "magi", Gate: ptr("task")},
@@ -60,8 +62,8 @@ func TestRunnersCommand(t *testing.T) {
 	out := capture(t, func() error { return c.run("runners", nil) })
 
 	want := "runner release: v1.2.3\n" +
-		"pi               v1.2.3         linux/arm64  idle  seen " + t1 + "  repos magi,tools,widgets  publishes widgets  gates magi=task,tools=-,widgets=ci\n" +
-		"studio           v1.2.2         darwin/arm64  busy  seen " + t2 + "  repos shop  publishes   gates shop=review\n" +
+		"pi               v1.2.3         linux/arm64  idle  seen " + t1 + "  repos magi,tools,widgets  publishes widgets  can publish yes  gates magi=task,tools=-,widgets=ci\n" +
+		"studio           v1.2.2         darwin/arm64  busy  seen " + t2 + "  repos shop  publishes   can publish no  gates shop=review\n" +
 		"                 rolled back\n"
 
 	if out != want {
@@ -98,7 +100,7 @@ func TestRunnersCommandEmptyPublishes(t *testing.T) {
 
 	out := capture(t, func() error { return c.run("runners", nil) })
 
-	if !strings.Contains(out, "publishes   gates a=ci") {
+	if !strings.Contains(out, "publishes   can publish no  gates a=ci") {
 		t.Fatalf("missing empty publishes with gate: %q", out)
 	}
 }

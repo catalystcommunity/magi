@@ -355,13 +355,44 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
 
 - The runner says hello to Magi every 15 seconds with its release, platform,
   repositories, and the repositories that it can publish. `magi runners`
-  lists the connected runners. With no runners, it tells when Magi started
-  and that runners say hello every 15 seconds.
+  lists the connected runners, and `can publish` tells whether the token
+  of each runner has the scope `magi:publish`. With no runners, it tells
+  when Magi started and that runners say hello every 15 seconds.
 - The runner claims steps from its own queues (`runner.<name>.<step>`)
   through `RunnerService` with a runner token (subject `runner:<name>`,
   scope `magi:runner`). It can act only on a step that it holds a claim for.
   The queues come from run variables (`runner.${runner}.prepare`), so one
   workflow definition serves all runners.
+- Release builds and the publish step need the scope `magi:publish` on
+  the runner token too (decision record 0026, decision 10). A release
+  build becomes the running Magi, its services, the app, and the release
+  of each runner. A runner machine reports its own configuration, so Magi
+  does not trust it for that: the token decides.
+  - Magi refuses a runner without the scope with 403: a claim of the
+    `publish` queue, a release artifact (kind `build`, `app-build`, or
+    `<program>-package-build`), and a step result with an output that
+    names one (`build.binary`, `build.service.<name>`, `app.package`,
+    `<program>.packages`).
+  - Magi labels each release artifact of an approved runner. The release
+    step releases only a build with that label.
+  - Magi picks as publisher only a runner with the scope and with
+    `"publish": true` for the repository. A `PUBLISHER` that is connected
+    without the scope stops the start of the task.
+  - A runner without the scope logs one line at start. It then does no
+    release builds and does not claim the `publish` step. Its merge
+    step merges with no release build. The steps `pr-check` and
+    `pr-merge` need no other scope.
+  - Mint a token with both scopes for a runner that builds releases or
+    publishes:
+
+    ```sh
+    identity mint --key key.json --subject runner:NAME --scopes magi:runner,magi:publish \
+      --ttl 720h --out runner-NAME.token
+    ```
+
+    Put the token in the token file of the runner (`token_file`), and
+    restart the runner. The runner renews its token, and the renewed
+    token keeps its scopes.
 - Each step has claim loops. A loop claims one step, runs it, and then
   claims the next one. The default is one loop for each step, so the
   runner runs one step of each kind at a time. `loops` in the runner
@@ -424,7 +455,7 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   Go services that the change touches for the cluster (linux/amd64) and the
   runner packages, and uploads the merge as a Git bundle. Magi releases the build.
 - `publish` runs on a runner that publishes the repository (`"publish":
-  true`, or `PUBLISHER`). It pushes the merge bundle with that machine's Git
+  true` and a token with the scope `magi:publish`, or `PUBLISHER`). It pushes the merge bundle with that machine's Git
   credentials, only after the release stayed healthy, and only as a
   fast-forward. If the release rolls back, nothing is pushed. So a runner
   without Git credentials (a Raspberry Pi, a laptop) can do the work.
@@ -636,7 +667,9 @@ host, so dev and production runners on one machine do not share files.
    installs PostgreSQL for the database tests of `tools/test-db.sh`, Cloud
    Hypervisor, and virtiofsd when the system has none, for task VMs.
 2. Make a runner token: `identity mint --subject runner:NAME --scopes
-   magi:runner --ttl 720h --out runner-NAME.token`.
+   magi:runner --ttl 720h --out runner-NAME.token`. For a runner that
+   builds releases or publishes, use `--scopes magi:runner,magi:publish`
+   (see the scope `magi:publish` above).
 3. Install the runner:
 
    ```sh
@@ -645,7 +678,8 @@ host, so dev and production runners on one machine do not share files.
    ```
 
    Without `--ssh` it installs on this machine. `--publish` is only for a
-   machine whose Git credentials can push to the upstream. A machine
+   machine whose Git credentials can push to the upstream. Such a runner
+   also needs a token with the scope `magi:publish`. A machine
    without them can fetch a public upstream over HTTPS.
 4. Start the service. `--service` does it; or by hand:
    - Linux: copy `deploy/runner/magi-runner@.service` to

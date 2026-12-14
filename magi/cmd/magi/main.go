@@ -435,8 +435,15 @@ func (c *cli) run(cmd string, args []string) error {
 				}
 				gates = append(gates, name+"="+gate)
 			}
-			fmt.Printf("%-16s %-14s %s/%s  %s  seen %s  repos %s  publishes %s  gates %s\n", r.Name, r.Version, r.Os, r.Arch, state,
-				time.UnixMilli(int64(r.SeenMs)).Format("15:04:05"), strings.Join(r.Repos, ","), strings.Join(r.Publishes, ","), strings.Join(gates, ","))
+			// can publish: the token of the runner has the scope magi:publish.
+			// Without it, the runner does no release builds and no publish
+			// steps, whatever its publishes list says.
+			can := "no"
+			if r.CanPublish {
+				can = "yes"
+			}
+			fmt.Printf("%-16s %-14s %s/%s  %s  seen %s  repos %s  publishes %s  can publish %s  gates %s\n", r.Name, r.Version, r.Os, r.Arch, state,
+				time.UnixMilli(int64(r.SeenMs)).Format("15:04:05"), strings.Join(r.Repos, ","), strings.Join(r.Publishes, ","), can, strings.Join(gates, ","))
 			if e := deref(r.UpdateError); e != "" {
 				fmt.Printf("%-16s %s\n", "", e)
 			}

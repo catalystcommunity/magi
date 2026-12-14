@@ -3327,6 +3327,7 @@ fun RunnerInfo.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("version") to CborValue.CText(this.version))
     csilEntries.add(CborValue.CText("publishes") to CborValue.CArray((this.publishes).map { csilE -> CborValue.CText(csilE) }))
     this.repoFacts?.let { csilV -> csilEntries.add(CborValue.CText("repo_facts") to CborValue.CArray((csilV).map { csilE -> csilE.toCborValue() })) }
+    csilEntries.add(CborValue.CText("can_publish") to CborValue.CBool(this.canPublish))
     this.updateError?.let { csilV -> csilEntries.add(CborValue.CText("update_error") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -3342,12 +3343,13 @@ fun runnerInfoFromCborValue(cbor: CborValue): RunnerInfo {
     val arch = CsilCbor.asText(CsilCbor.require(cbor, "arch"))
     val repos = CsilCbor.asArray(CsilCbor.require(cbor, "repos")).map { csilE -> CsilCbor.asText(csilE) }
     val publishes = CsilCbor.asArray(CsilCbor.require(cbor, "publishes")).map { csilE -> CsilCbor.asText(csilE) }
+    val canPublish = CsilCbor.asBoolean(CsilCbor.require(cbor, "can_publish"))
     val busy = CsilCbor.asBoolean(CsilCbor.require(cbor, "busy"))
     val seenMs = CsilCbor.asULong(CsilCbor.require(cbor, "seen_ms"))
     val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
     val status = CsilCbor.mapGet(cbor, "status")?.let { csilV -> CsilCbor.asText(csilV) }
     val repoFacts = CsilCbor.mapGet(cbor, "repo_facts")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> repoFactsFromCborValue(csilE) } }
-    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, seenMs = seenMs, updateError = updateError, status = status, repoFacts = repoFacts)
+    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, canPublish = canPublish, busy = busy, seenMs = seenMs, updateError = updateError, status = status, repoFacts = repoFacts)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerInfo. */

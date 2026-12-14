@@ -3762,6 +3762,7 @@ class RunnerInfo:
     arch: str
     repos: List[str]
     publishes: List[str]
+    can_publish: bool
     busy: bool
     seen_ms: int
     update_error: Optional[str] = None
@@ -3782,6 +3783,8 @@ class RunnerInfo:
             result['repos'] = self.repos
         if hasattr(self, 'publishes') and self.publishes is not None:
             result['publishes'] = self.publishes
+        if hasattr(self, 'can_publish') and self.can_publish is not None:
+            result['can_publish'] = self.can_publish
         if hasattr(self, 'busy') and self.busy is not None:
             result['busy'] = self.busy
         if hasattr(self, 'seen_ms') and self.seen_ms is not None:
@@ -3797,7 +3800,7 @@ class RunnerInfo:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RunnerInfo':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), busy=data.get('busy'), seen_ms=data.get('seen_ms'), update_error=data.get('update_error'), status=data.get('status'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
+        return cls(name=data.get('name'), version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), can_publish=data.get('can_publish'), busy=data.get('busy'), seen_ms=data.get('seen_ms'), update_error=data.get('update_error'), status=data.get('status'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

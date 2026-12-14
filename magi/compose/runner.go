@@ -33,6 +33,47 @@ import (
 // ScopeRunner lets a runner use RunnerService and the model proxy.
 const ScopeRunner = "magi:runner"
 
+// ScopePublish approves a runner for release builds and the publish step
+// (decision record 0026, decision 10). A release build becomes the running
+// Magi, its services, and the release of each runner; the publish step
+// pushes to the upstream. The token decides, not the configuration that a
+// runner reports: a runner machine is not trusted for that.
+const ScopePublish = "magi:publish"
+
+// labelApproved is the artifact label that Magi sets on a release artifact
+// of an approved runner: the name of that runner. Magi removes the label
+// from the labels of each runner request, so only Magi sets it, and the
+// release step checks it again.
+const labelApproved = "approved_runner"
+
+// releaseKind reports whether an artifact of the kind is a release
+// artifact: magi-server or a service ("build"), the Android app
+// ("app-build"), or the packages of a fleet program ("runner-package-build",
+// "inference-package-build").
+func releaseKind(kind string) bool {
+	return kind == "build" || kind == "app-build" || strings.HasSuffix(kind, "-package-build")
+}
+
+// releaseOutput reports whether a step output names a release artifact:
+// the outputs of the release builds of the runner (magi/runner,
+// buildRelease, buildPackages, buildApp) that the release and rollout steps
+// read.
+func releaseOutput(key string) bool {
+	return key == "build.binary" || strings.HasPrefix(key, "build.service.") || key == "app.package" || strings.HasSuffix(key, ".packages")
+}
+
+// approved reports whether the caller has the scope ScopePublish.
+func approved(ctx context.Context) bool {
+	p, ok := authn.From(ctx)
+	return ok && p.Has(ScopePublish)
+}
+
+// notApproved is the refusal of a release action of runner name.
+func notApproved(name, what string) error {
+	return rpc.Denied("runner %s cannot %s: its token has no scope %s. Mint a runner token with the scopes %s,%s (magi/README.md, \"Runners\")",
+		name, what, ScopePublish, ScopeRunner, ScopePublish)
+}
+
 // RunnerQueue returns the queue of a step that runner runs.
 func RunnerQueue(runner, step string) string { return "runner." + runner + "." + step }
 
@@ -90,6 +131,9 @@ func (r *Runners) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (ma
 	if !strings.HasPrefix(req.Queue, "runner."+name+".") {
 		return magiapi.RunnerClaimResponse{}, rpc.Denied("runner %s can claim only from queues runner.%s.*", name, name)
 	}
+	if req.Queue == RunnerQueue(name, "publish") && !approved(ctx) {
+		return magiapi.RunnerClaimResponse{}, notApproved(name, "claim the publish step")
+	}
 	wait := uint64(20000)
 	if req.WaitMs != nil {
 		wait = min(*req.WaitMs, 25000)
@@ -133,16 +177,32 @@ func (r *Runners) Progress(ctx context.Context, req magiapi.RunnerProgressReques
 }
 
 func (r *Runners) Complete(ctx context.Context, req magiapi.RunnerCompleteRequest) (magiapi.RunnerAck, error) {
-	if _, err := runnerName(ctx); err != nil {
+	name, err := runnerName(ctx)
+	if err != nil {
 		return magiapi.RunnerAck{}, err
 	}
-	_, err := r.S.Workflow.Complete(r.S.AsService(ctx), workflowapi.CompleteRequest{
+	if !approved(ctx) {
+		for k := range req.Outputs {
+			if releaseOutput(k) {
+				return magiapi.RunnerAck{}, notApproved(name, "give the output "+k)
+			}
+		}
+	}
+	_, err = r.S.Workflow.Complete(r.S.AsService(ctx), workflowapi.CompleteRequest{
 		Run: req.Step.Run, Step: req.Step.Step, Claim: req.Step.Claim, Outcome: req.Outcome, Outputs: req.Outputs, Error: req.Error,
 	})
 	return magiapi.RunnerAck{Ok: err == nil}, err
 }
 
 func (r *Runners) PutArtifact(ctx context.Context, req magiapi.RunnerPutArtifactRequest) (magiapi.RunnerPutArtifactResponse, error) {
+	name, err := runnerName(ctx)
+	if err != nil {
+		return magiapi.RunnerPutArtifactResponse{}, err
+	}
+	release := releaseKind(req.Labels["kind"])
+	if release && !approved(ctx) {
+		return magiapi.RunnerPutArtifactResponse{}, notApproved(name, "store a release artifact (kind "+req.Labels["kind"]+")")
+	}
 	sctx, err := r.held(ctx, req.Step)
 	if err != nil {
 		return magiapi.RunnerPutArtifactResponse{}, err
@@ -154,6 +214,10 @@ func (r *Runners) PutArtifact(ctx context.Context, req magiapi.RunnerPutArtifact
 	labels := map[string]string{}
 	for k, v := range req.Labels {
 		labels[k] = v
+	}
+	delete(labels, labelApproved)
+	if release {
+		labels[labelApproved] = name
 	}
 	labels["run"], labels["step"] = req.Step.Run, req.Step.Step
 	a, err := r.S.Artifacts.Put(sctx, artifactsapi.PutRequest{MediaType: req.MediaType, Body: req.Body, Owner: ptr(run.Owner), Labels: labels})
@@ -216,7 +280,7 @@ func (r *Runners) Hello(ctx context.Context, req magiapi.RunnerHelloRequest) (ma
 		return magiapi.RunnerHelloResponse{}, err
 	}
 	r.S.fleet.seen(magiapi.RunnerInfo{Name: name, Version: req.Version, Os: req.Os, Arch: req.Arch, Repos: nonNil(req.Repos),
-		Publishes: nonNil(req.Publishes), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError,
+		Publishes: nonNil(req.Publishes), CanPublish: approved(ctx), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError,
 		Status: req.Status, RepoFacts: keepRepoFacts(req.RepoFacts, req.Repos)})
 	u, err := r.S.fleetUpdate(ctx, runnerProgram, req.Version, req.Os, req.Arch, deref(req.UpdateError))
 	if err != nil || u == nil {

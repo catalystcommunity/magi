@@ -166,7 +166,13 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	self, _ := os.Executable()
 	state := t.TempDir()
 	box.Root, box.Envd, box.EnvdArgs = filepath.Join(state, "envs"), self, []string{"envd"}
-	cfg := Config{Server: ts.URL, Name: "test", StateDir: state, Repos: map[string]Repo{"r": {Upstream: "file://" + up, DefaultBranch: "main", Publish: true}}}
+	// The repository has release builds, and the token has only
+	// magi:runner: the runner merges and publishes, with no release build.
+	if err := os.WriteFile(filepath.Join(state, "token"), []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Server: ts.URL, Name: "test", StateDir: state, TokenFile: filepath.Join(state, "token"),
+		Repos: map[string]Repo{"r": {Upstream: "file://" + up, DefaultBranch: "main", Publish: true, Build: true}}}
 	cfg.Author.Name, cfg.Author.Email = "Magi's runner", "magi@test.example"
 	cfg.Sandbox.AllowHostNetwork = true // the fake Magi has no egress proxy
 	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -228,6 +234,9 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	if got := git(t, up, "rev-parse", "main"); got == vars["merge.commit"] {
 		t.Fatal("merge must not publish")
 	}
+	if _, ok := vars["build.binary"]; ok || !slices.ContainsFunc(fake.notes, func(n string) bool { return strings.Contains(n, notApprovedLine) }) {
+		t.Fatalf("a merge without magi:publish: build.binary %q, notes %q", vars["build.binary"], fake.notes)
+	}
 	if res := step("publish", r.publish); res.Outcome != "done" {
 		t.Fatalf("publish = %+v (posts %q)", res, fake.posts)
 	}
@@ -253,7 +262,7 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	// After the merge, another change reaches the default branch. The
 	// rebuild of a release starts from the newest default branch: it has
 	// this change and the other one. A repository that Magi does not
-	// build skips it.
+	// build skips it (approval_test.go has a runner without magi:publish).
 	os.WriteFile(filepath.Join(work, "later.txt"), []byte("later\n"), 0o644)
 	git(t, work, "add", "-A")
 	git(t, work, "commit", "-q", "-m", "later")
@@ -272,6 +281,9 @@ func TestCodeChangeOnRunner(t *testing.T) {
 			t.Fatalf("the checkout: %+v, %v", out, err)
 		}
 	}
+	repo := r.Cfg.Repos["r"]
+	repo.Build = false
+	r.Cfg.Repos["r"] = repo
 	if res := step("rebuild", r.rebuild); res.Outcome != "skipped" {
 		t.Fatalf("rebuild of a repository with no build = %+v", res)
 	}

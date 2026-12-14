@@ -88,6 +88,10 @@ func (r *Runner) buildApp(ctx context.Context, env, workdir, base, commit string
 		r.note(ctx, st, "The change touched the Android app. This runner does not build the app, so there is no new app build.")
 		return
 	}
+	if !r.approved() {
+		r.note(ctx, st, "The change touched the Android app, but there is no new app build: "+notApprovedLine+".")
+		return
+	}
 	r.note(ctx, st, "The change touched the Android app. Building the app.")
 	fail := func(why string) {
 		out["app.error"] = tail(why, 2000)
