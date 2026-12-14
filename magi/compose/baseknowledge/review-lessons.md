@@ -106,16 +106,16 @@ a step), write a test with an input past that number and a test at that
 number. Check the exact result: the length of the cut text, the step of the
 note. A test with a small input does not reach the limit.
 
-## rl-0011: Text from an untrusted source does not go into the knowledge system
+## rl-0011: Text from an untrusted source goes into the knowledge system only as an untrusted record
 
 Area: magi/compose
 Source: run_vAhaQACZXm3ExpcBwk-G (review 2026-12-02)
 
-Do not keep text that a task read from a web page, a file of another
-project, or an API answer as an entity or a claim. Personas and service
-jobs read and search the knowledge system. Keep such text as a record in
-the artifact store, as the network reviews do, and show it to the person
-as plain text.
+Decision record 0026 (docs/decisions/0026-hardening-decisions.md,
+decision 4) replaces the earlier form of this lesson. Keep text from a
+web page, from mail, or from other people only as an untrusted record.
+Prompts do not show an untrusted record until the person promotes it.
+Existing records are trusted ("own").
 
 ## rl-0012: A test must fail when the thing that it tests is absent
 
