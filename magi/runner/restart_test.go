@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -604,6 +605,214 @@ func TestUpdateWaitEndsAfterGraceWhenStepsOverlap(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the update did not start after the grace time and the last step")
+	}
+}
+
+// updateApprentice writes a Python package that stands in for the
+// apprentice. It keeps the instructions of each round in the work
+// directory. The first round writes a change and then works on with no
+// end, as a long work round does. A round that finds the change there
+// finishes.
+func updateApprentice(t *testing.T) (python, path string) {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not installed")
+	}
+	d := t.TempDir()
+	pkg := filepath.Join(d, "magi_apprentice")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := `import os, sys, time
+a = sys.argv
+wd = a[a.index("--workdir") + 1]
+text = open(a[a.index("--instructions") + 1][1:]).read()
+n = len([f for f in os.listdir(wd) if f.startswith("instructions-")]) + 1
+open(os.path.join(wd, "instructions-%d" % n), "w").write(text)
+change = os.path.join(wd, "change.txt")
+if not os.path.exists(change):
+    open(change, "w").write("the change so far\n")
+    time.sleep(600)
+print('{"status": "done", "outcome": "done", "summary": "Finished the change."}')
+`
+	if err := os.WriteFile(filepath.Join(pkg, "__main__.py"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return python, d
+}
+
+// A work step runs for longer than updateGrace and updateStepWait, and a
+// check runs too. The update gives back both and starts; the status and
+// the log tell it. The environment and the work tree of the work step stay,
+// and its next round gets the continue note. Before, the update waited an
+// hour for the work step of an outside worker, and no other step started
+// (dev, 2026-12-14).
+func TestUpdateGivesBackLongStepsAfterTheStepWait(t *testing.T) {
+	oldGrace, oldWait := updateGrace, updateStepWait
+	updateGrace, updateStepWait = 200*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { updateGrace, updateStepWait = oldGrace, oldWait })
+	python, path := updateApprentice(t)
+	r, fake := restartRunner(t)
+	logs := &lockedLog{}
+	r.Log = slog.New(slog.NewTextHandler(logs, nil))
+	r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path = python, path
+	r.changedHook = func(magiapi.RunnerAssignment) bool { return true }
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	workdir := filepath.Join(root, "run_a", "repo") // the work tree in the environment of run_a
+	for _, d := range []string{workdir, filepath.Join(root, "run_b")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offers := make(chan *magiapi.RunnerAssignment, 4)
+	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+		select {
+		case a := <-offers:
+			return a
+		case <-time.After(20 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	work := magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-work", Attempt: 1,
+		Vars: map[string]string{"environment": "run_a", "workdir": workdir, "instructions": "Write the change."}}
+	offers <- &work
+	go r.claimAndRun(context.Background(), "runner.test.work", r.work)
+	waitForFile(t, filepath.Join(workdir, "change.txt"))
+	checking := make(chan struct{})
+	offers <- &magiapi.RunnerAssignment{Run: "run_b", Step: "check", Claim: "c-check", Attempt: 1, Vars: map[string]string{"environment": "run_b"}}
+	go r.claimAndRun(context.Background(), "runner.test.check", func(ctx context.Context, _ magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		close(checking)
+		<-ctx.Done()
+		return Result{}, ctx.Err()
+	})
+	<-checking
+	start := time.Now()
+	r.updateSince.Store(start.UnixNano())
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+
+	given := map[string]string{}
+	for range 2 {
+		req := waitComplete(t, fake)
+		given[req.Step.Step] = req.Outcome
+	}
+	if given["work"] != gaveBack || given["check"] != gaveBack {
+		t.Fatalf("the results of the long steps: %v, want both given back", given)
+	}
+	if d := time.Since(start); d < updateGrace+updateStepWait {
+		t.Fatalf("the steps were given back after %s, before updateGrace and updateStepWait", d)
+	}
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after it gave back the long steps")
+	}
+	want := "update: gave back 2 long steps after 0 minutes"
+	if s := r.status(); s != want {
+		t.Fatalf("the status: %q, want %q", s, want)
+	}
+	if !strings.Contains(logs.String(), `msg="`+want+`"`) {
+		t.Fatalf("the log does not tell the give-back:\n%s", logs)
+	}
+	// The environment and the work tree stay.
+	if !r.Boxes.Exists("run_a") {
+		t.Fatal("the environment of the given-back work step is gone")
+	}
+	if b, err := os.ReadFile(filepath.Join(workdir, "change.txt")); err != nil || string(b) != "the change so far\n" {
+		t.Fatalf("the change of the given-back work step: %q, %v", b, err)
+	}
+
+	// The next claim of the step (a new runner process) goes on from the
+	// work tree, and the worker gets the continue note first.
+	work.Claim, work.Attempt = "c-work2", 2
+	if res, err := r.work(context.Background(), work, magiapi.RunnerStep{Run: "run_a", Step: "work", Claim: "c-work2"}); err != nil || res.Outcome != "done" {
+		t.Fatalf("the next round: %+v, %v", res, err)
+	}
+	note := "Your earlier round stopped for an update of the runner after 0 minutes. The work tree has your changes so far; continue from them.\n\n"
+	b, err := os.ReadFile(filepath.Join(workdir, "instructions-2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), note+resumeNote) {
+		t.Fatalf("the instructions of the next round:\n%s", b)
+	}
+	// A later attempt did not follow a give-back of an update: no such note.
+	work.Claim, work.Attempt = "c-work3", 3
+	if _, err := r.work(context.Background(), work, magiapi.RunnerStep{Run: "run_a", Step: "work", Claim: "c-work3"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(workdir, "instructions-3")); err != nil || !strings.HasPrefix(string(b), resumeNote) {
+		t.Fatalf("the instructions of attempt 3: %q, %v", b, err)
+	}
+}
+
+// A merge step that runs longer than updateGrace and updateStepWait is not
+// given back: a stop in its middle is a risk. The update waits for it.
+func TestUpdateWaitsForAMergeStep(t *testing.T) {
+	oldGrace, oldWait := updateGrace, updateStepWait
+	updateGrace, updateStepWait = 100*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { updateGrace, updateStepWait = oldGrace, oldWait })
+	r, fake := restartRunner(t)
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	if err := os.Mkdir(filepath.Join(root, "run_a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	offers := make(chan *magiapi.RunnerAssignment, 1)
+	offers <- &magiapi.RunnerAssignment{Run: "run_a", Step: "merge", Claim: "c-merge", Attempt: 1}
+	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+		select {
+		case a := <-offers:
+			return a
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	merging, endMerge := make(chan struct{}), make(chan struct{})
+	go r.claimAndRun(context.Background(), "runner.test.merge", func(ctx context.Context, _ magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		close(merging)
+		select {
+		case <-endMerge:
+			return Result{Outcome: "merged"}, nil
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		}
+	})
+	<-merging
+	r.updateSince.Store(time.Now().UnixNano())
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+	// Some looks of the update after updateGrace and updateStepWait.
+	select {
+	case req := <-fake.done:
+		t.Fatalf("a result of the merge while it runs: %+v", req)
+	case err := <-updated:
+		t.Fatalf("the update started while the merge runs: %v", err)
+	case <-time.After(updateGrace + updateStepWait + 2500*time.Millisecond):
+	}
+	if s := r.status(); s != "update waiting: 1 runs in flight, no new steps" {
+		t.Fatalf("the status: %q", s)
+	}
+	close(endMerge)
+	if req := waitComplete(t, fake); req.Outcome != "merged" {
+		t.Fatalf("the merge: %+v, want it merged", req)
+	}
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after the merge ended")
 	}
 }
 
