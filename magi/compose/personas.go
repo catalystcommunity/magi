@@ -764,16 +764,21 @@ func reviewWords(vars map[string]string) string {
 		return ""
 	}
 	out := "Readers of the change at the last check: " + words + "."
-	if strings.Contains(out, "found defects") {
+	if vars["checker.verdict"] == "revise" || vars["review.model_verdict"] == "revise" {
 		out += " The findings are in the message that asked for the review. Do not say that the reviews passed."
+	}
+	if vars["checker.verdict"] == "answered" {
+		out += " No reader read the answers of the worker. Do not say that the checker passed the change, and do not say that its findings are open."
 	}
 	return out + "\n"
 }
 
 // ReaderVerdicts gives the verdict of each reader that has one in vars, for
 // example "the checker found defects; the model review found no defect",
-// or "". The check step of the runner puts the same words in its notes,
-// and evals/coding/run.py reads them there.
+// or "". The verdict "answered": the checker sent its findings back, the
+// worker answered them in the round checker.answered, and the checker did
+// not read the change again. The check step of the runner puts the same
+// words in its notes, and evals/coding/run.py reads them there.
 func ReaderVerdicts(vars map[string]string) string {
 	var parts []string
 	for _, r := range [][2]string{{"checker.verdict", "the checker"}, {"review.model_verdict", "the model review"}} {
@@ -782,6 +787,13 @@ func ReaderVerdicts(vars map[string]string) string {
 			parts = append(parts, r[1]+" found no defect")
 		case "revise":
 			parts = append(parts, r[1]+" found defects")
+		case "answered":
+			// A run that started before the work step counted its rounds has no number.
+			round := "a later round"
+			if n := vars["checker.answered"]; n != "" {
+				round = "round " + n
+			}
+			parts = append(parts, r[1]+" found defects in an earlier round; the worker answered them in "+round+" ("+r[1]+" did not read the change again)")
 		}
 	}
 	return strings.Join(parts, "; ")

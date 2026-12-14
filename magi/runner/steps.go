@@ -192,6 +192,19 @@ const (
 // no plan, no check, no review, and each end of the run goes on to the
 // answer step, which tells the person.
 func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (res Result, err error) {
+	// The check step names the round in which the worker answered the
+	// findings of the checker. An attempt after a lost worker gets the same
+	// vars, so it gets the same number.
+	round, _ := strconv.Atoi(a.Vars["work.round"])
+	defer func() {
+		if err != nil {
+			return
+		}
+		if res.Outputs == nil {
+			res.Outputs = map[string]string{}
+		}
+		res.Outputs["work.round"] = strconv.Itoa(round + 1)
+	}()
 	ask := question(a)
 	why, err := r.preflight(ctx, a.Vars["environment"], a.Vars["workdir"])
 	if err != nil {
@@ -1257,6 +1270,12 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			hint = "\n\nThe checker still finds these defects after one round of corrections:\n" + must + edge
 		}
 	}
+	if out["checker.verdict"] == "" && a.Vars["checker.rounds"] != "" && a.Vars["checker.for"] == commentMark(a.Vars) {
+		// The checker sent its findings back, the worker answered them, and
+		// the checker did not read the change again. The findings are not
+		// open, and the answer is not a clean pass of the checker.
+		out["checker.verdict"], out["checker.answered"] = "answered", a.Vars["work.round"]
+	}
 	// reviewed: a reader other than the apprentice found no defect, or the
 	// runner has no such reader.
 	reviewed := len(r.Cfg.Checker.Command) == 0 || out["checker.verdict"] == "approve"
@@ -1305,8 +1324,10 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 		r.note(ctx, st, "Eval run (base "+base+"): it ends at review; approve and revise are refused, and the runner releases its environment.")
 	}
 	// The check can pass when a reader found defects (after its one round of
-	// corrections). The last note tells it, so that a person who reads the
-	// task and the coding eval (evals/coding/run.py) do not see a clean pass.
+	// corrections), or when the worker answered the findings of the checker
+	// and the checker did not read the change again. The last note tells it,
+	// so that a person who reads the task and the coding eval
+	// (evals/coding/run.py) do not see a clean pass or an open defect.
 	readers := ""
 	if v := compose.ReaderVerdicts(out); v != "" {
 		readers = " Readers of the change: " + v + "."

@@ -231,6 +231,26 @@ func TestWorkStepLoopWithChangeGoesToCheck(t *testing.T) {
 	}
 }
 
+// The work step counts its rounds (work.round): the note of the check step
+// names the round in which the worker answered the findings of the checker.
+// A blocked round is a round too.
+func TestWorkStepCountsTheRounds(t *testing.T) {
+	const done = `{"status": "finished", "outcome": "done", "summary": "ok", "steps": 1, "tool_calls": 1}`
+	res, _, _ := workStepResult(t, done, nil)
+	if res.Outcome != "done" || res.Outputs["work.round"] != "1" {
+		t.Fatalf("the first round: %+v", res)
+	}
+	res, _, _ = workStepResult(t, done, map[string]string{"work.round": "1"})
+	if res.Outcome != "done" || res.Outputs["work.round"] != "2" {
+		t.Fatalf("the second round: %+v", res)
+	}
+	res, _, _ = workStepResult(t, `{"status": "blocked_provider", "outcome": "blocked", "summary": "s", "steps": 1, "tool_calls": 0}`,
+		map[string]string{"work.round": "2"})
+	if res.Outcome != "blocked" || res.Outputs["work.round"] != "3" {
+		t.Fatalf("a blocked round: %+v", res)
+	}
+}
+
 // After a blocked round the apprentice gets the comment of the "blocked"
 // decision; after a review, the review comment.
 func TestWorkStepRoundComment(t *testing.T) {

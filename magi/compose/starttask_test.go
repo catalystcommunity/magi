@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -162,6 +163,49 @@ func TestDescribeTaskTellsTheLastRoundAndTheReaders(t *testing.T) {
 	delete(run.Vars, "review.model_verdict")
 	if got := describeTask(run); strings.Contains(got, "Readers of the change") {
 		t.Fatalf("with no reader:\n%s", got)
+	}
+}
+
+// The persona text for the three states of the checker at the last check: a
+// clean pass, findings that the worker answered and that no reader read
+// again, and open findings.
+func TestDescribeTaskTellsAnsweredFindings(t *testing.T) {
+	run := workflowapi.Run{Id: "run_1", Definition: CodeChange, Status: "waiting", CurrentStep: "review",
+		Vars: map[string]string{"title": "Add the list"}}
+	const passed, open = "Do not say that the reviews passed.", "Do not say that the checker passed the change, and do not say that its findings are open."
+	for _, c := range []struct {
+		vars       map[string]string
+		line       string
+		has, hasNo []string
+	}{
+		{map[string]string{"checker.verdict": "approve"}, "Readers of the change at the last check: the checker found no defect.\n",
+			nil, []string{"Do not say"}},
+		{map[string]string{"checker.verdict": "answered", "checker.answered": "2"},
+			"Readers of the change at the last check: the checker found defects in an earlier round; the worker answered them in round 2 " +
+				"(the checker did not read the change again). No reader read the answers of the worker. " + open + "\n",
+			nil, []string{passed}},
+		{map[string]string{"checker.verdict": "revise"}, "Readers of the change at the last check: the checker found defects. " +
+			"The findings are in the message that asked for the review. " + passed + "\n", nil, []string{open}},
+		// An answer of the worker and an open finding of the model review.
+		{map[string]string{"checker.verdict": "answered", "checker.answered": "3", "review.model_verdict": "revise"}, "",
+			[]string{"the worker answered them in round 3 (the checker did not read the change again); the model review found defects.", passed, open}, nil},
+	} {
+		run.Vars = map[string]string{"title": "Add the list"}
+		maps.Copy(run.Vars, c.vars)
+		got := describeTask(run)
+		if c.line != "" && !strings.Contains(got, c.line) {
+			t.Fatalf("%v: no %q in:\n%s", c.vars, c.line, got)
+		}
+		for _, w := range c.has {
+			if !strings.Contains(got, w) {
+				t.Fatalf("%v: no %q in:\n%s", c.vars, w, got)
+			}
+		}
+		for _, w := range c.hasNo {
+			if strings.Contains(got, w) {
+				t.Fatalf("%v: %q in:\n%s", c.vars, w, got)
+			}
+		}
 	}
 }
 

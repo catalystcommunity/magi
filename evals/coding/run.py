@@ -135,13 +135,22 @@ def check_view(task):
 # change in its last note (magi/runner/steps.go, the words of ReaderVerdicts
 # in magi/compose/personas.go): "Checks passed. Readers of the change: the
 # checker found defects; the model review found no defect. Waiting for review."
+# The words of the verdict "answered" have a "; " in them: "the checker found
+# defects in an earlier round; the worker answered them in round 2 (the
+# checker did not read the change again)".
 READERS_NOTE = re.compile(r"Readers of the change: (.*?)\. Waiting for review\.")
-READER_WORDS = re.compile(r"^the (checker|model review) found (defects|no defect)$")
+READER_WORDS = re.compile(
+    r"the (checker|model review) (found defects in an earlier round; the worker answered them in "
+    r"(?:round \d+|a later round) \(the (?:checker|model review) did not read the change again\)"
+    r"|found defects|found no defect)(?:; |$)")
+VERDICTS = {"found defects": "revise", "found no defect": "approve"}
 
 
 def readers(task):
     """The verdict of each reader at the last check: "approve", "revise",
-    or None for a reader that did not run or has no verdict."""
+    "answered" (the worker answered the findings of the checker, and the
+    checker did not read the change again), or None for a reader that did
+    not run or has no verdict."""
     out = {"checker": None, "model_review": None}
     last = None
     for st in task.steps:
@@ -153,10 +162,8 @@ def readers(task):
         m = READERS_NOTE.search(note)
         if not m:
             continue
-        for part in m.group(1).split("; "):
-            w = READER_WORDS.match(part)
-            if w:
-                out[w.group(1).replace(" ", "_")] = "revise" if w.group(2) == "defects" else "approve"
+        for w in READER_WORDS.finditer(m.group(1)):
+            out[w.group(1).replace(" ", "_")] = VERDICTS.get(w.group(2), "answered")
     return out
 
 
@@ -286,10 +293,12 @@ def release(client, task):
 def summary_line(r):
     check = "-"
     if r["check"]:
-        # A pass with a reader that found defects is not a clean pass. A
-        # result file of an earlier run has no "readers".
-        found = "revise" in (r.get("readers") or {}).values()
-        check = "%s (%d%s)" % (r["check"]["outcome"], r["check"]["attempts"], ", readers: revise" if found else "")
+        # A pass with a reader that found defects is not a clean pass, and a
+        # pass with answered findings that no reader read again is not one
+        # either. A result file of an earlier run has no "readers".
+        verdicts = (r.get("readers") or {}).values()
+        found = next((v for v in ("revise", "answered") if v in verdicts), "")
+        check = "%s (%d%s)" % (r["check"]["outcome"], r["check"]["attempts"], ", readers: " + found if found else "")
     cost = "$%.3f" % r["apprentice"]["cost"] if r["apprentice"]["cost"] is not None else "-"
     return "%-5s %-10s %-11s %4d steps  %s  %6.1f min" % (
         r["id"], r["status"], check, r["apprentice"]["steps"], cost, r["minutes"])
