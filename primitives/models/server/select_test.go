@@ -35,6 +35,8 @@ func TestSelect(t *testing.T) {
 		{Name: "glm-5.3", Enabled: true, Tags: []string{"hosted", "chat", "tools", "schema"}, Cost: api.Cost{InputPerMtok: 600_000, OutputPerMtok: 2_200_000}},
 		{Name: "qwen3.5-4b", Enabled: true, Tags: []string{"local", "small", "decide"}, Attributes: map[string]string{"gpu": "rx7600"}},
 		{Name: "old", Enabled: false, Tags: []string{"local", "chat"}},
+		// Free and with each tag of the classes above: only a name reaches it.
+		{Name: "gemini-4-neon", Enabled: true, Tags: []string{"local", "chat", "tools", "schema", "choice-only"}, Scores: map[string]float64{"notetaker/data5-test": 0.99}},
 	}
 	cases := []struct {
 		name   string
@@ -53,6 +55,9 @@ func TestSelect(t *testing.T) {
 		{"cheaper first without rank", api.Selector{All: []string{"tools"}}, []string{"gemma-4-12b", "glm-5.3"}, false},
 		{"strict name over the cost limit", api.Selector{Name: ptr("glm-5.3"), MaxInputCost: ptr(uint64(0)), OnlyName: ptr(true)}, nil, true},
 		{"strict name in the limits", api.Selector{Name: ptr("gemma-4-12b"), MaxInputCost: ptr(uint64(0)), OnlyName: ptr(true)}, []string{"gemma-4-12b"}, true},
+		{"choice-only named, then the class", api.Selector{Name: ptr("gemini-4-neon"), All: []string{"tools"}}, []string{"gemini-4-neon", "gemma-4-12b", "glm-5.3"}, false},
+		{"choice-only strict name", api.Selector{Name: ptr("gemini-4-neon"), All: []string{"tools"}, OnlyName: ptr(true)}, []string{"gemini-4-neon"}, true},
+		{"choice-only by its own tag", api.Selector{All: []string{"choice-only"}}, nil, false},
 	}
 	for _, c := range cases {
 		if got := names(Select(ms, c.sel, c.strict)); !eq(got, c.want) {

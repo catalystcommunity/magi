@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,6 +24,8 @@ import (
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
+	modelsserver "github.com/catalystcommunity/magi/primitives/models/server"
+	modelsstore "github.com/catalystcommunity/magi/primitives/models/store"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -138,6 +141,34 @@ type choiceCatalog struct {
 	mu     sync.Mutex
 	base   string
 	models map[string]modelsapi.Model
+	// real: Select is the selection of the models server on the models,
+	// with the default of GetTask.
+	real bool
+}
+
+// choiceCatalogStore is the storage of the models server on the models of
+// a choiceCatalog.
+type choiceCatalogStore struct {
+	modelsserver.Catalog
+	c *choiceCatalog
+}
+
+func (s choiceCatalogStore) Models(context.Context) ([]modelsapi.Model, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	var out []modelsapi.Model
+	for _, n := range slices.Sorted(maps.Keys(s.c.models)) {
+		out = append(out, s.c.models[n])
+	}
+	return out, nil
+}
+
+func (s choiceCatalogStore) GetTask(ctx context.Context, task string) (modelsapi.TaskDefault, error) {
+	t, err := s.c.GetTask(ctx, modelsapi.GetTaskRequest{Task: task})
+	if rpc.CodeOf(err) == http.StatusNotFound {
+		return t, modelsstore.ErrNotFound
+	}
+	return t, err
 }
 
 func (f *choiceCatalog) add(name string, enabled bool, base string, tags ...string) {
@@ -189,7 +220,10 @@ func (f *choiceCatalog) GetTask(_ context.Context, r modelsapi.GetTaskRequest) (
 	return modelsapi.TaskDefault{Task: r.Task, Selector: modelsapi.Selector{All: []string{"local"}}}, nil
 }
 
-func (f *choiceCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (modelsapi.SelectResponse, error) {
+func (f *choiceCatalog) Select(ctx context.Context, r modelsapi.SelectRequest) (modelsapi.SelectResponse, error) {
+	if f.real {
+		return (&modelsserver.Service{DB: choiceCatalogStore{c: f}}).Select(ctx, r)
+	}
 	name := "default-" + deref(r.Task)
 	m := modelsapi.Model{Name: name, Enabled: true, Endpoint: modelsapi.Endpoint{BaseUrl: ptr(f.base), Model: name, KeyRef: ptr("inference"), Attempts: ptr(uint64(1))}}
 	return modelsapi.SelectResponse{Candidates: []modelsapi.Candidate{{Model: m, Reason: "test"}}}, nil
@@ -486,6 +520,54 @@ func TestPersonaModelTurn(t *testing.T) {
 	}
 	if calls := llm.since(n); !slices.Equal(calls, []string{"default-persona-turn/"}) {
 		t.Fatalf("a request with its own model: %v", calls)
+	}
+}
+
+// A paid model with the tag choice-only answers the turns of a person who
+// chose it, and of each user after the choice of an admin. With no choice,
+// the selection of the task (the models server) never gives it, also when
+// it matches the default and sorts first.
+func TestChoiceOnlyModelTurn(t *testing.T) {
+	w := &turnWorld{keys: map[string]string{}, runs: map[string]workflowapi.Run{}}
+	store := &choiceStore{}
+	llm := &choiceModels{}
+	sys, _, _, cat := choiceEnv(t, safeOps(conversationapi.ConversationServiceOps(choiceWorld{turnWorld: w, choiceStore: store})), llm)
+	sys.Router.Keys["gemini"] = "gemini-key"
+	cat.real = true
+	// Free, and its name sorts before the other models of the default
+	// {"all":["local"]}.
+	cat.add("gemini-4-neon", true, cat.base, "local", "tools", "choice-only")
+	g := cat.models["gemini-4-neon"]
+	g.Endpoint.KeyRef = ptr("gemini")
+	cat.models["gemini-4-neon"] = g
+	ctx := context.Background()
+	turn := func(person string) (calls []string, served string) {
+		t.Helper()
+		a := w.say(person, "Hello.")
+		n := llm.count()
+		res, err := run(sys, ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(w.replies()) == 0 {
+			t.Fatal("no reply")
+		}
+		return llm.since(n), res.Outputs["reply.model"]
+	}
+
+	if calls, served := turn(turnOwner); served != "qwen-local" || !slices.Equal(calls, []string{"qwen-local/"}) {
+		t.Fatalf("alice with no choice: %q %v", served, calls)
+	}
+	store.put(Assistant, turnOwner, "gemini-4-neon", "", turnOwner)
+	if calls, served := turn(turnOwner); served != "gemini-4-neon" || !slices.Equal(calls, []string{"gemini-4-neon/"}) {
+		t.Fatalf("alice with her choice: %q %v", served, calls)
+	}
+	if calls, served := turn(choiceBob); served != "qwen-local" || !slices.Equal(calls, []string{"qwen-local/"}) {
+		t.Fatalf("bob with no choice: %q %v", served, calls)
+	}
+	store.put(Assistant, "*", "gemini-4-neon", "", choiceAdminSubject)
+	if calls, served := turn(choiceBob); served != "gemini-4-neon" || !slices.Equal(calls, []string{"gemini-4-neon/"}) {
+		t.Fatalf("bob with the choice for all: %q %v", served, calls)
 	}
 }
 

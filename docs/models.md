@@ -17,12 +17,17 @@ Each model has:
 | `description` | "Tuned for the note taker. Other tasks: not measured." |
 | `endpoint` | `base_url` (a provider; a model of the inference hosts has none), `model`, `key_ref`, `timeout_s`, `attempts`, `reasoning_effort` ("Thinking level") |
 | `inference` | a model of the inference hosts: `host` (a pin), `need_mib`, `file`, `adapters` ("Models of the inference hosts") |
-| `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker` |
+| `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker`, `choice-only` |
 | `attributes` | `base: gemma-4-12b`, `context: 32768` |
 | `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price |
 | `scores` | eval results, for example `notetaker/data5-test: 0.93` |
 | `calibration` | the temperature of each decision question (`record: 1.57`) |
 | `enabled` | a disabled model is never selected |
+
+The tag `choice-only` is for paid or special models. Only a model choice
+for a persona ("Model choice for a persona") or a selector that names the
+model uses such a model. A selection by tags, cost, or rank never gives
+it, also as the fallback of a named selector.
 
 The name tells the purpose. It has no host. An adapter has the name
 `<base>-<purpose>`. Any call can use it, but its description and scores
@@ -635,14 +640,14 @@ apply the entry:
   {"name": "gemini-4-neon", "description": "Gemini 4 Neon through the Gemini API. Needs the paid tier.",
    "endpoint": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "model": "gemini-4-neon",
                 "key_ref": "gemini", "reasoning_effort": "medium"},
-   "tags": ["hosted", "tools", "agent"], "attributes": {},
+   "tags": ["hosted", "tools", "agent", "choice-only"], "attributes": {},
    "cost": {"input_per_mtok": 3000000, "output_per_mtok": 15000000, "as_of_ms": 1797120000000,
             "source": "https://ai.google.dev/gemini-api/docs/pricing"},
    "enabled": false},
   {"name": "gemini-4-hydrogen", "description": "Gemini 4 Hydrogen through the Gemini API.",
    "endpoint": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "model": "gemini-4-hydrogen",
                 "key_ref": "gemini", "reasoning_effort": "low"},
-   "tags": ["hosted", "tools"], "attributes": {},
+   "tags": ["hosted", "tools", "choice-only"], "attributes": {},
    "cost": {"input_per_mtok": …, "output_per_mtok": …, "as_of_ms": …,
             "source": "https://ai.google.dev/gemini-api/docs/pricing"},
    "enabled": false}
@@ -652,8 +657,10 @@ apply the entry:
 The cost of Neon is 3 dollars for each million input tokens and 15 dollars
 for each million output tokens (as of 2026-12-13). The default selections
 do not change: the defaults of the persona turns have `"none":
-["hosted"]`, so the persona turns stay local. A task, a persona, or one
-request selects a Gemini model by name or by tags.
+["hosted"]`, so the persona turns stay local. Both entries have the tag
+`choice-only`, so that the paid account gets no call that nobody chose. A
+model choice for a persona, or a selector of a task or of one request that
+names the model, selects a Gemini model.
 
 ## One request
 
@@ -695,6 +702,9 @@ These rules apply:
 
 - A choice can name only an enabled model of the catalog.
   `set-persona-model` refuses a different name.
+- A choice can name a model with the tag `choice-only`, for example a
+  paid Gemini model. Only a choice or a selector that names it uses such
+  a model: the default selection of the task never gives it ("Catalog").
 - A chosen model that is not available gives the turn to the next item of
   the order. A model is not available when the operator disabled or
   removed it, or when its call failed after the attempts of its endpoint.
@@ -746,8 +756,8 @@ choice, select "No choice" and click "Save".
 
 1. The named model, when it is enabled (with `strict`, when it also
    matches the other fields).
-2. Then the models that match: with `rank_by`, the higher score first;
-   then the lower cost; then the name.
+2. Then the models that match and do not have the tag `choice-only`: with
+   `rank_by`, the higher score first; then the lower cost; then the name.
 3. Magi tries the models in this order. A model of the inference hosts
    goes to the host that the placement selects ("Placement"). When no
    host can take it, or a host refuses, Magi tries the next model.
