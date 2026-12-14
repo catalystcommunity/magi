@@ -68,8 +68,14 @@ async fn call(State(s): State<Arc<Server>>, Path((service, op)): Path<(String, S
     // The operations are synchronous: create waits for the disk, and
     // diagnose and restart-workload wait for the API server. They run on a
     // thread for blocking work, so that the runtime answers /healthz and
-    // the other calls meanwhile (dev, 2026-12-13).
-    let res = {
+    // the other calls meanwhile (dev, 2026-12-13). list-targets with a name
+    // reads the Deployment with an async call, so it stays on the runtime.
+    let res = if op == "list-targets" {
+        Ok(match decode(api::decode_list_targets_request(&body)) {
+            Ok(r) => s.app.targets_now(&principal, r).await.and_then(|r| encode(api::encode_list_targets_response(&r))),
+            Err(e) => Err(e),
+        })
+    } else {
         let (s, op, principal) = (s.clone(), op.clone(), principal.clone());
         tokio::task::spawn_blocking(move || dispatch(&s.app, &principal, &op, &body)).await
     };
@@ -85,8 +91,9 @@ async fn call(State(s): State<Arc<Server>>, Path((service, op)): Path<(String, S
     }
 }
 
-/// Runs operation `op` of the service. An unknown name is list-targets:
-/// `call` checked the name.
+/// Runs operation `op` of the service. An unknown name is list-targets
+/// without the images of the targets: `call` checked the name, and it runs
+/// list-targets itself (`App::targets_now`).
 fn dispatch(app: &App, principal: &Principal, op: &str, b: &[u8]) -> Result<Vec<u8>, ServiceError> {
     match op {
         "create" => decode(api::decode_create_release_request(b)).and_then(|r| app.create(principal, r)).and_then(|r| encode(api::encode_release(&r))),

@@ -26,6 +26,8 @@ func TestUndeployedServices(t *testing.T) {
 		{"clients/python", []string{"clients/python/magi_conversation/client.py"}, nil},
 		{"magi/", []string{"magi/compose/release.go"}, nil},
 		{"lib/", []string{"lib/rpc/rpc.go"}, []string{"all services"}},
+		{"primitives/egress", []string{"primitives/egress/src/proxy.rs"}, []string{"egress"}},
+		{"contracts/<name>.wit", []string{"contracts/egress.wit"}, []string{"egress"}},
 		{"two files of one service", []string{"primitives/conversation/server/post.go", "contracts/conversation.csil"}, []string{"conversation"}},
 		{"two services, unsorted", []string{"primitives/workflow/a.go", "contracts/conversation.csil", "primitives/workflow/b.go"}, []string{"conversation", "workflow"}},
 	}

@@ -1,12 +1,16 @@
 package compose
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"debug/elf"
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -19,12 +23,16 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
@@ -36,12 +44,22 @@ type servicesRelease struct {
 	mu      sync.Mutex
 	targets []string
 	created *releaseapi.CreateReleaseRequest
+	// running are the images that the targets have now. As the real
+	// controller, list-targets gives one only for a request with a name.
+	running map[string]string
 }
 
-func (f *servicesRelease) ListTargets(context.Context, releaseapi.ListTargetsRequest) (releaseapi.ListTargetsResponse, error) {
+func (f *servicesRelease) ListTargets(_ context.Context, r releaseapi.ListTargetsRequest) (releaseapi.ListTargetsResponse, error) {
 	out := releaseapi.ListTargetsResponse{Targets: []releaseapi.Target{}}
 	for _, t := range f.targets {
-		out.Targets = append(out.Targets, releaseapi.Target{Name: t, Namespace: "magi", Deployment: t, Container: t})
+		if r.Name != nil && *r.Name != t {
+			continue
+		}
+		tg := releaseapi.Target{Name: t, Namespace: "magi", Deployment: t, Container: t}
+		if img := f.running[t]; r.Name != nil && img != "" {
+			tg.Image = ptr(img)
+		}
+		out.Targets = append(out.Targets, tg)
 	}
 	return out, nil
 }
@@ -153,10 +171,11 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 
 // A change of lib/ needs each Go service in the release; after a release
 // with all of them, only the services with a Dockerfile are left for the
-// person.
+// person. The egress proxy does not use lib/: a change of lib/ does not
+// name it.
 func TestUndeployedAfterALibChange(t *testing.T) {
 	vars := map[string]string{"patch.files": `[{"path":"lib/rpc/rpc.go"}]`}
-	if got := requiredServices(vars); !slices.Equal(got, autoServices) {
+	if got := requiredServices(vars); !slices.Equal(got, autoServices) || slices.Contains(got, egressService) {
 		t.Fatalf("required = %v", got)
 	}
 	var items []releaseapi.ReleaseItem
@@ -236,5 +255,365 @@ func TestServiceBuildScript(t *testing.T) {
 	}
 	if got := run("all services"); got != "BUILT conversation\nBUILT workflow" {
 		t.Fatalf("all services: %q", got)
+	}
+}
+
+// releaseWorld is a registry with a static base image, and a release
+// controller, an artifact service, and a conversation service behind the
+// real transport, for the release step.
+type releaseWorld struct {
+	sys  *System
+	host string // the registry, also the push address of Magi
+	base name.Tag
+	rel  *servicesRelease
+	conv *noticeConv
+	put  func([]byte) string
+}
+
+const releaseAdmin = "user:admin@example.local"
+
+// releaseConv has no personas: the persona of a task that a notice wakes
+// is not there.
+type releaseConv struct{ *noticeConv }
+
+func (releaseConv) GetPersona(context.Context, conversationapi.GetPersonaRequest) (conversationapi.Persona, error) {
+	return conversationapi.Persona{}, rpc.NotFound("no persona")
+}
+
+func newReleaseWorld(t *testing.T, rel *servicesRelease) *releaseWorld {
+	t.Helper()
+	reg := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	t.Cleanup(reg.Close)
+	host := strings.TrimPrefix(reg.URL, "http://")
+	baseImg, _ := random.Image(64, 1)
+	base, _ := name.NewTag(host+"/static:1", name.Insecure)
+	if err := remote.Write(base, baseImg); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	conv := &noticeConv{}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}))
+	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	srv.Register("ConversationService", conversationapi.ConversationServiceOps(releaseConv{conv}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as", "conversation:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, Conversation: h.URL, ServiceToken: tok, Admins: []string{releaseAdmin}}, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: base.String(), Target: "magi"}
+	w := &releaseWorld{sys: sys, host: host, base: base, rel: rel, conv: conv}
+	w.put = func(body []byte) string {
+		a, err := sys.Artifacts.Put(sys.AsService(context.Background()), artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Digest
+	}
+	return w
+}
+
+// assignment is the release step of run, after a merge that built
+// magi-server and the services of builds.
+func (w *releaseWorld) assignment(run, patch string, builds map[string][]byte) workflowapi.Assignment {
+	a := workflowapi.Assignment{Run: run, Step: "release", Owner: "user:kim@example.local", Vars: map[string]string{
+		"runner": "r", "gate": "task", "build.binary": w.put([]byte("magi-server")), "patch.files": patch, "title": "Change the proxy"}}
+	var built []string
+	for n, b := range builds {
+		a.Vars["build.service."+n] = w.put(b)
+		built = append(built, n)
+	}
+	a.Vars["build.services"] = strings.Join(built, ",")
+	return a
+}
+
+// pushTree pushes an image with the files of tree (path -> content) on a
+// random base to the registry at host.
+func pushTree(t *testing.T, ref string, tree map[string]string) {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	paths := slices.Sorted(maps.Keys(tree))
+	for _, p := range paths {
+		tw.WriteHeader(&tar.Header{Name: strings.TrimPrefix(p, "/"), Mode: 0o644, Size: int64(len(tree[p]))})
+		tw.Write([]byte(tree[p]))
+	}
+	tw.Close()
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(buf.Bytes())), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := random.Image(64, 1)
+	img, err := mutate.AppendLayers(base, layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, _ := name.NewTag(ref, name.Insecure)
+	if err := remote.Write(tag, img); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// treeOf gives the regular files of an image (path -> content).
+func treeOf(t *testing.T, img v1.Image) map[string]string {
+	t.Helper()
+	rc := mutate.Extract(img)
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	out := map[string]string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			b, _ := io.ReadAll(tr)
+			out["/"+strings.TrimPrefix(h.Name, "/")] = string(b)
+		}
+	}
+}
+
+// A change of primitives/egress gives an egress image in the release
+// request, before Magi: the new static proxy binary on the static base,
+// with the plugins of the image that egress runs now (the policy grants
+// them by their digests), and the entrypoint, environment, and user of the
+// Dockerfile. The release leaves no service out, so no health event goes.
+func TestReleaseRollsOutEgress(t *testing.T) {
+	rel := &servicesRelease{targets: []string{"magi", "egress"}}
+	w := newReleaseWorld(t, rel)
+	plugins := map[string]string{
+		"/opt/magi/plugins/placeholders.wasm": "old placeholders plugin",
+		"/opt/magi/plugins/magi_review.wasm":  "old review plugin",
+		"/opt/magi/plugins/SHA256SUMS":        "0123  placeholders.wasm\n4567  magi_review.wasm\n",
+	}
+	running := map[string]string{"/usr/local/bin/magi-egress": "old proxy", "/etc/other": "not a plugin"}
+	for p, c := range plugins {
+		running[p] = c
+	}
+	pushTree(t, w.host+"/magi/egress:20261123", running)
+	rel.running = map[string]string{"egress": "pull.example.local/magi/egress:20261123"}
+	ctx := w.sys.AsService(context.Background())
+
+	// A build against the C library of the host would not start on the
+	// static base: nothing is released.
+	patch := `[{"path":"primitives/egress/src/proxy.rs"},{"path":"magi/compose/x.go"}]`
+	a := w.assignment("run_eg", patch, map[string][]byte{"egress": tinyELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2", "libc.so.6")})
+	res, err := w.sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || rel.created != nil ||
+		!strings.Contains(res.Outputs["release.output"], "the build of the egress proxy is not a static linux/amd64 binary (it has a program interpreter (PT_INTERP)") {
+		t.Fatalf("dynamic build: %+v, %v, %+v", res, err, rel.created)
+	}
+
+	proxy := tinyELF(elf.EM_X86_64, "")
+	a = w.assignment("run_eg", patch, map[string][]byte{"egress": proxy})
+	res, err = w.sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("release: %+v, %v", res, err)
+	}
+	if rel.created == nil || len(rel.created.Images) != 2 || rel.created.Images[0].Target != "egress" || rel.created.Images[1].Target != "magi" {
+		t.Fatalf("the release: %+v", rel.created)
+	}
+	img := rel.created.Images[0].Image
+	if !strings.HasPrefix(img, "pull.example.local/magi/egress:run-eg-") || !strings.Contains(img, "@sha256:") {
+		t.Fatalf("the image of egress: %s", img)
+	}
+	if got := res.Outputs["release.undeployed"]; got != "" {
+		t.Fatalf("release.undeployed = %q", got)
+	}
+	for _, n := range w.conv.sent() {
+		if n.Persona == SystemFeed {
+			t.Fatalf("a health event: %+v", n)
+		}
+	}
+
+	ref, _ := name.NewTag(w.host+"/magi/egress:"+strings.SplitN(strings.SplitN(img, ":", 2)[1], "@", 2)[0], name.Insecure)
+	got, err := remote.Image(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/usr/local/bin/magi-egress": string(proxy)}
+	for p, c := range plugins {
+		want[p] = c
+	}
+	tree := treeOf(t, got)
+	// The random base layer has its own files.
+	for p := range tree {
+		if !strings.HasPrefix(p, "/usr/") && !strings.HasPrefix(p, "/opt/") && !strings.HasPrefix(p, "/etc/") {
+			delete(tree, p)
+		}
+	}
+	if !maps.Equal(tree, want) {
+		t.Fatalf("the files of the image: %v", slices.Sorted(maps.Keys(tree)))
+	}
+	baseImg, _ := remote.Image(w.base)
+	gl, _ := got.Layers()
+	bl, _ := baseImg.Layers()
+	gd, _ := gl[0].Digest()
+	bd, _ := bl[0].Digest()
+	if len(gl) != 2 || gd != bd {
+		t.Fatalf("layers %d, first %s, base %s", len(gl), gd, bd)
+	}
+	cfg, _ := got.ConfigFile()
+	c := cfg.Config
+	if !slices.Equal(c.Entrypoint, []string{"/usr/local/bin/magi-egress"}) || c.User != "65532:65532" ||
+		!slices.Contains(c.Env, "MAGI_LISTEN=:8080") || !slices.Contains(c.Env, "MAGI_EGRESS_PROXY_LISTEN=:3128") {
+		t.Fatalf("the configuration: %+v", c)
+	}
+	if _, ok := c.ExposedPorts["3128/tcp"]; !ok {
+		t.Fatalf("the ports: %v", c.ExposedPorts)
+	}
+}
+
+// The release leaves egress out when the change has new plugins (the
+// policy grants the old digests), when the installation has no target for
+// egress, and when egress does not run an image of the registry of Magi.
+// Magi still rolls out, and the health event names egress with the reason.
+func TestReleaseLeavesEgressOut(t *testing.T) {
+	cases := []struct {
+		name, patch string
+		targets     []string
+		running     string
+		want        string
+	}{
+		{"new plugins", `[{"path":"primitives/egress/plugins/placeholders/src/lib.rs"},{"path":"primitives/egress/src/proxy.rs"}]`,
+			[]string{"magi", "egress"}, "pull.example.local/magi/egress:1", "put the digests of /opt/magi/plugins/SHA256SUMS of the new image in the plugin grants"},
+		{"no target", `[{"path":"primitives/egress/src/proxy.rs"}]`, []string{"magi"}, "", "when the release controller has a target for it"},
+		{"another registry", `[{"path":"primitives/egress/src/proxy.rs"}]`,
+			[]string{"magi", "egress"}, "registry.example.local/magi/egress:1", "egress runs an image of the registry of Magi"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rel := &servicesRelease{targets: tc.targets, running: map[string]string{"egress": tc.running}}
+			w := newReleaseWorld(t, rel)
+			res, err := w.sys.release(w.sys.AsService(context.Background()), w.assignment("run_out", tc.patch, map[string][]byte{"egress": tinyELF(elf.EM_X86_64, "")}), func(string) {})
+			if err != nil || res.Outcome != "done" || res.Outputs["release.undeployed"] != "egress" {
+				t.Fatalf("release: %+v, %v", res, err)
+			}
+			if rel.created == nil || len(rel.created.Images) != 1 || rel.created.Images[0].Target != "magi" {
+				t.Fatalf("the release: %+v", rel.created)
+			}
+			var feed []conversationapi.Notice
+			for _, n := range w.conv.sent() {
+				if w.conv.fromFeed(n) {
+					feed = append(feed, n)
+				}
+			}
+			if len(feed) != 1 || feed[0].Title != "Deploy by hand: egress" || !strings.Contains(feed[0].Text, tc.want) ||
+				!strings.Contains(feed[0].Text, "tools/build-images.sh egress\n") {
+				t.Fatalf("the health event: %+v", feed)
+			}
+		})
+	}
+}
+
+// A change of primitives/source gives one health event in the system feed:
+// urgency normal, with the name and the commands to deploy it by hand. A
+// later release that leaves source out sends no second event while the
+// first is open. After the person acknowledged it, the next release that
+// leaves source out tells it again; one that also leaves execution out
+// names both.
+func TestLeftOutServiceRaisesOneHealthEvent(t *testing.T) {
+	rel := &servicesRelease{targets: []string{"magi"}}
+	w := newReleaseWorld(t, rel)
+	ctx := w.sys.AsService(context.Background())
+	feed := func() []conversationapi.Notice {
+		var out []conversationapi.Notice
+		for _, n := range w.conv.sent() {
+			if w.conv.fromFeed(n) {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	release := func(run, patch string) {
+		t.Helper()
+		res, err := w.sys.release(ctx, w.assignment(run, patch, nil), func(string) {})
+		if err != nil || res.Outcome != "done" {
+			t.Fatalf("release %s: %+v, %v", run, res, err)
+		}
+	}
+	source := `[{"path":"primitives/source/server/repo.go"},{"path":"magi/compose/x.go"}]`
+	release("run_s1", source)
+	got := feed()
+	if len(got) != 1 {
+		t.Fatalf("events: %+v", got)
+	}
+	ev := got[0]
+	if ev.Urgency != "normal" || ev.Title != "Deploy by hand: source" {
+		t.Fatalf("the event: %+v", ev)
+	}
+	for _, want := range []string{`task "Change the proxy" (run_s1) changes source`,
+		"tools/build-images.sh source\n", "python3 deploy/render.py --images .build/images.env --values VALUES.env --only source > out.json\n", "kubectl apply -f out.json\n"} {
+		if !strings.Contains(ev.Text, want) {
+			t.Fatalf("the event text has no %q: %s", want, ev.Text)
+		}
+	}
+	release("run_s2", source)
+	if got := feed(); len(got) != 1 {
+		t.Fatalf("a second release with the first event open: %+v", got)
+	}
+	w.conv.ack(ev.Id)
+	release("run_s3", `[{"path":"primitives/source/server/repo.go"},{"path":"primitives/execution/server/x.go"}]`)
+	got = feed()
+	if len(got) != 2 || got[1].Title != "Deploy by hand: execution, source" || got[1].Urgency != "normal" {
+		t.Fatalf("after the acknowledgement: %+v", got)
+	}
+	// execution and source are in an open event now.
+	release("run_s4", `[{"path":"primitives/execution/server/x.go"}]`)
+	if got := feed(); len(got) != 2 {
+		t.Fatalf("execution in an open event: %+v", got)
+	}
+}
+
+// The image of egress that the release makes has the layout of the last
+// stage of primitives/egress/Dockerfile, which tools/build-images.sh
+// builds: the proxy binary, the plugins, the entrypoint, the environment,
+// the user, and the ports.
+func TestEgressImageFollowsTheDockerfile(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "primitives", "egress", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	last := 0
+	for i, l := range lines {
+		if strings.HasPrefix(l, "FROM ") {
+			last = i
+		}
+	}
+	var copies, env, ports []string
+	var entry, user string
+	for _, l := range lines[last:] {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "COPY":
+			copies = append(copies, f[len(f)-1])
+		case "ENV":
+			env = append(env, f[1:]...)
+		case "EXPOSE":
+			for _, p := range f[1:] {
+				ports = append(ports, p+"/tcp")
+			}
+		case "ENTRYPOINT":
+			entry = strings.Join(f[1:], " ")
+		case "USER":
+			user = f[1]
+		}
+	}
+	if !slices.Contains(copies, egressBinary) || !slices.Contains(copies, strings.TrimSuffix(egressPlugins, "/")) {
+		t.Errorf("COPY destinations %v, want %s and %s", copies, egressBinary, egressPlugins)
+	}
+	if entry != `["`+egressBinary+`"]` {
+		t.Errorf("ENTRYPOINT %s", entry)
+	}
+	if user != egressUser || !slices.Equal(env, egressEnv) || !slices.Equal(ports, egressPorts) {
+		t.Errorf("USER %q ENV %v EXPOSE %v", user, env, ports)
 	}
 }

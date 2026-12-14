@@ -588,8 +588,11 @@ func csilEncTarget(csilV Target, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
+	if csilV.Image != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("image"), cborText((*csilV.Image))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("container"), cborText(csilV.Container)})
 	csilEntries = append(csilEntries, cborEntry{cborText("namespace"), cborText(csilV.Namespace)})
 	csilEntries = append(csilEntries, cborEntry{cborText("deployment"), cborText(csilV.Deployment)})
@@ -662,6 +665,13 @@ func csilDecTarget(csilRoot cborValue) (Target, error) {
 			return csilOut, csilErr
 		}
 		csilOut.HealthPort = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "image"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Image = &csilVal
 	}
 	return csilOut, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
@@ -87,6 +88,19 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 		}},
 	}
 	limits := map[string]time.Duration{}
+	// The egress proxy is a server of Magi: the model calls with
+	// MODEL_EGRESS and the sandboxes of the runners go through it. A release
+	// rolls it out before Magi, so the preflight of Magi checks the new
+	// proxy.
+	if s.Egress != nil {
+		checks = append(checks, struct {
+			name string
+			call func(context.Context) error
+		}{egressService, func(ctx context.Context) error {
+			_, err := s.Egress.ListFlows(ctx, egressapi.ListFlowsRequest{Limit: &one})
+			return err
+		}})
+	}
 	if s.Release != nil {
 		checks = append(checks, struct {
 			name string

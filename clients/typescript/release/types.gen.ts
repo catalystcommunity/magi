@@ -10,6 +10,9 @@ export interface ServiceError {
 /**
  * A deployable workload. The controller changes one container image.
  * health_path and health_port select an HTTP check on each new pod.
+ * image is the image that the container of the Deployment has now.
+ * list-targets gives it only for a request with a name, because it reads
+ * the Deployment.
  */
 export interface Target {
   name: string;
@@ -18,6 +21,7 @@ export interface Target {
   container: string;
   healthPath?: string;
   healthPort?: number;
+  image?: string;
 }
 
 export interface TargetImage {

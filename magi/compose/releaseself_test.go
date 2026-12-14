@@ -447,14 +447,21 @@ func TestStaticBinary(t *testing.T) {
 	}
 }
 
-// fakeRepo writes a release controller that builds with no dependencies.
+// fakeRepo writes a release controller and an egress proxy that build with
+// no dependencies. The egress proxy has a library and a plugin crate, as
+// the real one: the build makes only the binary magi-egress.
 func fakeRepo(t *testing.T) string {
 	repo := t.TempDir()
-	d := filepath.Join(repo, "primitives", "release")
-	os.MkdirAll(filepath.Join(d, "src"), 0o755)
-	os.WriteFile(filepath.Join(d, "Cargo.toml"), []byte("[package]\nname = \"magi-release\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
-	os.WriteFile(filepath.Join(d, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"magi-release\"\nversion = \"0.1.0\"\n"), 0o644)
-	os.WriteFile(filepath.Join(d, "src", "main.rs"), []byte("fn main() {}\n"), 0o644)
+	for _, n := range []string{"release", "egress"} {
+		d := filepath.Join(repo, "primitives", n)
+		os.MkdirAll(filepath.Join(d, "src"), 0o755)
+		os.WriteFile(filepath.Join(d, "Cargo.toml"), []byte("[package]\nname = \"magi-"+n+"\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"), 0o644)
+		os.WriteFile(filepath.Join(d, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"magi-"+n+"\"\nversion = \"0.1.0\"\n"), 0o644)
+		os.WriteFile(filepath.Join(d, "src", "main.rs"), []byte("fn main() {}\n"), 0o644)
+	}
+	os.WriteFile(filepath.Join(repo, "primitives", "egress", "src", "lib.rs"), []byte("pub fn proxy() {}\n"), 0o644)
+	os.MkdirAll(filepath.Join(repo, "primitives", "egress", "plugins"), 0o755)
+	os.WriteFile(filepath.Join(repo, "primitives", "egress", "plugins", "Cargo.toml"), []byte("this is not built\n"), 0o644)
 	return repo
 }
 
@@ -487,17 +494,19 @@ func TestServiceBuildScriptNeedsTheMuslTarget(t *testing.T) {
 	cargo := filepath.Join(t.TempDir(), "cargo-ran")
 	fakeRustc(t, bin, filepath.Join(bin, "no-such-dir"))
 	os.WriteFile(filepath.Join(bin, "cargo"), []byte("#!/bin/sh\ntouch "+cargo+"\n"), 0o755)
-	repo, out := fakeRepo(t), t.TempDir()
-	got, err := runBuild(t, repo, out, bin+":"+os.Getenv("PATH"), "release")
-	want := "rustc is " + filepath.Join(bin, "rustc") + ", which has no x86_64-unknown-linux-musl; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME"
-	if err == nil || !strings.Contains(got, want) || !strings.Contains(got, "the release controller (primitives/release)") || strings.Contains(got, "BUILT") {
-		t.Fatalf("build: %v\n%s", err, got)
-	}
-	if _, err := os.Stat(cargo); err == nil {
-		t.Fatal("cargo ran")
-	}
-	if _, err := os.Stat(filepath.Join(out, "out", "svc-release")); err == nil {
-		t.Fatal("a binary of the controller")
+	for _, n := range []string{"release", "egress"} {
+		repo, out := fakeRepo(t), t.TempDir()
+		got, err := runBuild(t, repo, out, bin+":"+os.Getenv("PATH"), n)
+		want := "rustc is " + filepath.Join(bin, "rustc") + ", which has no x86_64-unknown-linux-musl; put TOOLS/cargo/bin first on sandbox.env.PATH and set RUSTUP_HOME"
+		if err == nil || !strings.Contains(got, want) || !strings.Contains(got, "the release controller (primitives/release) and the egress proxy (primitives/egress)") || strings.Contains(got, "BUILT") {
+			t.Fatalf("build of %s: %v\n%s", n, err, got)
+		}
+		if _, err := os.Stat(cargo); err == nil {
+			t.Fatalf("cargo ran for %s", n)
+		}
+		if _, err := os.Stat(filepath.Join(out, "out", "svc-"+n)); err == nil {
+			t.Fatalf("a binary of %s", n)
+		}
 	}
 }
 
@@ -553,9 +562,9 @@ func TestRustTargetCheck(t *testing.T) {
 	}
 }
 
-// The build script builds the release controller with cargo only when the
-// change names it: "all services" (a change of lib/) does not. The binary
-// is static.
+// The build script builds the release controller and the egress proxy
+// with cargo only when the change names them: "all services" (a change of
+// lib/) does not. Each binary is static.
 func TestServiceBuildScriptBuildsTheReleaseController(t *testing.T) {
 	if _, err := exec.LookPath("cargo"); err != nil {
 		t.Skip("no cargo")
@@ -582,11 +591,19 @@ func TestServiceBuildScriptBuildsTheReleaseController(t *testing.T) {
 	if got := run("release"); got != "BUILT release" {
 		t.Fatalf("release: %q", got)
 	}
-	b, err := os.ReadFile(filepath.Join(out, "out", "svc-release"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(out, "out", "svc-egress")); err == nil {
+		t.Fatal("egress was built, but the change does not name it")
 	}
-	if err := staticBinary(b); err != nil {
-		t.Fatalf("the binary: %v", err)
+	if got := run("egress", "release"); got != "BUILT release\nBUILT egress" {
+		t.Fatalf("egress and release: %q", got)
+	}
+	for _, n := range []string{"release", "egress"} {
+		b, err := os.ReadFile(filepath.Join(out, "out", "svc-"+n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := staticBinary(b); err != nil {
+			t.Fatalf("the binary of %s: %v", n, err)
+		}
 	}
 }

@@ -45,6 +45,7 @@ impl TargetConfig {
             container: self.container.clone(),
             health_path: self.health_path.clone(),
             health_port: self.health_port,
+            image: None,
         }
     }
 }

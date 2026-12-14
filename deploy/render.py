@@ -58,6 +58,10 @@ LABELS = {"app.kubernetes.io/part-of": "magi"}
 MODEL_PLACEHOLDER = "magi-secret-model"
 # The prefix of each key placeholder of the egress proxy.
 PLACEHOLDER_PREFIX = "magi-secret-"
+# The label of the preflight pods of the release controller
+# (primitives/release/src/cluster.rs, LABEL_PREFLIGHT); the value is the
+# Deployment.
+PREFLIGHT_LABEL = "magi.release/preflight"
 
 
 def db_env(name):
@@ -162,7 +166,11 @@ def egress_proxy(img, v):
                                         # SearXNG (SEARCH=true) sends the queries to the engines.
                                         {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "search"}}}],
                                "ports": [{"protocol": "TCP", "port": 3128}]},
-                              {"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "magi"}}}],
+                              # The preflight pod of a release of Magi checks the
+                              # API too (magi/compose/deps.go): it has the label of
+                              # the release controller, not the label of Magi.
+                              {"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "magi"}}},
+                                        {"podSelector": {"matchLabels": {PREFLIGHT_LABEL: "magi"}}}],
                                "ports": [{"protocol": "TCP", "port": 8080}]}]}})
     return objs
 
@@ -347,9 +355,17 @@ def render(img, v):
     # The Go services that are one static binary: the release of a change
     # that touches one of them rolls it out with Magi. Keep this list equal
     # to autoServices in magi/compose/release.go.
-    # A service with a Dockerfile is not here: a person deploys it.
+    # A service with a Dockerfile is not here: a person deploys it, and the
+    # release step sends a health event about it.
     for name in ("artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"):
         targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,
+                                   "health_path": "/healthz", "health_port": 8080})
+    # The egress proxy (egressService in magi/compose/release.go): a release
+    # rolls out a new proxy binary with the plugins of the running image,
+    # before Magi. The Role of the controller covers each Deployment of the
+    # namespace, so it needs no change.
+    if egress:
+        targets["targets"].append({"name": "egress", "namespace": ns, "deployment": "egress", "container": "egress",
                                    "health_path": "/healthz", "health_port": 8080})
     # The release controller itself: a release rolls it out last, and the
     # new process finishes the release (primitives/release/README.md).
