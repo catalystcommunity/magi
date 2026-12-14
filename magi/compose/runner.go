@@ -543,6 +543,8 @@ type runnerModel struct {
 	HTTP *http.Client
 	// Attributes are the attributes of the catalog model.
 	Attributes map[string]string
+	// Cost is the cost of the catalog model; zero for the fixed model.
+	Cost modelsapi.Cost
 	// ReasoningEffort is the reasoning_effort of the catalog endpoint, or
 	// "" for none.
 	ReasoningEffort string
@@ -557,6 +559,10 @@ type runnerModel struct {
 // of that name: "context" (the tokens of the context window of the engine)
 // and "work_seconds" (the time limit of one work round). A model with no
 // such attribute gives no such limit, and the apprentice keeps its own.
+// A paid model also gives "cost", the cost of the catalog: the apprentice
+// counts the dollars of its calls with it, and max_run_usd is the cost
+// limit of a round that names none. A free model gives no cost, and so no
+// cost limit.
 func RunnerModelLimits(ver *authn.Verifier, c *model.Client, router *ModelRouter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -596,6 +602,16 @@ func RunnerModelLimits(ver *authn.Verifier, c *model.Client, router *ModelRouter
 			if n, err := strconv.Atoi(chain[0].Attributes[k]); err == nil && n > 0 {
 				out[k] = n
 			}
+		}
+		if c := chain[0].Cost; c.InputPerMtok > 0 || c.OutputPerMtok > 0 {
+			cost := map[string]any{"input_per_mtok": c.InputPerMtok, "output_per_mtok": c.OutputPerMtok}
+			if c.CachedInputPerMtok != nil {
+				cost["cached_input_per_mtok"] = *c.CachedInputPerMtok
+			}
+			if c.MaxRunUsd != nil {
+				cost["max_run_usd"] = *c.MaxRunUsd
+			}
+			out["cost"] = cost
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(out)
@@ -638,7 +654,7 @@ func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, nam
 			continue
 		}
 		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, HTTP: cl.HTTP, Attributes: m.Attributes,
-			ReasoningEffort: cl.ReasoningEffort, Placed: placedOf(m)})
+			Cost: m.Cost, ReasoningEffort: cl.ReasoningEffort, Placed: placedOf(m)})
 	}
 	if len(out) == 0 {
 		if sel != nil {

@@ -821,7 +821,7 @@ func (c *cli) run(cmd string, args []string) error {
 		printTask(t)
 	case "start":
 		repo, title, runner, model := fs.String("repo", "", "repository"), fs.String("title", "", "title"), fs.String("runner", "", "runner"),
-			fs.String("model", "", `model of the change: {"name": <catalog model name>} and optional max_tokens, max_steps, context_tokens, temperature (an operator)`)
+			fs.String("model", "", `model of the change: {"name": <catalog model name>} and optional max_tokens, max_steps, context_tokens, temperature, max_cost_usd (an operator)`)
 		base := fs.String("base", "", "commit of the default branch where the change starts: an eval run, which ends at review and never merges (an operator)")
 		gate := fs.String("gate", "", "what approves the change: task (you, in Magi), review (a person, on the pull request), or ci (the checks of the pull request); default: the rule of the repository")
 		fs.Parse(args)

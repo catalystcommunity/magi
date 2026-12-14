@@ -35,12 +35,16 @@ Endpoint = {
 ;;; as_of_ms: when the operator read the price. Prices change: select
 ;;; tells when a price is older than 90 days ("cost stale").
 ;;; source: where the price came from, for example a URL.
+;;; max_run_usd: the most dollars of one work round of the apprentice on a
+;;; paid model, when the task names no cost limit (docs/models.md, "Cost
+;;; limit of a run").
 Cost = {
   input_per_mtok: uint,
   output_per_mtok: uint,
   ? cached_input_per_mtok: uint,
   ? as_of_ms: uint,
   ? source: text,
+  ? max_run_usd: float,
 }
 
 ;;; A model file in the artifacts of the installation (MagiService

@@ -489,6 +489,9 @@ def _encode_cost_value(v: "Cost") -> Dict[Any, Any]:
     csil_x = v.as_of_ms
     if csil_x is not None:
         csil_m["as_of_ms"] = csil_x
+    csil_x = v.max_run_usd
+    if csil_x is not None:
+        csil_m["max_run_usd"] = csil_x
     csil_m["input_per_mtok"] = v.input_per_mtok
     csil_m["output_per_mtok"] = v.output_per_mtok
     csil_x = v.cached_input_per_mtok
@@ -504,6 +507,7 @@ def _decode_cost_value(tree: Any) -> "Cost":
         cached_input_per_mtok=(None if tree.get("cached_input_per_mtok") is None else _csil_expect_uint(tree["cached_input_per_mtok"])),
         as_of_ms=(None if tree.get("as_of_ms") is None else _csil_expect_uint(tree["as_of_ms"])),
         source=(None if tree.get("source") is None else _csil_expect_text(tree["source"])),
+        max_run_usd=(None if tree.get("max_run_usd") is None else _csil_expect_float(tree["max_run_usd"])),
     )
 
 

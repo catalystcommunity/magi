@@ -247,7 +247,10 @@ python3 evals/coding/run.py --url URL --token-file F \
 ```
 
 `--model` is the JSON object of the `model` field of `StartTask`
-(`docs/models.md`). `--routes` replaces `--model`: the task names no
+(`docs/models.md`). On a paid model, give a cost limit for each work
+round in dollars: `--model '{"name": "gemini-4-neon", "max_cost_usd": 2}'`
+(`docs/models.md`, "Cost limit of a run"). Without it, a paid model gets
+the limit `max_run_usd` of the catalog. `--routes` replaces `--model`: the task names no
 model. Then the routes of the model catalog select the model of the work,
 and the task can get one round with the backup model (`docs/models.md`,
 "Backup model"). Use it to measure the installation as it is, not one

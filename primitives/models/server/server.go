@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
@@ -130,6 +131,11 @@ func (s *Service) PutModel(ctx context.Context, req api.PutModelRequest) (api.Mo
 	}
 	if m.Cost.Source != nil && len(*m.Cost.Source) > 500 {
 		return api.Model{}, rpc.Invalid("cost source is too long")
+	}
+	// No limit is an absent field: a limit of 0 would stop each run before
+	// its first call.
+	if v := m.Cost.MaxRunUsd; v != nil && (!(*v > 0) || math.IsInf(*v, 1)) {
+		return api.Model{}, rpc.Invalid("cost max_run_usd must be a number of dollars above 0")
 	}
 	for k, v := range m.Calibration {
 		if v <= 0 {

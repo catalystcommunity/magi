@@ -481,8 +481,9 @@ StartTaskRequest = {
   ? runner: text,
   ;;; The model of the code change: a JSON object for the apprentice
   ;;; ({"name": <catalog model name>, and optional "max_tokens",
-  ;;; "max_steps", "context_tokens", "temperature"}). Only an operator
-  ;;; can set it.
+  ;;; "max_steps", "context_tokens", "temperature", "max_cost_usd"}).
+  ;;; max_cost_usd: the most dollars of the model calls of one work round,
+  ;;; a number above 0. Only an operator can set it.
   ? model: text,
   ;;; The commit of the default branch where the change starts (7 to 40
   ;;; hex characters): an eval run, which ends at review and never

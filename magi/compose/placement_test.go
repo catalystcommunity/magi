@@ -939,6 +939,29 @@ func TestRunnerModelLimits(t *testing.T) {
 	if code, _ := getLimits(t, p.url+"/models/nope", p.runner); code != 400 {
 		t.Fatalf("unknown model: %d", code)
 	}
+	if code, out := getLimits(t, p.url+"/models/usual", p.runner); code != 200 || out["cost"] != nil {
+		t.Fatalf("a free model tells a cost: %d %v", code, out)
+	}
+}
+
+// A paid model tells its cost and the cost limit of a run; the apprentice
+// counts the dollars of its calls with them.
+func TestRunnerModelLimitsOfAPaidModel(t *testing.T) {
+	neon, hydrogen := freeModel("neon", 9000), freeModel("hydrogen", 9000)
+	neon.Cost = modelsapi.Cost{InputPerMtok: 3000000, OutputPerMtok: 15000000, CachedInputPerMtok: ptr(uint64(300000)), MaxRunUsd: ptr(2.0)}
+	hydrogen.Cost = modelsapi.Cost{InputPerMtok: 500000, OutputPerMtok: 3000000}
+	p := placeEnv(t, map[string]*engineHost{"a": newEngineHost(24000, eng("neon", "ready", 9000))}, "neon", neon, hydrogen)
+	code, out := getLimits(t, p.url+"/models/neon", p.runner)
+	want := map[string]any{"input_per_mtok": float64(3000000), "output_per_mtok": float64(15000000),
+		"cached_input_per_mtok": float64(300000), "max_run_usd": float64(2)}
+	if code != 200 || fmt.Sprint(out["cost"]) != fmt.Sprint(want) {
+		t.Fatalf("cost of a paid model: %d %v, want %v", code, out["cost"], want)
+	}
+	// With no limit in the catalog, the answer has none.
+	code, out = getLimits(t, p.url+"/models/hydrogen", p.runner)
+	if code != 200 || fmt.Sprint(out["cost"]) != fmt.Sprint(map[string]any{"input_per_mtok": float64(500000), "output_per_mtok": float64(3000000)}) {
+		t.Fatalf("cost of a paid model with no limit: %d %v", code, out["cost"])
+	}
 	if code, _ := getLimits(t, p.url+"/models/coder", ""); code != 401 {
 		t.Fatalf("no token: %d", code)
 	}

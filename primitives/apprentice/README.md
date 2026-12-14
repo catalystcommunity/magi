@@ -145,6 +145,35 @@ reply becomes `apprentice.summary`. The status stays `step_limit` or
 `time_limit`. When that call fails, the harness keeps the summary text that
 says that the task stopped at the limit.
 
+### Cost limit
+
+A run on a paid model has a cost limit in dollars (`max_cost_usd` of the
+`model` var, else `cost.max_run_usd` of the catalog; `docs/models.md`,
+"Cost limit of a run"). The model endpoint of Magi gives the cost of the
+model ("Limits from the model endpoint").
+
+- The harness counts the cost of each model call from the usage of the
+  answer: the prompt tokens, the cached prompt tokens, and the completion
+  tokens, at the prices of the catalog. A cached token costs
+  `cached_input_per_mtok`; without it, a cached token costs
+  `input_per_mtok`. A thinking token that only `total_tokens` counts costs
+  as a completion token. The transcript records the cost of each call in
+  `model_response` (`cost_usd`).
+- A model with no cost in the catalog costs what the provider reports in
+  `usage.cost`, or 0.
+- The first message gives the limit with the budget, for example "Budget:
+  150 model calls, 3600 seconds, 2.00 dollars."
+- At 80% of the limit, the budget note starts with the cost: "Cost: 1.60 of
+  2.00 dollars of the cost limit are used."
+- Before each model call, the harness estimates the cost of the call: the
+  tokens of the context, at the input price. When the cost so far and the
+  estimate are more than the limit, the harness does not make the call.
+  It records `cost_limit`, and the run ends with the status `cost_limit`
+  and the summary "Stopped: cost limit: N of M dollars." The last call for
+  the summary also has the estimate: a last call that passes the limit
+  does not go out. The work stays: the outcome is `done`, as after the
+  step limit.
+
 ## Question mode
 
 In question mode the task is a question about the repository, not a
@@ -459,23 +488,24 @@ Assignment vars:
 | `check_output` | Output of a failed check from an earlier attempt. |
 | `review.comment` | Changes that a reviewer asked for. |
 | `lessons` | Review lessons of this repository that relate to the task. The first message shows them before the task instructions. |
-| `model` | A model name, or JSON with `name`, `temperature`, `max_tokens`, `max_steps`, `max_seconds`, `context_tokens`. The base URL and the key cannot change through vars. See "Limits from the model endpoint". |
+| `model` | A model name, or JSON with `name`, `temperature`, `max_tokens`, `max_steps`, `max_seconds`, `context_tokens`, `max_cost_usd` (dollars above 0; see "Cost limit"). The base URL and the key cannot change through vars. See "Limits from the model endpoint". |
 
 Outputs: `apprentice.summary`, `apprentice.transcript` (artifact digest), `apprentice.steps`,
 `apprentice.status`, `apprentice.tool_calls`, `apprentice.check_passed` (when a check
 ran), and `apprentice.blocked` (`true` after a blocked round, empty after the others). The
 runner also writes `apprentice.prompt_tokens`, `apprentice.completion_tokens`, and
 `apprentice.cached_tokens` when the value is more than 0. A local model with no cost also
-gets these outputs. The runner writes `apprentice.cost_usd` only when the cost is more than
-0. The note of the work step shows the tokens in a short form, for example "11.3M prompt
-tokens (11.0M cached), 57k completion tokens". After
+gets these outputs. The runner and the worker write `apprentice.cost_usd` only when the cost
+is more than 0, and the note of the round then shows it, for example "(cost $1.994)". The
+note of the work step shows the tokens in a short form, for example "11.3M prompt tokens
+(11.0M cached), 57k completion tokens". After
 a blocked round, the next round gets `blocked.comment` (the comment of the person's
 decision) in place of `review.comment`.
 
 Outcomes:
 
-- `done`: the apprentice finished, or it stopped at a step or time limit
-  (`apprentice.status` tells which). The workflow checks are the independent
+- `done`: the apprentice finished, or it stopped at a step, time, or cost
+  limit (`apprentice.status` tells which). The workflow checks are the independent
   judgment.
 - `blocked`: status `loop`, `no_progress`, `stalled`, `blocked_provider`, or
   `model_unavailable`. The work stays in the environment. The code-change
@@ -501,6 +531,7 @@ catalog (`docs/models.md`, "Limits of a run"):
 | --- | --- |
 | `context` | The tokens of the context window of the engine. The compaction limit is 91.5 % of it: 59965 for 65536. |
 | `work_seconds` | The time limit of one work round. |
+| `cost` | The cost of a paid model: `input_per_mtok`, `output_per_mtok`, `cached_input_per_mtok` (micro-dollars for each million tokens), and `max_run_usd`, the cost limit when the `model` var has no `max_cost_usd`. A model with no `cost` has no cost limit. |
 
 The sequence is: a key of the `model` var (`context_tokens`,
 `max_seconds`), then the limit of the endpoint, then the setting of the

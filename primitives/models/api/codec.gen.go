@@ -680,12 +680,15 @@ func csilEncCost(csilV Cost, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	if csilV.Source != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("source"), cborText((*csilV.Source))})
 	}
 	if csilV.AsOfMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("as_of_ms"), cborUint((*csilV.AsOfMs))})
+	}
+	if csilV.MaxRunUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("max_run_usd"), cborFloat((*csilV.MaxRunUsd))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("input_per_mtok"), cborUint(csilV.InputPerMtok)})
 	csilEntries = append(csilEntries, cborEntry{cborText("output_per_mtok"), cborUint(csilV.OutputPerMtok)})
@@ -740,6 +743,13 @@ func csilDecCost(csilRoot cborValue) (Cost, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Source = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "max_run_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MaxRunUsd = &csilVal
 	}
 	return csilOut, nil
 }

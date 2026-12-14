@@ -5,7 +5,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from magi_apprentice.config import Limits, ModelConfig
+from magi_apprentice.config import Limits, ModelConfig, Price
 from magi_apprentice.runner import apply_model_override, fetch_limits
 from magi_apprentice.worker import QUESTION_SECONDS, QUESTION_STEPS, question_limits
 
@@ -60,6 +60,41 @@ class EndpointLimits(unittest.TestCase):
         _, lim = apply_model_override(ModelConfig(), Limits(max_steps=150, max_seconds=3600), None, fetch)
         lim = question_limits(lim)
         self.assertEqual((lim.max_steps, lim.max_seconds), (QUESTION_STEPS, QUESTION_SECONDS))
+
+
+class CostLimits(unittest.TestCase):
+    """The price and the cost limit of a run: the var, then max_run_usd of
+    the catalog for a paid model."""
+
+    NEON = {"input_per_mtok": 3000000, "output_per_mtok": 15000000, "max_run_usd": 2}
+
+    def test_a_paid_model_gets_the_limit_of_the_catalog(self):
+        fetch, _ = told(cost=self.NEON)
+        cfg, lim = apply_model_override(ModelConfig(), Limits(), '{"name": "gemini-4-neon"}', fetch)
+        self.assertEqual(lim.max_cost_usd, 2.0)
+        self.assertEqual(cfg.price, Price(input_per_mtok=3000000, output_per_mtok=15000000))
+
+    def test_the_var_wins(self):
+        fetch, _ = told(cost=self.NEON)
+        _, lim = apply_model_override(ModelConfig(), Limits(), '{"name": "gemini-4-neon", "max_cost_usd": 0.5}', fetch)
+        self.assertEqual(lim.max_cost_usd, 0.5)
+
+    def test_a_model_with_no_cost_has_no_limit(self):
+        for answer in ({}, {"cost": {"input_per_mtok": 0, "output_per_mtok": 0, "max_run_usd": 2}}):
+            cfg, lim = apply_model_override(ModelConfig(), Limits(), '{"name": "local"}', lambda cfg: answer)
+            self.assertEqual(lim.max_cost_usd, 0.0, answer)
+            self.assertFalse(cfg.price and cfg.price.paid(), answer)
+
+    def test_a_paid_model_with_no_limit_in_the_catalog(self):
+        fetch, _ = told(cost={"input_per_mtok": 3000000, "output_per_mtok": 15000000, "cached_input_per_mtok": 300000})
+        cfg, lim = apply_model_override(ModelConfig(), Limits(), None, fetch)
+        self.assertEqual(lim.max_cost_usd, 0.0)
+        self.assertEqual(cfg.price.cached_input_per_mtok, 300000)
+
+    def test_a_bad_limit_in_the_var(self):
+        for bad in ("0", "-1", '"2"', "true"):
+            with self.assertRaisesRegex(ValueError, "max_cost_usd must be a number of dollars above 0"):
+                apply_model_override(ModelConfig(), Limits(), '{"name": "m", "max_cost_usd": %s}' % bad)
 
 
 class Fetch(unittest.TestCase):

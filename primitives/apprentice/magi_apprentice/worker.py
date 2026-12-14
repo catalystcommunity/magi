@@ -174,8 +174,13 @@ class Worker:
                 outputs["apprentice.check_passed"] = json.dumps(r.check_passed)
             if out.upload_error:
                 outputs["apprentice.transcript_error"] = out.upload_error[:500]
-            self._progress(a, f"apprentice {r.status} after {r.steps} steps, {r.tool_calls} tool calls: "
-                              f"{r.summary}", ref=out.transcript_digest)
+            # The form of the runner (magi/runner/steps.go). A model with no
+            # cost leaves the cost out.
+            cost = float((r.usage or {}).get("cost") or 0.0)
+            if cost > 0:
+                outputs["apprentice.cost_usd"] = f"{cost:.3f}"
+            self._progress(a, f"apprentice {r.status} after {r.steps} steps, {r.tool_calls} tool calls"
+                              f"{f' (cost ${cost:.3f})' if cost > 0 else ''}: {r.summary}", ref=out.transcript_digest)
         outcome = outcome_of(r.status)
         # Each round sets it, so that a later round does not see an old value.
         outputs["apprentice.blocked"] = "true" if outcome == "blocked" else ""
