@@ -83,7 +83,10 @@ prepare -> work (apprentice) -> check --pass--> review (human) --approve--> merg
   out as a bundle (`push-bundle`). After three failures, the run goes to
   `backup`. A failure with an environment error in the output (for example
   `Connection reset by peer`) goes to `blocked`, and does not count as a
-  failure.
+  failure. The commit message is the title of the task and the finish
+  summary of the apprentice (`compose.CommitMessage`). To credit a
+  co-author, put the line `Co-authored-by: Name <email>` in the
+  instructions of the task: the commit message ends with it as a trailer.
 - `backup` runs when the model of the run could not finish the change: the
   checks failed three times, or a guard stopped the apprentice (a loop, no
   progress, a stall). One time for each run, it starts a work round with

@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -1252,5 +1253,113 @@ func TestWorkLoops(t *testing.T) {
 	r.Cfg.WorkLoops = 0
 	if r.loopsOf("work") != 1 {
 		t.Errorf("default work loops: %d", r.loopsOf("work"))
+	}
+}
+
+// summaryHeading is the start of a finish summary of an outside worker.
+const summaryHeading = "**What I changed**\n\n"
+
+// longSummary gives a summary of n bytes that starts with summaryHeading.
+func longSummary(n int) string {
+	need := n - len(summaryHeading)
+	return summaryHeading + strings.Repeat("Notes. ", need/7+1)[:need-1] + "."
+}
+
+// The summary of an outside worker keeps its end in 4000 bytes. The cut
+// is at the start of a line, or of a word when the end is one line: the
+// commit body never starts in a word, in a Markdown mark, or in a UTF-8
+// character.
+func TestSummaryTail(t *testing.T) {
+	at := longSummary(4000)
+	if got := summaryTail(at, 4000); got != at {
+		t.Fatalf("a summary of 4000 bytes changed: %q", got[:40])
+	}
+	past := longSummary(4007)
+	if got := summaryTail(past, 4000); got != past[len(summaryHeading):] || len(got) != 4007-len(summaryHeading) {
+		t.Fatalf("the cut in the heading gives %d bytes: %q", len(got), got[:min(40, len(got))])
+	}
+	// A cut just after a newline keeps the whole line after it.
+	line := "First line.\n" + strings.Repeat("a", 4000)
+	if got := summaryTail(line, 4000); got != strings.Repeat("a", 4000) {
+		t.Fatalf("a cut at the start of a line gives %d bytes: %q", len(got), got[:min(40, len(got))])
+	}
+	words := "**What I changed** " + strings.Repeat("word ", 800) + "end"
+	got := summaryTail(words, 4000)
+	if len(got) > 4000 || !strings.HasPrefix(got, "word ") || words[len(words)-len(got)-1] != ' ' {
+		t.Fatalf("one long line gives %d bytes: %q", len(got), got[:min(40, len(got))])
+	}
+	runes := strings.Repeat("é", 2000) + "x"
+	if got := summaryTail(runes, 4000); got != strings.Repeat("é", 1999)+"x" {
+		t.Fatalf("a cut in a UTF-8 character gives %d bytes", len(got))
+	}
+}
+
+// The merged commit has the summary of the worker as its body, with no cut
+// heading, and the Co-authored-by lines of the instructions as trailers.
+// A revise round with a new summary keeps the trailers.
+func TestOutsideWorkerSummaryAndTrailersInTheMerge(t *testing.T) {
+	const rob = "Co-authored-by: Rob Weaver <3752123+roboweaver@users.noreply.github.com>"
+	const ann = "Co-authored-by: Ann Example <ann@example.local>"
+	summary := longSummary(4007)
+	result, _ := json.Marshal(map[string]any{"type": "result", "is_error": false, "num_turns": 3, "result": summary})
+	worker := func(text string) string {
+		return "printf '" + text + "\\n' > notes.txt\ncat <<'MAGI_EOF'\n" + string(result) + "\nMAGI_EOF\nexit 0"
+	}
+	r, vars, _, _ := workerSetup(t, worker("one"), 0, map[string]string{"base": "",
+		"instructions": "Carry the work forward. It is co-authored by someone.\n" + rob + "\nco-authored-by: Ann Example <ann@example.local>"})
+	ctx := context.Background()
+	step := func(name string, h handler) Result {
+		t.Helper()
+		res, err := h(ctx, magiapi.RunnerAssignment{Run: "run_1", Step: name, Claim: "c", Owner: "user:x@example.local", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: name, Claim: "c"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for k, v := range res.Outputs {
+			vars[k] = v
+		}
+		return res
+	}
+	message := func(rev string) string {
+		t.Helper()
+		res, err := r.exec(ctx, vars["environment"], vars["workdir"], "git log -1 --format=%B "+rev, 60000)
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("git log %s: %+v, %v", rev, res, err)
+		}
+		return strings.TrimRight(string(res.Stdout), "\n")
+	}
+	if res := step("work", r.work); res.Outcome != "done" || vars["apprentice.summary"] != summary[len(summaryHeading):] {
+		t.Fatalf("work = %+v", res)
+	}
+	if res := step("check", r.check); res.Outcome != "pass" {
+		t.Fatalf("check = %+v", res)
+	}
+	if got, want := message("HEAD"), "Say hello\n\n"+summary[len(summaryHeading):]+"\n\n"+rob+"\n"+ann; got != want {
+		t.Fatalf("message of the first round:\n%q\nwant\n%q", got[:min(80, len(got))], want[:80])
+	}
+
+	// The revise round: a new summary, and the trailers stay.
+	summary = summaryHeading + "I wrote two."
+	result, _ = json.Marshal(map[string]any{"type": "result", "is_error": false, "num_turns": 3, "result": summary})
+	command, seen := fakeWorker(t, worker("two"), 0)
+	r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{Command: command, Writable: []string{filepath.Dir(seen)}}}}
+	vars["review.comment"] = "Write two."
+	if res := step("work", r.work); res.Outcome != "done" || vars["apprentice.summary"] != summary {
+		t.Fatalf("revise work = %+v", res)
+	}
+	if res := step("check", r.check); res.Outcome != "pass" {
+		t.Fatalf("revise check = %+v", res)
+	}
+	if res := step("merge", r.merge); res.Outcome != "done" {
+		t.Fatalf("merge = %+v", res)
+	}
+	commit := vars["merge.commit"]
+	if got, want := message(commit), "Say hello\n\n"+summary+"\n\n"+rob+"\n"+ann; got != want {
+		t.Fatalf("message of the merge:\n%q\nwant\n%q", got, want)
+	}
+	// Git reads both lines as trailers, in the order of the instructions.
+	res, err := r.exec(ctx, vars["environment"], vars["workdir"], "git log -1 --format='%(trailers:key=Co-authored-by,valueonly)' "+commit, 60000)
+	if err != nil || strings.TrimSpace(string(res.Stdout)) != "Rob Weaver <3752123+roboweaver@users.noreply.github.com>\nAnn Example <ann@example.local>" {
+		t.Fatalf("trailers of the merge: %q, %v", res.Stdout, err)
 	}
 }

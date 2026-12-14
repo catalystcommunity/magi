@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -353,10 +354,7 @@ func (s *System) check(ctx context.Context, a workflowapi.Assignment, note func(
 		s.post(ctx, a, fmt.Sprintf("The checks failed (attempt %d of %d). I sent the output back to the apprentice.", attempts, maxCheckAttempts))
 		return Result{Outcome: "fail-checks", Outputs: out}, nil
 	}
-	msg := a.Vars["title"]
-	if sum := a.Vars["apprentice.summary"]; sum != "" {
-		msg += "\n\n" + sum
-	}
+	msg := CommitMessage(a.Vars)
 	commit := fmt.Sprintf(`set -e
 git add -A
 if git diff --cached --quiet; then echo NO_CHANGES; exit 0; fi
@@ -414,6 +412,49 @@ git rev-parse HEAD`, msg, a.Vars["base_commit"], branch)
 	}
 	s.report(ctx, a, "normal", "Ready for review", review)
 	return Result{Outcome: "pass", Outputs: out}, nil
+}
+
+// coAuthor is a line of the git trailer form "Co-authored-by: Name <email>".
+var coAuthor = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*([^<>\s][^<>]*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$`)
+
+// CommitMessage gives the message of the commit of the task: the title,
+// the finish summary of the apprentice, and a trailer for each
+// Co-authored-by line of the instructions. The worker cannot write the
+// message, so the instructions are the only way to credit a co-author.
+// The check step builds the message again in each round, and the merge
+// keeps it, so a revise or a rework keeps the trailers.
+func CommitMessage(vars map[string]string) string {
+	// trailer gives the trailer of a line, "" for a line of an other form.
+	trailer := func(l string) string {
+		if m := coAuthor.FindStringSubmatch(l); m != nil {
+			return "Co-authored-by: " + m[1] + " <" + m[2] + ">"
+		}
+		return ""
+	}
+	var trailers []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(vars["instructions"], "\n") {
+		if t := trailer(l); t != "" && !seen[strings.ToLower(t)] {
+			seen[strings.ToLower(t)] = true
+			trailers = append(trailers, t)
+		}
+	}
+	// A summary that copies a trailer line would give it two times.
+	var body []string
+	for _, l := range strings.Split(vars["apprentice.summary"], "\n") {
+		if t := trailer(l); t == "" || !seen[strings.ToLower(t)] {
+			body = append(body, l)
+		}
+	}
+	msg := vars["title"]
+	// The indent of the first line is Markdown: only blank lines go.
+	if sum := strings.Trim(strings.Join(body, "\n"), "\n"); strings.TrimSpace(sum) != "" {
+		msg += "\n\n" + sum
+	}
+	if len(trailers) > 0 {
+		msg += "\n\n" + strings.Join(trailers, "\n")
+	}
+	return msg
 }
 
 // rebaseNote gives the part of the review request after a merge conflict
