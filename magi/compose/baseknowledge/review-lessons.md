@@ -115,7 +115,9 @@ Decision record 0026 (docs/decisions/0026-hardening-decisions.md,
 decision 4) replaces the earlier form of this lesson. Keep text from a
 web page, from mail, or from other people only as an untrusted record.
 Prompts do not show an untrusted record until the person promotes it.
-Existing records are trusted ("own").
+Existing records are trusted ("own"). Until the knowledge system has
+untrusted records, keep such text as a record in the artifact store, as
+the network reviews do, and show it to the person as plain text.
 
 ## rl-0012: A test must fail when the thing that it tests is absent
 
