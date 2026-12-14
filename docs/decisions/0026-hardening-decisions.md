@@ -63,8 +63,16 @@ are trusted (`own`). This decision replaces review lesson rl-0011.
 Reason: The person wants to keep useful facts from these sources. A
 record that no prompt shows cannot give instructions to a persona.
 
-State: to do. rl-0011 in `magi/compose/baseknowledge/review-lessons.md`
-points to this record.
+State: done in this commit. Each knowledge record has the trust `own`
+or `untrusted`; the records from before are `own`. A write with
+`"trust": "untrusted"` in its origin makes only untrusted records. The
+prompt context leaves them out, and `recall` shows them quoted. Only the
+person promotes a record: `change-knowledge` with the operation
+`promote` and a user token, or a held call of a persona that the person
+confirms. An undo of a promote makes the record untrusted again
+(`docs/knowledge.md`, "Trust"). rl-0011 in
+`magi/compose/baseknowledge/review-lessons.md` and step 5 of
+`docs/prompt-injection.md` tell the new rule.
 
 ### 5. Undo
 

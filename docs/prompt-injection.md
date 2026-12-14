@@ -244,6 +244,10 @@ One bad memory write can affect all later turns. The usual defenses do not
 cover it (MPBench, 2026). The knowledge graph has evidence links to
 utterances. Use them as the provenance of each record.
 
+Each record also has a trust: `own` or `untrusted`. Text of others goes
+in only as an untrusted record, and no prompt shows it until the person
+promotes it (`docs/knowledge.md`, "Trust"; plan step 5).
+
 ### 5.5 Speech
 
 Magi uses a cascade: speech to text, then a text model. Attacks on models
@@ -275,9 +279,17 @@ untrusted page aloud lets its author speak with the voice of Magi.
    the person selected. All traffic goes through the outbound proxy
    (section 7). *Why:* this is the most frequent real attack, and domain
    allowlists fail.
-5. **Memory provenance.** Keep records from untrusted sources separate.
-   They are facts with evidence, never instructions. Only the person can
-   promote them. *Why:* other layers do not cover permanent injection.
+5. **Memory provenance.** Keep text from untrusted sources only as
+   untrusted records. They are facts with evidence, never instructions.
+   No prompt shows them. Only the person can promote them. *Why:* other
+   layers do not cover permanent injection. **Done** (owner decision O4,
+   `docs/decisions/0026-hardening-decisions.md`, decision 4): each
+   knowledge record has the trust `own` or `untrusted`. An untrusted
+   write cannot change a trusted record, and a trusted write never
+   attaches to an untrusted record. The prompt context leaves untrusted
+   records out; `recall` shows them quoted and marks the turn. A promote
+   needs the person: a user token at the Magi API, or a held call that
+   the person confirms (`docs/knowledge.md`, "Trust").
 6. **Apprentice.** VM with no credentials. Network only through a package
    proxy. The check command comes from Magi configuration, not from the
    repository. Show the reviewer the diff and the source of the

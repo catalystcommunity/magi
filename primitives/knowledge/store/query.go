@@ -184,7 +184,10 @@ var entityQuery = `WITH p AS MATERIALIZED (SELECT to_tsquery('english', $Q) q, l
 	WHERE e.id IN (SELECT id FROM (SELECT id FROM found ORDER BY r DESC LIMIT $CANDIDATES) f UNION SELECT id FROM named UNION SELECT id FROM like_label)
 	ORDER BY score DESC LIMIT $LIMIT`
 
-const latestProcedure = `NOT r.retracted AND NOT EXISTS (SELECT 1 FROM procedures n WHERE n.name = r.name AND n.owners = r.owners AND n.revision > r.revision AND NOT n.retracted)`
+// latestProcedure is the newest revision of each trust: an untrusted
+// revision does not hide the trusted one.
+const latestProcedure = `NOT r.retracted AND NOT EXISTS (SELECT 1 FROM procedures n WHERE n.name = r.name AND n.owners = r.owners AND n.trust = r.trust
+	AND n.revision > r.revision AND NOT n.retracted)`
 
 // Search finds records with any of the words of the text (full-text
 // search), entities whose label is similar to a part of the text, and

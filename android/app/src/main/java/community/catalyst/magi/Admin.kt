@@ -2,6 +2,7 @@ package community.catalyst.magi
 
 import android.app.AlertDialog
 import android.graphics.Typeface
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
@@ -22,6 +23,7 @@ import community.catalyst.magi.client.magi.ListVoicesRequest
 import community.catalyst.magi.client.magi.PutPersonaRequest
 import community.catalyst.magi.client.magi.SpeakRequest
 import community.catalyst.magi.client.magi.QueryKnowledgeRequest
+import community.catalyst.magi.client.magi.ChangeKnowledgeRequest
 
 // The admin views: what an operator sees (get-access). Magi checks the role
 // of the caller for each call again; the tab only shows the views.
@@ -194,6 +196,20 @@ private fun MainActivity.adminChat(c: AdminChat) {
 private fun MainActivity.adminKnowledge(list: LinearLayout, status: TextView) {
     val query = ui.field("Find a person, a thing, a fact")
     val rows = ui.column()
+    lateinit var reload: () -> Unit
+    // A promote makes Magi use the text as true: the person reads the exact
+    // text first. The request goes with the token of the person.
+    fun promote(id: String, text: String) {
+        AlertDialog.Builder(this).setTitle(Trust.PROMOTE).setMessage(Trust.question(text))
+            .setPositiveButton(Trust.PROMOTE) { _, _ ->
+                background(status) {
+                    client().magi.changeKnowledge(ChangeKnowledgeRequest(id = id, operation = "promote"))
+                    runOnUiThread { reload() }
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+    fun untrusted(trust: String) = ui.text(Trust.LABEL, 12f, ui.p.danger).apply { visibility = if (Trust.untrusted(trust)) View.VISIBLE else View.GONE }
     fun load() {
         status.text = "Loading..."
         val text = query.text.toString().trim()
@@ -204,16 +220,27 @@ private fun MainActivity.adminKnowledge(list: LinearLayout, status: TextView) {
                 status.text = if (r.items.isEmpty() && r.records.isEmpty()) "Nothing found."
                     else "Your knowledge graph: ${r.items.size} things and ${r.records.size} records. The API has no view of the graphs of other people yet."
                 for (i in r.items) {
-                    val box = ui.card(ui.text(i.label, 15f, bold = true), ui.text(listOf(i.kind, i.summary).filter { it.isNotEmpty() }.joinToString(" · "), 13f, ui.p.muted))
-                    for (f in i.facts) box.addView(ui.text("${f.relation} ${if (f.direction == "in") "←" else "→"} ${f.other ?: f.value ?: ""}" + if (f.status != "current") " (${f.status})" else "", 13f)
-                        .apply { setPadding(0, ui.dp(4), 0, 0) })
+                    val box = ui.card(ui.text(i.label, 15f, bold = true), ui.text(listOf(i.kind, i.summary).filter { it.isNotEmpty() }.joinToString(" · "), 13f, ui.p.muted),
+                        untrusted(i.trust))
+                    if (Trust.canPromote(i)) box.addView(ui.button(Trust.PROMOTE) { promote(i.id, Trust.text(i)) })
+                    for (f in i.facts) {
+                        box.addView(ui.text("${f.relation} ${if (f.direction == "in") "←" else "→"} ${f.other ?: f.value ?: ""}" + if (f.status != "current") " (${f.status})" else "", 13f)
+                            .apply { setPadding(0, ui.dp(4), 0, 0) })
+                        box.addView(untrusted(f.trust))
+                        if (Trust.canPromote(f)) box.addView(ui.button(Trust.PROMOTE) { promote(f.id, Trust.text(i, f)) })
+                    }
                     rows.addView(box)
                 }
-                for (k in r.records) rows.addView(ui.card(
-                    ui.text(k.title, 15f, bold = true),
-                    ui.text("${k.type} · ${k.kind} · ${day(k.atMs)}", 12f, ui.p.muted),
-                    ui.text(k.summary, 13f).apply { maxLines = 4; setOnClickListener { maxLines = if (maxLines == 4) 400 else 4 } },
-                ))
+                for (k in r.records) {
+                    val box = ui.card(
+                        ui.text(k.title, 15f, bold = true),
+                        ui.text("${k.type} · ${k.kind} · ${day(k.atMs)}", 12f, ui.p.muted),
+                        ui.text(k.summary, 13f).apply { maxLines = 4; setOnClickListener { maxLines = if (maxLines == 4) 400 else 4 } },
+                        untrusted(k.trust),
+                    )
+                    if (Trust.canPromote(k)) box.addView(ui.button(Trust.PROMOTE) { promote(k.id, Trust.text(k)) })
+                    rows.addView(box)
+                }
             }
         }
     }
@@ -225,6 +252,7 @@ private fun MainActivity.adminKnowledge(list: LinearLayout, status: TextView) {
     list.addView(row)
     list.addView(ui.gap(12))
     list.addView(rows)
+    reload = ::load
     load()
 }
 

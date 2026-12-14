@@ -276,6 +276,8 @@ button.about:hover { color: var(--harbor); }
 .fact { display: grid; gap: 0.25rem; }
 .fact-label, .word-written { font-family: var(--round); font-weight: 700; }
 .kind { font-size: 0.78rem; color: var(--slate); margin-left: 0.35rem; }
+/* An untrusted record: text of others that the person did not promote. */
+.untrusted { font-size: 0.78rem; color: var(--rose); border: 1px solid currentColor; border-radius: 8px; padding: 0 0.35rem; margin-left: 0.35rem; }
 .relations .about { display: inline-block; width: auto; margin-right: 0.75rem; }
 .word { display: grid; grid-template-columns: minmax(7rem, auto) 1fr auto; gap: 0.2rem 1rem; align-items: baseline; }
 .word-note { grid-column: 1 / -1; font-size: 0.8rem; }

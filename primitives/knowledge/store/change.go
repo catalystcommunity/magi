@@ -67,6 +67,21 @@ func (s *Store) Change(ctx context.Context, w Who, in ChangeInput) (api.ChangeRe
 				return invalid("%s cannot set %q", t, k)
 			}
 		}
+		// A change keeps the trust of the record: a fix of an untrusted
+		// record by the person does not make it trusted (only a promote
+		// does), and an untrusted write does not change a trusted record.
+		trust, err := s.trustOf(ctx, tx, in.ID)
+		if err != nil {
+			return err
+		}
+		if err := w.mayChange(in.ID, trust); err != nil {
+			return err
+		}
+		if o, ok := in.Set["object"]; ok && t == "claim" && trust == TrustOwn {
+			if err := trustedEntities(ctx, tx, &o); err != nil {
+				return err
+			}
+		}
 		var id string
 		switch in.Operation {
 		case "fix":
@@ -307,9 +322,10 @@ func (s *Store) update(ctx context.Context, tx pgx.Tx, w Who, owners []string, i
 		return "", invalid("the update does not change the claim; use fix to change only the time or the confidence")
 	}
 	now := s.now()
-	if _, err := tx.Exec(ctx, `INSERT INTO claims (id, subject, relation, object, value, valid_from_ms, valid_to_ms, confidence, authored_by, owners, readers, created_ms, updated_ms)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
-		n.Id, n.Subject, n.Relation, n.Object, n.Value, n.ValidFromMs, n.ValidToMs, n.Confidence, c.AuthoredBy, c.Owners, c.Readers, now); err != nil {
+	// The new claim has the trust of the claim that it replaces.
+	if _, err := tx.Exec(ctx, `INSERT INTO claims (id, subject, relation, object, value, valid_from_ms, valid_to_ms, confidence, authored_by, owners, readers, trust, created_ms, updated_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13, $12, $12)`,
+		n.Id, n.Subject, n.Relation, n.Object, n.Value, n.ValidFromMs, n.ValidToMs, n.Confidence, c.AuthoredBy, c.Owners, c.Readers, now, c.Trust); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE claims SET status = 'ended', valid_to_ms = $2, replaced_by = $3, updated_ms = $4 WHERE id = $1`, c.Id, at, n.Id, now); err != nil {
@@ -319,7 +335,7 @@ func (s *Store) update(ctx context.Context, tx pgx.Tx, w Who, owners []string, i
 		return "", err
 	}
 	if in.Utterance != nil {
-		if err := s.addEvidence(ctx, tx, n.Id, owners, api.Ref{Kind: "utterance", Ref: *in.Utterance}, "supports", nil); err != nil {
+		if _, err := s.addEvidence(ctx, tx, n.Id, owners, api.Ref{Kind: "utterance", Ref: *in.Utterance}, "supports", nil); err != nil {
 			return "", err
 		}
 	}
@@ -496,13 +512,13 @@ func (s *Store) Merge(ctx context.Context, w Who, keep, merge string, reason, ut
 			return invalid("keep and merge are the same entity")
 		}
 		var ko, mo []string
-		var klabel, mlabel, ksum, msum string
+		var klabel, mlabel, ksum, msum, ktrust, mtrust string
 		var kal, mal []string
 		var kprops, mprops map[string]string
-		if err := tx.QueryRow(ctx, `SELECT owners, label, aliases, summary, properties FROM entities WHERE id = $1 AND status = 'current' FOR UPDATE`, keep).Scan(&ko, &klabel, &kal, &ksum, &kprops); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT owners, label, aliases, summary, properties, trust FROM entities WHERE id = $1 AND status = 'current' FOR UPDATE`, keep).Scan(&ko, &klabel, &kal, &ksum, &kprops, &ktrust); err != nil {
 			return notFound(err)
 		}
-		if err := tx.QueryRow(ctx, `SELECT owners, label, aliases, summary, properties FROM entities WHERE id = $1 AND status = 'current' FOR UPDATE`, merge).Scan(&mo, &mlabel, &mal, &msum, &mprops); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT owners, label, aliases, summary, properties, trust FROM entities WHERE id = $1 AND status = 'current' FOR UPDATE`, merge).Scan(&mo, &mlabel, &mal, &msum, &mprops, &mtrust); err != nil {
 			return notFound(err)
 		}
 		if !w.owns(ko) || !w.owns(mo) {
@@ -510,6 +526,15 @@ func (s *Store) Merge(ctx context.Context, w Who, keep, merge string, reason, ut
 		}
 		if !slices.Equal(ko, mo) {
 			return invalid("the two entities have different owners")
+		}
+		// A merge moves the claims and the aliases of one entity to the
+		// other: across the trust tiers, it would make untrusted text
+		// trusted, or change a trusted entity with an untrusted write.
+		if ktrust != mtrust {
+			return invalid("the two entities have different trust: the person can promote the untrusted one first")
+		}
+		if err := w.mayChange(keep, ktrust); err != nil {
+			return err
 		}
 		m := merged{Keep: keep, Merge: merge}
 		var err error
@@ -580,6 +605,13 @@ func (s *Store) Unmerge(ctx context.Context, w Who, change string) (api.Change, 
 		if err := json.Unmarshal([]byte(*after), &m); err != nil {
 			return err
 		}
+		trust, err := s.trustOf(ctx, tx, m.Keep)
+		if err != nil {
+			return err
+		}
+		if err := w.mayChange(m.Keep, trust); err != nil {
+			return err
+		}
 		id, err := s.unmerge(ctx, tx, w, change, m, owners, nil)
 		if err != nil {
 			return err
@@ -630,4 +662,62 @@ func (s *Store) unmerge(ctx context.Context, tx pgx.Tx, w Who, change string, m 
 		}
 	}
 	return s.writeUndo(ctx, tx, m.Merge, "unmerge", w, owners, reason, nil, map[string]any{"merge_change": change}, change)
+}
+
+// Promote makes the untrusted record id trusted (docs/knowledge.md,
+// "Trust"). The person promotes each record alone: a claim needs a
+// trusted subject and object, so that one promote shows only the text
+// that the person saw. The history gets a row with the operation
+// "promote", which an undo reverts.
+func (s *Store) Promote(ctx context.Context, w Who, id string, reason *string) (api.Change, error) {
+	var out api.Change
+	if w.Untrusted {
+		return out, invalid("an untrusted write cannot promote a record")
+	}
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		t, err := s.TypeOf(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if t == "evidence" {
+			return invalid("evidence has no trust of its own: promote the record that it is about")
+		}
+		if _, err := s.lockRecord(ctx, tx, t, id); err != nil {
+			return err
+		}
+		owners, _, gone, err := s.ownersOf(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if gone || !w.owns(owners) {
+			return ErrNotFound
+		}
+		trust, err := s.trustOf(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if trust == TrustOwn {
+			return invalid("the record %s is trusted already", id)
+		}
+		if t == "claim" {
+			var subject string
+			var object *string
+			if err := tx.QueryRow(ctx, `SELECT subject, object FROM claims WHERE id = $1`, id).Scan(&subject, &object); err != nil {
+				return err
+			}
+			if err := trustedEntities(ctx, tx, &subject, object); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE `+columnOf(t)+` SET trust = 'own', updated_ms = $2 WHERE id = $1`, id, s.now()); err != nil {
+			return err
+		}
+		chg, _, err := s.change(ctx, tx, id, "promote", w, owners, reason, nil, map[string]any{"trust": TrustUntrusted}, map[string]any{"trust": TrustOwn})
+		if err != nil {
+			return err
+		}
+		out, err = scanChange(tx.QueryRow(ctx, `SELECT `+changeCols+` FROM changes h WHERE id = $1`, chg))
+		return err
+	})
+	return out, notFound(err)
 }

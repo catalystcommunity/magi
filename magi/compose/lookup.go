@@ -73,7 +73,7 @@ func (s *System) findEntity(ctx context.Context, owner, ownerName, name string) 
 	}
 	if strings.HasPrefix(name, "ent_") || strings.HasPrefix(name, "nod_") {
 		r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: name, ActFor: &owner})
-		if err != nil || r.Entity == nil {
+		if err != nil || r.Entity == nil || !trusted(r.Entity.Trust) {
 			return nil, nil, nil
 		}
 		return r.Entity, nil, nil
@@ -85,6 +85,9 @@ func (s *System) findEntity(ctx context.Context, owner, ownerName, name string) 
 	core := coreName(name)
 	var loose *knowledgeapi.Entity
 	for i, c := range res.Entities {
+		if !trusted(c.Trust) {
+			continue
+		}
 		if strings.EqualFold(c.Label, name) || slices.ContainsFunc(c.Aliases, func(a string) bool { return strings.EqualFold(a, name) }) {
 			return &res.Entities[i], nil, nil
 		}
@@ -140,7 +143,8 @@ func factLine(c knowledgeapi.Claim, label map[string]string, owner string, now t
 
 // queryKnowledge lists the records of owner that the arguments of a
 // query_knowledge call select. Each read acts for owner, so the knowledge
-// service gives only what owner owns or can read, as for recall.
+// service gives only what owner owns or can read, as for recall. It leaves
+// the untrusted records out: only recall shows them, quoted.
 func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, args map[string]string, now time.Time) string {
 	what := map[string]string{"things": "entity", "entities": "entity", "thing": "entity", "facts": "claim", "fact": "claim", "claims": "claim",
 		"events": "episode", "event": "episode", "episodes": "episode", "procedures": "procedure", "procedure": "procedure"}[strings.ToLower(strings.TrimSpace(args["what"]))]
@@ -234,6 +238,7 @@ func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, ar
 				}
 			}
 		}
+		es = slices.DeleteFunc(es, func(e knowledgeapi.Entity) bool { return !trusted(e.Trust) })
 		if len(es) > limit {
 			es = es[:limit]
 		}
@@ -282,7 +287,9 @@ func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, ar
 				label[e.Id] = e.Label
 			}
 		}
-		cs = slices.DeleteFunc(slices.Clone(cs), func(c knowledgeapi.Claim) bool { return relation != "" && c.Relation != relation })
+		cs = slices.DeleteFunc(slices.Clone(cs), func(c knowledgeapi.Claim) bool {
+			return (relation != "" && c.Relation != relation) || !trusted(c.Trust)
+		})
 		// The newest first: the fact that is true now comes before the
 		// facts that it replaced.
 		slices.SortStableFunc(cs, func(x, y knowledgeapi.Claim) int {
@@ -309,7 +316,7 @@ func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, ar
 			if err != nil {
 				return "error: " + err.Error()
 			}
-			eps = slices.DeleteFunc(res.Episodes, func(e knowledgeapi.Episode) bool { return kind != "" && e.Kind != kind })
+			eps = res.Episodes
 			// The timeline is the oldest first.
 			slices.Reverse(eps)
 		} else {
@@ -320,6 +327,7 @@ func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, ar
 			eps = res.Episodes
 			slices.SortStableFunc(eps, func(x, y knowledgeapi.Episode) int { return int(int64(y.StartedMs) - int64(x.StartedMs)) })
 		}
+		eps = slices.DeleteFunc(eps, func(e knowledgeapi.Episode) bool { return (kind != "" && e.Kind != kind) || !trusted(e.Trust) })
 		if len(eps) > limit {
 			eps = eps[:limit]
 		}
@@ -338,7 +346,7 @@ func (s *System) queryKnowledge(ctx context.Context, owner, ownerName string, ar
 		}
 		n := 0
 		for _, p := range res.Procedures {
-			if about != nil && !slices.Contains(p.Entities, about.Id) {
+			if (about != nil && !slices.Contains(p.Entities, about.Id)) || !trusted(p.Trust) {
 				continue
 			}
 			fmt.Fprintf(&b, "- [%s] procedure %q: %s\n  Steps: %s\n", p.Id, p.Name, p.Goal, clip(p.Steps, 600))

@@ -47,7 +47,9 @@ func (s *System) lessonEntities(ctx context.Context) []knowledgeapi.Entity {
 	}
 	var out []knowledgeapi.Entity
 	for _, e := range res.Entities {
-		if e.External != nil && slices.Contains(e.Owners, lessonOwner) &&
+		// A lesson goes into the prompt of a code change: an untrusted
+		// entity is never one.
+		if e.External != nil && slices.Contains(e.Owners, lessonOwner) && trusted(e.Trust) &&
 			(e.External.System == lessonSystem || e.External.System == proposalSystem) {
 			out = append(out, e)
 		}

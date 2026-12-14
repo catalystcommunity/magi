@@ -190,6 +190,15 @@ CREATE INDEX IF NOT EXISTS entities_name ON entities ((trim(regexp_replace(lower
 CREATE INDEX IF NOT EXISTS claims_isa_search ON claims USING gin (search) WHERE relation = 'is-a' AND status = 'current';
 CREATE INDEX IF NOT EXISTS claims_isa ON claims (subject) WHERE relation = 'is-a' AND status = 'current';
 
+-- trust: "own" or "untrusted" (docs/knowledge.md, "Trust"). An untrusted
+-- record is text of a web page, of mail, or of other people that no person
+-- confirmed. Only a promote makes it "own". The rows from before the column
+-- get "own": decision record 0026, decision 4.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS trust text NOT NULL DEFAULT 'own' CHECK (trust IN ('own', 'untrusted'));
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS trust text NOT NULL DEFAULT 'own' CHECK (trust IN ('own', 'untrusted'));
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS trust text NOT NULL DEFAULT 'own' CHECK (trust IN ('own', 'untrusted'));
+ALTER TABLE procedures ADD COLUMN IF NOT EXISTS trust text NOT NULL DEFAULT 'own' CHECK (trust IN ('own', 'untrusted'));
+
 -- knowledge_slash_parts is t, followed by each word of t that has a slash,
 -- with spaces for the slashes (withSlashParts in records.go).
 CREATE OR REPLACE FUNCTION knowledge_slash_parts(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$

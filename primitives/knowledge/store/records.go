@@ -34,15 +34,15 @@ var claimSearch = withSlashParts(`concat_ws(' ',
 	c.value)`)
 
 const entityCols = `e.id, e.kind, e.label, e.aliases, e.summary, e.properties, e.ext_system, e.ext_locator, e.ext_context,
-	e.owners, e.readers, e.confidence, e.merged_into, e.created_ms, e.updated_ms`
+	e.owners, e.readers, e.confidence, e.merged_into, e.trust, e.created_ms, e.updated_ms`
 const claimCols = `c.id, c.subject, c.relation, c.object, c.value, c.valid_from_ms, c.valid_to_ms, c.status, c.replaced_by,
 	c.confidence, c.authored_by, c.derived_from, c.stale,
 	(c.authored_by IS NOT NULL OR EXISTS (SELECT 1 FROM evidence v WHERE v.subject = c.id AND NOT v.retracted AND v.stance = 'supports')),
-	c.owners, c.readers, c.created_ms, c.updated_ms`
+	c.owners, c.readers, c.trust, c.created_ms, c.updated_ms`
 const episodeCols = `p.id, p.kind, p.title, p.summary, p.started_ms, p.ended_ms, p.participants, p.entities, p.refs, p.procedure,
-	p.outcome, p.owners, p.readers, p.created_ms, p.updated_ms`
+	p.outcome, p.owners, p.readers, p.trust, p.created_ms, p.updated_ms`
 const procedureCols = `r.id, r.name, r.goal, r.inputs, r.steps, r.definition, r.revision, r.status, r.entities, r.owners, r.readers,
-	r.created_ms, r.updated_ms,
+	r.trust, r.created_ms, r.updated_ms,
 	(SELECT coalesce(jsonb_object_agg(o, n), '{}') FROM (SELECT coalesce(outcome, 'unknown') o, count(*) n FROM episodes
 		WHERE procedure = r.id AND status = 'current' GROUP BY 1) u)`
 const evidenceCols = `v.id, v.subject, v.ref_kind, v.ref, v.ref_title, v.stance, v.note, v.created_ms`
@@ -51,7 +51,7 @@ func scanEntity(r pgx.Row) (api.Entity, error) {
 	var e api.Entity
 	var sys, loc, xctx *string
 	err := r.Scan(&e.Id, &e.Kind, &e.Label, &e.Aliases, &e.Summary, &e.Properties, &sys, &loc, &xctx,
-		&e.Owners, &e.Readers, &e.Confidence, &e.MergedInto, &e.CreatedMs, &e.UpdatedMs)
+		&e.Owners, &e.Readers, &e.Confidence, &e.MergedInto, &e.Trust, &e.CreatedMs, &e.UpdatedMs)
 	if sys != nil && loc != nil {
 		e.External = &api.ExternalRef{System: *sys, Locator: *loc, Context: xctx}
 	}
@@ -64,7 +64,7 @@ func scanEntity(r pgx.Row) (api.Entity, error) {
 func scanClaim(r pgx.Row) (api.Claim, error) {
 	var c api.Claim
 	err := r.Scan(&c.Id, &c.Subject, &c.Relation, &c.Object, &c.Value, &c.ValidFromMs, &c.ValidToMs, &c.Status, &c.ReplacedBy,
-		&c.Confidence, &c.AuthoredBy, &c.DerivedFrom, &c.Stale, &c.Supported, &c.Owners, &c.Readers, &c.CreatedMs, &c.UpdatedMs)
+		&c.Confidence, &c.AuthoredBy, &c.DerivedFrom, &c.Stale, &c.Supported, &c.Owners, &c.Readers, &c.Trust, &c.CreatedMs, &c.UpdatedMs)
 	return c, notFound(err)
 }
 
@@ -72,7 +72,7 @@ func scanEpisode(r pgx.Row) (api.Episode, error) {
 	var p api.Episode
 	var refs []byte
 	err := r.Scan(&p.Id, &p.Kind, &p.Title, &p.Summary, &p.StartedMs, &p.EndedMs, &p.Participants, &p.Entities, &refs, &p.Procedure,
-		&p.Outcome, &p.Owners, &p.Readers, &p.CreatedMs, &p.UpdatedMs)
+		&p.Outcome, &p.Owners, &p.Readers, &p.Trust, &p.CreatedMs, &p.UpdatedMs)
 	p.Refs = []api.Ref{}
 	if err == nil {
 		err = json.Unmarshal(refs, &p.Refs)
@@ -84,7 +84,7 @@ func scanProcedure(r pgx.Row) (api.Procedure, error) {
 	var p api.Procedure
 	var uses map[string]uint64
 	err := r.Scan(&p.Id, &p.Name, &p.Goal, &p.Inputs, &p.Steps, &p.Definition, &p.Revision, &p.Status, &p.Entities, &p.Owners, &p.Readers,
-		&p.CreatedMs, &p.UpdatedMs, &uses)
+		&p.Trust, &p.CreatedMs, &p.UpdatedMs, &uses)
 	p.Uses = uses
 	if p.Uses == nil {
 		p.Uses = map[string]uint64{}
@@ -184,24 +184,28 @@ type EntityInput struct {
 	Utterance   *string
 }
 
-// PutEntity returns the entity with the same owners and external reference,
-// or with the same owners, kind, and label or alias (ignoring case), and
-// adds the absent fields and the new aliases. Otherwise it makes one. A
-// matching entity of kind "thing" takes the new kind.
+// PutEntity returns the entity with the same owners, trust, and external
+// reference, or with the same owners, trust, kind, and label or alias
+// (ignoring case), and adds the absent fields and the new aliases.
+// Otherwise it makes one. A matching entity of kind "thing" takes the new
+// kind. The trust must match: a trusted write that took an untrusted
+// "Dana" would put the facts of the person on a record that no prompt
+// shows, and an untrusted write must not change a trusted record.
 func (s *Store) PutEntity(ctx context.Context, w Who, in EntityInput) (api.Entity, error) {
 	in.Owners, in.Readers = Set(in.Owners), Set(in.Readers)
 	var out api.Entity
+	unchanged := false
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var id string
 		var err error
 		if x := in.External; x != nil {
-			err = tx.QueryRow(ctx, `SELECT id FROM entities WHERE owners = $1 AND ext_system = $2 AND ext_locator = $3 AND status = 'current' LIMIT 1 FOR UPDATE`,
-				in.Owners, x.System, x.Locator).Scan(&id)
+			err = tx.QueryRow(ctx, `SELECT id FROM entities WHERE owners = $1 AND ext_system = $2 AND ext_locator = $3 AND status = 'current' AND trust = $4 LIMIT 1 FOR UPDATE`,
+				in.Owners, x.System, x.Locator, w.trust()).Scan(&id)
 		}
 		if id == "" {
-			err = tx.QueryRow(ctx, `SELECT id FROM entities WHERE owners = $1 AND (kind = $2 OR kind = 'thing' OR $2 = 'thing') AND status = 'current'
+			err = tx.QueryRow(ctx, `SELECT id FROM entities WHERE owners = $1 AND (kind = $2 OR kind = 'thing' OR $2 = 'thing') AND status = 'current' AND trust = $4
 				AND (lower(label) = lower($3) OR lower($3) = ANY(SELECT lower(a) FROM unnest(aliases) a))
-				ORDER BY (kind = $2) DESC, created_ms LIMIT 1 FOR UPDATE`, in.Owners, in.Kind, in.Label).Scan(&id)
+				ORDER BY (kind = $2) DESC, created_ms LIMIT 1 FOR UPDATE`, in.Owners, in.Kind, in.Label, w.trust()).Scan(&id)
 		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -216,21 +220,23 @@ func (s *Store) PutEntity(ctx context.Context, w Who, in EntityInput) (api.Entit
 			sys, loc, xctx = &in.External.System, &in.External.Locator, in.External.Context
 		}
 		if id != "" {
-			err = s.editEntity(ctx, tx, w, id, in, props, sys, loc, xctx, now)
+			var changed bool
+			changed, err = s.editEntity(ctx, tx, w, id, in, props, sys, loc, xctx, now)
+			unchanged = !changed
 		} else {
 			id = NewID("ent_")
 			conf := 1.0
 			if in.Confidence != nil {
 				conf = *in.Confidence
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO entities (id, kind, label, aliases, summary, properties, ext_system, ext_locator, ext_context, owners, readers, confidence, created_ms, updated_ms)
-				VALUES ($1, $2, $3, $4, coalesce($5, ''), coalesce($6::jsonb, '{}'), $7, $8, $9, $10, $11, $12, $13, $13)`,
-				id, in.Kind, in.Label, Set(in.Aliases), in.Summary, props, sys, loc, xctx, in.Owners, in.Readers, conf, now)
+			_, err = tx.Exec(ctx, `INSERT INTO entities (id, kind, label, aliases, summary, properties, ext_system, ext_locator, ext_context, owners, readers, confidence, trust, created_ms, updated_ms)
+				VALUES ($1, $2, $3, $4, coalesce($5, ''), coalesce($6::jsonb, '{}'), $7, $8, $9, $10, $11, $12, $14, $13, $13)`,
+				id, in.Kind, in.Label, Set(in.Aliases), in.Summary, props, sys, loc, xctx, in.Owners, in.Readers, conf, now, w.trust())
 			if err == nil {
-				_, _, err = s.change(ctx, tx, id, "create", w, in.Owners, nil, in.Utterance, nil, map[string]any{"kind": in.Kind, "label": in.Label})
+				_, _, err = s.change(ctx, tx, id, "create", w, in.Owners, nil, in.Utterance, nil, created(w, map[string]any{"kind": in.Kind, "label": in.Label}))
 			}
 			if err == nil && in.Utterance != nil {
-				err = s.addEvidence(ctx, tx, id, in.Owners, api.Ref{Kind: "utterance", Ref: *in.Utterance}, "supports", nil)
+				_, err = s.addEvidence(ctx, tx, id, in.Owners, api.Ref{Kind: "utterance", Ref: *in.Utterance}, "supports", nil)
 			}
 		}
 		if err != nil {
@@ -242,7 +248,19 @@ func (s *Store) PutEntity(ctx context.Context, w Who, in EntityInput) (api.Entit
 		out, err = s.Entity(ctx, tx, Who{All: true}, id)
 		return err
 	})
+	if err == nil && unchanged {
+		out.Unchanged = &unchanged
+	}
 	return out, notFound(err)
+}
+
+// created is the after of a create: an untrusted record says so in the
+// history.
+func created(w Who, after map[string]any) map[string]any {
+	if w.Untrusted {
+		after["trust"] = TrustUntrusted
+	}
+	return after
 }
 
 // entityFields are the fields of an entity that a put can change in place.
@@ -265,11 +283,12 @@ func scanEntityFields(r pgx.Row) (map[string]any, error) {
 
 // editEntity adds the new aliases, readers, and absent fields of in to
 // entity id. It writes an "edit" row to the history only when a field
-// changed, so that the same put again leaves no trace.
-func (s *Store) editEntity(ctx context.Context, tx pgx.Tx, w Who, id string, in EntityInput, props any, sys, loc, xctx *string, now uint64) error {
+// changed, so that the same put again leaves no trace. It reports whether
+// a field changed.
+func (s *Store) editEntity(ctx context.Context, tx pgx.Tx, w Who, id string, in EntityInput, props any, sys, loc, xctx *string, now uint64) (bool, error) {
 	before, err := scanEntityFields(tx.QueryRow(ctx, `SELECT `+entityFields+` FROM entities WHERE id = $1`, id))
 	if err != nil {
-		return err
+		return false, err
 	}
 	after, err := scanEntityFields(tx.QueryRow(ctx, `UPDATE entities SET
 		kind = CASE WHEN kind = 'thing' THEN $2 ELSE kind END,
@@ -280,18 +299,18 @@ func (s *Store) editEntity(ctx context.Context, tx pgx.Tx, w Who, id string, in 
 		readers = ARRAY(SELECT DISTINCT r FROM unnest(readers || $9::text[]) r ORDER BY r)
 		WHERE id = $1 RETURNING `+entityFields, id, in.Kind, nonNil(in.Aliases), in.Summary, props, sys, loc, xctx, in.Readers))
 	if err != nil {
-		return err
+		return false, err
 	}
 	b, a := edits(before, after)
 	if len(a) == 0 {
-		return nil
+		return false, nil
 	}
 	var owners []string
 	if err := tx.QueryRow(ctx, `UPDATE entities SET updated_ms = $2 WHERE id = $1 RETURNING owners`, id, now).Scan(&owners); err != nil {
-		return err
+		return false, err
 	}
 	_, _, err = s.change(ctx, tx, id, "edit", w, owners, nil, in.Utterance, b, a)
-	return err
+	return true, err
 }
 
 func nonNil(v []string) []string {
@@ -301,16 +320,21 @@ func nonNil(v []string) []string {
 	return v
 }
 
-// Self returns the entity of kind person with the alias "me" that only
-// subject owns, and makes it when there is none.
+// Self returns the trusted entity of kind person with the alias "me" that
+// only subject owns, and makes it when there is none. An untrusted entity
+// with the alias "me" is not the self: else a page could be the person.
 func (s *Store) Self(ctx context.Context, w Who, subject, label string) (api.Entity, error) {
 	var id string
-	err := s.DB.QueryRow(ctx, `SELECT id FROM entities WHERE owners = ARRAY[$1] AND kind = 'person' AND 'me' = ANY(aliases) AND status = 'current' ORDER BY created_ms LIMIT 1`, subject).Scan(&id)
+	err := s.DB.QueryRow(ctx, `SELECT id FROM entities WHERE owners = ARRAY[$1] AND kind = 'person' AND 'me' = ANY(aliases) AND status = 'current' AND trust = 'own'
+		ORDER BY created_ms LIMIT 1`, subject).Scan(&id)
 	if err == nil {
 		return s.Entity(ctx, s.DB, Who{All: true}, id)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return api.Entity{}, err
+	}
+	if w.Untrusted {
+		return api.Entity{}, invalid("an untrusted write cannot make the self of %s", subject)
 	}
 	if label == "" {
 		label = strings.TrimPrefix(subject, "user:")
@@ -347,31 +371,41 @@ type ClaimInput struct {
 	Utterance          *string
 }
 
-// Assert returns the current claim with the same owners, subject, relation,
-// and object or value (ignoring case), with the new evidence. Otherwise it
-// makes one.
+// Assert returns the current claim with the same owners, trust, subject,
+// relation, and object or value (ignoring case), with the new evidence.
+// Otherwise it makes one. A person who says a fact that is there as an
+// untrusted claim gets a trusted claim: the untrusted one does not change.
+// The answer has Unchanged when the claim was there and the request added
+// no evidence.
 func (s *Store) Assert(ctx context.Context, w Who, in ClaimInput) (api.Claim, error) {
 	in.Owners, in.Readers = Set(in.Owners), Set(in.Readers)
 	var id string
+	changed := false
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id FROM claims WHERE owners = $1 AND subject = $2 AND relation = $3 AND status = 'current'
-			AND (object = $4 OR lower(value) = lower($5)) LIMIT 1 FOR UPDATE`, in.Owners, in.Subject, in.Relation, in.Object, in.Value).Scan(&id)
+		if !w.Untrusted {
+			if err := trustedEntities(ctx, tx, &in.Subject, in.Object); err != nil {
+				return err
+			}
+		}
+		err := tx.QueryRow(ctx, `SELECT id FROM claims WHERE owners = $1 AND subject = $2 AND relation = $3 AND status = 'current' AND trust = $6
+			AND (object = $4 OR lower(value) = lower($5)) LIMIT 1 FOR UPDATE`, in.Owners, in.Subject, in.Relation, in.Object, in.Value, w.trust()).Scan(&id)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if id == "" {
+			changed = true
 			id = NewID("clm_")
 			conf := 1.0
 			if in.Confidence != nil {
 				conf = *in.Confidence
 			}
 			now := s.now()
-			if _, err := tx.Exec(ctx, `INSERT INTO claims (id, subject, relation, object, value, valid_from_ms, valid_to_ms, confidence, authored_by, derived_from, owners, readers, created_ms, updated_ms)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
-				id, in.Subject, in.Relation, in.Object, in.Value, in.ValidFrom, in.ValidTo, conf, in.AuthoredBy, Set(in.DerivedFrom), in.Owners, in.Readers, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO claims (id, subject, relation, object, value, valid_from_ms, valid_to_ms, confidence, authored_by, derived_from, owners, readers, trust, created_ms, updated_ms)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $13, $13)`,
+				id, in.Subject, in.Relation, in.Object, in.Value, in.ValidFrom, in.ValidTo, conf, in.AuthoredBy, Set(in.DerivedFrom), in.Owners, in.Readers, now, w.trust()); err != nil {
 				return err
 			}
-			after := map[string]any{"subject": in.Subject, "relation": in.Relation, "object": in.Object, "value": in.Value}
+			after := created(w, map[string]any{"subject": in.Subject, "relation": in.Relation, "object": in.Object, "value": in.Value})
 			if _, _, err := s.change(ctx, tx, id, "create", w, in.Owners, nil, in.Utterance, nil, after); err != nil {
 				return err
 			}
@@ -384,24 +418,55 @@ func (s *Store) Assert(ctx context.Context, w Who, in ClaimInput) (api.Claim, er
 			refs = append(refs, api.Ref{Kind: "utterance", Ref: *in.Utterance})
 		}
 		for _, r := range refs {
-			if err := s.addEvidence(ctx, tx, id, in.Owners, r, "supports", nil); err != nil {
+			added, err := s.addEvidence(ctx, tx, id, in.Owners, r, "supports", nil)
+			if err != nil {
 				return err
 			}
+			changed = changed || added
 		}
 		return nil
 	})
 	if err != nil {
 		return api.Claim{}, notFound(err)
 	}
-	return s.Claim(ctx, s.DB, Who{All: true}, id)
+	c, err := s.Claim(ctx, s.DB, Who{All: true}, id)
+	if err == nil && !changed {
+		c.Unchanged = ptrTo(true)
+	}
+	return c, err
 }
 
-func (s *Store) addEvidence(ctx context.Context, tx querier, subject string, owners []string, r api.Ref, stance string, note *string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO evidence (id, subject, ref_kind, ref, ref_title, stance, note, owners, created_ms)
+func ptrTo[T any](v T) *T { return &v }
+
+// trustedEntities refuses an untrusted entity in ids (nil is no entity):
+// a trusted fact on an untrusted thing is in no prompt.
+func trustedEntities(ctx context.Context, db querier, ids ...*string) error {
+	var want []string
+	for _, id := range ids {
+		if id != nil {
+			want = append(want, *id)
+		}
+	}
+	var id string
+	err := db.QueryRow(ctx, `SELECT id FROM entities WHERE id = ANY($1) AND trust <> 'own' ORDER BY id LIMIT 1`, nonNil(want)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return invalid("the entity %s is untrusted: a trusted fact needs a trusted subject and object; the person can promote the entity", id)
+}
+
+// addEvidence adds or changes evidence, and reports whether a row changed:
+// the same evidence again changes nothing.
+func (s *Store) addEvidence(ctx context.Context, tx querier, subject string, owners []string, r api.Ref, stance string, note *string) (bool, error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO evidence (id, subject, ref_kind, ref, ref_title, stance, note, owners, created_ms)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (subject, ref_kind, ref) DO UPDATE SET stance = $6, note = coalesce($7, evidence.note), retracted = false`,
+		ON CONFLICT (subject, ref_kind, ref) DO UPDATE SET stance = $6, note = coalesce($7, evidence.note), retracted = false
+		WHERE (evidence.stance, evidence.note, evidence.retracted) IS DISTINCT FROM ($6::text, coalesce($7::text, evidence.note), false)`,
 		NewID("evd_"), subject, r.Kind, r.Ref, r.Title, stance, note, owners, s.now())
-	return err
+	return err == nil && tag.RowsAffected() > 0, err
 }
 
 // LinkEvidence adds or changes evidence of a record that w owns. New
@@ -413,6 +478,13 @@ func (s *Store) LinkEvidence(ctx context.Context, w Who, subject string, r api.R
 		owners, _, gone, err := s.ownersOf(ctx, tx, subject)
 		if err != nil || gone || !w.owns(owners) {
 			return ErrNotFound
+		}
+		trust, err := s.trustOf(ctx, tx, subject)
+		if err != nil {
+			return err
+		}
+		if err := w.mayChange(subject, trust); err != nil {
+			return err
 		}
 		fields := func() (map[string]any, error) {
 			var st string
@@ -429,7 +501,7 @@ func (s *Store) LinkEvidence(ctx context.Context, w Who, subject string, r api.R
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err := s.addEvidence(ctx, tx, subject, owners, r, stance, note); err != nil {
+		if _, err := s.addEvidence(ctx, tx, subject, owners, r, stance, note); err != nil {
 			return err
 		}
 		if out, err = scanEvidence(tx.QueryRow(ctx, `SELECT `+evidenceCols+` FROM evidence v WHERE subject = $1 AND ref_kind = $2 AND ref = $3`,
@@ -502,12 +574,12 @@ func (s *Store) RecordEpisode(ctx context.Context, w Who, in EpisodeInput) (api.
 		if in.Summary != nil {
 			summary = *in.Summary
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO episodes (id, kind, title, summary, started_ms, ended_ms, participants, entities, refs, procedure, outcome, owners, readers, created_ms, updated_ms, search_text, key)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, concat_ws(' ', $2::text, $3::text, $4::text), nullif($15, ''))`,
-			id, in.Kind, in.Title, summary, started, in.Ended, Set(in.Participants), Set(in.Entities), rb, in.Procedure, in.Outcome, in.Owners, in.Readers, now, in.Key); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO episodes (id, kind, title, summary, started_ms, ended_ms, participants, entities, refs, procedure, outcome, owners, readers, created_ms, updated_ms, search_text, key, trust)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, concat_ws(' ', $2::text, $3::text, $4::text), nullif($15, ''), $16)`,
+			id, in.Kind, in.Title, summary, started, in.Ended, Set(in.Participants), Set(in.Entities), rb, in.Procedure, in.Outcome, in.Owners, in.Readers, now, in.Key, w.trust()); err != nil {
 			return err
 		}
-		_, _, err := s.change(ctx, tx, id, "create", w, in.Owners, nil, nil, nil, map[string]any{"kind": in.Kind, "title": in.Title})
+		_, _, err := s.change(ctx, tx, id, "create", w, in.Owners, nil, nil, nil, created(w, map[string]any{"kind": in.Kind, "title": in.Title}))
 		return err
 	})
 	if err != nil {
@@ -546,6 +618,14 @@ func (s *Store) editEpisode(ctx context.Context, tx pgx.Tx, w Who, id string, in
 		WHERE id = $1 AND status = 'current' AND `+access(w, "p", true, &args)+` FOR UPDATE`, args...))
 	if err != nil {
 		return notFound(err)
+	}
+	// The episode keeps its trust: an edit never makes it more trusted.
+	trust, err := s.trustOf(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := w.mayChange(id, trust); err != nil {
+		return err
 	}
 	// A ref that the episode has is not added again: a second request with
 	// the same refs changes nothing.
@@ -600,12 +680,12 @@ func (s *Store) PutProcedure(ctx context.Context, w Who, in ProcedureInput) (api
 		if err := tx.QueryRow(ctx, `SELECT coalesce(max(revision), 0) + 1 FROM procedures WHERE name = $1 AND owners = $2`, in.Name, in.Owners).Scan(&rev); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO procedures (id, name, goal, inputs, steps, definition, revision, status, entities, owners, readers, created_ms, updated_ms, search_text)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, concat_ws(' ', replace($2::text, '-', ' '), $3::text, $5::text))`,
-			id, in.Name, in.Goal, inputs, in.Steps, in.Definition, rev, in.Status, Set(in.Entities), in.Owners, in.Readers, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO procedures (id, name, goal, inputs, steps, definition, revision, status, entities, owners, readers, created_ms, updated_ms, search_text, trust)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, concat_ws(' ', replace($2::text, '-', ' '), $3::text, $5::text), $13)`,
+			id, in.Name, in.Goal, inputs, in.Steps, in.Definition, rev, in.Status, Set(in.Entities), in.Owners, in.Readers, now, w.trust()); err != nil {
 			return err
 		}
-		_, _, err := s.change(ctx, tx, id, "create", w, in.Owners, in.Reason, nil, nil, map[string]any{"name": in.Name, "revision": rev})
+		_, _, err := s.change(ctx, tx, id, "create", w, in.Owners, in.Reason, nil, nil, created(w, map[string]any{"name": in.Name, "revision": rev}))
 		return err
 	})
 	if err != nil {
@@ -620,6 +700,10 @@ func (s *Store) PutProcedure(ctx context.Context, w Who, in ProcedureInput) (api
 func (s *Store) PutGroup(ctx context.Context, w Who, id, label string, members, owners []string) (api.Group, error) {
 	var g api.Group
 	members, owners = Set(members), Set(owners)
+	if w.Untrusted {
+		// The members of a group decide who reads its records.
+		return g, invalid("an untrusted write cannot change a group")
+	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var cur api.Group
 		err := tx.QueryRow(ctx, `SELECT label, members, owners FROM groups WHERE id = $1 FOR UPDATE`, id).Scan(&cur.Label, &cur.Members, &cur.Owners)

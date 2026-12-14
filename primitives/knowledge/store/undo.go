@@ -14,7 +14,7 @@ import (
 )
 
 // undoable are the operations that Undo reverts.
-var undoable = []string{"create", "fix", "update", "retract", "merge"}
+var undoable = []string{"create", "fix", "update", "retract", "merge", "promote"}
 
 // undone is a change row that Undo reads.
 type undone struct {
@@ -65,6 +65,13 @@ func (s *Store) Undo(ctx context.Context, w Who, id string, reason *string) (api
 		if !w.owns(owners) {
 			return ErrNotFound
 		}
+		trust, err := s.trustOf(ctx, tx, c.record)
+		if err != nil {
+			return err
+		}
+		if err := w.mayChange(c.record, trust); err != nil {
+			return err
+		}
 		var by string
 		err = tx.QueryRow(ctx, `SELECT id FROM changes WHERE undoes = $1 LIMIT 1`, id).Scan(&by)
 		if err == nil {
@@ -86,6 +93,8 @@ func (s *Store) Undo(ctx context.Context, w Who, id string, reason *string) (api
 			undo, err = s.undoRetract(ctx, tx, w, owners, c, reason)
 		case "create":
 			undo, err = s.undoCreate(ctx, tx, w, t, owners, c, reason)
+		case "promote":
+			undo, err = s.undoPromote(ctx, tx, w, t, owners, c, reason)
 		case "merge":
 			if c.after == nil {
 				return invalid("the merge %s keeps no record of what it moved", id)
@@ -418,4 +427,28 @@ func (s *Store) undoCreate(ctx context.Context, tx pgx.Tx, w Who, t string, owne
 	}
 	return s.writeUndo(ctx, tx, c.record, "undo", w, owners, reason, map[string]any{"status": map[string]string{c.record: status}},
 		map[string]any{"status": map[string]string{c.record: "retracted"}}, c.id)
+}
+
+// undoPromote makes the record that the change promoted untrusted again.
+// An entity that a trusted fact needs stays trusted: else that fact is on
+// an untrusted thing, which no prompt shows.
+func (s *Store) undoPromote(ctx context.Context, tx pgx.Tx, w Who, t string, owners []string, c undone, reason *string) (string, error) {
+	if err := s.laterChange(ctx, tx, c, c.record); err != nil {
+		return "", err
+	}
+	if t == "entity" {
+		var other string
+		err := tx.QueryRow(ctx, `SELECT id FROM claims WHERE (subject = $1 OR object = $1) AND status <> 'retracted' AND trust = 'own'
+			ORDER BY created_ms, id LIMIT 1`, c.record).Scan(&other)
+		if err == nil {
+			return "", invalid("the trusted fact %s depends on the entity %s: undo or retract that fact first", other, c.record)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE `+columnOf(t)+` SET trust = 'untrusted', updated_ms = $2 WHERE id = $1`, c.record, s.now()); err != nil {
+		return "", err
+	}
+	return s.writeUndo(ctx, tx, c.record, "undo", w, owners, reason, raw(c.after), raw(c.before), c.id)
 }

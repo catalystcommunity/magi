@@ -79,10 +79,12 @@ class Entity:
     owners: List[str]
     readers: List[str]
     confidence: float
+    trust: str
     created_ms: int
     updated_ms: int
     external: Optional[ExternalRef] = None
     merged_into: Optional[str] = None
+    unchanged: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -108,6 +110,10 @@ class Entity:
             result['confidence'] = self.confidence
         if hasattr(self, 'merged_into') and self.merged_into is not None:
             result['merged_into'] = self.merged_into
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
+        if hasattr(self, 'unchanged') and self.unchanged is not None:
+            result['unchanged'] = self.unchanged
         if hasattr(self, 'created_ms') and self.created_ms is not None:
             result['created_ms'] = self.created_ms
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
@@ -117,7 +123,7 @@ class Entity:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Entity':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), external=(None if data.get('external') is None else ExternalRef.from_dict(data['external'])), owners=data.get('owners'), readers=data.get('readers'), confidence=data.get('confidence'), merged_into=data.get('merged_into'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), external=(None if data.get('external') is None else ExternalRef.from_dict(data['external'])), owners=data.get('owners'), readers=data.get('readers'), confidence=data.get('confidence'), merged_into=data.get('merged_into'), trust=data.get('trust'), unchanged=data.get('unchanged'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -141,6 +147,7 @@ class Claim:
     supported: bool
     owners: List[str]
     readers: List[str]
+    trust: str
     created_ms: int
     updated_ms: int
     object: Optional[str] = None
@@ -149,6 +156,7 @@ class Claim:
     valid_to_ms: Optional[int] = None
     replaced_by: Optional[str] = None
     authored_by: Optional[str] = None
+    unchanged: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -184,6 +192,10 @@ class Claim:
             result['owners'] = self.owners
         if hasattr(self, 'readers') and self.readers is not None:
             result['readers'] = self.readers
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
+        if hasattr(self, 'unchanged') and self.unchanged is not None:
+            result['unchanged'] = self.unchanged
         if hasattr(self, 'created_ms') and self.created_ms is not None:
             result['created_ms'] = self.created_ms
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
@@ -193,7 +205,7 @@ class Claim:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Claim':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), subject=data.get('subject'), relation=data.get('relation'), object=data.get('object'), value=data.get('value'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), status=data.get('status'), replaced_by=data.get('replaced_by'), confidence=data.get('confidence'), authored_by=data.get('authored_by'), derived_from=data.get('derived_from'), stale=data.get('stale'), supported=data.get('supported'), owners=data.get('owners'), readers=data.get('readers'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), subject=data.get('subject'), relation=data.get('relation'), object=data.get('object'), value=data.get('value'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), status=data.get('status'), replaced_by=data.get('replaced_by'), confidence=data.get('confidence'), authored_by=data.get('authored_by'), derived_from=data.get('derived_from'), stale=data.get('stale'), supported=data.get('supported'), owners=data.get('owners'), readers=data.get('readers'), trust=data.get('trust'), unchanged=data.get('unchanged'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -217,6 +229,7 @@ class Episode:
     refs: List[Ref]
     owners: List[str]
     readers: List[str]
+    trust: str
     created_ms: int
     updated_ms: int
     ended_ms: Optional[int] = None
@@ -251,6 +264,8 @@ class Episode:
             result['owners'] = self.owners
         if hasattr(self, 'readers') and self.readers is not None:
             result['readers'] = self.readers
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         if hasattr(self, 'created_ms') and self.created_ms is not None:
             result['created_ms'] = self.created_ms
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
@@ -260,7 +275,7 @@ class Episode:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Episode':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), participants=data.get('participants'), entities=data.get('entities'), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), procedure=data.get('procedure'), outcome=data.get('outcome'), owners=data.get('owners'), readers=data.get('readers'), trust=data.get('trust'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -285,6 +300,7 @@ class Procedure:
     entities: List[str]
     owners: List[str]
     readers: List[str]
+    trust: str
     created_ms: int
     updated_ms: int
     definition: Optional[str] = None
@@ -315,6 +331,8 @@ class Procedure:
             result['owners'] = self.owners
         if hasattr(self, 'readers') and self.readers is not None:
             result['readers'] = self.readers
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         if hasattr(self, 'created_ms') and self.created_ms is not None:
             result['created_ms'] = self.created_ms
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
@@ -324,7 +342,7 @@ class Procedure:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Procedure':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), name=data.get('name'), goal=data.get('goal'), inputs=data.get('inputs'), steps=data.get('steps'), definition=data.get('definition'), revision=data.get('revision'), status=data.get('status'), uses=data.get('uses'), entities=data.get('entities'), owners=data.get('owners'), readers=data.get('readers'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), name=data.get('name'), goal=data.get('goal'), inputs=data.get('inputs'), steps=data.get('steps'), definition=data.get('definition'), revision=data.get('revision'), status=data.get('status'), uses=data.get('uses'), entities=data.get('entities'), owners=data.get('owners'), readers=data.get('readers'), trust=data.get('trust'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -866,6 +884,40 @@ class UndoRequest:
 
     @classmethod
     def from_json(cls, json_str: str) -> 'UndoRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class PromoteRequest:
+    id: str
+    reason: Optional[str] = None
+    act_for: Optional[str] = None
+    origin: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        if hasattr(self, 'act_for') and self.act_for is not None:
+            result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'PromoteRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), reason=data.get('reason'), act_for=data.get('act_for'), origin=data.get('origin'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'PromoteRequest':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

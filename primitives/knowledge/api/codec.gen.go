@@ -717,16 +717,20 @@ func csilEncEntity(csilV Entity, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 13)
+	csilEntries := make(cborMap, 0, 15)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("label"), cborText(csilV.Label)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("aliases"), csilE.val(cborEncArray(csilV.Aliases, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("readers"), csilE.val(cborEncArray(csilV.Readers, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("summary"), cborText(csilV.Summary)})
 	if csilV.External != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("external"), csilE.val(csilEncExternalRef((*csilV.External), csilDepth+1))})
+	}
+	if csilV.Unchanged != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("unchanged"), cborBool((*csilV.Unchanged))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("confidence"), cborFloat(csilV.Confidence)})
 	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
@@ -855,6 +859,24 @@ func csilDecEntity(csilRoot cborValue) (Entity, error) {
 		csilOut.MergedInto = &csilVal
 	}
 	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "unchanged"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Unchanged = &csilVal
+	}
+	{
 		csilField, csilErr := cborRequire(csilRoot, "created_ms")
 		if csilErr != nil {
 			return csilOut, csilErr
@@ -900,9 +922,10 @@ func csilEncClaim(csilV Claim, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 18)
+	csilEntries := make(cborMap, 0, 20)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("stale"), cborBool(csilV.Stale)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	if csilV.Value != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("value"), cborText((*csilV.Value))})
 	}
@@ -915,6 +938,9 @@ func csilEncClaim(csilV Claim, csilDepth int) (cborValue, error) {
 	csilEntries = append(csilEntries, cborEntry{cborText("subject"), cborText(csilV.Subject)})
 	csilEntries = append(csilEntries, cborEntry{cborText("relation"), cborText(csilV.Relation)})
 	csilEntries = append(csilEntries, cborEntry{cborText("supported"), cborBool(csilV.Supported)})
+	if csilV.Unchanged != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("unchanged"), cborBool((*csilV.Unchanged))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("confidence"), cborFloat(csilV.Confidence)})
 	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
@@ -1090,6 +1116,24 @@ func csilDecClaim(csilRoot cborValue) (Claim, error) {
 		csilOut.Readers = csilVal
 	}
 	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "unchanged"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Unchanged = &csilVal
+	}
+	{
 		csilField, csilErr := cborRequire(csilRoot, "created_ms")
 		if csilErr != nil {
 			return csilOut, csilErr
@@ -1135,11 +1179,12 @@ func csilEncEpisode(csilV Episode, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 15)
+	csilEntries := make(cborMap, 0, 16)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("refs"), csilE.val(cborEncArray(csilV.Refs, func(csilElem Ref) (cborValue, error) { return csilEncRef(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("title"), cborText(csilV.Title)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	if csilV.Outcome != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("outcome"), cborText((*csilV.Outcome))})
@@ -1295,6 +1340,17 @@ func csilDecEpisode(csilRoot cborValue) (Episode, error) {
 		csilOut.Readers = csilVal
 	}
 	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
+	{
 		csilField, csilErr := cborRequire(csilRoot, "created_ms")
 		if csilErr != nil {
 			return csilOut, csilErr
@@ -1340,12 +1396,13 @@ func csilEncProcedure(csilV Procedure, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 14)
+	csilEntries := make(cborMap, 0, 15)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("goal"), cborText(csilV.Goal)})
 	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
 	csilEntries = append(csilEntries, cborEntry{cborText("uses"), csilE.val(cborEncMap(csilV.Uses, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV uint64) (cborValue, error) { return cborUint(csilV), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("steps"), cborText(csilV.Steps)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	csilEntries = append(csilEntries, cborEntry{cborText("inputs"), csilE.val(cborEncMap(csilV.Inputs, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
@@ -1490,6 +1547,17 @@ func csilDecProcedure(csilRoot cborValue) (Procedure, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Readers = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
 	}
 	{
 		csilField, csilErr := cborRequire(csilRoot, "created_ms")
@@ -2864,6 +2932,78 @@ func DecodeUndoRequest(csilData []byte) (UndoRequest, error) {
 		return csilZero, csilErr
 	}
 	return csilDecUndoRequest(csilRoot)
+}
+
+// csilEncPromoteRequest builds the canonical CBOR value tree for a PromoteRequest.
+func csilEncPromoteRequest(csilV PromoteRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Origin != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("origin"), cborText((*csilV.Origin))})
+	}
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	if csilV.ActFor != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecPromoteRequest reconstructs a PromoteRequest from a decoded CBOR value tree.
+func csilDecPromoteRequest(csilRoot cborValue) (PromoteRequest, error) {
+	var csilOut PromoteRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "act_for"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "origin"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Origin = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodePromoteRequest encodes a PromoteRequest to canonical CSIL CBOR bytes.
+func EncodePromoteRequest(csilV PromoteRequest) ([]byte, error) {
+	return cborEncodeE(csilEncPromoteRequest(csilV, 0))
+}
+
+// DecodePromoteRequest decodes canonical CSIL CBOR bytes into a PromoteRequest.
+func DecodePromoteRequest(csilData []byte) (PromoteRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero PromoteRequest
+		return csilZero, csilErr
+	}
+	return csilDecPromoteRequest(csilRoot)
 }
 
 // csilEncRecordEpisodeRequest builds the canonical CBOR value tree for a RecordEpisodeRequest.

@@ -112,12 +112,17 @@ func (s *System) sameEntity(ctx context.Context, owner, name string) *knowledgea
 	if err != nil {
 		return nil
 	}
+	// An untrusted entity is not the thing of the person: the store does
+	// not give it to a trusted write either (no squatting).
 	for _, e := range res.Entities {
-		if strings.EqualFold(e.Label, name) {
+		if strings.EqualFold(e.Label, name) && trusted(e.Trust) {
 			return nil // the store gives this one
 		}
 	}
 	for i, e := range res.Entities {
+		if !trusted(e.Trust) {
+			continue
+		}
 		if coreName(e.Label) == core {
 			return &res.Entities[i]
 		}

@@ -30,6 +30,8 @@ type Entity struct {
 	Readers    []string          `json:"readers" yaml:"readers"`
 	Confidence float64           `json:"confidence" yaml:"confidence"`
 	MergedInto *string           `json:"merged_into,omitempty" yaml:"merged_into,omitempty"`
+	Trust      string            `json:"trust" yaml:"trust"`
+	Unchanged  *bool             `json:"unchanged,omitempty" yaml:"unchanged,omitempty"`
 	CreatedMs  uint64            `json:"created_ms" yaml:"created_ms"`
 	UpdatedMs  uint64            `json:"updated_ms" yaml:"updated_ms"`
 }
@@ -52,6 +54,8 @@ type Claim struct {
 	Supported   bool     `json:"supported" yaml:"supported"`
 	Owners      []string `json:"owners" yaml:"owners"`
 	Readers     []string `json:"readers" yaml:"readers"`
+	Trust       string   `json:"trust" yaml:"trust"`
+	Unchanged   *bool    `json:"unchanged,omitempty" yaml:"unchanged,omitempty"`
 	CreatedMs   uint64   `json:"created_ms" yaml:"created_ms"`
 	UpdatedMs   uint64   `json:"updated_ms" yaml:"updated_ms"`
 }
@@ -71,6 +75,7 @@ type Episode struct {
 	Outcome      *string  `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 	Owners       []string `json:"owners" yaml:"owners"`
 	Readers      []string `json:"readers" yaml:"readers"`
+	Trust        string   `json:"trust" yaml:"trust"`
 	CreatedMs    uint64   `json:"created_ms" yaml:"created_ms"`
 	UpdatedMs    uint64   `json:"updated_ms" yaml:"updated_ms"`
 }
@@ -89,6 +94,7 @@ type Procedure struct {
 	Entities   []string          `json:"entities" yaml:"entities"`
 	Owners     []string          `json:"owners" yaml:"owners"`
 	Readers    []string          `json:"readers" yaml:"readers"`
+	Trust      string            `json:"trust" yaml:"trust"`
 	CreatedMs  uint64            `json:"created_ms" yaml:"created_ms"`
 	UpdatedMs  uint64            `json:"updated_ms" yaml:"updated_ms"`
 }
@@ -226,6 +232,14 @@ type UnmergeRequest struct {
 // UndoRequest represents a structured data type
 type UndoRequest struct {
 	Change string  `json:"change" yaml:"change"`
+	Reason *string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
+}
+
+// PromoteRequest represents a structured data type
+type PromoteRequest struct {
+	Id     string  `json:"id" yaml:"id"`
 	Reason *string `json:"reason,omitempty" yaml:"reason,omitempty"`
 	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
 	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`

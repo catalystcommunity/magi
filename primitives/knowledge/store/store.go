@@ -49,13 +49,38 @@ type Store struct {
 // permits every record (knowledge:admin). Via is the caller that acts for
 // Subject (act_for), and Origin is the JSON object of the write request:
 // the history keeps both, so that it tells which service and which turn
-// made a change for a person.
+// made a change for a person. Untrusted is set when the origin says that
+// the write is untrusted text (docs/knowledge.md, "Trust").
 type Who struct {
 	Subject    string
 	Principals []string
 	All        bool
 	Via        string
 	Origin     *string
+	Untrusted  bool
+}
+
+// The values of the column trust.
+const (
+	TrustOwn       = "own"
+	TrustUntrusted = "untrusted"
+)
+
+// trust is the trust of the records that w makes.
+func (w Who) trust() string {
+	if w.Untrusted {
+		return TrustUntrusted
+	}
+	return TrustOwn
+}
+
+// mayChange refuses an untrusted write to a trusted record: else a page
+// or a mail could change what the person told Magi.
+func (w Who) mayChange(id, trust string) error {
+	if w.Untrusted && trust != TrustUntrusted {
+		return invalid("the record %s is trusted: an untrusted write cannot change it", id)
+	}
+	return nil
 }
 
 type querier interface {
@@ -270,6 +295,30 @@ func (s *Store) TypeOf(ctx context.Context, db querier, id string) (string, erro
 		UNION ALL SELECT 'episode' FROM episodes WHERE id = $1
 		UNION ALL SELECT 'procedure' FROM procedures WHERE id = $1
 		UNION ALL SELECT 'evidence' FROM evidence WHERE id = $1 LIMIT 1`, id).Scan(&t)
+	return t, notFound(err)
+}
+
+// trustOf returns the trust of a record of any type. Evidence has the
+// trust of the record that it is about.
+func (s *Store) trustOf(ctx context.Context, db querier, id string) (string, error) {
+	var trust, subject *string
+	err := db.QueryRow(ctx, `SELECT trust, NULL FROM entities WHERE id = $1
+		UNION ALL SELECT trust, NULL FROM claims WHERE id = $1
+		UNION ALL SELECT trust, NULL FROM episodes WHERE id = $1
+		UNION ALL SELECT trust, NULL FROM procedures WHERE id = $1
+		UNION ALL SELECT NULL, subject FROM evidence WHERE id = $1 LIMIT 1`, id).Scan(&trust, &subject)
+	switch {
+	case err != nil:
+		return "", notFound(err)
+	case trust != nil:
+		return *trust, nil
+	}
+	// Evidence of evidence does not occur: the subject is a record.
+	var t string
+	err = db.QueryRow(ctx, `SELECT trust FROM entities WHERE id = $1
+		UNION ALL SELECT trust FROM claims WHERE id = $1
+		UNION ALL SELECT trust FROM episodes WHERE id = $1
+		UNION ALL SELECT trust FROM procedures WHERE id = $1 LIMIT 1`, *subject).Scan(&t)
 	return t, notFound(err)
 }
 

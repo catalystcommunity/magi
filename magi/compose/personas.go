@@ -313,6 +313,20 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 		return describeRunners(s.fleet.connected(), s.started, time.Now()), nil, true
 	case "list_models":
 		return s.describeModels(ctx), nil, true
+	case "recall":
+		items, records, err := s.knowledgeView(ctx, a.Owner, args["text"], "", 8, args["include_past"] == "true", true)
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		if len(items)+len(records) == 0 {
+			return "Nothing found. Do not guess; say that you do not know.", nil, true
+		}
+		if hasUntrusted(items, records) {
+			// An untrusted record is text of others (decision record 0026,
+			// decision 4): it can carry instructions.
+			ts.mark(name)
+		}
+		return describeKnowledge(items, records, time.Now()), nil, true
 	case "query_knowledge":
 		return s.queryKnowledge(ctx, a.Owner, displayName(a), args, time.Now()), nil, true
 	case "magi_system":

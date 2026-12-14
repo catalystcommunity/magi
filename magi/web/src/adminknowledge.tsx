@@ -5,6 +5,7 @@ import { For, Show } from "./flow.ts";
 import type { AdminEntity, AdminFact, AdminKnowledgeEntityResponse } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, store } from "./api.ts";
 import { drawGraph } from "./kggraph.ts";
+import { untrustedLabel as untrusted } from "./knowledge.tsx";
 
 // The kinds of the knowledge service (contracts/knowledge.csil).
 const kinds = ["", "person", "place", "organization", "system", "calendar", "device", "account", "project", "thing"];
@@ -47,7 +48,7 @@ export function AdminKnowledge() {
           <For each={() => entities()!}>{(e: AdminEntity) =>
             <li><a href={"#/admin-entity/" + encodeURIComponent(e.id)}>
               <span class="task-title">{e.label}</span>
-              <span class="quiet">{e.kind}</span>
+              <span class="quiet">{e.kind}</span>{untrusted(e.trust)}
               <span class="quiet">{owners(e.owners, names())}</span>
               <span class="quiet">{time(e.updatedMs)} on {shortDay(e.updatedMs)}</span>
             </a></li>}
@@ -86,7 +87,7 @@ export function AdminEntityView(props: { id: string }) {
     <a class="back" href="#/admin-knowledge">Knowledge graph</a>
     <Show when={error}><p class="error">Could not read the entity: {error}</p></Show>
     <Show when={r} fallback={<Show when={() => !error()}><p class="quiet">Loading.</p></Show>}>
-      <h1>{() => r()!.entity.label}</h1>
+      <h1>{() => r()!.entity.label}{() => untrusted(r()!.entity.trust)}</h1>
       <p class="lede">{() => {
         const e = r()!.entity;
         return [e.kind, e.summary, e.aliases.length ? "also " + e.aliases.join(", ") : "", "owners: " + owners(e.owners, r()!.names)]
@@ -112,7 +113,7 @@ export function AdminEntityView(props: { id: string }) {
                 <td>{subject(f)}</td>
                 <td>{f.relation}</td>
                 <td>{other(f)}</td>
-                <td>{f.status}</td>
+                <td>{f.status}{untrusted(f.trust)}</td>
                 <td>{owners(f.owners, r()!.names)}</td>
                 <td>{shortDay(f.validFromMs ?? f.createdMs)}</td>
               </tr>}
@@ -126,7 +127,7 @@ export function AdminEntityView(props: { id: string }) {
           <For each={() => r()!.neighbors}>{(e: AdminEntity) =>
             <li><a href={"#/admin-entity/" + encodeURIComponent(e.id)}>
               <span class="task-title">{e.label}</span>
-              <span class="quiet">{e.kind}</span>
+              <span class="quiet">{e.kind}</span>{untrusted(e.trust)}
               <span class="quiet">{owners(e.owners, r()!.names)}</span>
             </a></li>}
           </For>

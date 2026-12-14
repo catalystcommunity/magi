@@ -333,7 +333,9 @@ func (m *Service) QueryKnowledge(ctx context.Context, req magiapi.QueryKnowledge
 	if req.Limit != nil && *req.Limit > 0 {
 		limit = int(min(*req.Limit, 200))
 	}
-	items, records, err := m.S.knowledgeView(m.S.AsService(ctx), caller.Subject, deref(req.Text), deref(req.Kind), limit, req.IncludeEnded != nil && *req.IncludeEnded)
+	// The apps show the untrusted records too, so that the person can
+	// promote one.
+	items, records, err := m.S.knowledgeView(m.S.AsService(ctx), caller.Subject, deref(req.Text), deref(req.Kind), limit, req.IncludeEnded != nil && *req.IncludeEnded, true)
 	return magiapi.QueryKnowledgeResponse{Items: items, Records: records}, err
 }
 
@@ -349,7 +351,9 @@ func (m *Service) Remember(ctx context.Context, req magiapi.RememberRequest) (ma
 	if err != nil {
 		return magiapi.RememberResponse{}, rpc.Invalid("%s", err.Error())
 	}
-	out := magiapi.RememberResponse{Recorded: c.Id != "", Note: optional(note)}
+	// A fact that was there and that the request did not change is not
+	// recorded: the note says so.
+	out := magiapi.RememberResponse{Recorded: c.Id != "" && (c.Unchanged == nil || !*c.Unchanged), Note: optional(note)}
 	subject := c.Subject
 	if subject == "" {
 		e, err := m.S.entityFor(sctx, caller.Subject, caller.Name, req.Subject, deref(req.SubjectKind), nil)
@@ -380,6 +384,18 @@ func (m *Service) ChangeKnowledge(ctx context.Context, req magiapi.ChangeKnowled
 			return magiapi.ChangeKnowledgeResponse{}, rpc.Denied("an undo needs the token of a person, signed in with their own account")
 		}
 		c, item, err := m.S.undoKnowledge(sctx, caller.Subject, req.Id, deref(req.Reason))
+		if err != nil {
+			return magiapi.ChangeKnowledgeResponse{}, err
+		}
+		return magiapi.ChangeKnowledgeResponse{Change: knowledgeChange(c), Item: item}, nil
+	}
+	if req.Operation == "promote" {
+		// A promote lets text of others into the prompts: only the person
+		// decides it (decision record 0026, decision 4), as an undo.
+		if caller.Kind != authn.KindUser {
+			return magiapi.ChangeKnowledgeResponse{}, rpc.Denied("a promote needs the token of a person, signed in with their own account")
+		}
+		c, item, err := m.S.promoteKnowledge(sctx, caller.Subject, req.Id, deref(req.Reason))
 		if err != nil {
 			return magiapi.ChangeKnowledgeResponse{}, err
 		}

@@ -2669,6 +2669,7 @@ fun KnowledgeFact.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("mine") to CborValue.CBool(this.mine))
     this.other?.let { csilV -> csilEntries.add(CborValue.CText("other") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("stale") to CborValue.CBool(this.stale))
+    csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     this.value?.let { csilV -> csilEntries.add(CborValue.CText("value") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
     csilEntries.add(CborValue.CText("disputed") to CborValue.CBool(this.disputed))
@@ -2699,7 +2700,8 @@ fun knowledgeFactFromCborValue(cbor: CborValue): KnowledgeFact {
     val stale = CsilCbor.asBoolean(CsilCbor.require(cbor, "stale"))
     val mine = CsilCbor.asBoolean(CsilCbor.require(cbor, "mine"))
     val disputed = CsilCbor.asBoolean(CsilCbor.require(cbor, "disputed"))
-    return KnowledgeFact(id = id, relation = relation, direction = direction, other = other, otherId = otherId, value = value, status = status, validFromMs = validFromMs, validToMs = validToMs, supported = supported, stale = stale, mine = mine, disputed = disputed)
+    val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
+    return KnowledgeFact(id = id, relation = relation, direction = direction, other = other, otherId = otherId, value = value, status = status, validFromMs = validFromMs, validToMs = validToMs, supported = supported, stale = stale, mine = mine, disputed = disputed, trust = trust)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeFact. */
@@ -2713,6 +2715,7 @@ fun KnowledgeItem.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("mine") to CborValue.CBool(this.mine))
     csilEntries.add(CborValue.CText("facts") to CborValue.CArray((this.facts).map { csilE -> csilE.toCborValue() }))
     csilEntries.add(CborValue.CText("label") to CborValue.CText(this.label))
+    csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     this.system?.let { csilV -> csilEntries.add(CborValue.CText("system") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("aliases") to CborValue.CArray((this.aliases).map { csilE -> CborValue.CText(csilE) }))
     this.locator?.let { csilV -> csilEntries.add(CborValue.CText("locator") to CborValue.CText(csilV)) }
@@ -2736,7 +2739,8 @@ fun knowledgeItemFromCborValue(cbor: CborValue): KnowledgeItem {
     val locator = CsilCbor.mapGet(cbor, "locator")?.let { csilV -> CsilCbor.asText(csilV) }
     val facts = CsilCbor.asArray(CsilCbor.require(cbor, "facts")).map { csilE -> knowledgeFactFromCborValue(csilE) }
     val mine = CsilCbor.asBoolean(CsilCbor.require(cbor, "mine"))
-    return KnowledgeItem(id = id, kind = kind, label = label, aliases = aliases, summary = summary, properties = properties, system = system, locator = locator, facts = facts, mine = mine)
+    val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
+    return KnowledgeItem(id = id, kind = kind, label = label, aliases = aliases, summary = summary, properties = properties, system = system, locator = locator, facts = facts, mine = mine, trust = trust)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeItem. */
@@ -2747,9 +2751,11 @@ fun KnowledgeRecord.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
     csilEntries.add(CborValue.CText("kind") to CborValue.CText(this.kind))
+    csilEntries.add(CborValue.CText("mine") to CborValue.CBool(this.mine))
     csilEntries.add(CborValue.CText("type") to CborValue.CText(this.type))
     csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
     csilEntries.add(CborValue.CText("title") to CborValue.CText(this.title))
+    csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     csilEntries.add(CborValue.CText("summary") to CborValue.CText(this.summary))
     return CborValue.CMap(csilEntries)
 }
@@ -2765,7 +2771,9 @@ fun knowledgeRecordFromCborValue(cbor: CborValue): KnowledgeRecord {
     val title = CsilCbor.asText(CsilCbor.require(cbor, "title"))
     val summary = CsilCbor.asText(CsilCbor.require(cbor, "summary"))
     val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
-    return KnowledgeRecord(id = id, type = type, kind = kind, title = title, summary = summary, atMs = atMs)
+    val mine = CsilCbor.asBoolean(CsilCbor.require(cbor, "mine"))
+    val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
+    return KnowledgeRecord(id = id, type = type, kind = kind, title = title, summary = summary, atMs = atMs, mine = mine, trust = trust)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeRecord. */
@@ -3732,6 +3740,7 @@ fun AdminEntity.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
     csilEntries.add(CborValue.CText("kind") to CborValue.CText(this.kind))
     csilEntries.add(CborValue.CText("label") to CborValue.CText(this.label))
+    csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     csilEntries.add(CborValue.CText("owners") to CborValue.CArray((this.owners).map { csilE -> CborValue.CText(csilE) }))
     csilEntries.add(CborValue.CText("aliases") to CborValue.CArray((this.aliases).map { csilE -> CborValue.CText(csilE) }))
     this.summary?.let { csilV -> csilEntries.add(CborValue.CText("summary") to CborValue.CText(csilV)) }
@@ -3751,7 +3760,8 @@ fun adminEntityFromCborValue(cbor: CborValue): AdminEntity {
     val summary = CsilCbor.mapGet(cbor, "summary")?.let { csilV -> CsilCbor.asText(csilV) }
     val owners = CsilCbor.asArray(CsilCbor.require(cbor, "owners")).map { csilE -> CsilCbor.asText(csilE) }
     val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
-    return AdminEntity(id = id, kind = kind, label = label, aliases = aliases, summary = summary, owners = owners, updatedMs = updatedMs)
+    val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
+    return AdminEntity(id = id, kind = kind, label = label, aliases = aliases, summary = summary, owners = owners, updatedMs = updatedMs, trust = trust)
 }
 
 /** Decode CSIL CBOR bytes into a AdminEntity. */
@@ -3761,6 +3771,7 @@ fun adminEntityFromCbor(bytes: ByteArray): AdminEntity = adminEntityFromCborValu
 fun AdminFact.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     this.value?.let { csilV -> csilEntries.add(CborValue.CText("value") to CborValue.CText(csilV)) }
     this.`object`?.let { csilV -> csilEntries.add(CborValue.CText("object") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("owners") to CborValue.CArray((this.owners).map { csilE -> CborValue.CText(csilE) }))
@@ -3792,7 +3803,8 @@ fun adminFactFromCborValue(cbor: CborValue): AdminFact {
     val validFromMs = CsilCbor.mapGet(cbor, "valid_from_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val validToMs = CsilCbor.mapGet(cbor, "valid_to_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
-    return AdminFact(id = id, subject = subject, subjectLabel = subjectLabel, relation = relation, `object` = `object`, objectLabel = objectLabel, value = value, status = status, owners = owners, validFromMs = validFromMs, validToMs = validToMs, createdMs = createdMs)
+    val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
+    return AdminFact(id = id, subject = subject, subjectLabel = subjectLabel, relation = relation, `object` = `object`, objectLabel = objectLabel, value = value, status = status, owners = owners, validFromMs = validFromMs, validToMs = validToMs, createdMs = createdMs, trust = trust)
 }
 
 /** Decode CSIL CBOR bytes into a AdminFact. */

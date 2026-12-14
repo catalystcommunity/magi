@@ -885,7 +885,8 @@ data class KnowledgeFact(
     val supported: Boolean,
     val stale: Boolean,
     val mine: Boolean,
-    val disputed: Boolean
+    val disputed: Boolean,
+    val trust: String
 )
 
 /** KnowledgeItem record. */
@@ -899,7 +900,8 @@ data class KnowledgeItem(
     val system: String? = null,
     val locator: String? = null,
     val facts: List<KnowledgeFact>,
-    val mine: Boolean
+    val mine: Boolean,
+    val trust: String
 )
 
 /** KnowledgeRecord record. */
@@ -910,7 +912,9 @@ data class KnowledgeRecord(
     val title: String,
     val summary: String,
     // wire key: at_ms
-    val atMs: ULong
+    val atMs: ULong,
+    val mine: Boolean,
+    val trust: String
 )
 
 /** QueryKnowledgeRequest record. */
@@ -1254,7 +1258,8 @@ data class AdminEntity(
     val summary: String? = null,
     val owners: List<String>,
     // wire key: updated_ms
-    val updatedMs: ULong
+    val updatedMs: ULong,
+    val trust: String
 )
 
 /** AdminFact record. */
@@ -1276,7 +1281,8 @@ data class AdminFact(
     // wire key: valid_to_ms
     val validToMs: ULong? = null,
     // wire key: created_ms
-    val createdMs: ULong
+    val createdMs: ULong,
+    val trust: String
 )
 
 /** AdminSearchKnowledgeRequest record. */

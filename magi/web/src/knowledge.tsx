@@ -4,6 +4,10 @@ import { For, Show } from "./flow.ts";
 import type { KnowledgeChange, KnowledgeFact, KnowledgeItem, KnowledgeRecord, LexiconWord } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, fail, errText, shortDay, who } from "./api.ts";
 
+// untrustedLabel marks an untrusted record (docs/knowledge.md, "Trust").
+export const untrustedLabel = (trust: string) => trust === "untrusted"
+  ? <span class="untrusted" title="Text of others that the owner did not promote. Magi does not use it.">untrusted</span> : "";
+
 export function Knowledge() {
   const [items, setItems] = createSignal<KnowledgeItem[] | null>(null);
   const [records, setRecords] = createSignal<KnowledgeRecord[]>([]);
@@ -47,6 +51,16 @@ export function Knowledge() {
       search(query());
     } catch (err) { fail("Could not change it")(err); }
   };
+  // An untrusted record is text of others (a page, mail, another person)
+  // that the person did not promote: no prompt shows it. A promote makes
+  // Magi use it as true, so the person reads the exact text first.
+  const promote = async (id: string, text: string) => {
+    if (!confirm(`Promote this record? Magi then uses it as true:\n“${text}”`)) return;
+    try {
+      await magi.changeKnowledge({ id, operation: "promote" });
+      search(query());
+    } catch (err) { fail("Could not promote it")(err); }
+  };
   const showHistory = (id: string) => magi.knowledgeHistory({ id }).then((r) => setHistory({ id, changes: r.changes }), fail("Could not read the history"));
   const factText = (it: KnowledgeItem, f: KnowledgeFact) => {
     const other = f.other ?? f.value ?? "";
@@ -67,7 +81,7 @@ export function Knowledge() {
         <ul class="facts">
           <For each={() => items()!}>{(it: KnowledgeItem) =>
             <li class="fact">
-              <p><span class="fact-label">{it.label}</span> <span class="kind">{it.kind}</span>{it.aliases.length ? <span class="quiet"> also {it.aliases.join(", ")}</span> : ""}</p>
+              <p><span class="fact-label">{it.label}</span> <span class="kind">{it.kind}</span>{untrustedLabel(it.trust)}{it.aliases.length ? <span class="quiet"> also {it.aliases.join(", ")}</span> : ""}</p>
               {it.summary ? <p>{it.summary}</p> : ""}
               {it.system ? <p class="quiet">In {it.system}: {it.locator ?? ""}</p> : ""}
               <ul class="relations">
@@ -78,8 +92,10 @@ export function Knowledge() {
                     {!f.supported ? <span class="quiet"> no evidence</span> : ""}
                     {f.stale ? <span class="quiet"> from a fact that changed</span> : ""}
                     {f.disputed ? <span class="quiet"> disputed</span> : ""}
+                    {untrustedLabel(f.trust)}
                     <Show when={() => f.mine && f.status === "current"}>
                       <span class="word-actions">
+                        {f.trust === "untrusted" ? <button class="text-button promote" title="It is true: Magi can use it" onClick={() => promote(f.id, factText(it, f))}>Promote</button> : ""}
                         <button class="text-button" title="It was wrong" onClick={() => change(f.id, "fix", f.other ?? f.value ?? "")}>Fix</button>
                         <button class="text-button" title="It was true and changed" onClick={() => change(f.id, "update", f.other ?? f.value ?? "")}>Update</button>
                         <button class="text-button" title="It was never true, or forget it" onClick={() => change(f.id, "retract", "")}>Retract</button>
@@ -91,6 +107,7 @@ export function Knowledge() {
               </ul>
               <Show when={() => it.mine}>
                 <span class="word-actions">
+                  {it.trust === "untrusted" ? <button class="text-button promote" title="It is true: Magi can use it" onClick={() => promote(it.id, it.summary ? `${it.label}: ${it.summary}` : it.label)}>Promote</button> : ""}
                   <button class="text-button" title="The name was wrong" onClick={() => change(it.id, "fix", it.label)}>Rename</button>
                   <button class="text-button" onClick={() => change(it.id, "retract", "")}>Retract</button>
                   <button class="text-button" onClick={() => showHistory(it.id)}>History</button>
@@ -99,7 +116,9 @@ export function Knowledge() {
             </li>}
           </For>
           <For each={records}>{(r: KnowledgeRecord) =>
-            <li class="fact"><p><span class="fact-label">{r.title}</span> <span class="kind">{r.kind}</span> <span class="quiet">{shortDay(r.atMs)}</span></p>{r.summary ? <p>{r.summary}</p> : ""}</li>}
+            <li class="fact"><p><span class="fact-label">{r.title}</span> <span class="kind">{r.kind}</span> <span class="quiet">{shortDay(r.atMs)}</span>{untrustedLabel(r.trust)}</p>{r.summary ? <p>{r.summary}</p> : ""}
+              {r.mine && r.trust === "untrusted"
+                ? <span class="word-actions"><button class="text-button promote" title="It is true: Magi can use it" onClick={() => promote(r.id, r.summary ? `${r.title}: ${r.summary}` : r.title)}>Promote</button></span> : ""}</li>}
           </For>
         </ul>
       </Show>
