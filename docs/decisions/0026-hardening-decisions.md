@@ -1,0 +1,174 @@
+# 0026 Security decisions for the hardening work
+
+Status: accepted
+
+## Decision
+
+The owner decided this on 2026-12-13, after the review of GitHub PR 21.
+Each decision below has the rule, the reason, and the state.
+
+### 1. Token revocation
+
+Magi has no revocation list. Short lifetimes and `stop-machine` stop a
+token. A minted token for a machine (subjects `inference:*` and
+`runner:*`) lives at most 30 days. This is the same as `MachineTokenTTL`.
+
+Reason: A list must be checked by each service and kept current. A
+machine renews its own token, so a short lifetime costs nothing.
+
+State: the mint limits are done in commit 5705805. The 30-day limit for
+machine subjects is to do.
+
+### 2. Strong scopes
+
+A minted token with a strong scope lives at most 7 days. A scope is
+strong when it ends in `:admin` or `:operate`, or when it contains `*`.
+Other minted tokens live at most 365 days, as now.
+
+Reason: A stolen token with a strong scope can do the most damage. A
+short lifetime limits the time that a thief can use it.
+
+State: the mint limits and the flag for a wildcard scope are done in
+commit 5705805. The 7-day limit is to do.
+
+### 3. Error text
+
+The text of an unknown error is "internal error", as now. Fix each call
+site that puts raw upstream text in a 5xx answer, for example in
+`primitives/execution/server`. `lib/rpc` does not mask each 5xx.
+
+Reason: Raw upstream text can show internal names and values. Placement
+and health need their reasons, such as `no_disk:` and `no_source:`, so
+a mask of each 5xx breaks them.
+
+State: no reason in `/healthz` is done in commit 5705805. The fix of
+the call sites is to do.
+
+### 4. Knowledge trust
+
+Untrusted text can go into the knowledge graph as an untrusted record.
+Untrusted text is text from web pages, from mail, and from other
+people. Prompts do not show an untrusted record until the person
+promotes it. The person promotes each record alone. Existing records
+are trusted (`own`). This decision replaces review lesson rl-0011.
+
+Reason: The person wants to keep useful facts from these sources. A
+record that no prompt shows cannot give instructions to a persona.
+
+State: to do. rl-0011 in `magi/compose/baseknowledge/review-lessons.md`
+points to this record.
+
+### 5. Undo
+
+A persona can propose an undo of an earlier action. The person confirms
+the undo as in decision 7.
+
+Reason: An undo is an action too. The same confirmation keeps the
+control with the person.
+
+State: to do.
+
+### 6. Held tools
+
+After a turn reads untrusted text, these tools wait for the person:
+
+- `remember`, `change_knowledge`, `start_code_change`,
+  `start_task_queue`, and `investigate`;
+- each tool that sends text to other people or other systems:
+  `send_notice`, events with guests, and Longhouse tasks.
+
+Reason: Untrusted text can contain instructions. These tools keep text
+or send it out, so a person must see each call first.
+
+State: to do.
+
+### 7. Confirmation
+
+The person confirms a held call with a button in the web app or in the
+Android app. The button sends a signed request with the id of the held
+call. Text in the conversation cannot confirm a call. In a voice turn,
+the persona tells the person to confirm in the app.
+
+Reason: Untrusted text can write "yes" into the conversation. Only a
+signed request from the app of the person proves the intent of the
+person.
+
+State: to do.
+
+### 8. Limits for each person
+
+Magi has no limits for each person now. The loop limit of events and
+the limit of investigations stay. Add quotas later, when the queue
+model knows what is important for each use.
+
+Reason: Today Magi serves a local group. The people of the group solve
+conflicts of use between themselves.
+
+State: no change is necessary now.
+
+### 9. Sandbox network
+
+A task sandbox with no proxy route fails closed. A runner can opt in to
+the host network with `sandbox.allow_host_network`.
+
+Reason: A sandbox with no proxy route can connect to each host, and the
+egress rules (record 0014) do not apply to it.
+
+State: to do. The exact egress hosts are also to do.
+
+### 10. Publishing
+
+A runner does release builds and the publish step only if its token has
+the scope `magi:publish`. The steps `pr-check` and `pr-merge` need no
+other scope.
+
+Reason: A publish step puts software on the hosts of the installation.
+Only the runners that the owner selects can do it.
+
+State: to do.
+
+### 11. A change to its own check
+
+When a change edits a file of its own check command, code tells the
+reviewer. Code also writes this in the body of the pull request.
+
+Reason: A change can make its own check weaker and then pass it. The
+reviewer must know that the check itself changed.
+
+State: to do.
+
+### 12. Links in pull request text
+
+Links in the text of a pull request stay readable and show their full
+address. Images, HTML, and mentions go away.
+
+Reason: A person must see where a link goes before the person opens it.
+Images, HTML, and mentions can hide content or notify people.
+
+State: to do. This is the clean text of pull requests.
+
+### 13. Database backups
+
+Magi does not add database backups now. Velero snapshots exist.
+CloudNativePG can back up to an S3-compatible store with point-in-time
+restore when it is necessary.
+
+Reason: The snapshots are sufficient for the present data. The
+CloudNativePG backup is ready to turn on when the data needs it.
+
+State: no change is necessary now.
+
+## Reason
+
+The review of GitHub PR 21 found risks in tokens, error text, untrusted
+text, the sandbox, publishing, and pull request text. The owner decided
+each risk here, so that each part of the hardening work has one rule.
+
+Commit 5705805 on main does a part of this work: the mint limits, the
+flag for a wildcard scope, the hex pins of the LinkKeys fingerprints,
+and no reason in `/healthz`.
+
+## Done when
+
+Each decision above with the state "to do" has the state "done in
+commit X".

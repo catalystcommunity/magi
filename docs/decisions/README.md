@@ -37,6 +37,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0023](0023-outside-worker.md) | An outside coding agent can do the work of a code change | accepted |
 | [0024](0024-agent-models.md) | A coding agent can answer text conversations | accepted |
 | [0025](0025-system-feed.md) | Magi tells about its own health in a system feed; the urgency follows the loss | accepted |
+| [0026](0026-hardening-decisions.md) | Security decisions of the owner for the hardening work | accepted |
 
 ## Who decides
 
