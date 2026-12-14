@@ -1145,7 +1145,9 @@ export interface RepoFacts {
 
 /**
  * A runner that said hello to Magi. version is the runner release it
- * runs. update_error tells why the last update was rolled back.
+ * runs. update_error tells why the last update was rolled back. status
+ * tells why the runner waits, for example "update waiting: 2 runs in
+ * flight".
  */
 export interface RunnerInfo {
   name: string;
@@ -1157,6 +1159,7 @@ export interface RunnerInfo {
   busy: boolean;
   seenMs: number;
   updateError?: string;
+  status?: string;
   repoFacts?: RepoFacts[];
 }
 
@@ -2092,6 +2095,7 @@ export interface RunnerAck {
  * A runner says hello about once a minute and when it starts. Magi
  * answers with the release that the runner must run, when it differs.
  * publishes lists the repositories that the runner can push upstream.
+ * status tells why the runner waits (RunnerInfo).
  */
 export interface RunnerHelloRequest {
   version: string;
@@ -2101,6 +2105,7 @@ export interface RunnerHelloRequest {
   publishes: string[];
   busy: boolean;
   updateError?: string;
+  status?: string;
   repoFacts?: RepoFacts[];
 }
 

@@ -3375,6 +3375,7 @@ export function toRunnerInfoCborValue(v: RunnerInfo): CborValue {
   csilMap.set("busy", v.busy);
   csilMap.set("name", v.name);
   csilMap.set("repos", v.repos);
+  if (v.status !== undefined) csilMap.set("status", v.status);
   csilMap.set("seen_ms", v.seenMs);
   csilMap.set("version", v.version);
   csilMap.set("publishes", v.publishes);
@@ -3394,6 +3395,7 @@ export function fromRunnerInfoCborValue(value: CborValue): RunnerInfo {
     busy: asBool(requireKey(value, "busy")),
     seenMs: asNumber(requireKey(value, "seen_ms")),
     updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+    status: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "status")),
     repoFacts: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
   };
 }
@@ -5880,6 +5882,7 @@ export function toRunnerHelloRequestCborValue(v: RunnerHelloRequest): CborValue 
   csilMap.set("arch", v.arch);
   csilMap.set("busy", v.busy);
   csilMap.set("repos", v.repos);
+  if (v.status !== undefined) csilMap.set("status", v.status);
   csilMap.set("version", v.version);
   csilMap.set("publishes", v.publishes);
   if (v.repoFacts !== undefined) csilMap.set("repo_facts", v.repoFacts.map((csilE): CborValue => toRepoFactsCborValue(csilE)));
@@ -5896,6 +5899,7 @@ export function fromRunnerHelloRequestCborValue(value: CborValue): RunnerHelloRe
     publishes: asArray(requireKey(value, "publishes")).map((csilE) => asString(csilE)),
     busy: asBool(requireKey(value, "busy")),
     updateError: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "update_error")),
+    status: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "status")),
     repoFacts: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromRepoFactsCborValue(csilE)))(mapGet(value, "repo_facts")),
   };
 }

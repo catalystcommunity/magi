@@ -1112,6 +1112,7 @@ data class RunnerInfo(
     val seenMs: ULong,
     // wire key: update_error
     val updateError: String? = null,
+    val status: String? = null,
     // wire key: repo_facts
     val repoFacts: List<RepoFacts>? = null
 )
@@ -2037,6 +2038,7 @@ data class RunnerHelloRequest(
     val busy: Boolean,
     // wire key: update_error
     val updateError: String? = null,
+    val status: String? = null,
     // wire key: repo_facts
     val repoFacts: List<RepoFacts>? = null
 )

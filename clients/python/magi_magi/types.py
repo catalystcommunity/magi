@@ -3725,6 +3725,7 @@ class RunnerInfo:
     busy: bool
     seen_ms: int
     update_error: Optional[str] = None
+    status: Optional[str] = None
     repo_facts: Optional[List[RepoFacts]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -3747,6 +3748,8 @@ class RunnerInfo:
             result['seen_ms'] = self.seen_ms
         if hasattr(self, 'update_error') and self.update_error is not None:
             result['update_error'] = self.update_error
+        if hasattr(self, 'status') and self.status is not None:
+            result['status'] = self.status
         if hasattr(self, 'repo_facts') and self.repo_facts is not None:
             result['repo_facts'] = [item0.to_dict() for item0 in self.repo_facts]
         return result
@@ -3754,7 +3757,7 @@ class RunnerInfo:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RunnerInfo':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), busy=data.get('busy'), seen_ms=data.get('seen_ms'), update_error=data.get('update_error'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
+        return cls(name=data.get('name'), version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), busy=data.get('busy'), seen_ms=data.get('seen_ms'), update_error=data.get('update_error'), status=data.get('status'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -6869,6 +6872,7 @@ class RunnerHelloRequest:
     publishes: List[str]
     busy: bool
     update_error: Optional[str] = None
+    status: Optional[str] = None
     repo_facts: Optional[List[RepoFacts]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -6887,6 +6891,8 @@ class RunnerHelloRequest:
             result['busy'] = self.busy
         if hasattr(self, 'update_error') and self.update_error is not None:
             result['update_error'] = self.update_error
+        if hasattr(self, 'status') and self.status is not None:
+            result['status'] = self.status
         if hasattr(self, 'repo_facts') and self.repo_facts is not None:
             result['repo_facts'] = [item0.to_dict() for item0 in self.repo_facts]
         return result
@@ -6894,7 +6900,7 @@ class RunnerHelloRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RunnerHelloRequest':
         """Create instance from dictionary."""
-        return cls(version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), busy=data.get('busy'), update_error=data.get('update_error'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
+        return cls(version=data.get('version'), os=data.get('os'), arch=data.get('arch'), repos=data.get('repos'), publishes=data.get('publishes'), busy=data.get('busy'), update_error=data.get('update_error'), status=data.get('status'), repo_facts=(None if data.get('repo_facts') is None else [RepoFacts.from_dict(item0) for item0 in data['repo_facts']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

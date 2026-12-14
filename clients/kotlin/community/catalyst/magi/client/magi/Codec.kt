@@ -3293,6 +3293,7 @@ fun RunnerInfo.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("busy") to CborValue.CBool(this.busy))
     csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
     csilEntries.add(CborValue.CText("repos") to CborValue.CArray((this.repos).map { csilE -> CborValue.CText(csilE) }))
+    this.status?.let { csilV -> csilEntries.add(CborValue.CText("status") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("seen_ms") to CborValue.CUint(this.seenMs))
     csilEntries.add(CborValue.CText("version") to CborValue.CText(this.version))
     csilEntries.add(CborValue.CText("publishes") to CborValue.CArray((this.publishes).map { csilE -> CborValue.CText(csilE) }))
@@ -3315,8 +3316,9 @@ fun runnerInfoFromCborValue(cbor: CborValue): RunnerInfo {
     val busy = CsilCbor.asBoolean(CsilCbor.require(cbor, "busy"))
     val seenMs = CsilCbor.asULong(CsilCbor.require(cbor, "seen_ms"))
     val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
+    val status = CsilCbor.mapGet(cbor, "status")?.let { csilV -> CsilCbor.asText(csilV) }
     val repoFacts = CsilCbor.mapGet(cbor, "repo_facts")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> repoFactsFromCborValue(csilE) } }
-    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, seenMs = seenMs, updateError = updateError, repoFacts = repoFacts)
+    return RunnerInfo(name = name, version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, seenMs = seenMs, updateError = updateError, status = status, repoFacts = repoFacts)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerInfo. */
@@ -5697,6 +5699,7 @@ fun RunnerHelloRequest.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("arch") to CborValue.CText(this.arch))
     csilEntries.add(CborValue.CText("busy") to CborValue.CBool(this.busy))
     csilEntries.add(CborValue.CText("repos") to CborValue.CArray((this.repos).map { csilE -> CborValue.CText(csilE) }))
+    this.status?.let { csilV -> csilEntries.add(CborValue.CText("status") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("version") to CborValue.CText(this.version))
     csilEntries.add(CborValue.CText("publishes") to CborValue.CArray((this.publishes).map { csilE -> CborValue.CText(csilE) }))
     this.repoFacts?.let { csilV -> csilEntries.add(CborValue.CText("repo_facts") to CborValue.CArray((csilV).map { csilE -> csilE.toCborValue() })) }
@@ -5716,8 +5719,9 @@ fun runnerHelloRequestFromCborValue(cbor: CborValue): RunnerHelloRequest {
     val publishes = CsilCbor.asArray(CsilCbor.require(cbor, "publishes")).map { csilE -> CsilCbor.asText(csilE) }
     val busy = CsilCbor.asBoolean(CsilCbor.require(cbor, "busy"))
     val updateError = CsilCbor.mapGet(cbor, "update_error")?.let { csilV -> CsilCbor.asText(csilV) }
+    val status = CsilCbor.mapGet(cbor, "status")?.let { csilV -> CsilCbor.asText(csilV) }
     val repoFacts = CsilCbor.mapGet(cbor, "repo_facts")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> repoFactsFromCborValue(csilE) } }
-    return RunnerHelloRequest(version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, updateError = updateError, repoFacts = repoFacts)
+    return RunnerHelloRequest(version = version, os = os, arch = arch, repos = repos, publishes = publishes, busy = busy, updateError = updateError, status = status, repoFacts = repoFacts)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerHelloRequest. */

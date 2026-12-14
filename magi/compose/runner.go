@@ -217,7 +217,7 @@ func (r *Runners) Hello(ctx context.Context, req magiapi.RunnerHelloRequest) (ma
 	}
 	r.S.fleet.seen(magiapi.RunnerInfo{Name: name, Version: req.Version, Os: req.Os, Arch: req.Arch, Repos: nonNil(req.Repos),
 		Publishes: nonNil(req.Publishes), Busy: req.Busy, SeenMs: uint64(time.Now().UnixMilli()), UpdateError: req.UpdateError,
-		RepoFacts: keepRepoFacts(req.RepoFacts, req.Repos)})
+		Status: req.Status, RepoFacts: keepRepoFacts(req.RepoFacts, req.Repos)})
 	u, err := r.S.fleetUpdate(ctx, runnerProgram, req.Version, req.Os, req.Arch, deref(req.UpdateError))
 	if err != nil || u == nil {
 		return magiapi.RunnerHelloResponse{}, err

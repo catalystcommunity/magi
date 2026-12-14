@@ -22,8 +22,9 @@ import (
 // <state>/releases/<version>/ and runs the current one:
 //
 //  1. Magi answers a hello with the release that the runner must run.
-//  2. The runner stops claiming, waits until no step runs, downloads the
-//     package, checks its digest, unpacks it, and runs its self-test.
+//  2. The runner claims only the steps of the runs in flight (openClaim),
+//     waits until no step runs, downloads the package, checks its digest,
+//     unpacks it, and runs its self-test.
 //  3. It starts the trial of the new release and exits with ExitRestart.
 //  4. The supervisor starts the new release. The new release marks itself
 //     healthy after its first hello. If it exits twice, or is not healthy
@@ -60,6 +61,18 @@ func (r *Runner) setUpdateError(version, reason string) {
 	releases(r.Cfg.StateDir).SetUpdateError(version, reason)
 }
 
+// status tells a person why the runner waits: an update that waits for
+// the runs whose steps run now. It is empty when the runner does not wait.
+func (r *Runner) status() string {
+	r.claimMu.Lock()
+	n := len(r.running)
+	r.claimMu.Unlock()
+	if !r.updating.Load() || n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("update waiting: %d runs in flight", n)
+}
+
 func (r *Runner) hello(ctx context.Context) (*magiapi.RunnerUpdate, error) {
 	var repos, pubs []string
 	for name, repo := range r.Cfg.Repos {
@@ -74,6 +87,9 @@ func (r *Runner) hello(ctx context.Context) (*magiapi.RunnerUpdate, error) {
 		Repos: nonNil(repos), Publishes: nonNil(pubs), Busy: r.busy.Load() > 0, RepoFacts: repoFacts(r.Cfg.Repos)}
 	if e := r.updateError(); e != "" {
 		req.UpdateError = &e
+	}
+	if s := r.status(); s != "" {
+		req.Status = &s
 	}
 	res, err := r.Magi.Hello(ctx, req)
 	if err != nil {
@@ -125,12 +141,23 @@ var (
 // update installs release u as a trial. On success the caller restarts.
 func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 	r.Log.Info("update: waiting until no step runs", "version", u.Version)
-	// The gate, and not a look at the count of steps: a claim that a loop
-	// sent before the update started can give a step after that look.
-	r.gate.Lock()
-	defer r.gate.Unlock()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	// The open claims, and not the count of steps: a claim that a loop sent
+	// before the update started can give a step after a look at the steps.
+	// The steps of the runs in flight start in this wait (openClaim).
+	for said := ""; ; sleep(ctx, time.Second) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.claimMu.Lock()
+		idle := r.open == 0
+		r.claimMu.Unlock()
+		if idle {
+			break
+		}
+		if s := r.status(); s != "" && s != said {
+			r.Log.Info(s, "version", u.Version)
+			said = s
+		}
 	}
 	pkg, err := r.Magi.GetPackage(ctx, magiapi.RunnerGetPackageRequest{Version: u.Version, Os: runtime.GOOS, Arch: runtime.GOARCH})
 	if err != nil {

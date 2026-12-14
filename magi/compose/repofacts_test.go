@@ -55,7 +55,7 @@ func TestRunnerTellsRepoFacts(t *testing.T) {
 
 	long := strings.Repeat("word ", 200)
 	_, err := rc.Hello(tok("runner:r1", authn.KindService, ScopeRunner), magiapi.RunnerHelloRequest{Version: "v1", Os: "linux", Arch: "amd64",
-		Repos: []string{"magi", "widgets", "tools"}, Publishes: []string{"magi"}, RepoFacts: []magiapi.RepoFacts{
+		Repos: []string{"magi", "widgets", "tools"}, Publishes: []string{"magi"}, Status: ptr("update waiting: 2 runs in flight"), RepoFacts: []magiapi.RepoFacts{
 			widgetsFacts(),
 			{Name: "tools", Description: &long, TitlePattern: ptr("(")},
 			{Name: "other", Description: ptr("A repository that the runner does not have.")},
@@ -66,6 +66,10 @@ func TestRunnerTellsRepoFacts(t *testing.T) {
 	res, err := mc.ListRunners(tok("user:a@example.local", authn.KindUser), magiapi.ListRunnersRequest{})
 	if err != nil || len(res.Runners) != 1 {
 		t.Fatalf("%+v, %v", res, err)
+	}
+	// The runners list tells why the runner waits.
+	if st := deref(res.Runners[0].Status); st != "update waiting: 2 runs in flight" {
+		t.Fatalf("status = %q", st)
 	}
 	facts := map[string]magiapi.RepoFacts{}
 	for _, f := range res.Runners[0].RepoFacts {
@@ -218,6 +222,11 @@ func TestChooseRunnerByRepository(t *testing.T) {
 func TestDescribeRunnersShowsRepositories(t *testing.T) {
 	got := describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Repos: []string{"magi", "widgets"}, Publishes: []string{"magi"}}}, time.Time{}, time.Now())
 	if want := "- studio: linux/amd64, idle, version v1. Repositories: magi (publishes), widgets\n"; got != want {
+		t.Fatalf("%q", got)
+	}
+	// A runner whose update waits tells why.
+	got = describeRunners([]magiapi.RunnerInfo{{Name: "studio", Os: "linux", Arch: "amd64", Version: "v1", Busy: true, Status: ptr("update waiting: 2 runs in flight")}}, time.Time{}, time.Now())
+	if want := "- studio: linux/amd64, busy (update waiting: 2 runs in flight), version v1\n"; got != want {
 		t.Fatalf("%q", got)
 	}
 }

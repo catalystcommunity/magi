@@ -4038,6 +4038,9 @@ def _encode_runner_info_value(v: "RunnerInfo") -> Dict[Any, Any]:
     csil_m["busy"] = v.busy
     csil_m["name"] = v.name
     csil_m["repos"] = v.repos
+    csil_x = v.status
+    if csil_x is not None:
+        csil_m["status"] = csil_x
     csil_m["seen_ms"] = v.seen_ms
     csil_m["version"] = v.version
     csil_m["publishes"] = v.publishes
@@ -4061,6 +4064,7 @@ def _decode_runner_info_value(tree: Any) -> "RunnerInfo":
         busy=_csil_expect_bool(tree["busy"]),
         seen_ms=_csil_expect_uint(tree["seen_ms"]),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
+        status=(None if tree.get("status") is None else _csil_expect_text(tree["status"])),
         repo_facts=(None if tree.get("repo_facts") is None else [_decode_repo_facts_value(csil_e) for csil_e in _csil_expect_array(tree["repo_facts"])]),
     )
 
@@ -7038,6 +7042,9 @@ def _encode_runner_hello_request_value(v: "RunnerHelloRequest") -> Dict[Any, Any
     csil_m["arch"] = v.arch
     csil_m["busy"] = v.busy
     csil_m["repos"] = v.repos
+    csil_x = v.status
+    if csil_x is not None:
+        csil_m["status"] = csil_x
     csil_m["version"] = v.version
     csil_m["publishes"] = v.publishes
     csil_x = v.repo_facts
@@ -7058,6 +7065,7 @@ def _decode_runner_hello_request_value(tree: Any) -> "RunnerHelloRequest":
         publishes=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["publishes"])],
         busy=_csil_expect_bool(tree["busy"]),
         update_error=(None if tree.get("update_error") is None else _csil_expect_text(tree["update_error"])),
+        status=(None if tree.get("status") is None else _csil_expect_text(tree["status"])),
         repo_facts=(None if tree.get("repo_facts") is None else [_decode_repo_facts_value(csil_e) for csil_e in _csil_expect_array(tree["repo_facts"])]),
     )
 
