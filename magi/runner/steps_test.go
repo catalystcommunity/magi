@@ -786,6 +786,44 @@ func TestTouchesScript(t *testing.T) {
 	}
 }
 
+// The check step sends back the lines that name the failure in a long log,
+// not only the end of the log. The artifact keeps the full log.
+func TestCheckShowsTheFailingLinesOfALongLog(t *testing.T) {
+	up, _, _ := evalUpstream(t)
+	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 5000 lines: the failing test at line 1200, its file:line at 1201,
+	// and the FAIL line of the check script at the end.
+	command := `seq 1 4999 | awk '$1 == 1200 { print "--- FAIL: TestX (0.01s)"; next }
+$1 == 1201 { print "    x_test.go:42: got 1, want 2"; next }
+{ print "== go vet + test: module " $1 }'; echo "FAIL: go modules (database tests)"; false`
+	vars := map[string]string{"repo": "r", "title": "Say hello", "check.attempts": "0", "check_command": command}
+	for k, v := range out {
+		if _, ok := vars[k]; !ok {
+			vars[k] = v
+		}
+	}
+	res, err := r.check(context.Background(),
+		magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars},
+		magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+	if err != nil || res.Outcome != "fail-checks" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	shown := res.Outputs["check_output"]
+	for _, want := range []string{"[... 1199 lines ...]\n--- FAIL: TestX (0.01s)\n    x_test.go:42: got 1, want 2\n",
+		"FAIL: go modules (database tests)\n"} {
+		if !strings.Contains(shown, want) {
+			t.Fatalf("check_output has no %q:\n%s", want, shown)
+		}
+	}
+	art := string(fake.artifacts["sha256:check-output"])
+	if strings.Count(art, "\n") != 5000 || !strings.HasSuffix(shown, art[len(art)-6000:]) {
+		t.Fatalf("the artifact has %d lines; the shown output does not end with its end", strings.Count(art, "\n"))
+	}
+}
+
 // The check step gives MAGI_REQUIRE_BROWSER=1 to the check command of a
 // change of magi/web/ when the runner has the browser of its tools.
 func TestCheckRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {

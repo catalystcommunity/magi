@@ -867,7 +867,7 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 		r.report(ctx, st, "normal", "Task blocked", "The checks failed because of the environment, not the change: "+line+
 			". The work is kept. Decide on the task: check runs the checks again.")
 		return Result{Outcome: "blocked", Outputs: map[string]string{"check.output": art.Digest, "check.blocked": line,
-			"check_output": tail(output, 6000), "apprentice.blocked": "true"}}, nil
+			"check_output": compose.ShownCheckOutput(output, 6000), "apprentice.blocked": "true"}}, nil
 	}
 	attempts, _ := strconv.Atoi(a.Vars["check.attempts"])
 	attempts++
@@ -895,7 +895,7 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 		return Result{Outcome: "fail-checks", Outputs: out}, nil
 	}
 	if res.ExitCode != 0 || res.TimedOut {
-		return failed(tail(output, 6000))
+		return failed(compose.ShownCheckOutput(output, 6000))
 	}
 	w := r.Boxes.Work(env)
 	if err := r.writeFile(ctx, env, w+"/commit-message", []byte(compose.CommitMessage(a.Vars))); err != nil {
