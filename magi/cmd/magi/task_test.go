@@ -211,3 +211,38 @@ func TestTaskCommandShowsTheOutputOfAFailedStep(t *testing.T) {
 		t.Fatalf("a step with no output:\n%s", out)
 	}
 }
+
+// RetryRelease of the fake starts the release of its task again, and
+// refuses an other task as Magi refuses a task in an other state.
+func (f *fakePages) RetryRelease(_ context.Context, r magiapi.RetryReleaseRequest) (magiapi.Task, error) {
+	f.got = append(f.got, r.Task)
+	if r.Task != f.task.Id {
+		return magiapi.Task{}, rpc.Conflict("task %s did not end (status waiting, step review); retry-release starts only a task whose release failed", r.Task)
+	}
+	t := f.task
+	t.Status, t.CurrentStep = "running", "retry-turn"
+	return t, nil
+}
+
+// retry-release starts the release of a task again and prints the task.
+// A refusal prints the reason of Magi.
+func TestRetryReleaseCommand(t *testing.T) {
+	f := &fakePages{task: magiapi.Task{Id: "run_1", Kind: "code-change", Title: "Add the list", Status: "release-rolled-back",
+		CurrentStep: "", Branch: ptr("task/run_1"), Steps: []magiapi.TaskStep{}, Refs: []magiapi.Ref{}}}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+
+	out := capture(t, func() error { return c.run("retry-release", []string{"run_1"}) })
+	want := "run_1  Add the list\n  status running, step retry-turn, branch task/run_1\n"
+	if out != want || len(f.got) != 1 || f.got[0] != "run_1" {
+		t.Fatalf("output %q (want %q), asked %v", out, want, f.got)
+	}
+	err := c.run("retry-release", []string{"run_2"})
+	if err == nil || !strings.Contains(err.Error(), "retry-release starts only a task whose release failed") {
+		t.Fatalf("refusal: %v", err)
+	}
+	if err := c.run("retry-release", nil); err == nil || err.Error() != "retry-release ID" {
+		t.Fatalf("no id: %v", err)
+	}
+}

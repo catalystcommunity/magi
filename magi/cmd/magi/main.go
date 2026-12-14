@@ -72,6 +72,9 @@ var usage = `usage: magi [--server URL] <command> [args]
                              (exit the shell to end it)
   decide ID OUTCOME [-m TEXT]   approve, revise, or reject a waiting task
   cancel ID [-m TEXT] [-yes]  stop a task; asks first when the step is risky
+  retry-release ID           operator: start the release of a task again after a
+                             failed release, from its kept commit (branch
+                             magi/ID); a moved default branch goes to the merge
   start [-repo R] [-title T] [-runner N] [-model M] [-base C] [-gate G] INSTRUCTIONS
                              start a code change directly; -model is a JSON
                              object for the apprentice, for example
@@ -795,6 +798,15 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		printTask(t)
+	case "retry-release":
+		if len(args) != 1 {
+			return errors.New("retry-release ID")
+		}
+		t, err := c.magi.RetryRelease(c.ctx, magiapi.RetryReleaseRequest{Task: args[0]})
+		if err != nil {
+			return err
+		}
+		printTask(t)
 	case "start":
 		repo, title, runner, model := fs.String("repo", "", "repository"), fs.String("title", "", "title"), fs.String("runner", "", "runner"),
 			fs.String("model", "", `model of the change: {"name": <catalog model name>} and optional max_tokens, max_steps, context_tokens, temperature (an operator)`)
@@ -1377,7 +1389,7 @@ func lastLines(s string, n int) (string, int) {
 // output, or all of it with full.
 func printTaskOutput(t magiapi.Task, full bool) {
 	fmt.Printf("%s  %s\n  status %s, step %s, branch %s\n", t.Id, t.Title, t.Status, t.CurrentStep, deref(t.Branch))
-	if t.Status == "waiting" && (t.CurrentStep == "merge-wait" || t.CurrentStep == "rebuild-wait") && deref(t.MergeAfter) != "" {
+	if t.Status == "waiting" && (t.CurrentStep == "merge-wait" || t.CurrentStep == "rebuild-wait" || t.CurrentStep == "retry-wait") && deref(t.MergeAfter) != "" {
 		fmt.Printf("  waits for task %s to reach the default branch\n", deref(t.MergeAfter))
 	}
 	if u := deref(t.PullRequest); u != "" {

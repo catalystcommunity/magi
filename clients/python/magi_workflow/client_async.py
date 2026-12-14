@@ -79,3 +79,7 @@ class WorkflowAsyncClient:
         """cancel"""
         return Run.from_cbor(await self._transport.call("WorkflowService", "cancel", req.to_cbor()))
 
+    async def reopen(self, req: ReopenRequest) -> Run:
+        """reopen"""
+        return Run.from_cbor(await self._transport.call("WorkflowService", "reopen", req.to_cbor()))
+

@@ -628,6 +628,19 @@ func (c *MagiClient) CancelTask(ctx context.Context, req CancelTaskRequest) (Tas
 	return DecodeTask(csilResp)
 }
 
+func (c *MagiClient) RetryRelease(ctx context.Context, req RetryReleaseRequest) (Task, error) {
+	var csilZero Task
+	csilReq, csilErr := EncodeRetryReleaseRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "retry-release", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeTask(csilResp)
+}
+
 func (c *MagiClient) QueryKnowledge(ctx context.Context, req QueryKnowledgeRequest) (QueryKnowledgeResponse, error) {
 	var csilZero QueryKnowledgeResponse
 	csilReq, csilErr := EncodeQueryKnowledgeRequest(req)

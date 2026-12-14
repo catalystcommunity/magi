@@ -2861,6 +2861,31 @@ class CancelTaskRequest:
 
 
 @dataclass
+class RetryReleaseRequest:
+    task: str
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'task') and self.task is not None:
+            result['task'] = self.task
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'RetryReleaseRequest':
+        """Create instance from dictionary."""
+        return cls(task=data.get('task'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'RetryReleaseRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class KnowledgeFact:
     id: str
     relation: str

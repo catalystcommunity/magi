@@ -451,6 +451,11 @@ func task(r workflowapi.Run) magiapi.Task {
 	if res := r.Vars["task.result"]; res != "" && r.Status == "succeeded" {
 		t.Status = res
 	}
+	// After a failed release, the task tells where the change is and how
+	// to release it again.
+	if r.Status == "succeeded" && slices.Contains(RetryResults, r.Vars["task.result"]) && r.Vars["release.kept_branch"] != "" && t.Error == nil {
+		t.Error = ptr(KeptReleaseText(firstNonEmpty(r.Vars["release.cause"], r.Vars["task.result"]), r.Id))
+	}
 	if terminalOpen(r) {
 		t.Terminal = ptr(true)
 	}

@@ -2219,3 +2219,78 @@ func DecodeCancelRequest(csilData []byte) (CancelRequest, error) {
 	}
 	return csilDecCancelRequest(csilRoot)
 }
+
+// csilEncReopenRequest builds the canonical CBOR value tree for a ReopenRequest.
+func csilEncReopenRequest(csilV ReopenRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
+	if csilV.Vars != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("vars"), csilE.val(cborEncMap(csilV.Vars, func(csilK string) (cborValue, error) { return cborText(csilK), nil }, func(csilV string) (cborValue, error) { return cborText(csilV), nil }))})
+	}
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecReopenRequest reconstructs a ReopenRequest from a decoded CBOR value tree.
+func csilDecReopenRequest(csilRoot cborValue) (ReopenRequest, error) {
+	var csilOut ReopenRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "step")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Step = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "vars"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) (map[string]string, error) { return cborDecMap(csilV, cborAsText, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Vars = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeReopenRequest encodes a ReopenRequest to canonical CSIL CBOR bytes.
+func EncodeReopenRequest(csilV ReopenRequest) ([]byte, error) {
+	return cborEncodeE(csilEncReopenRequest(csilV, 0))
+}
+
+// DecodeReopenRequest decodes canonical CSIL CBOR bytes into a ReopenRequest.
+func DecodeReopenRequest(csilData []byte) (ReopenRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ReopenRequest
+		return csilZero, csilErr
+	}
+	return csilDecReopenRequest(csilRoot)
+}

@@ -139,6 +139,17 @@ func WorkflowServiceOps(impl WorkflowService) map[string]func(context.Context, [
 			}
 			return EncodeRun(resp)
 		},
+		"reopen": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeReopenRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.Reopen(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeRun(resp)
+		},
 	}
 }
 

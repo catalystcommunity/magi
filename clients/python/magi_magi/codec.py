@@ -3204,6 +3204,29 @@ def _cancel_task_request_from_cbor(data: bytes) -> "CancelTaskRequest":
 CancelTaskRequest.to_cbor = _cancel_task_request_to_cbor
 CancelTaskRequest.from_cbor = staticmethod(_cancel_task_request_from_cbor)
 
+def _encode_retry_release_request_value(v: "RetryReleaseRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["task"] = v.task
+    return csil_m
+
+def _decode_retry_release_request_value(tree: Any) -> "RetryReleaseRequest":
+    tree = _csil_expect_map(tree)
+    return RetryReleaseRequest(
+        task=_csil_expect_text(tree["task"]),
+    )
+
+
+def _retry_release_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_retry_release_request_value(self))
+
+
+def _retry_release_request_from_cbor(data: bytes) -> "RetryReleaseRequest":
+    return _decode_retry_release_request_value(cbor_decode(data))
+
+
+RetryReleaseRequest.to_cbor = _retry_release_request_to_cbor
+RetryReleaseRequest.from_cbor = staticmethod(_retry_release_request_from_cbor)
+
 def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id

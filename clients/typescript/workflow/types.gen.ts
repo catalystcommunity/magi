@@ -214,3 +214,21 @@ export interface CancelRequest {
   reason?: string;
 }
 
+/**
+ * Starts a run that ended ("succeeded" or "failed") again at step. A
+ * cancelled run stays cancelled. The run moves to the newest revision of
+ * its definition, so a step that a newer revision added can run. step
+ * must be in that revision. vars merge into the run vars before the
+ * step starts; a variable that the run started with, or a variable of
+ * the workflow service, cannot change. reason goes into the progress of
+ * the step. A run that did not end is refused (conflict): of two calls
+ * at the same time, only one reopens the run. Only the scopes
+ * "workflow:act-as" and "workflow:admin" can reopen a run.
+ */
+export interface ReopenRequest {
+  id: string;
+  step: string;
+  vars?: Record<string, string>;
+  reason?: string;
+}
+

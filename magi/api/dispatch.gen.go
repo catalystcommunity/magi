@@ -574,6 +574,17 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			}
 			return EncodeTask(resp)
 		},
+		"retry-release": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeRetryReleaseRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.RetryRelease(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeTask(resp)
+		},
 		"query-knowledge": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeQueryKnowledgeRequest(b)
 			if err != nil {

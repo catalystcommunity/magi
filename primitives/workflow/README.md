@@ -17,6 +17,7 @@ Contract: `contracts/workflow.csil`, service `WorkflowService`.
 | `claim`, `heartbeat`, `progress`, `complete` | `workflow:worker` or `workflow:admin` | Claim takes a task from a queue and waits up to `wait_ms` (maximum 30 seconds). The lease is `lease_ms` (default 60 seconds). Complete with `exclusive` (`key=value`, and the outputs set that var) is refused (409) when a different active run of the definition has that var value. The service checks one such completion for each pair at a time. |
 | `decide` | The owner, a decider of the step, or `workflow:decide`, `workflow:act-as`, `workflow:admin` | Decides a waiting human step. The comment goes into `vars` as `<step>.comment`. |
 | `cancel` | The owner, or `workflow:act-as`, `workflow:admin` | Cancels the run and closes its queue tasks. |
+| `reopen` | `workflow:act-as`, `workflow:admin` | Starts a run that succeeded or failed again at `step`. The run moves to the newest revision of its definition, which must have the step. `vars` merge into the run vars first; a start variable or a `workflow.` variable cannot change. `reason` becomes the first progress note of the step. A run that did not end, or a cancelled run, is refused (409). |
 
 Step rules:
 

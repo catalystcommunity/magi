@@ -722,3 +722,37 @@ class CancelRequest:
         return cls.from_dict(json.loads(json_str))
 
 
+@dataclass
+class ReopenRequest:
+    id: str
+    step: str
+    vars: Optional[Dict[str, str]] = None
+    reason: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'id') and self.id is not None:
+            result['id'] = self.id
+        if hasattr(self, 'step') and self.step is not None:
+            result['step'] = self.step
+        if hasattr(self, 'vars') and self.vars is not None:
+            result['vars'] = self.vars
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ReopenRequest':
+        """Create instance from dictionary."""
+        return cls(id=data.get('id'), step=data.get('step'), vars=data.get('vars'), reason=data.get('reason'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ReopenRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+

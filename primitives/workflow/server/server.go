@@ -577,3 +577,52 @@ func (s *Service) Cancel(ctx context.Context, req api.CancelRequest) (api.Run, e
 	s.flush(ctx, tasks)
 	return r, nil
 }
+
+// Reopen starts an ended run again at a step. The newest revision of the
+// definition is the one that has the steps of a retry: a run that ended
+// before that revision existed must still be able to use them.
+func (s *Service) Reopen(ctx context.Context, req api.ReopenRequest) (api.Run, error) {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return api.Run{}, err
+	}
+	if !actAs(p) {
+		return api.Run{}, rpc.Denied("scope %s required to reopen a run", ScopeActAs)
+	}
+	if req.Step == "" {
+		return api.Run{}, rpc.Invalid("step is required")
+	}
+	var tasks []store.Task
+	r, _, err := s.Store.UpdateRun(ctx, req.Id, func(tx *store.RunTx, r *api.Run) error {
+		if r.Status != RunSucceeded && r.Status != RunFailed {
+			return rpc.Conflict("run is %s: only a run that succeeded or failed can be reopened", r.Status)
+		}
+		if k := protectedOutput(r.Vars, req.Vars); k != "" {
+			return rpc.Invalid("variable %q is a variable that the run started with, or of the workflow service", k)
+		}
+		def, err := s.Store.GetDefinition(ctx, r.Definition, 0)
+		if err != nil {
+			return storeErr(err, "definition "+r.Definition)
+		}
+		if findStep(&def, req.Step) == nil {
+			return rpc.Invalid("definition %s (revision %d) has no step %q", def.Name, def.Revision, req.Step)
+		}
+		ts := now()
+		r.Revision, r.Error = def.Revision, nil
+		maps.Copy(r.Vars, req.Vars)
+		nt := enter(r, &def, req.Step, 1, ts)
+		if cur := current(r); cur != nil && req.Reason != nil && *req.Reason != "" {
+			cur.Progress = append(cur.Progress, api.Progress{AtMs: ts, Note: *req.Reason})
+		}
+		if nt != nil {
+			tasks = append(tasks, *nt)
+			tx.Put(*nt)
+		}
+		return nil
+	})
+	if err != nil {
+		return r, storeErr(err, "run "+req.Id)
+	}
+	s.flush(ctx, tasks)
+	return r, nil
+}

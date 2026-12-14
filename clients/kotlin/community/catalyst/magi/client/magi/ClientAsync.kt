@@ -151,6 +151,9 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun cancelTask(request: CancelTaskRequest): Task {
         return decode<Task>(transport.call("MagiService", "cancel-task", encode(request)))
     }
+    suspend fun retryRelease(request: RetryReleaseRequest): Task {
+        return decode<Task>(transport.call("MagiService", "retry-release", encode(request)))
+    }
     suspend fun queryKnowledge(request: QueryKnowledgeRequest): QueryKnowledgeResponse {
         return decode<QueryKnowledgeResponse>(transport.call("MagiService", "query-knowledge", encode(request)))
     }

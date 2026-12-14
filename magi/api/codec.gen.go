@@ -6993,6 +6993,48 @@ func DecodeCancelTaskRequest(csilData []byte) (CancelTaskRequest, error) {
 	return csilDecCancelTaskRequest(csilRoot)
 }
 
+// csilEncRetryReleaseRequest builds the canonical CBOR value tree for a RetryReleaseRequest.
+func csilEncRetryReleaseRequest(csilV RetryReleaseRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("task"), cborText(csilV.Task)})
+	return csilEntries, nil
+}
+
+// csilDecRetryReleaseRequest reconstructs a RetryReleaseRequest from a decoded CBOR value tree.
+func csilDecRetryReleaseRequest(csilRoot cborValue) (RetryReleaseRequest, error) {
+	var csilOut RetryReleaseRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "task")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Task = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeRetryReleaseRequest encodes a RetryReleaseRequest to canonical CSIL CBOR bytes.
+func EncodeRetryReleaseRequest(csilV RetryReleaseRequest) ([]byte, error) {
+	return cborEncodeE(csilEncRetryReleaseRequest(csilV, 0))
+}
+
+// DecodeRetryReleaseRequest decodes canonical CSIL CBOR bytes into a RetryReleaseRequest.
+func DecodeRetryReleaseRequest(csilData []byte) (RetryReleaseRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero RetryReleaseRequest
+		return csilZero, csilErr
+	}
+	return csilDecRetryReleaseRequest(csilRoot)
+}
+
 // csilEncKnowledgeFact builds the canonical CBOR value tree for a KnowledgeFact.
 func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

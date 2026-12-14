@@ -89,32 +89,8 @@ func (r *Runner) prepare(ctx context.Context, a magiapi.RunnerAssignment, st mag
 	if r.Boxes.Exists(env) { // an earlier attempt
 		r.removeBox(env)
 	}
-	proxy, err := r.egressProxy(ctx, st)
-	if err != nil {
+	if err := r.startEnv(ctx, st, env); err != nil {
 		return Result{}, err
-	}
-	b := make([]byte, 24)
-	rand.Read(b)
-	if err := r.startBox(env, hex.EncodeToString(b), proxy); err != nil {
-		return Result{}, err
-	}
-	if _, err := r.Boxes.Wait(env, r.Boxes.StartTimeout()); err != nil {
-		return Result{}, err
-	}
-	if r.Boxes.Cfg.VM != nil && r.Boxes.Cfg.VM.Template != "" {
-		if proxy != nil {
-			r.note(ctx, st, "The environment is a macOS VM with no network card; tools reach the egress proxy at "+sandbox.ProxyAddr+".")
-		} else {
-			r.note(ctx, st, "The environment is a macOS VM with no network (no egress proxy).")
-		}
-	} else if r.Boxes.Cfg.VM != nil && proxy != nil {
-		r.note(ctx, st, "The environment is a VM with no network card; each TCP connection goes through the egress proxy.")
-	} else if r.Boxes.Cfg.VM != nil {
-		r.note(ctx, st, "The environment is a VM with no network (no egress proxy).")
-	} else if proxy != nil {
-		r.note(ctx, st, "The environment has no network; its traffic goes through the egress proxy.")
-	} else {
-		r.note(ctx, st, "The environment uses the network of the runner machine (no egress proxy).")
 	}
 	bundle, err := r.Source.Bundle(sourceCtx(ctx), sourceapi.BundleRequest{Repo: name, Refs: []string{repo.DefaultBranch}})
 	if err != nil {
@@ -159,6 +135,39 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, shellQuote(r.Cfg.Author.Name), 
 		"environment": env, "workdir": w + "/repo", "branch": branch, "base_commit": strings.TrimSpace(string(res.Stdout)),
 		"default_branch": repo.DefaultBranch,
 	}}, nil
+}
+
+// startEnv starts the environment env of a task, waits until it is
+// ready, and tells how it reaches the network.
+func (r *Runner) startEnv(ctx context.Context, st magiapi.RunnerStep, env string) error {
+	proxy, err := r.egressProxy(ctx, st)
+	if err != nil {
+		return err
+	}
+	b := make([]byte, 24)
+	rand.Read(b)
+	if err := r.startBox(env, hex.EncodeToString(b), proxy); err != nil {
+		return err
+	}
+	if _, err := r.Boxes.Wait(env, r.Boxes.StartTimeout()); err != nil {
+		return err
+	}
+	if r.Boxes.Cfg.VM != nil && r.Boxes.Cfg.VM.Template != "" {
+		if proxy != nil {
+			r.note(ctx, st, "The environment is a macOS VM with no network card; tools reach the egress proxy at "+sandbox.ProxyAddr+".")
+		} else {
+			r.note(ctx, st, "The environment is a macOS VM with no network (no egress proxy).")
+		}
+	} else if r.Boxes.Cfg.VM != nil && proxy != nil {
+		r.note(ctx, st, "The environment is a VM with no network card; each TCP connection goes through the egress proxy.")
+	} else if r.Boxes.Cfg.VM != nil {
+		r.note(ctx, st, "The environment is a VM with no network (no egress proxy).")
+	} else if proxy != nil {
+		r.note(ctx, st, "The environment has no network; its traffic goes through the egress proxy.")
+	} else {
+		r.note(ctx, st, "The environment uses the network of the runner machine (no egress proxy).")
+	}
+	return nil
 }
 
 // question is true for a step of an investigation: the apprentice answers
@@ -1195,6 +1204,7 @@ func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, e
 	failed := func(what, why string) *Result {
 		r.report(ctx, st, "normal", "Release failed", what+" "+nothing)
 		out["release.output"] = tail(why, 4000)
+		out["release.cause"] = strings.ToLower(what[:1]) + what[1:]
 		out["task.result"] = "build-failed"
 		return &Result{Outcome: "build-failed", Outputs: out}
 	}

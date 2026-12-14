@@ -211,6 +211,10 @@ class MagiAsyncClient:
         """cancel-task"""
         return Task.from_cbor(await self._transport.call("MagiService", "cancel-task", req.to_cbor()))
 
+    async def retry_release(self, req: RetryReleaseRequest) -> Task:
+        """retry-release"""
+        return Task.from_cbor(await self._transport.call("MagiService", "retry-release", req.to_cbor()))
+
     async def query_knowledge(self, req: QueryKnowledgeRequest) -> QueryKnowledgeResponse:
         """query-knowledge"""
         return QueryKnowledgeResponse.from_cbor(await self._transport.call("MagiService", "query-knowledge", req.to_cbor()))

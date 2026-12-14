@@ -2495,6 +2495,22 @@ export function toCancelTaskRequestCbor(v) {
 export function fromCancelTaskRequestCbor(bytes) {
     return fromCancelTaskRequestCborValue(decode(bytes));
 }
+export function toRetryReleaseRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("task", v.task);
+    return csilMap;
+}
+export function fromRetryReleaseRequestCborValue(value) {
+    return {
+        task: asString(requireKey(value, "task")),
+    };
+}
+export function toRetryReleaseRequestCbor(v) {
+    return encodeValue(toRetryReleaseRequestCborValue(v));
+}
+export function fromRetryReleaseRequestCbor(bytes) {
+    return fromRetryReleaseRequestCborValue(decode(bytes));
+}
 export function toKnowledgeFactCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);

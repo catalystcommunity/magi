@@ -2643,6 +2643,25 @@ fun cancelTaskRequestFromCborValue(cbor: CborValue): CancelTaskRequest {
 /** Decode CSIL CBOR bytes into a CancelTaskRequest. */
 fun cancelTaskRequestFromCbor(bytes: ByteArray): CancelTaskRequest = cancelTaskRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a RetryReleaseRequest (deep, canonical key order). */
+fun RetryReleaseRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("task") to CborValue.CText(this.task))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a RetryReleaseRequest to canonical CSIL CBOR bytes. */
+fun RetryReleaseRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a RetryReleaseRequest from a decoded CBOR value tree. */
+fun retryReleaseRequestFromCborValue(cbor: CborValue): RetryReleaseRequest {
+    val task = CsilCbor.asText(CsilCbor.require(cbor, "task"))
+    return RetryReleaseRequest(task = task)
+}
+
+/** Decode CSIL CBOR bytes into a RetryReleaseRequest. */
+fun retryReleaseRequestFromCbor(bytes: ByteArray): RetryReleaseRequest = retryReleaseRequestFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a KnowledgeFact (deep, canonical key order). */
 fun KnowledgeFact.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -6383,6 +6402,7 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is TaskOutput -> value.toCborValue()
     is DecideRequest -> value.toCborValue()
     is CancelTaskRequest -> value.toCborValue()
+    is RetryReleaseRequest -> value.toCborValue()
     is KnowledgeFact -> value.toCborValue()
     is KnowledgeItem -> value.toCborValue()
     is KnowledgeRecord -> value.toCborValue()
@@ -6630,6 +6650,7 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     TaskOutput::class -> taskOutputFromCborValue(cbor)
     DecideRequest::class -> decideRequestFromCborValue(cbor)
     CancelTaskRequest::class -> cancelTaskRequestFromCborValue(cbor)
+    RetryReleaseRequest::class -> retryReleaseRequestFromCborValue(cbor)
     KnowledgeFact::class -> knowledgeFactFromCborValue(cbor)
     KnowledgeItem::class -> knowledgeItemFromCborValue(cbor)
     KnowledgeRecord::class -> knowledgeRecordFromCborValue(cbor)
