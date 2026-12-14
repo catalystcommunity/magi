@@ -285,6 +285,27 @@ func TestWorkStepCostOutputs(t *testing.T) {
 	}
 }
 
+// The work step gives the apprentice the model var with the cost limit of
+// StartTask (magi/compose, TestStartTaskCostLimit). A round that stops at
+// the limit goes to the checks with its work, and its note tells the cost.
+func TestWorkStepCostLimit(t *testing.T) {
+	model := `{"name": "gemini-4-neon", "max_cost_usd": 2}`
+	res, notes, args := workStepResult(t, `{"status": "cost_limit", "outcome": "done",
+		"summary": "Stopped: cost limit: 1.99 of 2.00 dollars.", "steps": 30, "tool_calls": 41,
+		"usage": {"prompt_tokens": 600000, "completion_tokens": 9000, "cached_tokens": 400000, "cost": 1.994}}`,
+		map[string]string{"model": model})
+	if !strings.Contains(args+"\n", "--model\n"+model+"\n") {
+		t.Errorf("arguments = %q", args)
+	}
+	if res.Outcome != "done" || res.Outputs["apprentice.status"] != "cost_limit" || res.Outputs["apprentice.cost_usd"] != "1.994" {
+		t.Errorf("result = %+v", res)
+	}
+	if !hasNote(notes, "apprentice cost_limit after 30 steps, 41 tool calls, 600k prompt tokens (400k cached), 9k completion tokens "+
+		"(cost $1.994): Stopped: cost limit: 1.99 of 2.00 dollars.") {
+		t.Errorf("no note with the cost: %q", notes)
+	}
+}
+
 // A provider that reports no cost leaves the cost output and the cost in the
 // note out. The tokens stay.
 func TestWorkStepWithoutCost(t *testing.T) {

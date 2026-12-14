@@ -70,6 +70,38 @@ func TestStartTaskModel(t *testing.T) {
 	}
 }
 
+// The cost limit of a model choice goes through the HTTP transport into the
+// var "model" of the run, which the work step gives the apprentice
+// (magi/runner, TestWorkStepCostLimit). A limit that is not a number of
+// dollars above 0 is invalid.
+func TestStartTaskCostLimit(t *testing.T) {
+	_, wf, mc, iss := startTaskSystem(t)
+	op := startTaskCtx(t, iss, "user:op@example.local", authn.KindUser, ScopeOperate)
+	model := `{"name": "gemini-4-neon", "max_cost_usd": 2}`
+	if _, err := mc.StartTask(op, magiapi.StartTaskRequest{Kind: CodeChange, Instructions: "A change.", Model: ptr(model)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := wf.last().Vars["model"]; got != model {
+		t.Fatalf("model var = %q, want %q", got, model)
+	}
+	count := func() int {
+		wf.mu.Lock()
+		defer wf.mu.Unlock()
+		return len(wf.start)
+	}
+	starts := count()
+	for _, bad := range []string{`{"name": "gemini-4-neon", "max_cost_usd": 0}`, `{"name": "gemini-4-neon", "max_cost_usd": -1}`,
+		`{"name": "gemini-4-neon", "max_cost_usd": "2"}`, `{"name": "gemini-4-neon", "max_cost_usd": null}`} {
+		_, err := mc.StartTask(op, magiapi.StartTaskRequest{Kind: CodeChange, Instructions: "A change.", Model: ptr(bad)})
+		if rpc.CodeOf(err) != 400 || !strings.Contains(err.Error(), "max_cost_usd must be a number of dollars above 0") {
+			t.Fatalf("model %s: %v, want invalid", bad, err)
+		}
+	}
+	if count() != starts {
+		t.Fatalf("an invalid cost limit started a run")
+	}
+}
+
 // The base field of StartTask needs an operator, must be a commit, and an
 // operator sets the var "base" of the run.
 func TestStartTaskBase(t *testing.T) {

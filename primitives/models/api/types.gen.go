@@ -15,11 +15,12 @@ type Endpoint struct {
 
 // Cost represents a structured data type
 type Cost struct {
-	InputPerMtok       uint64  `json:"input_per_mtok" yaml:"input_per_mtok"`
-	OutputPerMtok      uint64  `json:"output_per_mtok" yaml:"output_per_mtok"`
-	CachedInputPerMtok *uint64 `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
-	AsOfMs             *uint64 `json:"as_of_ms,omitempty" yaml:"as_of_ms,omitempty"`
-	Source             *string `json:"source,omitempty" yaml:"source,omitempty"`
+	InputPerMtok       uint64   `json:"input_per_mtok" yaml:"input_per_mtok"`
+	OutputPerMtok      uint64   `json:"output_per_mtok" yaml:"output_per_mtok"`
+	CachedInputPerMtok *uint64  `json:"cached_input_per_mtok,omitempty" yaml:"cached_input_per_mtok,omitempty"`
+	AsOfMs             *uint64  `json:"as_of_ms,omitempty" yaml:"as_of_ms,omitempty"`
+	Source             *string  `json:"source,omitempty" yaml:"source,omitempty"`
+	MaxRunUsd          *float64 `json:"max_run_usd,omitempty" yaml:"max_run_usd,omitempty"`
 }
 
 // FileRef represents a structured data type

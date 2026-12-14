@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import diffgate, testgate
-from .config import Limits
+from .config import Limits, Price
 from .guards import EDIT_TOOLS, Guards
 from .supervisor import Supervisor
 from .model import Model, ModelError, Reply
@@ -101,6 +101,9 @@ REASONING_FULL_CHARS = 800
 BUDGET_NOTE = ("Budget: {calls} of {max_calls} model calls are left (and {seconds} seconds of the "
                "time limit). Finish the work that is necessary, run the check, and call finish "
                "with a summary. Do not start new improvements.")
+# The start of the budget note at 80 % of the cost limit. The rest is the
+# budget note of the mode of the run.
+COST_NOTE = "Cost: {spent:.2f} of {limit:.2f} dollars of the cost limit are used. "
 LAST_CALL = ("The task stopped at a limit. Write the finish summary now: what changed, how it was "
              "verified, and what is left undone. This reply is the summary; there are no tools.")
 SELF_REVIEW = ("Review your change before you finish, as a strict reviewer of this repository. "
@@ -162,7 +165,7 @@ class Task:
 
 @dataclass
 class Result:
-    # finished, stalled, step_limit, time_limit, stopped, loop, no_progress,
+    # finished, stalled, step_limit, time_limit, cost_limit, stopped, loop, no_progress,
     # blocked_provider (no money or quota left), model_unavailable,
     # supervisor_stop, escalated (the supervisor ended the run), error
     status: str
@@ -193,14 +196,32 @@ def model_wait_recorder(tr: Transcript, on_progress: Callable[[str], None] | Non
     return on_wait
 
 
-def add_usage(usage: dict, reply: Reply) -> None:
-    """Add the usage of one answer to the totals of a task. A provider can
-    leave a field out, so each one counts as 0."""
+def call_cost(reply: Reply, price: Price | None) -> float:
+    """The dollars of one answer. A paid model of the catalog costs its
+    tokens at the catalog price: an endpoint such as Gemini tells no cost.
+    Any other model costs what the provider tells, or 0."""
+    u = reply.usage
+    if price is None or not price.paid():
+        return float(u.get("cost") or 0.0)
+    prompt = int(u.get("prompt_tokens") or 0)
+    cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+    # A provider can leave the thinking tokens out of completion_tokens and
+    # count them only in total_tokens. They cost as output.
+    completion = max(int(u.get("completion_tokens") or 0), int(u.get("total_tokens") or 0) - prompt)
+    return price.dollars(prompt, cached, completion)
+
+
+def add_usage(usage: dict, reply: Reply, price: Price | None = None) -> float:
+    """Add the usage of one answer to the totals of a task, and return the
+    cost of the answer. A provider can leave a field out, so each one counts
+    as 0."""
     for k in ("prompt_tokens", "completion_tokens"):
         usage[k] += int(reply.usage.get(k) or 0)
     details = reply.usage.get("prompt_tokens_details") or {}
     usage["cached_tokens"] += int(details.get("cached_tokens") or 0)
-    usage["cost"] += float(reply.usage.get("cost") or 0.0)
+    cost = call_cost(reply, price)
+    usage["cost"] += cost
+    return cost
 
 
 def reasoning_fields(reasoning: str) -> dict:
@@ -217,6 +238,13 @@ def reasoning_fields(reasoning: str) -> dict:
             "reasoning_tail": reasoning[-REASONING_TAIL_CHARS:]}
 
 
+def budget_line(limits: Limits) -> str:
+    """The budget of the first message: the model calls, the time, and the
+    dollars when the run has a cost limit."""
+    cost = f", {limits.max_cost_usd:.2f} dollars" if limits.max_cost_usd > 0 else ""
+    return f"Budget: {limits.max_steps} model calls, {limits.max_seconds} seconds{cost}."
+
+
 def build_prompt(task: Task, limits: Limits) -> list[dict]:
     user = []
     if task.title:
@@ -226,7 +254,7 @@ def build_prompt(task: Task, limits: Limits) -> list[dict]:
                     + task.project_instructions)
     if task.mode == QUESTION:
         user += [f"Question:\n{task.instructions.strip()}", f"Work directory: {task.workdir}",
-                 f"Budget: {limits.max_steps} model calls, {limits.max_seconds} seconds."]
+                 budget_line(limits)]
         if task.repository:
             user.append(f"Repository:\n{task.repository}")
         return [{"role": "system", "content": QUESTION_PROMPT.format(workdir=task.workdir)},
@@ -235,7 +263,7 @@ def build_prompt(task: Task, limits: Limits) -> list[dict]:
         user.append("Lessons from earlier code reviews of this repository. Follow them:\n"
                     + task.lessons.strip())
     user += [f"Task instructions:\n{task.instructions.strip()}", f"Work directory: {task.workdir}",
-             f"Budget: {limits.max_steps} model calls, {limits.max_seconds} seconds."]
+             budget_line(limits)]
     if task.repository:
         user.append(f"Repository:\n{task.repository}")
     if task.check_command:
@@ -606,8 +634,12 @@ class Apprentice:
                  on_progress: Callable[[str], None] | None = None,
                  supervisor: Supervisor | None = None,
                  clock: Callable[[], float] = time.monotonic,
-                 reviewer: Callable[[Tools, Task], dict] | None = None):
+                 reviewer: Callable[[Tools, Task], dict] | None = None,
+                 price: Price | None = None):
         self.model = model
+        # The catalog cost of the model: it counts the dollars of each call
+        # for limits.max_cost_usd.
+        self.price = price
         self.tools = tools
         self.limits = limits
         self.transcript = transcript
@@ -652,6 +684,7 @@ class Apprentice:
         self._noted_eighty = False
         self._noted_steps = False
         self._noted_time = False
+        self._noted_cost = False
         self._reviewed = False
         self._gate_rejects = 0
         self._hints_noted: set[str] = set()
@@ -704,7 +737,7 @@ class Apprentice:
                 return done("time_limit", self._last_call(ctx, res.steps, summary, usage))
             if self.should_stop and (why := self.should_stop()):
                 return done("stopped", f"Stopped: {why}")
-            self._budget_note(ctx, res.steps, start)
+            self._budget_note(ctx, res.steps, start, usage)
             trigger = None
             if (g := guards.step()) is not None:
                 tr.record("guard", rule=g.reason, note=g.note, stop=g.stop)
@@ -725,6 +758,15 @@ class Apprentice:
                 if (g := guards.compaction()) is not None:
                     tr.record("guard", rule=g.reason, note=g.note, stop=g.stop)
                     ctx.messages.append({"role": "user", "content": g.note})
+            # After the compaction: the estimate counts the context that the
+            # call sends.
+            if (why := self._cost_stop(ctx, usage)) is not None:
+                tr.record("cost_limit", step=res.steps, cost_usd=usage["cost"], max_cost_usd=lim.max_cost_usd,
+                          est_tokens=ctx.tokens())
+                summary = self._last_call(ctx, res.steps, f"Stopped: {why}.", usage)
+                if why not in summary:
+                    summary += f"\n\nStopped: {why}."
+                return done("cost_limit", summary)
 
             res.steps += 1
             msgs = ctx.wire()
@@ -742,10 +784,10 @@ class Apprentice:
                 status = {"budget": "blocked_provider", "unavailable": "model_unavailable"}.get(e.kind, "error")
                 return done(status, "The model call failed.", str(e))
             sent = len(ctx.messages)
-            add_usage(usage, reply)
+            cost = add_usage(usage, reply, self.price)
             tr.record("model_response", step=res.steps, duration_ms=int((time.monotonic() - t0) * 1000),
                       content=reply.content, finish_reason=reply.finish_reason,
-                      tool_calls=[vars(c) for c in reply.tool_calls], usage=reply.usage,
+                      tool_calls=[vars(c) for c in reply.tool_calls], usage=reply.usage, cost_usd=cost,
                       timings=reply.raw.get("timings"), **reasoning_fields(reply.reasoning))
             ctx.messages.append(reply.message())
 
@@ -864,7 +906,7 @@ class Apprentice:
             return f"The model's replies were cut while it was thinking ({thinking_cuts} times)"
         return reply.content.strip() or "The model stopped calling tools."
 
-    def _budget_note(self, ctx: Context, steps: int, start: float) -> None:
+    def _budget_note(self, ctx: Context, steps: int, start: float, usage: dict) -> None:
         """Tell the model once at 80% of each limit, and again when 5 steps are
         left, so that it ends with a summary instead of a hard stop. The two
         step notes are independent: with a small step limit, 5 steps are left
@@ -881,10 +923,26 @@ class Apprentice:
             self._noted_eighty = due = True
         if not self._noted_time and elapsed >= lim.max_seconds * 0.8:
             self._noted_time = due = True
+        if lim.max_cost_usd > 0 and not self._noted_cost and usage["cost"] >= lim.max_cost_usd * 0.8:
+            self._noted_cost = due = True
+            note = COST_NOTE.format(spent=usage["cost"], limit=lim.max_cost_usd) + note
         # Two limits can come due before the same call: the text is the same,
         # so the model gets it one time.
         if due:
             self._send_note(ctx, note)
+
+    def _cost_stop(self, ctx: Context, usage: dict) -> str | None:
+        """The reason to stop before the next model call, when the estimate
+        of the call takes the cost of the run over limits.max_cost_usd; else
+        None. The estimate counts the tokens of the context as input at the
+        full input price: the provider does not promise a cache hit."""
+        limit = self.limits.max_cost_usd
+        if limit <= 0:
+            return None
+        estimate = self.price.dollars(ctx.tokens(), 0, 0) if self.price else 0.0
+        if usage["cost"] + estimate <= limit:
+            return None
+        return f"cost limit: {usage['cost']:.2f} of {limit:.2f} dollars"
 
     def _send_note(self, ctx: Context, text: str) -> None:
         ctx.messages.append({"role": "user", "content": text})
@@ -892,22 +950,27 @@ class Apprentice:
 
     def _last_call(self, ctx: Context, steps: int, summary: str, usage: dict) -> str:
         """One model call without tools, so that a task stopped at a limit
-        still ends with a summary. The status stays step_limit or time_limit."""
+        still ends with a summary. The status stays step_limit or time_limit.
+        A call that would pass the cost limit does not go out: the summary
+        stays."""
         last = self._text("last")
         ctx.messages.append({"role": "user", "content": last})
         if ctx.tokens() > self.limits.context_tokens:
             self.transcript.record("compaction", removed_chars=ctx.compact(),
                                    est_tokens=ctx.tokens())
+        if (why := self._cost_stop(ctx, usage)) is not None:
+            self.transcript.record("last_call", note=last, skipped=why)
+            return summary
         self.transcript.record("last_call", note=last)
         try:
             reply = self.model.complete(ctx.wire(), [])
         except ModelError as e:
             self.transcript.record("model_error", step=steps, error=str(e), last_call=True)
             return summary
-        add_usage(usage, reply)
+        cost = add_usage(usage, reply, self.price)
         self.transcript.record("model_response", step=steps, content=reply.content,
                                finish_reason=reply.finish_reason, tool_calls=[], usage=reply.usage,
-                               last_call=True, **reasoning_fields(reply.reasoning))
+                               cost_usd=cost, last_call=True, **reasoning_fields(reply.reasoning))
         # The call has no tools, but a model can write a finish call as text,
         # and the parser makes a tool call of it. Its summary is the answer.
         text = reply.content.strip()

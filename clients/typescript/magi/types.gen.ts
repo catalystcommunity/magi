@@ -779,8 +779,9 @@ export interface StartTaskRequest {
   /**
    * The model of the code change: a JSON object for the apprentice
    * ({"name": <catalog model name>, and optional "max_tokens",
-   * "max_steps", "context_tokens", "temperature"}). Only an operator
-   * can set it.
+   * "max_steps", "context_tokens", "temperature", "max_cost_usd"}).
+   * max_cost_usd: the most dollars of the model calls of one work round,
+   * a number above 0. Only an operator can set it.
    */
   model?: string;
   /**

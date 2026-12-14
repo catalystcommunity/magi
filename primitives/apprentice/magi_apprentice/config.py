@@ -21,6 +21,28 @@ def _float(name: str, default: float | None) -> float | None:
 
 
 @dataclass
+class Price:
+    """The cost of a model in the catalog of Magi, in micro-dollars for each
+    million tokens (contracts/models.csil, Cost). With no cached price,
+    cached input costs as much as other input."""
+    input_per_mtok: int = 0
+    output_per_mtok: int = 0
+    cached_input_per_mtok: int | None = None
+
+    def paid(self) -> bool:
+        return self.input_per_mtok > 0 or self.output_per_mtok > 0
+
+    def dollars(self, prompt: int, cached: int, completion: int) -> float:
+        """The cost of one model call. prompt includes the cached tokens, as
+        the usage of a Chat Completions answer gives them."""
+        cached = min(max(cached, 0), prompt)
+        cached_price = self.input_per_mtok if self.cached_input_per_mtok is None else self.cached_input_per_mtok
+        micro = ((prompt - cached) * self.input_per_mtok + cached * cached_price
+                 + completion * self.output_per_mtok)
+        return micro / 1e12
+
+
+@dataclass
 class ModelConfig:
     base_url: str = ""
     name: str = "magi-coder"
@@ -48,6 +70,9 @@ class ModelConfig:
     temperature: float | None = 0.2
     # Extra fields merged into each request body (for example top_p).
     extra: dict = field(default_factory=dict)
+    # The cost of the model from the catalog (the model endpoint of Magi);
+    # None when the endpoint tells none.
+    price: Price | None = None
 
     @classmethod
     def from_env(cls) -> "ModelConfig":
@@ -93,6 +118,7 @@ class Limits:
     spec_step: bool = True            # acceptance checks from the instructions before the work (spec.py)
     diff_gate: bool = True            # the rules on the diff at finish (diffgate.py)
     tester: bool = False              # tests from the task text, run before the review (tester.py)
+    max_cost_usd: float = 0.0         # dollars of model calls per task; 0: no limit
 
     @classmethod
     def from_env(cls) -> "Limits":

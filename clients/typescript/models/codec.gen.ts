@@ -506,6 +506,7 @@ export function toCostCborValue(v: Cost): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.source !== undefined) csilMap.set("source", v.source);
   if (v.asOfMs !== undefined) csilMap.set("as_of_ms", v.asOfMs);
+  if (v.maxRunUsd !== undefined) csilMap.set("max_run_usd", v.maxRunUsd);
   csilMap.set("input_per_mtok", v.inputPerMtok);
   csilMap.set("output_per_mtok", v.outputPerMtok);
   if (v.cachedInputPerMtok !== undefined) csilMap.set("cached_input_per_mtok", v.cachedInputPerMtok);
@@ -519,6 +520,7 @@ export function fromCostCborValue(value: CborValue): Cost {
     cachedInputPerMtok: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cached_input_per_mtok")),
     asOfMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "as_of_ms")),
     source: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "source")),
+    maxRunUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "max_run_usd")),
   };
 }
 

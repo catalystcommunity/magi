@@ -197,6 +197,18 @@ func TestPutModelEndpoint(t *testing.T) {
 	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "gemini-4-neon"}); err != nil || deref(g.Endpoint.ReasoningEffort) != "high" {
 		t.Fatalf("get reasoning effort: %+v %v", g, err)
 	}
+	// A paid model keeps the cost limit of a run.
+	hosted.Cost = api.Cost{InputPerMtok: 3000000, OutputPerMtok: 15000000, MaxRunUsd: ptr(2.5)}
+	if _, err := adm.PutModel(ctx, api.PutModelRequest{Model: hosted}); err != nil {
+		t.Fatalf("a model with a cost limit: %v", err)
+	}
+	if g, err := adm.GetModel(ctx, api.GetModelRequest{Name: "gemini-4-neon"}); err != nil || g.Cost.MaxRunUsd == nil || *g.Cost.MaxRunUsd != 2.5 {
+		t.Fatalf("get cost limit: %+v %v", g.Cost, err)
+	}
+	paid := func(limit float64) api.Model {
+		return api.Model{Name: "x", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "x"},
+			Cost: api.Cost{InputPerMtok: 1, OutputPerMtok: 1, MaxRunUsd: ptr(limit)}}
+	}
 	bad := []struct {
 		name string
 		m    api.Model
@@ -213,6 +225,8 @@ func TestPutModelEndpoint(t *testing.T) {
 		{"bad pin", api.Model{Name: "x", Endpoint: api.Endpoint{Model: "x"}, Inference: &api.Inference{Host: ptr("a b")}}, "inference host"},
 		{"bad reasoning effort", api.Model{Name: "x", Endpoint: api.Endpoint{BaseUrl: ptr("https://zen.example.local/v1"), Model: "x", ReasoningEffort: ptr("max")}},
 			"reasoning_effort"},
+		{"cost limit 0", paid(0), "max_run_usd must be a number of dollars above 0"},
+		{"negative cost limit", paid(-2), "max_run_usd must be a number of dollars above 0"},
 	}
 	for _, c := range bad {
 		_, err := adm.PutModel(ctx, api.PutModelRequest{Model: c.m})

@@ -127,6 +127,60 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("MERGE MET A CONFLICT", model.requests[0][1]["content"])
 
 
+class CostLimitTest(unittest.TestCase):
+    """The cost limit of the model var, with the price from the model
+    endpoint of Magi over HTTP, ends the round with its reason and its cost."""
+
+    def test_a_round_stops_at_the_cost_limit_and_tells_the_cost(self):
+        asked = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                asked.append(self.path)
+                body = json.dumps({"id": "gemini-4-neon", "cost": {"input_per_mtok": 1000000, "output_per_mtok": 0,
+                                                                   "max_run_usd": 50}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        # Each call costs 1 dollar: a million prompt tokens at 1 dollar.
+        dollar = {"prompt_tokens": 1_000_000, "completion_tokens": 0}
+        model = FakeModel([reply(call("write_file", path=f"f{i}", content="1"), usage=dollar) for i in range(5)])
+        s = FakeServices([assignment(environment="e", instructions="t",
+                                     model='{"name": "gemini-4-neon", "max_cost_usd": 2.0005}')])
+        try:
+            w = Worker(workflow=wf.WorkflowClient(s), execution=MemExecution(), artifacts=art.ArtifactClient(s),
+                       model_cfg=ModelConfig(base_url=f"http://127.0.0.1:{srv.server_port}/v1"),
+                       limits=Limits(self_review=False), model=model, lease_ms=3000, claim_wait_ms=1,
+                       check_command=None)
+            w.serve(max_tasks=1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(asked, ["/v1/models/gemini-4-neon"])
+        done = s.of("complete")[0]
+        self.assertEqual(done.outcome, "done")
+        self.assertEqual((done.outputs["apprentice.status"], done.outputs["apprentice.steps"]), ("cost_limit", "2"))
+        self.assertEqual(done.outputs["apprentice.summary"], "Stopped: cost limit: 2.00 of 2.00 dollars.")
+        self.assertEqual(done.outputs["apprentice.cost_usd"], "2.000")
+        notes = [p.note for p in s.of("progress")]
+        self.assertIn("apprentice cost_limit after 2 steps, 2 tool calls (cost $2.000): "
+                      "Stopped: cost limit: 2.00 of 2.00 dollars.", notes)
+
+    def test_a_round_with_no_cost_tells_none(self):
+        s = FakeServices([assignment(environment="e", instructions="t")])
+        worker(s, FakeModel([reply(call("finish", summary="s"))]), check_command=None).serve(max_tasks=1)
+        done = s.of("complete")[0]
+        self.assertNotIn("apprentice.cost_usd", done.outputs)
+        self.assertFalse([p.note for p in s.of("progress") if "cost" in p.note])
+
+
 class HttpTransportTest(unittest.TestCase):
     """The worker through the real HTTP transport and bearer token."""
 

@@ -6,9 +6,10 @@ import urllib.error
 
 from fakes import FakeModel, MemExecution, call, reply
 
+from magi_apprentice import guards
 from magi_apprentice.apprentice import (NO_EVIDENCE, QUESTION, QUESTION_TEXTS, SELF_REVIEW, Apprentice, Context, Task,
-                                        model_wait_recorder)
-from magi_apprentice.config import Limits, ModelConfig
+                                        call_cost, model_wait_recorder)
+from magi_apprentice.config import Limits, ModelConfig, Price
 from magi_apprentice.model import ChatModel, ModelError
 from magi_apprentice.tools import Tools, Workspace
 from magi_apprentice.transcript import Redactor, Transcript
@@ -602,6 +603,97 @@ class BudgetTest(unittest.TestCase):
         user = model.requests[0][1]["content"]
         self.assertIn("Budget: 12 model calls, 345 seconds.", user)
         self.assertLess(user.index("Work directory:"), user.index("Budget: 12 model calls"))
+
+
+class CostLimitTest(unittest.TestCase):
+    """The cost of the model calls from the catalog price, and the cost limit
+    of a run."""
+
+    # 1 dollar for each million input tokens: a call that reports a million
+    # prompt tokens costs 1 dollar. The estimate of the next call is the
+    # context, a few thousand tokens: some thousandths of a dollar.
+    PRICE = Price(input_per_mtok=1_000_000, output_per_mtok=0)
+    DOLLAR = {"prompt_tokens": 1_000_000, "completion_tokens": 0}
+
+    def edits(self, n):
+        return [reply(call("write_file", path=f"f{i}.py", content="x = 1\n"), usage=self.DOLLAR) for i in range(n)]
+
+    def test_a_run_stops_before_the_call_that_passes_the_limit(self):
+        # After two calls the run has spent 2 dollars. The limit is a little
+        # more, but the estimate of the third call takes the run over it.
+        lim = Limits(self_review=False, max_cost_usd=2.0005)
+        a, model, m, tr = apprentice(self.edits(5), limits=lim, price=self.PRICE)
+        r = a.run(Task("t"))
+        self.assertEqual(r.status, "cost_limit")
+        self.assertEqual(r.summary, "Stopped: cost limit: 2.00 of 2.00 dollars.")
+        self.assertEqual((r.steps, len(model.requests)), (2, 2))
+        self.assertLessEqual(r.usage["cost"], lim.max_cost_usd)
+        self.assertEqual(r.usage["cost"], 2.0)
+        # The work so far stays.
+        self.assertEqual(sorted(p for p in m.files if p.endswith(".py")), ["/work/repo/f0.py", "/work/repo/f1.py"])
+        stop = records(tr, "cost_limit")[0]
+        self.assertEqual((stop["cost_usd"], stop["max_cost_usd"]), (2.0, 2.0005))
+        self.assertGreater(stop["cost_usd"] + stop["est_tokens"] / 1e6, lim.max_cost_usd)
+        # The last call for the summary would pass the limit too: it does not go out.
+        self.assertEqual(records(tr, "last_call")[0]["skipped"], "cost limit: 2.00 of 2.00 dollars")
+        self.assertEqual([x["cost_usd"] for x in records(tr, "model_response")], [1.0, 1.0])
+        self.assertEqual(guards.outcome_of(r.status), "done")
+        # The first message tells the budget in dollars.
+        self.assertIn("Budget: 60 model calls, 1800 seconds, 2.00 dollars.", model.requests[0][1]["content"])
+
+    def test_the_limit_counts_each_run_of_one_object(self):
+        # The cost and the note of the cost limit are state of one run.
+        a, model, _, tr = apprentice(self.edits(4), limits=Limits(self_review=False, max_cost_usd=2.0005),
+                                     price=self.PRICE)
+        for _ in range(2):
+            r = a.run(Task("t"))
+            self.assertEqual((r.status, r.steps, r.usage["cost"]), ("cost_limit", 2, 2.0))
+        self.assertEqual(len(model.requests), 4)
+        self.assertEqual(len([n for n in records(tr, "budget_note") if n["note"].startswith("Cost:")]), 2)
+
+    def test_a_note_at_80_percent_of_the_limit(self):
+        script = self.edits(2) + [reply(call("finish", summary="done"), usage=self.DOLLAR)]
+        a, model, _, tr = apprentice(script, limits=Limits(self_review=False, max_cost_usd=2.5), price=self.PRICE)
+        r = a.run(Task("t"))
+        self.assertEqual(r.status, "finished")
+        note = "Cost: 2.00 of 2.50 dollars of the cost limit are used. Budget: 58 of 60 model calls are left"
+        self.assertTrue(model.requests[2][-1]["content"].startswith(note), model.requests[2][-1]["content"])
+        self.assertNotIn("Cost:", model.requests[1][-1]["content"])
+
+    def test_cached_tokens_cost_the_cached_price(self):
+        price = Price(input_per_mtok=1_000_000, output_per_mtok=10_000_000, cached_input_per_mtok=100_000)
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 400}}
+        a, _, _, tr = apprentice([reply(call("finish", summary="s"), usage=usage)],
+                                 limits=Limits(self_review=False), price=price)
+        r = a.run(Task("t"))
+        # 600 input tokens at 1 dollar, 400 cached at 0.1 dollar, 100 output
+        # tokens at 10 dollars for each million.
+        want = (600 * 1 + 400 * 0.1 + 100 * 10) / 1e6
+        self.assertAlmostEqual(r.usage["cost"], want, places=12)
+        self.assertAlmostEqual(records(tr, "model_response")[0]["cost_usd"], want, places=12)
+        self.assertEqual((r.usage["prompt_tokens"], r.usage["cached_tokens"]), (1000, 400))
+
+    def test_cost_of_one_answer(self):
+        price = Price(input_per_mtok=1_000_000, output_per_mtok=10_000_000)
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 400}}
+        # With no cached price, cached input costs the input price.
+        self.assertAlmostEqual(call_cost(reply(usage=usage), price), (1000 + 100 * 10) / 1e6, places=12)
+        # Thinking tokens that only total_tokens counts cost as output.
+        self.assertAlmostEqual(call_cost(reply(usage={**usage, "total_tokens": 1300}), price),
+                               (1000 + 300 * 10) / 1e6, places=12)
+        # A model with no cost in the catalog costs what the provider tells.
+        self.assertEqual(call_cost(reply(usage={**usage, "cost": 0.5}), None), 0.5)
+        self.assertEqual(call_cost(reply(usage={**usage, "cost": 0.5}), Price()), 0.5)
+
+    def test_a_model_with_no_cost_has_no_limit(self):
+        # The default limits: no cost limit. Calls that cost much go on.
+        a, model, _, tr = apprentice([reply(call("bash", command=f"true {i}"), usage={"prompt_tokens": 10, "cost": 100.0})
+                                      for i in range(5)] + [reply(call("finish", summary="s"))],
+                                     limits=Limits(self_review=False), price=Price())
+        r = a.run(Task("t"))
+        self.assertEqual((r.status, r.steps, r.usage["cost"]), ("finished", 6, 500.0))
+        self.assertFalse(records(tr, "cost_limit"))
+        self.assertNotIn("dollars", model.requests[0][1]["content"])
 
 
 class SelfReviewTest(unittest.TestCase):

@@ -53,6 +53,7 @@ class Cost:
     cached_input_per_mtok: Optional[int] = None
     as_of_ms: Optional[int] = None
     source: Optional[str] = None
+    max_run_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -66,12 +67,14 @@ class Cost:
             result['as_of_ms'] = self.as_of_ms
         if hasattr(self, 'source') and self.source is not None:
             result['source'] = self.source
+        if hasattr(self, 'max_run_usd') and self.max_run_usd is not None:
+            result['max_run_usd'] = self.max_run_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Cost':
         """Create instance from dictionary."""
-        return cls(input_per_mtok=data.get('input_per_mtok'), output_per_mtok=data.get('output_per_mtok'), cached_input_per_mtok=data.get('cached_input_per_mtok'), as_of_ms=data.get('as_of_ms'), source=data.get('source'))
+        return cls(input_per_mtok=data.get('input_per_mtok'), output_per_mtok=data.get('output_per_mtok'), cached_input_per_mtok=data.get('cached_input_per_mtok'), as_of_ms=data.get('as_of_ms'), source=data.get('source'), max_run_usd=data.get('max_run_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

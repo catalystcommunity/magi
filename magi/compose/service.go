@@ -58,6 +58,9 @@ func (m *Service) StartTask(ctx context.Context, req magiapi.StartTaskRequest) (
 		if err := m.S.isOperator(ctx); err != nil {
 			return magiapi.Task{}, err
 		}
+		if err := checkCostLimit(model); err != nil {
+			return magiapi.Task{}, err
+		}
 	}
 	base := deref(req.Base)
 	if base != "" {
@@ -77,6 +80,25 @@ func (m *Service) StartTask(ctx context.Context, req magiapi.StartTaskRequest) (
 		return magiapi.Task{}, err
 	}
 	return task(run), nil
+}
+
+// checkCostLimit refuses a model choice whose max_cost_usd is not a number
+// of dollars above 0. The apprentice refuses it too, but only in the work
+// step, after the environment and the plan.
+func checkCostLimit(model string) error {
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(model), &m) != nil {
+		return nil // a model name, or a value that the apprentice judges
+	}
+	raw, ok := m["max_cost_usd"]
+	if !ok {
+		return nil
+	}
+	var v float64
+	if json.Unmarshal(raw, &v) != nil || !(v > 0) {
+		return rpc.Invalid("model max_cost_usd must be a number of dollars above 0")
+	}
+	return nil
 }
 
 // origin is the message that asked for a task, if any.

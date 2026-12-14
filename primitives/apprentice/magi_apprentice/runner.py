@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -11,7 +12,7 @@ from typing import Any, Callable
 
 from ._clients import artifacts as art
 from .apprentice import Apprentice, Result, Steering, Task, model_wait_recorder
-from .config import Limits, ModelConfig
+from .config import Limits, ModelConfig, Price
 from .model import ChatModel, Model
 from .prereview import pre_review
 from .spec import acceptance_checks, has_checks, with_checks
@@ -72,16 +73,38 @@ def _positive(v: Any) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
 
 
+def _dollars(v: Any) -> float:
+    """A positive amount of dollars, or 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+        return 0.0
+    return float(v)
+
+
+def price_of(cost: Any) -> Price | None:
+    """The price of the `cost` answer of the model endpoint, or None when the
+    answer has none."""
+    if not isinstance(cost, dict):
+        return None
+    cached = cost.get("cached_input_per_mtok")
+    return Price(input_per_mtok=_positive(cost.get("input_per_mtok")),
+                 output_per_mtok=_positive(cost.get("output_per_mtok")),
+                 cached_input_per_mtok=cached if isinstance(cached, int) and not isinstance(cached, bool)
+                 and cached >= 0 else None)
+
+
 def apply_model_override(cfg: ModelConfig, limits: Limits, value: str | None,
                          endpoint_limits: Callable[[ModelConfig], dict] | None = None) -> tuple[ModelConfig, Limits]:
     """Apply a `model` assignment var. It is a model name, or JSON with name,
-    temperature, max_tokens, max_steps, max_seconds, context_tokens. The base
-    URL and key cannot change here, so task data cannot send the key to
-    another host.
+    temperature, max_tokens, max_steps, max_seconds, context_tokens,
+    max_cost_usd. The base URL and key cannot change here, so task data
+    cannot send the key to another host.
 
     endpoint_limits gives the limits of the model from the endpoint
     (fetch_limits). They set the context and the time of the run when the
-    var does not: the limits of a run fit the model that does the run."""
+    var does not: the limits of a run fit the model that does the run. The
+    cost of the model from the endpoint counts the dollars of the run. A
+    paid model gets the cost limit of the catalog (max_run_usd) when the var
+    has none; a model with no cost has no cost limit."""
     value = (value or "").strip()
     d: dict = {}
     if value.startswith("{"):
@@ -100,11 +123,19 @@ def apply_model_override(cfg: ModelConfig, limits: Limits, value: str | None,
         limits = replace(limits, max_seconds=int(d["max_seconds"]))
     if "context_tokens" in d:
         limits = replace(limits, context_tokens=int(d["context_tokens"]))
+    if "max_cost_usd" in d:
+        if not _dollars(d["max_cost_usd"]):
+            raise ValueError(f"max_cost_usd must be a number of dollars above 0, not {d['max_cost_usd']!r}")
+        limits = replace(limits, max_cost_usd=float(d["max_cost_usd"]))
     told = endpoint_limits(cfg) if endpoint_limits else {}
     if "context_tokens" not in d and _positive(told.get("context")):
         limits = replace(limits, context_tokens=int(told["context"] * CONTEXT_SHARE))
     if "max_seconds" not in d and _positive(told.get("work_seconds")):
         limits = replace(limits, max_seconds=told["work_seconds"])
+    if (price := price_of(told.get("cost"))) is not None:
+        cfg = replace(cfg, price=price)
+        if "max_cost_usd" not in d and price.paid() and (default := _dollars(told["cost"].get("max_run_usd"))):
+            limits = replace(limits, max_cost_usd=default)
     return cfg, limits
 
 
@@ -150,6 +181,7 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
     tr = Transcript(redactor, transcript_path)
     tr.record("config", model=model_cfg.name, base_url=model_cfg.base_url,
               max_tokens=model_cfg.max_tokens, temperature=model_cfg.temperature,
+              price=vars(model_cfg.price) if model_cfg.price else None,
               environment=environment, supervisor_model=supervisor_model, review_model=review_model)
     # The supervisor uses the route and the key of the worker, with its own
     # model name: another engine, so that its calls keep the worker's cache.
@@ -191,7 +223,7 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
     apprentice = Apprentice(worker_model,
                   Tools(Workspace(execution, environment, task.workdir, limits)),
                   limits, tr, steering=steering, should_stop=should_stop, on_progress=on_progress,
-                  supervisor=supervisor, reviewer=reviewer)
+                  supervisor=supervisor, reviewer=reviewer, price=model_cfg.price)
     if review_model:
         rm.alive = tester_model.alive = apprentice.alive
     try:
