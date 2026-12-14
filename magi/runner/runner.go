@@ -121,10 +121,13 @@ type Config struct {
 	// name (for example "vcsstar.example.local"). A repository whose
 	// upstream is on such a host has its pull requests there.
 	Forges map[string]Forge `json:"forges"`
-	// WorkLoops is the number of work steps that run at the same time
-	// (default 1). A work step of an outside worker does not use the GPU
-	// of the local models, so it need not wait for a work step of an eval.
-	WorkLoops int `json:"work_loops"`
+	// Loops is the number of claim loops of a step, by step name (default
+	// 1): the number of these steps that run at the same time. A work step
+	// of an outside worker does not use the GPU of the local models, so it
+	// need not wait for a work step of an eval. A check takes 20 to 40
+	// minutes of all cores; more check loops help only on a machine with
+	// free cores.
+	Loops map[string]int `json:"loops"`
 	// Author is the Git author of the commits that the runner makes.
 	Author struct {
 		Name  string `json:"name"`
@@ -260,6 +263,16 @@ func LoadConfig(path string) (Config, error) {
 	for _, name := range c.Apprentice.Workers {
 		if _, ok := c.Workers[name]; !ok {
 			return c, fmt.Errorf("%s: apprentice.workers names %q, which is not in workers", path, name)
+		}
+	}
+	for step, n := range c.Loops {
+		// A misspelt step would start no loop, and the runner would run one
+		// such step at a time with no sign of the error.
+		if !slices.Contains(Steps, step) {
+			return c, fmt.Errorf("%s: loops names %q, which is not a step of the runner", path, step)
+		}
+		if n < 1 {
+			return c, fmt.Errorf("%s: loops.%s is %d; the least is 1", path, step, n)
 		}
 	}
 	for _, ac := range agents {
@@ -587,11 +600,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	return end
 }
 
-// loopsOf is the number of claim loops of a step: one, or work_loops for
-// the work step.
+// loopsOf is the number of claim loops of a step: loops of the
+// configuration, or one.
 func (r *Runner) loopsOf(step string) int {
-	if step == "work" && r.Cfg.WorkLoops > 1 {
-		return r.Cfg.WorkLoops
+	if n := r.Cfg.Loops[step]; n > 1 {
+		return n
 	}
 	return 1
 }

@@ -1294,11 +1294,11 @@ func TestLoadConfigWorkers(t *testing.T) {
 	}
 }
 
-// work_loops gives more claim loops to the work step only: a work step of
+// loops.work gives more claim loops to the work step only: a work step of
 // an outside worker does not wait for a long work step of an eval.
 func TestWorkLoops(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "runner.json")
-	body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "work_loops": 2}`
+	body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "loops": {"work": 2}}`
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1310,9 +1310,44 @@ func TestWorkLoops(t *testing.T) {
 	if r.loopsOf("work") != 2 || r.loopsOf("check") != 1 || r.loopsOf("investigate") != 1 {
 		t.Errorf("loops: work %d, check %d", r.loopsOf("work"), r.loopsOf("check"))
 	}
-	r.Cfg.WorkLoops = 0
+	r.Cfg.Loops = nil
 	if r.loopsOf("work") != 1 {
 		t.Errorf("default work loops: %d", r.loopsOf("work"))
+	}
+}
+
+// loops.check gives the check step more claim loops, and the other steps
+// keep one. A step that the runner does not have, or a count below one, is
+// an error of the configuration.
+func TestCheckLoops(t *testing.T) {
+	write := func(loops string) string {
+		p := filepath.Join(t.TempDir(), "runner.json")
+		body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "loops": ` + loops + `}`
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	c, err := LoadConfig(write(`{"check": 2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: c}
+	if r.loopsOf("check") != 2 || r.loopsOf("work") != 1 || r.loopsOf("merge") != 1 {
+		t.Errorf("loops: check %d, work %d, merge %d", r.loopsOf("check"), r.loopsOf("work"), r.loopsOf("merge"))
+	}
+	c, err = LoadConfig(write(`{"check": 1}`))
+	if err != nil || (&Runner{Cfg: c}).loopsOf("check") != 1 {
+		t.Errorf("one check loop: %v", err)
+	}
+	for loops, want := range map[string]string{
+		`{"checks": 2}`: `loops names "checks", which is not a step of the runner`,
+		`{"check": 0}`:  "loops.check is 0; the least is 1",
+		`{"work": -1}`:  "loops.work is -1; the least is 1",
+	} {
+		if _, err := LoadConfig(write(loops)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("loops %s: error %v, want %q", loops, err, want)
+		}
 	}
 }
 
