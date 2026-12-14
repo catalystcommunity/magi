@@ -545,3 +545,44 @@ func TestRunnerStop(t *testing.T) {
 		t.Fatalf("other runner renewal: %v", err)
 	}
 }
+
+// MintCap gives each class of minted token its cap: 30 days for a machine
+// subject, 7 days for a strong scope, 365 days for the others. The
+// shortest cap that applies wins, and the reason names the class.
+func TestMintCap(t *testing.T) {
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		subject string
+		scopes  []string
+		ttl     time.Duration
+		ok      bool
+		why     string
+	}{
+		{"runner:x", []string{"magi:runner"}, 720 * time.Hour, true, "the machine subject runner:x"},
+		{"runner:x", []string{"magi:runner"}, 721 * time.Hour, false, "the machine subject runner:x"},
+		{"inference:y", []string{"inference:host"}, 720 * time.Hour, true, "the machine subject inference:y"},
+		{"inference:y", []string{"inference:host"}, 721 * time.Hour, false, "the machine subject inference:y"},
+		{"service:x", []string{"a", "magi:operate"}, 168 * time.Hour, true, `the strong scope "magi:operate"`},
+		{"service:x", []string{"a", "magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
+		{"user:a@example.local", []string{"x:admin"}, 168 * time.Hour, true, `the strong scope "x:admin"`},
+		{"service:x", []string{"x:admin"}, 169 * time.Hour, false, `the strong scope "x:admin"`},
+		{"service:x", []string{"*"}, 168 * time.Hour, true, `the strong scope "*"`},
+		{"service:x", []string{"*"}, 169 * time.Hour, false, `the strong scope "*"`},
+		{"service:x", []string{"magi:*"}, 169 * time.Hour, false, `the strong scope "magi:*"`},
+		{"inference:y", []string{"inference:host", "x:operate"}, 169 * time.Hour, false, `the strong scope "x:operate"`},
+		{"service:x", []string{"a"}, 8760 * time.Hour, true, "a minted token"},
+		{"service:x", []string{"a"}, 8761 * time.Hour, false, "a minted token"},
+		{"service:x", []string{"x:administer", "x:operator"}, 8760 * time.Hour, true, "a minted token"},
+	} {
+		limit, why := server.MintCap(c.subject, c.scopes)
+		if ok := c.ttl <= limit; ok != c.ok || !strings.Contains(why, c.why) {
+			t.Errorf("MintCap(%s, %v) = %s, %q; ttl %s ok %v, want %v, %q", c.subject, c.scopes, limit, why, c.ttl, ok, c.ok, c.why)
+		}
+	}
+	if got := server.CapDays(server.StrongScopeTTL); got != "7 days" {
+		t.Errorf("CapDays(StrongScopeTTL) = %q", got)
+	}
+	if server.MaxMintTTL != 365*day || server.MachineTokenTTL != 30*day {
+		t.Errorf("caps = %s, %s", server.MaxMintTTL, server.MachineTokenTTL)
+	}
+}

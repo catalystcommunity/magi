@@ -14,7 +14,7 @@ Contract: `contracts/identity.csil`, service `IdentityService`.
 | `poll-login` | none | Waits up to `wait_ms` (default 25 s, maximum 30 s). Status `pending`, `needs_code`, `complete`, `failed`, or `expired`. `needs_code`: the browser part is complete; poll again with `code`. The token comes once, on the first poll with the correct code. A wrong code fails the login. |
 | `who-am-i` | any | Subject, kind, scopes, and expiry of the caller |
 | `refresh` | user or machine | New token for the same subject. User: the login session must be active. The refresh is a use of the session: its end moves to the idle time after the refresh (`MAGI_SESSION_IDLE`, 24 hours by default). Machine (`inference:<name>`, `runner:<name>`): same scopes, 30 days; see "Machine tokens". |
-| `issue-service-token` | `identity:admin` | Token for `service:<name>` with the given scopes |
+| `issue-service-token` | `identity:admin` | Token for `service:<name>`, `runner:<name>`, or `inference:<name>` with the given scopes. The lifetime caps of `mint` apply (see "Bootstrap commands") |
 | `application` | any | Magi's LinkKeys application identity (`MAGI_APP_KEYS`) |
 | `begin-grant` | user, or `identity:act-as` with `owner` | Starts an act-as grant: the owner lets Magi act as them at an audience application. Give the `signed_scope_set` that the audience signed for Magi. Result: the consent `url` at the owner's home domain (15 minutes) |
 | `list-grants` | owner, or `identity:present` | The grants of the owner: audience, scopes, expiry, state (`active`, `expired`, `revoked`) |
@@ -133,17 +133,32 @@ sequence, so that no sign in fails:
 ```sh
 identity keygen --issuer magi --out key.json --public key.pub.json
 identity mint --key key.json --subject service:magi --scopes a,b --ttl 720h --out token.txt
-identity mint --key key.json --subject runner:NAME --scopes magi:runner --ttl 2160h --out runner.token
+identity mint --key key.json --subject runner:NAME --scopes magi:runner --ttl 720h --out runner.token
 identity app-keys generate --file app-keys.json --domain DOMAIN --user-id ACCOUNT_UUID --app-id magi --instance-id NAME
 identity app-keys enroll --file app-keys.json --linkkeys-runtime runtime.json [--tcp-addr HOST:4987]
 identity app-keys renew --file app-keys.json --linkkeys-runtime runtime.json
 identity credential-key --out credential-key.txt
 ```
 
-`mint` refuses a `--ttl` that is 0 or more than 365 days. This is the
-limit of `issue-service-token` too. `mint` refuses the scope `*` and each
-scope `x:*`, unless you give `--allow-wildcard`. A token with `x:*` has
-every scope of `x`, so `magi:*` is as strong as `*` for Magi.
+`mint` refuses a `--ttl` that is 0 or more than the cap of the token.
+`issue-service-token` has the same caps (`server.MintCap`). The shortest
+cap that applies is the cap:
+
+| Token | Cap |
+| --- | --- |
+| A strong scope: a scope that ends in `:admin` or `:operate`, or a scope with `*` | 7 days (`168h`) |
+| A machine subject: `runner:<name>` or `inference:<name>` | 30 days (`720h`) |
+| Other tokens | 365 days (`8760h`) |
+
+The error names the cap and its reason. There is no revocation list. A
+short lifetime and `stop-machine` limit the use of a leaked token. A
+machine renews its own token before the end (see "Machine tokens"). For
+other tokens, mint a new token before the end.
+
+`mint` refuses the scope `*` and each scope `x:*`, unless you give
+`--allow-wildcard`. A token with `x:*` has every scope of `x`, so
+`magi:*` is as strong as `*` for Magi. `--allow-wildcard` does not change
+the cap of 7 days.
 
 `app-keys enroll` uses the API key of the runtime file. That key must belong
 to the application account (the account of the RP). `generate` refuses to
@@ -155,8 +170,8 @@ An inference host (`inference:<name>`) and a runner (`runner:<name>`)
 renew their own tokens. Package `renew` keeps the token file valid: when
 2/3 of the life of the token has passed, it calls `refresh` with the
 current token and replaces the file (a new file, then a rename). A minted
-token that lasts more than 31 days renews at once, so a minted one-year
-token becomes a 30-day token at the first start.
+machine token lasts at most 30 days (`--ttl 720h`). A token that lasts
+more than 31 days renews at once.
 
 - The new token has the same subject and the same scopes. Renewal cannot
   add scopes.

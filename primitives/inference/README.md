@@ -535,7 +535,7 @@ the machine needs no open port.
 
 - The token has the subject `inference:<name>` and the scope
   `inference:host`:
-  `identity mint -subject inference:<name> -scopes inference:host -ttl 8760h -out <file>`.
+  `identity mint -subject inference:<name> -scopes inference:host -ttl 720h -out <file>`.
   The host reads the file for each connection.
 - The host renews the token before it expires (`primitives/identity`,
   "Machine tokens") and replaces the file. The account of the host must
