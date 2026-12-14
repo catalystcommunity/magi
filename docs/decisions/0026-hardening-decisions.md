@@ -122,8 +122,7 @@ the host network with `sandbox.allow_host_network`.
 Reason: A sandbox with no proxy route can connect to each host, and the
 egress rules (record 0014) do not apply to it.
 
-State: the sandbox fails closed: done in commit 8202877. The exact
-egress hosts: done in commit bea22a0.
+State: to do.
 
 ### 10. Publishing
 
@@ -154,7 +153,7 @@ address. Images, HTML, and mentions go away.
 Reason: A person must see where a link goes before the person opens it.
 Images, HTML, and mentions can hide content or notify people.
 
-State: the clean text of pull requests: done in commit 0a55a93.
+State: to do.
 
 ### 13. Database backups
 
