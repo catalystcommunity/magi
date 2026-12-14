@@ -17,7 +17,7 @@ Reason: A list must be checked by each service and kept current. A
 machine renews its own token, so a short lifetime costs nothing.
 
 State: the mint limits are done in commit 5705805. The 30-day limit for
-machine subjects is to do.
+machine subjects is done in commit 36e6bf4.
 
 ### 2. Strong scopes
 
@@ -37,7 +37,7 @@ stronger way for services can come later.
 
 State: the mint limits and the flag for a wildcard scope are done in
 commit 5705805. The 7-day limit and the exemption for `service:*` are
-to do.
+done in commit 36e6bf4.
 
 ### 3. Error text
 
@@ -122,7 +122,8 @@ the host network with `sandbox.allow_host_network`.
 Reason: A sandbox with no proxy route can connect to each host, and the
 egress rules (record 0014) do not apply to it.
 
-State: to do.
+State: the sandbox fails closed: done in commit 8202877. The exact
+egress hosts: done in commit bea22a0.
 
 ### 10. Publishing
 
@@ -153,7 +154,7 @@ address. Images, HTML, and mentions go away.
 Reason: A person must see where a link goes before the person opens it.
 Images, HTML, and mentions can hide content or notify people.
 
-State: to do.
+State: the clean text of pull requests: done in commit 0a55a93.
 
 ### 13. Database backups
 
