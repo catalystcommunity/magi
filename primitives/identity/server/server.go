@@ -70,10 +70,16 @@ func StrongScope(s string) bool {
 }
 
 // MintCap returns the lifetime cap of a minted token for subject with
-// scopes, and the reason of the cap for an error message. The shortest
+// scopes, and the reason of the cap for an error message. A service:*
+// subject gets MaxMintTTL with any scopes (owner decision of 2026-12-13):
+// a service token lives in a Secret of the deployment, and the 7-day cap
+// is for the tokens that people hold. For the other subjects the shortest
 // cap that applies wins: a strong scope, then a machine subject, then
 // MaxMintTTL.
 func MintCap(subject string, scopes []string) (time.Duration, string) {
+	if strings.HasPrefix(subject, "service:") {
+		return MaxMintTTL, "the service subject " + subject
+	}
 	for _, s := range scopes {
 		if StrongScope(s) {
 			return StrongScopeTTL, fmt.Sprintf("the strong scope %q", s)

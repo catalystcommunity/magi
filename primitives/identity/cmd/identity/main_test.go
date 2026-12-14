@@ -62,7 +62,8 @@ func TestMintLimits(t *testing.T) {
 	n := 0
 	run := func(scopes, ttl string, more ...string) error {
 		n++
-		args := append([]string{"--key", key, "--subject", "service:x", "--scopes", scopes, "--ttl", ttl, "--out", filepath.Join(dir, fmt.Sprint("t", n))}, more...)
+		// A user subject: a service subject has no cap of 7 days.
+		args := append([]string{"--key", key, "--subject", "user:a@example.local", "--scopes", scopes, "--ttl", ttl, "--out", filepath.Join(dir, fmt.Sprint("t", n))}, more...)
 		return mint(args)
 	}
 	for _, c := range []struct {
@@ -90,9 +91,10 @@ func TestMintLimits(t *testing.T) {
 }
 
 // The cap of mint is the cap of IssueServiceToken for each class of token:
-// a machine subject, a strong scope, and the others. mint and the admin RPC
-// (real HTTP transport, generated client) accept the cap and refuse one
-// second more, with an error that names the cap and the reason.
+// a machine subject, a strong scope, a service subject, and the others.
+// mint and the admin RPC (real HTTP transport, generated client) accept the
+// cap and refuse one second more, with an error that names the cap and the
+// reason. The RPC issues no user tokens, so a user row tests mint only.
 func TestMintTTLCap(t *testing.T) {
 	keys := testenv.NewKeys(t)
 	s := &rpc.Server{Verifier: keys.Verifier(t)}
@@ -115,18 +117,23 @@ func TestMintTTLCap(t *testing.T) {
 	}{
 		{"runner:x", []string{"magi:runner"}, 720 * time.Hour, "the machine subject runner:x"},
 		{"inference:y", []string{"inference:host"}, 720 * time.Hour, "the machine subject inference:y"},
-		{"service:x", []string{"a", "magi:operate"}, 168 * time.Hour, `the strong scope "magi:operate"`},
-		{"service:x", []string{"x:admin"}, 168 * time.Hour, `the strong scope "x:admin"`},
+		{"runner:x", []string{"magi:runner", "magi:operate"}, 168 * time.Hour, `the strong scope "magi:operate"`},
+		{"inference:y", []string{"x:admin"}, 168 * time.Hour, `the strong scope "x:admin"`},
 		{"runner:x", []string{"*"}, 168 * time.Hour, `the strong scope "*"`},
-		{"service:x", []string{"a"}, 8760 * time.Hour, "a minted token"},
+		{"user:a@example.local", []string{"a", "magi:operate"}, 168 * time.Hour, `the strong scope "magi:operate"`},
+		{"service:magi", []string{"conversation:admin", "release:operate"}, 8760 * time.Hour, "the service subject service:magi"},
+		{"service:x", []string{"a"}, 8760 * time.Hour, "the service subject service:x"},
+		{"user:a@example.local", []string{"a"}, 8760 * time.Hour, "a minted token"},
 	} {
 		secs := uint64(c.limit / time.Second)
-		if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs}); err != nil {
-			t.Errorf("rpc %s %v ttl %d: %v", c.subject, c.scopes, secs, err)
-		}
-		_, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs + 1})
-		if want := fmt.Sprintf("ttl_seconds must be 1 to %d (%d days) for %s", secs, c.limit/(24*time.Hour), c.why); rpc.CodeOf(err) != 400 || err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("rpc %s %v ttl %d: err = %v, want 400 %q", c.subject, c.scopes, secs+1, err, want)
+		if !strings.HasPrefix(c.subject, "user:") {
+			if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs}); err != nil {
+				t.Errorf("rpc %s %v ttl %d: %v", c.subject, c.scopes, secs, err)
+			}
+			_, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: c.subject, Scopes: c.scopes, TtlSeconds: secs + 1})
+			if want := fmt.Sprintf("ttl_seconds must be 1 to %d (%d days) for %s", secs, c.limit/(24*time.Hour), c.why); rpc.CodeOf(err) != 400 || err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("rpc %s %v ttl %d: err = %v, want 400 %q", c.subject, c.scopes, secs+1, err, want)
+			}
 		}
 		mintTTL := func(ttl time.Duration) error {
 			n++
@@ -136,7 +143,7 @@ func TestMintTTLCap(t *testing.T) {
 		if err := mintTTL(c.limit); err != nil {
 			t.Errorf("mint %s %v --ttl %s: %v", c.subject, c.scopes, c.limit, err)
 		}
-		err = mintTTL(c.limit + time.Second)
+		err := mintTTL(c.limit + time.Second)
 		if want := fmt.Sprintf("at most %s (%d days) for %s", c.limit, c.limit/(24*time.Hour), c.why); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("mint %s %v --ttl %s: err = %v, want %q", c.subject, c.scopes, c.limit+time.Second, err, want)
 		}
