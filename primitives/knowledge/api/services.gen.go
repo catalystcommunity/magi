@@ -16,6 +16,7 @@ type KnowledgeService interface {
 	Merge(ctx context.Context, req MergeRequest) (Change, error)
 	Unmerge(ctx context.Context, req UnmergeRequest) (Change, error)
 	Undo(ctx context.Context, req UndoRequest) (Change, error)
+	Promote(ctx context.Context, req PromoteRequest) (Change, error)
 	RecordEpisode(ctx context.Context, req RecordEpisodeRequest) (Episode, error)
 	PutProcedure(ctx context.Context, req PutProcedureRequest) (Procedure, error)
 	LinkEvidence(ctx context.Context, req LinkEvidenceRequest) (Evidence, error)

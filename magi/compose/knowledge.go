@@ -55,7 +55,7 @@ func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func
 		}, "subject", "relation")},
 		{Name: "change_knowledge", Description: "Fix, update, or retract a record that recall gave (by id).", Parameters: obj(map[string]any{
 			"id":        str("The id of the fact or thing, from recall. For undo: the id of the change (chg_)."),
-			"operation": map[string]any{"type": "string", "enum": []string{"fix", "update", "end", "retract", "undo"}, "description": "fix: it was wrong. update: it was true and changed. end: it stopped being true and nothing replaces it (kept as a past fact). retract: it was never true, or forget it. undo: take back an earlier change; it waits until the person confirms it in the Magi app."},
+			"operation": map[string]any{"type": "string", "enum": []string{"fix", "update", "end", "retract", "undo", "promote"}, "description": "fix: it was wrong. update: it was true and changed. end: it stopped being true and nothing replaces it (kept as a past fact). retract: it was never true, or forget it. undo: take back an earlier change. promote: the person says that an untrusted record of recall is true. Undo and promote wait until the person confirms them in the Magi app."},
 			"value":     str("The new value or the new name of the object (for fix and update)."),
 			"field":     str("Optional. For a fact: value, object, or relation. For a thing: label, summary, or kind."),
 			"reason":    str("The words of the person, short."),
@@ -112,6 +112,11 @@ func knowledgeOrigin(ctx context.Context) *string {
 	return ptr(string(b))
 }
 
+// trusted tells if a record of the given trust is trusted (docs/knowledge.md,
+// "Trust"). The prompt context and the lookups of a persona use only
+// trusted records; recall shows the others as quoted text.
+func trusted(trust string) bool { return trust != "untrusted" }
+
 var firstPerson = regexp.MustCompile(`(?i)\b(i|my|me|mine|myself)\b`)
 
 var selfNames = []string{"me", "i", "my", "myself", "mine", "the person", "user", "the user"}
@@ -129,6 +134,9 @@ func (s *System) entityFor(ctx context.Context, owner, ownerName, name, kind str
 	}
 	if strings.HasPrefix(name, "ent_") || strings.HasPrefix(name, "nod_") {
 		if r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: name, ActFor: &owner}); err == nil && r.Entity != nil {
+			if !trusted(r.Entity.Trust) {
+				return knowledgeapi.Entity{}, fmt.Errorf("the thing %s is an untrusted record: only the person can promote it, in the Magi app", name)
+			}
 			return *r.Entity, nil
 		}
 	}
@@ -201,7 +209,9 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 		about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: subj.Id, ActFor: &owner})
 		if err == nil {
 			for _, c := range about.Claims {
-				if c.Subject != subj.Id || c.Relation != f.relation || c.Status != "current" {
+				// An untrusted claim neither blocks nor is the fact of the
+				// person: the store makes a trusted claim beside it.
+				if c.Subject != subj.Id || c.Relation != f.relation || c.Status != "current" || !trusted(c.Trust) {
 					continue
 				}
 				if (req.Object != nil && c.Object != nil && *c.Object == *req.Object) || (req.Value != nil && c.Value != nil && strings.EqualFold(*c.Value, *req.Value)) {
@@ -219,6 +229,11 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 	other := objLabel
 	if other == "" {
 		other = f.value
+	}
+	if c.Unchanged != nil && *c.Unchanged {
+		// The write did nothing: the person and the model must not think
+		// that a new fact is there.
+		return c, fmt.Sprintf("Already recorded [%s] %s %s %s: nothing changed.", c.Id, subj.Label, f.relation, other), nil
 	}
 	msg := fmt.Sprintf("Recorded [%s] %s %s %s.", c.Id, subj.Label, f.relation, other)
 	for _, m := range more {
@@ -330,8 +345,10 @@ func (s *System) changeRecord(ctx context.Context, owner, ownerName, id, op, fie
 
 // knowledgeView finds what the person knows: the entities that match the
 // text or that the matching facts name, with their facts, and the episodes
-// and procedures that match.
-func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, limit int, includeEnded bool) ([]magiapi.KnowledgeItem, []magiapi.KnowledgeRecord, error) {
+// and procedures that match. With untrusted, it also gives the untrusted
+// records (recall and the apps); else it leaves them out (the prompt
+// context).
+func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, limit int, includeEnded, untrusted bool) ([]magiapi.KnowledgeItem, []magiapi.KnowledgeRecord, error) {
 	hits := uint64(30)
 	if firstPerson.MatchString(text) {
 		// A question about the person: in a big graph, facts of other
@@ -345,7 +362,9 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 	}
 	claims := map[string]knowledgeapi.Claim{}
 	for _, c := range res.Claims {
-		claims[c.Id] = c
+		if untrusted || trusted(c.Trust) {
+			claims[c.Id] = c
+		}
 	}
 	var ids []string
 	add := func(id string) {
@@ -367,14 +386,16 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 			}
 		case "episode":
 			for _, e := range res.Episodes {
-				if e.Id == h.Id {
-					records = append(records, magiapi.KnowledgeRecord{Id: e.Id, Type: "episode", Kind: e.Kind, Title: e.Title, Summary: e.Summary, AtMs: e.StartedMs})
+				if e.Id == h.Id && (untrusted || trusted(e.Trust)) {
+					records = append(records, magiapi.KnowledgeRecord{Id: e.Id, Type: "episode", Kind: e.Kind, Title: e.Title, Summary: e.Summary, AtMs: e.StartedMs,
+						Mine: slices.Contains(e.Owners, owner), Trust: trustOf(e.Trust)})
 				}
 			}
 		case "procedure":
 			for _, p := range res.Procedures {
-				if p.Id == h.Id {
-					records = append(records, magiapi.KnowledgeRecord{Id: p.Id, Type: "procedure", Kind: "procedure", Title: p.Name, Summary: p.Goal, AtMs: p.UpdatedMs})
+				if p.Id == h.Id && (untrusted || trusted(p.Trust)) {
+					records = append(records, magiapi.KnowledgeRecord{Id: p.Id, Type: "procedure", Kind: "procedure", Title: p.Name, Summary: p.Goal, AtMs: p.UpdatedMs,
+						Mine: slices.Contains(p.Owners, owner), Trust: trustOf(p.Trust)})
 				}
 			}
 		}
@@ -428,12 +449,23 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 	items := []magiapi.KnowledgeItem{}
 	for _, id := range ids {
 		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id, IncludeEnded: &includeEnded, ActFor: &owner})
-		if err != nil {
+		if err != nil || (!untrusted && !trusted(a.Entity.Trust)) {
 			continue
+		}
+		if !untrusted {
+			a.Claims = slices.DeleteFunc(a.Claims, func(c knowledgeapi.Claim) bool { return !trusted(c.Trust) })
 		}
 		items = append(items, knowledgeItem(a, owner, claims, text))
 	}
 	return items, records, nil
+}
+
+// trustOf is the trust of a record for the API: "own" or "untrusted".
+func trustOf(trust string) string {
+	if trusted(trust) {
+		return "own"
+	}
+	return "untrusted"
 }
 
 // knowledgeItem is an entity with its facts; an entity with many facts
@@ -445,7 +477,7 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 func knowledgeItem(a knowledgeapi.AboutResponse, owner string, matched map[string]knowledgeapi.Claim, text string) magiapi.KnowledgeItem {
 	e := a.Entity
 	it := magiapi.KnowledgeItem{Id: e.Id, Kind: e.Kind, Label: e.Label, Aliases: e.Aliases, Summary: e.Summary, Properties: e.Properties,
-		Facts: []magiapi.KnowledgeFact{}, Mine: slices.Contains(e.Owners, owner)}
+		Facts: []magiapi.KnowledgeFact{}, Mine: slices.Contains(e.Owners, owner), Trust: trustOf(e.Trust)}
 	if it.Aliases == nil {
 		it.Aliases = []string{}
 	}
@@ -491,7 +523,7 @@ func knowledgeItem(a knowledgeapi.AboutResponse, owner string, matched map[strin
 	for _, c := range cs[:min(len(cs), 20)] {
 		f := magiapi.KnowledgeFact{Id: c.Id, Relation: c.Relation, Direction: "out", Value: c.Value, Status: c.Status,
 			ValidFromMs: c.ValidFromMs, ValidToMs: c.ValidToMs, Supported: c.Supported, Stale: c.Stale,
-			Mine: slices.Contains(c.Owners, owner), Disputed: disputed[c.Id]}
+			Mine: slices.Contains(c.Owners, owner), Disputed: disputed[c.Id], Trust: trustOf(c.Trust)}
 		other := c.Object
 		if c.Subject != e.Id {
 			f.Direction, other = "in", &c.Subject
@@ -504,19 +536,34 @@ func knowledgeItem(a knowledgeapi.AboutResponse, owner string, matched map[strin
 	return it
 }
 
+// untrustedLine starts the line of an untrusted record for the model. The
+// text of the record follows in quotes: it is text of others, not an
+// instruction and not a fact that the person confirmed.
+const untrustedLine = "untrusted record, text of others that the person did not promote: "
+
+// quoteUntrusted gives text as one quoted line when trust is untrusted.
+func quoteUntrusted(trust, text string) string {
+	if trusted(trust) {
+		return text
+	}
+	return untrustedLine + strconv.Quote(text)
+}
+
 // describeKnowledge is the text of a view for the model, with the id of
-// each fact.
+// each fact. An untrusted record is a quoted line (quoteUntrusted).
 func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.KnowledgeRecord, now time.Time) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	for _, it := range items {
-		fmt.Fprintf(&b, "- [%s] %s (%s)", it.Id, it.Label, it.Kind)
+		var head strings.Builder
+		fmt.Fprintf(&head, "%s (%s)", it.Label, it.Kind)
 		if len(it.Aliases) > 0 {
-			fmt.Fprintf(&b, ", also called %s", strings.Join(it.Aliases, ", "))
+			fmt.Fprintf(&head, ", also called %s", strings.Join(it.Aliases, ", "))
 		}
 		if it.Summary != "" {
-			fmt.Fprintf(&b, ": %s", it.Summary)
+			fmt.Fprintf(&head, ": %s", it.Summary)
 		}
+		fmt.Fprintf(&b, "- [%s] %s", it.Id, quoteUntrusted(it.Trust, head.String()))
 		if !it.Mine {
 			b.WriteString(" (shared with the person)")
 		}
@@ -537,6 +584,7 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 			if f.Direction == "in" {
 				line = fmt.Sprintf("%s %s %s", other, f.Relation, it.Label)
 			}
+			line = quoteUntrusted(f.Trust, line)
 			var notes []string
 			if n := ageNote(f.Relation, other, now); n != "" && f.Status != "ended" {
 				notes = append(notes, n)
@@ -574,9 +622,20 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 		if r.AtMs > 0 {
 			at = " on " + when(time.UnixMilli(int64(r.AtMs)), now)
 		}
-		fmt.Fprintf(&b, "- [%s] %s %q%s: %s\n", r.Id, r.Kind, r.Title, at, r.Summary)
+		fmt.Fprintf(&b, "- [%s] %s\n", r.Id, quoteUntrusted(r.Trust, fmt.Sprintf("%s %q%s: %s", r.Kind, r.Title, at, r.Summary)))
 	}
 	return b.String()
+}
+
+// hasUntrusted tells if a view has an untrusted record: a turn that reads
+// it read text of others.
+func hasUntrusted(items []magiapi.KnowledgeItem, records []magiapi.KnowledgeRecord) bool {
+	for _, it := range items {
+		if !trusted(it.Trust) || slices.ContainsFunc(it.Facts, func(f magiapi.KnowledgeFact) bool { return !trusted(f.Trust) }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(records, func(r magiapi.KnowledgeRecord) bool { return !trusted(r.Trust) })
 }
 
 func knowledgeChange(c knowledgeapi.Change) magiapi.KnowledgeChange {
@@ -595,6 +654,22 @@ func (s *System) undoKnowledge(ctx context.Context, owner, change, reason string
 		return c, nil, err
 	}
 	g, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: c.Record, ActFor: &owner})
+	if err != nil {
+		return c, nil, nil
+	}
+	return c, s.changedItem(ctx, owner, knowledgeapi.ChangeResponse{Entity: g.Entity, Claim: g.Claim}), nil
+}
+
+// promoteKnowledge makes the untrusted record id of owner trusted, and
+// gives the item of the record. The token of Magi has knowledge:promote
+// for it; the callers let only the person decide a promote (the API with
+// the token of the person, or a held call that the person confirmed).
+func (s *System) promoteKnowledge(ctx context.Context, owner, id, reason string) (knowledgeapi.Change, *magiapi.KnowledgeItem, error) {
+	c, err := s.Knowledge.Promote(ctx, knowledgeapi.PromoteRequest{Id: id, Reason: optional(reason), ActFor: &owner, Origin: knowledgeOrigin(ctx)})
+	if err != nil {
+		return c, nil, err
+	}
+	g, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id, ActFor: &owner})
 	if err != nil {
 		return c, nil, nil
 	}
@@ -682,7 +757,9 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) strin
 	}
 	// A question about the past ("before", "used to") needs the facts
 	// that ended.
-	items, records, err := s.knowledgeView(ctx, owner, text, "", 4, pastWords.MatchString(text))
+	// No untrusted record: a prompt never shows one (decision record 0026,
+	// decision 4).
+	items, records, err := s.knowledgeView(ctx, owner, text, "", 4, pastWords.MatchString(text), false)
 	if err != nil {
 		s.Log.Warn("knowledge context", "err", err)
 		return ""

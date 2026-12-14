@@ -707,6 +707,7 @@ type KnowledgeFact struct {
 	Stale       bool    `json:"stale" yaml:"stale"`
 	Mine        bool    `json:"mine" yaml:"mine"`
 	Disputed    bool    `json:"disputed" yaml:"disputed"`
+	Trust       string  `json:"trust" yaml:"trust"`
 }
 
 // KnowledgeItem represents a structured data type
@@ -721,6 +722,7 @@ type KnowledgeItem struct {
 	Locator    *string           `json:"locator,omitempty" yaml:"locator,omitempty"`
 	Facts      []KnowledgeFact   `json:"facts" yaml:"facts"`
 	Mine       bool              `json:"mine" yaml:"mine"`
+	Trust      string            `json:"trust" yaml:"trust"`
 }
 
 // KnowledgeRecord represents a structured data type
@@ -731,6 +733,8 @@ type KnowledgeRecord struct {
 	Title   string `json:"title" yaml:"title"`
 	Summary string `json:"summary" yaml:"summary"`
 	AtMs    uint64 `json:"at_ms" yaml:"at_ms"`
+	Mine    bool   `json:"mine" yaml:"mine"`
+	Trust   string `json:"trust" yaml:"trust"`
 }
 
 // QueryKnowledgeRequest represents a structured data type
@@ -1035,6 +1039,7 @@ type AdminEntity struct {
 	Summary   *string  `json:"summary,omitempty" yaml:"summary,omitempty"`
 	Owners    []string `json:"owners" yaml:"owners"`
 	UpdatedMs uint64   `json:"updated_ms" yaml:"updated_ms"`
+	Trust     string   `json:"trust" yaml:"trust"`
 }
 
 // AdminFact represents a structured data type
@@ -1051,6 +1056,7 @@ type AdminFact struct {
 	ValidFromMs  *uint64  `json:"valid_from_ms,omitempty" yaml:"valid_from_ms,omitempty"`
 	ValidToMs    *uint64  `json:"valid_to_ms,omitempty" yaml:"valid_to_ms,omitempty"`
 	CreatedMs    uint64   `json:"created_ms" yaml:"created_ms"`
+	Trust        string   `json:"trust" yaml:"trust"`
 }
 
 // AdminSearchKnowledgeRequest represents a structured data type

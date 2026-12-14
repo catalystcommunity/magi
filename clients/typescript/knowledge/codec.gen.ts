@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
+import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -525,11 +525,13 @@ export function toEntityCborValue(v: Entity): CborValue {
   csilMap.set("id", v.id);
   csilMap.set("kind", v.kind);
   csilMap.set("label", v.label);
+  csilMap.set("trust", v.trust);
   csilMap.set("owners", v.owners);
   csilMap.set("aliases", v.aliases);
   csilMap.set("readers", v.readers);
   csilMap.set("summary", v.summary);
   if (v.external !== undefined) csilMap.set("external", toExternalRefCborValue(v.external));
+  if (v.unchanged !== undefined) csilMap.set("unchanged", v.unchanged);
   csilMap.set("confidence", v.confidence);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("properties", new Map<CborValue, CborValue>(Object.entries(v.properties).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
@@ -551,6 +553,8 @@ export function fromEntityCborValue(value: CborValue): Entity {
     readers: asArray(requireKey(value, "readers")).map((csilE) => asString(csilE)),
     confidence: asNumber(requireKey(value, "confidence")),
     mergedInto: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "merged_into")),
+    trust: asString(requireKey(value, "trust")),
+    unchanged: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "unchanged")),
     createdMs: asNumber(requireKey(value, "created_ms")),
     updatedMs: asNumber(requireKey(value, "updated_ms")),
   };
@@ -568,6 +572,7 @@ export function toClaimCborValue(v: Claim): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
   csilMap.set("stale", v.stale);
+  csilMap.set("trust", v.trust);
   if (v.value !== undefined) csilMap.set("value", v.value);
   if (v.object !== undefined) csilMap.set("object", v.object);
   csilMap.set("owners", v.owners);
@@ -576,6 +581,7 @@ export function toClaimCborValue(v: Claim): CborValue {
   csilMap.set("subject", v.subject);
   csilMap.set("relation", v.relation);
   csilMap.set("supported", v.supported);
+  if (v.unchanged !== undefined) csilMap.set("unchanged", v.unchanged);
   csilMap.set("confidence", v.confidence);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("updated_ms", v.updatedMs);
@@ -605,6 +611,8 @@ export function fromClaimCborValue(value: CborValue): Claim {
     supported: asBool(requireKey(value, "supported")),
     owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
     readers: asArray(requireKey(value, "readers")).map((csilE) => asString(csilE)),
+    trust: asString(requireKey(value, "trust")),
+    unchanged: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "unchanged")),
     createdMs: asNumber(requireKey(value, "created_ms")),
     updatedMs: asNumber(requireKey(value, "updated_ms")),
   };
@@ -624,6 +632,7 @@ export function toEpisodeCborValue(v: Episode): CborValue {
   csilMap.set("kind", v.kind);
   csilMap.set("refs", v.refs.map((csilE): CborValue => toRefCborValue(csilE)));
   csilMap.set("title", v.title);
+  csilMap.set("trust", v.trust);
   csilMap.set("owners", v.owners);
   if (v.outcome !== undefined) csilMap.set("outcome", v.outcome);
   csilMap.set("readers", v.readers);
@@ -653,6 +662,7 @@ export function fromEpisodeCborValue(value: CborValue): Episode {
     outcome: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "outcome")),
     owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
     readers: asArray(requireKey(value, "readers")).map((csilE) => asString(csilE)),
+    trust: asString(requireKey(value, "trust")),
     createdMs: asNumber(requireKey(value, "created_ms")),
     updatedMs: asNumber(requireKey(value, "updated_ms")),
   };
@@ -673,6 +683,7 @@ export function toProcedureCborValue(v: Procedure): CborValue {
   csilMap.set("name", v.name);
   csilMap.set("uses", new Map<CborValue, CborValue>(Object.entries(v.uses).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   csilMap.set("steps", v.steps);
+  csilMap.set("trust", v.trust);
   csilMap.set("inputs", new Map<CborValue, CborValue>(Object.entries(v.inputs).map(([csilK, csilV]): [CborValue, CborValue] => [csilK, csilV])));
   csilMap.set("owners", v.owners);
   csilMap.set("status", v.status);
@@ -699,6 +710,7 @@ export function fromProcedureCborValue(value: CborValue): Procedure {
     entities: asArray(requireKey(value, "entities")).map((csilE) => asString(csilE)),
     owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
     readers: asArray(requireKey(value, "readers")).map((csilE) => asString(csilE)),
+    trust: asString(requireKey(value, "trust")),
     createdMs: asNumber(requireKey(value, "created_ms")),
     updatedMs: asNumber(requireKey(value, "updated_ms")),
   };
@@ -1106,6 +1118,32 @@ export function toUndoRequestCbor(v: UndoRequest): Uint8Array {
 
 export function fromUndoRequestCbor(bytes: Uint8Array): UndoRequest {
   return fromUndoRequestCborValue(decode(bytes));
+}
+
+export function toPromoteRequestCborValue(v: PromoteRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("id", v.id);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
+  if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  return csilMap;
+}
+
+export function fromPromoteRequestCborValue(value: CborValue): PromoteRequest {
+  return {
+    id: asString(requireKey(value, "id")),
+    reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+    actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
+  };
+}
+
+export function toPromoteRequestCbor(v: PromoteRequest): Uint8Array {
+  return encodeValue(toPromoteRequestCborValue(v));
+}
+
+export function fromPromoteRequestCbor(bytes: Uint8Array): PromoteRequest {
+  return fromPromoteRequestCborValue(decode(bytes));
 }
 
 export function toRecordEpisodeRequestCborValue(v: RecordEpisodeRequest): CborValue {

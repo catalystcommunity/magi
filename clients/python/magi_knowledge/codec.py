@@ -501,6 +501,7 @@ def _encode_entity_value(v: "Entity") -> Dict[Any, Any]:
     csil_m["id"] = v.id
     csil_m["kind"] = v.kind
     csil_m["label"] = v.label
+    csil_m["trust"] = v.trust
     csil_m["owners"] = v.owners
     csil_m["aliases"] = v.aliases
     csil_m["readers"] = v.readers
@@ -508,6 +509,9 @@ def _encode_entity_value(v: "Entity") -> Dict[Any, Any]:
     csil_x = v.external
     if csil_x is not None:
         csil_m["external"] = _encode_external_ref_value(csil_x)
+    csil_x = v.unchanged
+    if csil_x is not None:
+        csil_m["unchanged"] = csil_x
     csil_m["confidence"] = v.confidence
     csil_m["created_ms"] = v.created_ms
     csil_m["properties"] = v.properties
@@ -531,6 +535,8 @@ def _decode_entity_value(tree: Any) -> "Entity":
         readers=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])],
         confidence=_csil_expect_float(tree["confidence"]),
         merged_into=(None if tree.get("merged_into") is None else _csil_expect_text(tree["merged_into"])),
+        trust=_csil_expect_text(tree["trust"]),
+        unchanged=(None if tree.get("unchanged") is None else _csil_expect_bool(tree["unchanged"])),
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
     )
@@ -551,6 +557,7 @@ def _encode_claim_value(v: "Claim") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
     csil_m["stale"] = v.stale
+    csil_m["trust"] = v.trust
     csil_x = v.value
     if csil_x is not None:
         csil_m["value"] = csil_x
@@ -563,6 +570,9 @@ def _encode_claim_value(v: "Claim") -> Dict[Any, Any]:
     csil_m["subject"] = v.subject
     csil_m["relation"] = v.relation
     csil_m["supported"] = v.supported
+    csil_x = v.unchanged
+    if csil_x is not None:
+        csil_m["unchanged"] = csil_x
     csil_m["confidence"] = v.confidence
     csil_m["created_ms"] = v.created_ms
     csil_m["updated_ms"] = v.updated_ms
@@ -600,6 +610,8 @@ def _decode_claim_value(tree: Any) -> "Claim":
         supported=_csil_expect_bool(tree["supported"]),
         owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
         readers=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])],
+        trust=_csil_expect_text(tree["trust"]),
+        unchanged=(None if tree.get("unchanged") is None else _csil_expect_bool(tree["unchanged"])),
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
     )
@@ -622,6 +634,7 @@ def _encode_episode_value(v: "Episode") -> Dict[Any, Any]:
     csil_m["kind"] = v.kind
     csil_m["refs"] = [_encode_ref_value(csil_e) for csil_e in v.refs]
     csil_m["title"] = v.title
+    csil_m["trust"] = v.trust
     csil_m["owners"] = v.owners
     csil_x = v.outcome
     if csil_x is not None:
@@ -657,6 +670,7 @@ def _decode_episode_value(tree: Any) -> "Episode":
         outcome=(None if tree.get("outcome") is None else _csil_expect_text(tree["outcome"])),
         owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
         readers=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])],
+        trust=_csil_expect_text(tree["trust"]),
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
     )
@@ -680,6 +694,7 @@ def _encode_procedure_value(v: "Procedure") -> Dict[Any, Any]:
     csil_m["name"] = v.name
     csil_m["uses"] = v.uses
     csil_m["steps"] = v.steps
+    csil_m["trust"] = v.trust
     csil_m["inputs"] = v.inputs
     csil_m["owners"] = v.owners
     csil_m["status"] = v.status
@@ -708,6 +723,7 @@ def _decode_procedure_value(tree: Any) -> "Procedure":
         entities=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["entities"])],
         owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
         readers=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])],
+        trust=_csil_expect_text(tree["trust"]),
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
     )
@@ -1267,6 +1283,41 @@ def _undo_request_from_cbor(data: bytes) -> "UndoRequest":
 
 UndoRequest.to_cbor = _undo_request_to_cbor
 UndoRequest.from_cbor = staticmethod(_undo_request_from_cbor)
+
+def _encode_promote_request_value(v: "PromoteRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    return csil_m
+
+def _decode_promote_request_value(tree: Any) -> "PromoteRequest":
+    tree = _csil_expect_map(tree)
+    return PromoteRequest(
+        id=_csil_expect_text(tree["id"]),
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
+    )
+
+
+def _promote_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_promote_request_value(self))
+
+
+def _promote_request_from_cbor(data: bytes) -> "PromoteRequest":
+    return _decode_promote_request_value(cbor_decode(data))
+
+
+PromoteRequest.to_cbor = _promote_request_to_cbor
+PromoteRequest.from_cbor = staticmethod(_promote_request_from_cbor)
 
 def _encode_record_episode_request_value(v: "RecordEpisodeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}

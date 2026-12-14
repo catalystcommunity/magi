@@ -47,7 +47,8 @@ const (
 	// messages of other people.
 	trustOther
 	// trustOtherSometimes: the handler marks the turn when its result has
-	// such text (magi_system: the logs of a diagnosis).
+	// such text (magi_system: the logs of a diagnosis; recall: an untrusted
+	// record).
 	trustOtherSometimes
 )
 
@@ -79,7 +80,9 @@ var (
 
 // toolRules has the rule of each tool.
 var toolRules = map[string]toolRule{
-	"recall": readRule, "query_knowledge": readRule, "search_conversation": readOther, "remember": heldRule, "change_knowledge": heldRule,
+	// recall shows the untrusted records, quoted; its handler marks the
+	// turn when it shows one.
+	"recall": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "query_knowledge": readRule, "search_conversation": readOther, "remember": heldRule, "change_knowledge": heldRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      heldRule,
 	"start_code_change": heldRule, "investigate": heldRule, "decide_task": writeRule, "cancel_task": writeRule,
@@ -509,11 +512,18 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 
 // heldAlways gives the rule of a call that the gate holds in each turn,
 // also in a turn that read no text of others, or "". An undo takes back
-// what the person did or confirmed: the persona can propose it, and the
-// person decides it (owner decision O5, docs/decisions/0026).
+// what the person did or confirmed, and a promote lets text of others into
+// the prompts: the persona can propose them, and the person decides them
+// (owner decisions O4 and O5, docs/decisions/0026).
 func heldAlways(name string, args map[string]string) string {
-	if name == "change_knowledge" && args["operation"] == "undo" {
+	if name != "change_knowledge" {
+		return ""
+	}
+	switch args["operation"] {
+	case "undo":
 		return "An undo of a knowledge change waits for the person: Magi undoes it only after the person confirms it in the Magi app (owner decision O5)."
+	case "promote":
+		return "A promote of an untrusted record waits for the person: Magi promotes it only after the person confirms it in the Magi app (owner decision O4)."
 	}
 	return ""
 }

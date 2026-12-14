@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,8 +193,11 @@ func heldSummary(tool string, args map[string]string) string {
 
 // heldWords is the summary of a call whose arguments do not tell the
 // person enough: an undo names the change in short words, from the
-// history. It is "" for other calls.
+// history, and a promote quotes the record. It is "" for other calls.
 func (s *System) heldWords(ctx context.Context, owner, tool string, args map[string]string) string {
+	if tool == "change_knowledge" && args["operation"] == "promote" {
+		return s.promoteWords(ctx, owner, args["id"])
+	}
 	if tool != "change_knowledge" || args["operation"] != "undo" {
 		return ""
 	}
@@ -208,6 +212,34 @@ func (s *System) heldWords(ctx context.Context, owner, tool string, args map[str
 		}
 	}
 	return snippet("Undo the change "+args["id"]+": "+words, 600)
+}
+
+// promoteWords quotes the record of a promote: the person must see the
+// exact text that becomes trusted.
+func (s *System) promoteWords(ctx context.Context, owner, id string) string {
+	words := "Magi cannot read this record now"
+	if s.Knowledge != nil {
+		g, err := s.Knowledge.Get(s.AsService(ctx), knowledgeapi.GetRequest{Id: id, ActFor: &owner})
+		switch {
+		case err == nil && g.Entity != nil:
+			text := g.Entity.Label + " (" + g.Entity.Kind + ")"
+			if g.Entity.Summary != "" {
+				text += ": " + g.Entity.Summary
+			}
+			words = strconv.Quote(text)
+		case err == nil && g.Claim != nil:
+			label := map[string]string{}
+			s.labelClaims(s.AsService(ctx), owner, []knowledgeapi.Claim{*g.Claim}, label)
+			words = strconv.Quote(describeClaim(*g.Claim, label))
+		case err == nil && g.Episode != nil:
+			words = strconv.Quote(g.Episode.Title + ": " + g.Episode.Summary)
+		case err == nil && g.Procedure != nil:
+			words = strconv.Quote(g.Procedure.Name + ": " + g.Procedure.Goal + " " + g.Procedure.Steps)
+		case rpc.CodeOf(err) == http.StatusNotFound || err == nil:
+			words = "there is no such record of yours"
+		}
+	}
+	return snippet("Promote the untrusted record "+id+" (Magi then uses it as true): "+words, 600)
 }
 
 func heldToAPI(h heldCall, state string, result *string) magiapi.HeldCall {

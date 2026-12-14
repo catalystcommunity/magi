@@ -43,6 +43,7 @@ var serviceScopes = []string{
 	"knowledge:act-as",    // records and reads the knowledge of a person
 	"knowledge:read-all",  // the knowledge of all people for an operator (decision record 0022)
 	"knowledge:undo",      // an undo that the person asked for or confirmed (docs/knowledge.md, "Audit and undo")
+	"knowledge:promote",   // a promote that the person asked for or confirmed (docs/knowledge.md, "Trust")
 	"artifacts:act-as",    // artifacts of a person: diffs, voice input, egress reviews
 	"workflow:act-as",     // starts the runs of a person (persona turns, events, code changes)
 	"workflow:worker",     // claims and completes the steps of the runs

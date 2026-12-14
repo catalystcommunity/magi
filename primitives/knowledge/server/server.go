@@ -32,6 +32,10 @@ const (
 	// records (the Magi service for a person). Only the exact scope
 	// counts: a wildcard does not give it.
 	ScopeUndo = "knowledge:undo"
+	// ScopePromote permits promote for a caller that is not the person of
+	// the records. Only the exact scope counts, as for ScopeUndo: a promote
+	// makes text of others visible to the prompts.
+	ScopePromote = "knowledge:promote"
 
 	defaultLimit = 50
 	maxLimit     = 500
@@ -78,33 +82,48 @@ func (s *Service) who(ctx context.Context, actFor *string) (store.Who, error) {
 }
 
 // writer is who for a write with the origin of the request. The history
-// keeps the origin.
+// keeps the origin. An origin with "trust": "untrusted" makes the write
+// untrusted (docs/knowledge.md, "Trust").
 func (s *Service) writer(ctx context.Context, actFor, origin *string) (store.Who, error) {
-	if err := checkOrigin(origin); err != nil {
+	untrusted, err := checkOrigin(origin)
+	if err != nil {
 		return store.Who{}, err
 	}
 	w, err := s.who(ctx, actFor)
-	w.Origin = origin
+	w.Origin, w.Untrusted = origin, untrusted
 	return w, err
 }
 
 // checkOrigin accepts a JSON object of at most maxOrigin bytes. PostgreSQL
-// keeps it as jsonb, which has no NUL character.
-func checkOrigin(v *string) error {
+// keeps it as jsonb, which has no NUL character. It reports whether the
+// origin says that the write is untrusted: its "trust" is "own" or
+// "untrusted".
+func checkOrigin(v *string) (bool, error) {
 	if v == nil {
-		return nil
+		return false, nil
 	}
 	if len(*v) > maxOrigin {
-		return rpc.Invalid("origin is longer than %d bytes", maxOrigin)
+		return false, rpc.Invalid("origin is longer than %d bytes", maxOrigin)
 	}
 	var o any
 	if !utf8.ValidString(*v) || strings.Contains(*v, `\u0000`) || json.Unmarshal([]byte(*v), &o) != nil {
-		return rpc.Invalid("origin must be a JSON object")
+		return false, rpc.Invalid("origin must be a JSON object")
 	}
-	if _, ok := o.(map[string]any); !ok {
-		return rpc.Invalid("origin must be a JSON object")
+	m, ok := o.(map[string]any)
+	if !ok {
+		return false, rpc.Invalid("origin must be a JSON object")
 	}
-	return nil
+	t, ok := m["trust"]
+	if !ok {
+		return false, nil
+	}
+	switch t {
+	case store.TrustOwn:
+		return false, nil
+	case store.TrustUntrusted:
+		return true, nil
+	}
+	return false, rpc.Invalid(`the trust of the origin must be "own" or "untrusted"`)
 }
 
 // readWho is who for a read. With all, the caller reads the records of
@@ -399,6 +418,34 @@ func (s *Service) Undo(ctx context.Context, req api.UndoRequest) (api.Change, er
 	}
 	c, err := s.Store.Undo(ctx, w, req.Change, req.Reason)
 	return c, mapErr(err, "change")
+}
+
+// Promote makes an untrusted record trusted. Like undo, it is for a person
+// and their own records; another caller needs the exact scope
+// knowledge:promote. knowledge:admin and knowledge:act-as do not give it:
+// a promote puts text of others into the prompts, so only the person
+// decides it.
+func (s *Service) Promote(ctx context.Context, req api.PromoteRequest) (api.Change, error) {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return api.Change{}, err
+	}
+	self := p.Kind == authn.KindUser && (req.ActFor == nil || *req.ActFor == "" || *req.ActFor == p.Subject)
+	if !self && !slices.Contains(p.Scopes, ScopePromote) {
+		return api.Change{}, rpc.Denied("promote is for a person and their own records; another caller needs the exact scope %s", ScopePromote)
+	}
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
+	if err != nil {
+		return api.Change{}, err
+	}
+	if w.Untrusted {
+		return api.Change{}, rpc.Denied("an untrusted write cannot promote a record")
+	}
+	if err := errors.Join(required("id", req.Id), long("reason", req.Reason)); err != nil {
+		return api.Change{}, err
+	}
+	c, err := s.Store.Promote(ctx, w, req.Id, req.Reason)
+	return c, mapErr(err, "record")
 }
 
 func (s *Service) RecordEpisode(ctx context.Context, req api.RecordEpisodeRequest) (api.Episode, error) {

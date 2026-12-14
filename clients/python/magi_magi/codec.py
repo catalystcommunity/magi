@@ -3235,6 +3235,7 @@ def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["other"] = csil_x
     csil_m["stale"] = v.stale
+    csil_m["trust"] = v.trust
     csil_x = v.value
     if csil_x is not None:
         csil_m["value"] = csil_x
@@ -3270,6 +3271,7 @@ def _decode_knowledge_fact_value(tree: Any) -> "KnowledgeFact":
         stale=_csil_expect_bool(tree["stale"]),
         mine=_csil_expect_bool(tree["mine"]),
         disputed=_csil_expect_bool(tree["disputed"]),
+        trust=_csil_expect_text(tree["trust"]),
     )
 
 
@@ -3291,6 +3293,7 @@ def _encode_knowledge_item_value(v: "KnowledgeItem") -> Dict[Any, Any]:
     csil_m["mine"] = v.mine
     csil_m["facts"] = [_encode_knowledge_fact_value(csil_e) for csil_e in v.facts]
     csil_m["label"] = v.label
+    csil_m["trust"] = v.trust
     csil_x = v.system
     if csil_x is not None:
         csil_m["system"] = csil_x
@@ -3315,6 +3318,7 @@ def _decode_knowledge_item_value(tree: Any) -> "KnowledgeItem":
         locator=(None if tree.get("locator") is None else _csil_expect_text(tree["locator"])),
         facts=[_decode_knowledge_fact_value(csil_e) for csil_e in _csil_expect_array(tree["facts"])],
         mine=_csil_expect_bool(tree["mine"]),
+        trust=_csil_expect_text(tree["trust"]),
     )
 
 
@@ -3333,9 +3337,11 @@ def _encode_knowledge_record_value(v: "KnowledgeRecord") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
     csil_m["kind"] = v.kind
+    csil_m["mine"] = v.mine
     csil_m["type"] = v.type
     csil_m["at_ms"] = v.at_ms
     csil_m["title"] = v.title
+    csil_m["trust"] = v.trust
     csil_m["summary"] = v.summary
     return csil_m
 
@@ -3348,6 +3354,8 @@ def _decode_knowledge_record_value(tree: Any) -> "KnowledgeRecord":
         title=_csil_expect_text(tree["title"]),
         summary=_csil_expect_text(tree["summary"]),
         at_ms=_csil_expect_uint(tree["at_ms"]),
+        mine=_csil_expect_bool(tree["mine"]),
+        trust=_csil_expect_text(tree["trust"]),
     )
 
 
@@ -4591,6 +4599,7 @@ def _encode_admin_entity_value(v: "AdminEntity") -> Dict[Any, Any]:
     csil_m["id"] = v.id
     csil_m["kind"] = v.kind
     csil_m["label"] = v.label
+    csil_m["trust"] = v.trust
     csil_m["owners"] = v.owners
     csil_m["aliases"] = v.aliases
     csil_x = v.summary
@@ -4609,6 +4618,7 @@ def _decode_admin_entity_value(tree: Any) -> "AdminEntity":
         summary=(None if tree.get("summary") is None else _csil_expect_text(tree["summary"])),
         owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
+        trust=_csil_expect_text(tree["trust"]),
     )
 
 
@@ -4626,6 +4636,7 @@ AdminEntity.from_cbor = staticmethod(_admin_entity_from_cbor)
 def _encode_admin_fact_value(v: "AdminFact") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_m["trust"] = v.trust
     csil_x = v.value
     if csil_x is not None:
         csil_m["value"] = csil_x
@@ -4664,6 +4675,7 @@ def _decode_admin_fact_value(tree: Any) -> "AdminFact":
         valid_from_ms=(None if tree.get("valid_from_ms") is None else _csil_expect_uint(tree["valid_from_ms"])),
         valid_to_ms=(None if tree.get("valid_to_ms") is None else _csil_expect_uint(tree["valid_to_ms"])),
         created_ms=_csil_expect_uint(tree["created_ms"]),
+        trust=_csil_expect_text(tree["trust"]),
     )
 
 

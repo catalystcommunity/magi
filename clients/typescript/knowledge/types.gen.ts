@@ -44,6 +44,12 @@ export interface Entity {
    * Set when this entity was merged into another one.
    */
   mergedInto?: string;
+  trust: string;
+  /**
+   * Set in the answer of put-entity when the entity was there and the
+   * request changed nothing.
+   */
+  unchanged?: boolean;
   createdMs: number;
   updatedMs: number;
 }
@@ -72,6 +78,12 @@ export interface Claim {
   supported: boolean;
   owners: string[];
   readers: string[];
+  trust: string;
+  /**
+   * Set in the answer of assert when the claim was there and the request
+   * added nothing (no claim and no evidence).
+   */
+  unchanged?: boolean;
   createdMs: number;
   updatedMs: number;
 }
@@ -94,6 +106,7 @@ export interface Episode {
   outcome?: string;
   owners: string[];
   readers: string[];
+  trust: string;
   createdMs: number;
   updatedMs: number;
 }
@@ -116,6 +129,7 @@ export interface Procedure {
   entities: string[];
   owners: string[];
   readers: string[];
+  trust: string;
   createdMs: number;
   updatedMs: number;
 }
@@ -134,7 +148,7 @@ export interface Evidence {
 
 /**
  * One change of a record. operation is "create", "edit", "fix",
- * "update", "retract", "merge", "unmerge", "undo", or "dispute". "edit" is a
+ * "update", "retract", "merge", "unmerge", "undo", "promote", or "dispute". "edit" is a
  * put-entity, a record-episode, a link-evidence, or a put-group that
  * changed a field of an existing record. before and after are JSON text of
  * the changed fields; an erased retraction keeps neither. The before of a
@@ -185,7 +199,8 @@ export interface Group {
 
 /**
  * Makes an entity, or returns the entity with the same external system and
- * locator, or with the same kind and label (or alias), for the same owners.
+ * locator, or with the same kind and label (or alias), for the same owners
+ * and the same trust.
  * An existing entity takes the new aliases and the absent fields; other
  * differences need change with operation fix.
  */
@@ -215,8 +230,9 @@ export interface SelfRequest {
 
 /**
  * Makes a claim, or returns the current claim with the same subject,
- * relation, and object or value (and adds the evidence). Give object or
- * value.
+ * relation, and object or value, owners, and trust (and adds the
+ * evidence). Give object or value. A trusted claim needs a trusted subject
+ * and object.
  */
 export interface AssertRequest {
   subject: string;
@@ -290,7 +306,8 @@ export interface UnmergeRequest {
 
 /**
  * Reverts the change of a record (docs/knowledge.md, "Audit and undo"):
- * a create, fix, update, retract, or merge. The record gets the state
+ * a create, fix, update, retract, merge, or promote. The undo of a promote
+ * makes the record untrusted again. The record gets the state
  * that it had before the change. The response is the change of the undo;
  * its undoes is the change. A change that is undone, a record with a
  * later change that is not undone, an entity that a claim needs, and an
@@ -300,6 +317,22 @@ export interface UnmergeRequest {
  */
 export interface UndoRequest {
   change: string;
+  reason?: string;
+  actFor?: string;
+  origin?: string;
+}
+
+/**
+ * Makes the untrusted record id (an entity, a claim, an episode, or a
+ * procedure) trusted ("own"). The person promotes each record alone: a
+ * claim needs a trusted subject and object first. The response is the
+ * change, with the operation "promote". Permitted for a person for their
+ * own records, and for a token with the exact scope knowledge:promote
+ * (the Magi service, which takes it only from the token of the person).
+ * An untrusted write cannot promote.
+ */
+export interface PromoteRequest {
+  id: string;
   reason?: string;
   actFor?: string;
   origin?: string;

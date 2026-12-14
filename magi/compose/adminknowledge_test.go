@@ -13,12 +13,13 @@ import (
 )
 
 // The knowledge admin views read the records of all people with "all", only
-// for an operator, and give the names of the owners.
+// for an operator, and give the names of the owners and the trust of each
+// record.
 func TestAdminKnowledge(t *testing.T) {
 	alice, bob := "user:alice@example.local", "user:bob@example.local"
-	bike := knowledgeapi.Entity{Id: "ent_bike", Kind: "thing", Label: "Bike", Owners: []string{alice}, UpdatedMs: 2}
+	bike := knowledgeapi.Entity{Id: "ent_bike", Kind: "thing", Label: "Bike", Owners: []string{alice}, UpdatedMs: 2, Trust: "untrusted"}
 	me := knowledgeapi.Entity{Id: "ent_alice", Kind: "person", Label: "Alice", Owners: []string{alice}, UpdatedMs: 1}
-	gift := knowledgeapi.Claim{Id: "clm_gift", Subject: me.Id, Relation: "gift-for-bob", Object: ptr(bike.Id), Status: "current", Owners: []string{alice}, CreatedMs: 1}
+	gift := knowledgeapi.Claim{Id: "clm_gift", Subject: me.Id, Relation: "gift-for-bob", Object: ptr(bike.Id), Status: "current", Owners: []string{alice}, CreatedMs: 1, Trust: "untrusted"}
 	var mu sync.Mutex
 	all := map[string]bool{}
 	seen := func(op string, v *bool) {
@@ -74,19 +75,19 @@ func TestAdminKnowledge(t *testing.T) {
 
 	admin := as("user:admin@example.local")
 	s, err := mc.AdminSearchKnowledge(admin, magiapi.AdminSearchKnowledgeRequest{Text: ptr("bike")})
-	if err != nil || len(s.Entities) != 1 || s.Entities[0].Label != "Bike" || s.Names[alice] != "Alice A." || s.Names[bob] != "" {
+	if err != nil || len(s.Entities) != 1 || s.Entities[0].Label != "Bike" || s.Entities[0].Trust != "untrusted" || s.Names[alice] != "Alice A." || s.Names[bob] != "" {
 		t.Fatalf("search: %+v %v", s, err)
 	}
 	e, err := mc.AdminKnowledgeEntity(admin, magiapi.AdminKnowledgeEntityRequest{Id: bike.Id, Depth: ptr(uint64(9))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Entity.Id != bike.Id || len(e.Facts) != 1 || e.Facts[0].SubjectLabel != "Alice" || deref(e.Facts[0].ObjectLabel) != "Bike" {
+	if e.Entity.Id != bike.Id || len(e.Facts) != 1 || e.Facts[0].SubjectLabel != "Alice" || deref(e.Facts[0].ObjectLabel) != "Bike" || e.Facts[0].Trust != "untrusted" || e.Entity.Trust != "untrusted" {
 		t.Fatalf("entity facts: %+v", e)
 	}
 	// The neighbors leave out the entity itself; the links are the facts
 	// between them.
-	if len(e.Neighbors) != 1 || e.Neighbors[0].Id != me.Id || len(e.Links) != 1 || e.Names[alice] != "Alice A." {
+	if len(e.Neighbors) != 1 || e.Neighbors[0].Id != me.Id || e.Neighbors[0].Trust != "own" || len(e.Links) != 1 || e.Names[alice] != "Alice A." {
 		t.Fatalf("entity neighbors: %+v", e)
 	}
 	for _, op := range []string{"search", "about", "neighbors"} {

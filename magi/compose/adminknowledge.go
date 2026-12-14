@@ -18,14 +18,15 @@ const RoleAdminKnowledge = "admin.knowledge"
 
 func adminEntity(e knowledgeapi.Entity) magiapi.AdminEntity {
 	return magiapi.AdminEntity{Id: e.Id, Kind: e.Kind, Label: e.Label, Aliases: nonNil(e.Aliases), Summary: optional(e.Summary),
-		Owners: nonNil(e.Owners), UpdatedMs: e.UpdatedMs}
+		Owners: nonNil(e.Owners), UpdatedMs: e.UpdatedMs, Trust: trustOf(e.Trust)}
 }
 
 // adminFact is a claim for the admin views; label gives the labels of the
 // entities that the caller has.
 func adminFact(c knowledgeapi.Claim, label map[string]string) magiapi.AdminFact {
 	f := magiapi.AdminFact{Id: c.Id, Subject: c.Subject, SubjectLabel: firstNonEmpty(label[c.Subject], c.Subject), Relation: c.Relation,
-		Object: c.Object, Value: c.Value, Status: c.Status, Owners: nonNil(c.Owners), ValidFromMs: c.ValidFromMs, ValidToMs: c.ValidToMs, CreatedMs: c.CreatedMs}
+		Object: c.Object, Value: c.Value, Status: c.Status, Owners: nonNil(c.Owners), ValidFromMs: c.ValidFromMs, ValidToMs: c.ValidToMs, CreatedMs: c.CreatedMs,
+		Trust: trustOf(c.Trust)}
 	if c.Object != nil {
 		f.ObjectLabel = ptr(firstNonEmpty(label[*c.Object], *c.Object))
 	}

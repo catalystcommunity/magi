@@ -739,15 +739,6 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			return "Nothing found.", nil
 		}
 		return describeUtterances(us, a.Owner, time.Now()), nil
-	case "recall":
-		items, records, err := s.knowledgeView(ctx, a.Owner, args["text"], "", 8, args["include_past"] == "true")
-		if err != nil {
-			return "error: " + err.Error(), nil
-		}
-		if len(items)+len(records) == 0 {
-			return "Nothing found. Do not guess; say that you do not know.", nil
-		}
-		return describeKnowledge(items, records, time.Now()), nil
 	case "remember":
 		// A sentence as the object makes a thing with that sentence as its
 		// name, which no other fact finds. A model gave "semver-tags uses
@@ -773,6 +764,14 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 				return "error: " + err.Error(), nil
 			}
 			return fmt.Sprintf("Undone: the change %s. The record %s has its state from before it (the change %s).", args["id"], c.Record, c.Id), nil
+		}
+		if args["operation"] == "promote" {
+			// The gate holds each promote (heldAlways), as an undo.
+			c, _, err := s.promoteKnowledge(ctx, a.Owner, args["id"], args["reason"])
+			if err != nil {
+				return "error: " + err.Error(), nil
+			}
+			return fmt.Sprintf("Promoted: the record %s is trusted now (the change %s).", c.Record, c.Id), nil
 		}
 		r, err := s.changeRecord(ctx, a.Owner, displayName(a), args["id"], args["operation"], args["field"], args["value"], args["reason"], false, &utt.Id)
 		if err != nil {

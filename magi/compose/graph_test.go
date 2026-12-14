@@ -112,7 +112,7 @@ func graphSystem(t *testing.T) *System {
 	})
 	testIssuer, testVerifier = iss, srv.Verifier
 	tok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService,
-		Scopes: []string{knowledgeserver.ScopeActAs, knowledgeserver.ScopeUndo, "workflow:act-as", "workflow:worker", "workflow:decide"}}, time.Hour)
+		Scopes: []string{knowledgeserver.ScopeActAs, knowledgeserver.ScopeUndo, knowledgeserver.ScopePromote, "workflow:act-as", "workflow:worker", "workflow:decide"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestFixShapesObject(t *testing.T) {
 	s := graphSystem(t)
 	ctx := context.Background()
 	rememberAll(t, s, fact{subject: "me", relation: "dentist", object: "Dr. Rivera", objectKind: "person"})
-	items, _, err := s.knowledgeView(ctx, graphOwner, "dentist", "", 4, false)
+	items, _, err := s.knowledgeView(ctx, graphOwner, "dentist", "", 4, false, false)
 	if err != nil || len(items) == 0 {
 		t.Fatal(err)
 	}

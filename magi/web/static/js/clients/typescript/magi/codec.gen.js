@@ -2518,6 +2518,7 @@ export function toKnowledgeFactCborValue(v) {
     if (v.other !== undefined)
         csilMap.set("other", v.other);
     csilMap.set("stale", v.stale);
+    csilMap.set("trust", v.trust);
     if (v.value !== undefined)
         csilMap.set("value", v.value);
     csilMap.set("status", v.status);
@@ -2548,6 +2549,7 @@ export function fromKnowledgeFactCborValue(value) {
         stale: asBool(requireKey(value, "stale")),
         mine: asBool(requireKey(value, "mine")),
         disputed: asBool(requireKey(value, "disputed")),
+        trust: asString(requireKey(value, "trust")),
     };
 }
 export function toKnowledgeFactCbor(v) {
@@ -2563,6 +2565,7 @@ export function toKnowledgeItemCborValue(v) {
     csilMap.set("mine", v.mine);
     csilMap.set("facts", v.facts.map((csilE) => toKnowledgeFactCborValue(csilE)));
     csilMap.set("label", v.label);
+    csilMap.set("trust", v.trust);
     if (v.system !== undefined)
         csilMap.set("system", v.system);
     csilMap.set("aliases", v.aliases);
@@ -2584,6 +2587,7 @@ export function fromKnowledgeItemCborValue(value) {
         locator: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "locator")),
         facts: asArray(requireKey(value, "facts")).map((csilE) => fromKnowledgeFactCborValue(csilE)),
         mine: asBool(requireKey(value, "mine")),
+        trust: asString(requireKey(value, "trust")),
     };
 }
 export function toKnowledgeItemCbor(v) {
@@ -2596,9 +2600,11 @@ export function toKnowledgeRecordCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
     csilMap.set("kind", v.kind);
+    csilMap.set("mine", v.mine);
     csilMap.set("type", v.type);
     csilMap.set("at_ms", v.atMs);
     csilMap.set("title", v.title);
+    csilMap.set("trust", v.trust);
     csilMap.set("summary", v.summary);
     return csilMap;
 }
@@ -2610,6 +2616,8 @@ export function fromKnowledgeRecordCborValue(value) {
         title: asString(requireKey(value, "title")),
         summary: asString(requireKey(value, "summary")),
         atMs: asNumber(requireKey(value, "at_ms")),
+        mine: asBool(requireKey(value, "mine")),
+        trust: asString(requireKey(value, "trust")),
     };
 }
 export function toKnowledgeRecordCbor(v) {
@@ -3509,6 +3517,7 @@ export function toAdminEntityCborValue(v) {
     csilMap.set("id", v.id);
     csilMap.set("kind", v.kind);
     csilMap.set("label", v.label);
+    csilMap.set("trust", v.trust);
     csilMap.set("owners", v.owners);
     csilMap.set("aliases", v.aliases);
     if (v.summary !== undefined)
@@ -3525,6 +3534,7 @@ export function fromAdminEntityCborValue(value) {
         summary: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "summary")),
         owners: asArray(requireKey(value, "owners")).map((csilE) => asString(csilE)),
         updatedMs: asNumber(requireKey(value, "updated_ms")),
+        trust: asString(requireKey(value, "trust")),
     };
 }
 export function toAdminEntityCbor(v) {
@@ -3536,6 +3546,7 @@ export function fromAdminEntityCbor(bytes) {
 export function toAdminFactCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
+    csilMap.set("trust", v.trust);
     if (v.value !== undefined)
         csilMap.set("value", v.value);
     if (v.object !== undefined)
@@ -3568,6 +3579,7 @@ export function fromAdminFactCborValue(value) {
         validFromMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "valid_from_ms")),
         validToMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "valid_to_ms")),
         createdMs: asNumber(requireKey(value, "created_ms")),
+        trust: asString(requireKey(value, "trust")),
     };
 }
 export function toAdminFactCbor(v) {

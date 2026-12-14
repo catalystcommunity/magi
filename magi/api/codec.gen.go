@@ -7040,13 +7040,14 @@ func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error)
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 13)
+	csilEntries := make(cborMap, 0, 14)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("mine"), cborBool(csilV.Mine)})
 	if csilV.Other != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("other"), cborText((*csilV.Other))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("stale"), cborBool(csilV.Stale)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	if csilV.Value != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("value"), cborText((*csilV.Value))})
 	}
@@ -7193,6 +7194,17 @@ func csilDecKnowledgeFact(csilRoot cborValue) (KnowledgeFact, error) {
 		}
 		csilOut.Disputed = csilVal
 	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
 	return csilOut, nil
 }
 
@@ -7217,12 +7229,13 @@ func csilEncKnowledgeItem(csilV KnowledgeItem, csilDepth int) (cborValue, error)
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 10)
+	csilEntries := make(cborMap, 0, 11)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("mine"), cborBool(csilV.Mine)})
 	csilEntries = append(csilEntries, cborEntry{cborText("facts"), csilE.val(cborEncArray(csilV.Facts, func(csilElem KnowledgeFact) (cborValue, error) { return csilEncKnowledgeFact(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("label"), cborText(csilV.Label)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	if csilV.System != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("system"), cborText((*csilV.System))})
 	}
@@ -7340,6 +7353,17 @@ func csilDecKnowledgeItem(csilRoot cborValue) (KnowledgeItem, error) {
 		}
 		csilOut.Mine = csilVal
 	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
 	return csilOut, nil
 }
 
@@ -7363,12 +7387,14 @@ func csilEncKnowledgeRecord(csilV KnowledgeRecord, csilDepth int) (cborValue, er
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 8)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
+	csilEntries = append(csilEntries, cborEntry{cborText("mine"), cborBool(csilV.Mine)})
 	csilEntries = append(csilEntries, cborEntry{cborText("type"), cborText(csilV.Type)})
 	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("title"), cborText(csilV.Title)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	csilEntries = append(csilEntries, cborEntry{cborText("summary"), cborText(csilV.Summary)})
 	return csilEntries, nil
 }
@@ -7441,6 +7467,28 @@ func csilDecKnowledgeRecord(csilRoot cborValue) (KnowledgeRecord, error) {
 			return csilOut, csilErr
 		}
 		csilOut.AtMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "mine")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Mine = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
 	}
 	return csilOut, nil
 }
@@ -10157,10 +10205,11 @@ func csilEncAdminEntity(csilV AdminEntity, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 8)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("label"), cborText(csilV.Label)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("aliases"), csilE.val(cborEncArray(csilV.Aliases, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	if csilV.Summary != nil {
@@ -10246,6 +10295,17 @@ func csilDecAdminEntity(csilRoot cborValue) (AdminEntity, error) {
 		}
 		csilOut.UpdatedMs = csilVal
 	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
+	}
 	return csilOut, nil
 }
 
@@ -10270,8 +10330,9 @@ func csilEncAdminFact(csilV AdminFact, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 12)
+	csilEntries := make(cborMap, 0, 13)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	csilEntries = append(csilEntries, cborEntry{cborText("trust"), cborText(csilV.Trust)})
 	if csilV.Value != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("value"), cborText((*csilV.Value))})
 	}
@@ -10410,6 +10471,17 @@ func csilDecAdminFact(csilRoot cborValue) (AdminFact, error) {
 			return csilOut, csilErr
 		}
 		csilOut.CreatedMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "trust")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Trust = csilVal
 	}
 	return csilOut, nil
 }

@@ -2895,6 +2895,7 @@ class KnowledgeFact:
     stale: bool
     mine: bool
     disputed: bool
+    trust: str
     other: Optional[str] = None
     other_id: Optional[str] = None
     value: Optional[str] = None
@@ -2929,12 +2930,14 @@ class KnowledgeFact:
             result['mine'] = self.mine
         if hasattr(self, 'disputed') and self.disputed is not None:
             result['disputed'] = self.disputed
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeFact':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), relation=data.get('relation'), direction=data.get('direction'), other=data.get('other'), other_id=data.get('other_id'), value=data.get('value'), status=data.get('status'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), supported=data.get('supported'), stale=data.get('stale'), mine=data.get('mine'), disputed=data.get('disputed'))
+        return cls(id=data.get('id'), relation=data.get('relation'), direction=data.get('direction'), other=data.get('other'), other_id=data.get('other_id'), value=data.get('value'), status=data.get('status'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), supported=data.get('supported'), stale=data.get('stale'), mine=data.get('mine'), disputed=data.get('disputed'), trust=data.get('trust'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -2956,6 +2959,7 @@ class KnowledgeItem:
     properties: Dict[str, str]
     facts: List[KnowledgeFact]
     mine: bool
+    trust: str
     system: Optional[str] = None
     locator: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
@@ -2981,12 +2985,14 @@ class KnowledgeItem:
             result['facts'] = [item0.to_dict() for item0 in self.facts]
         if hasattr(self, 'mine') and self.mine is not None:
             result['mine'] = self.mine
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeItem':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), system=data.get('system'), locator=data.get('locator'), facts=(None if data.get('facts') is None else [KnowledgeFact.from_dict(item0) for item0 in data['facts']]), mine=data.get('mine'))
+        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), properties=data.get('properties'), system=data.get('system'), locator=data.get('locator'), facts=(None if data.get('facts') is None else [KnowledgeFact.from_dict(item0) for item0 in data['facts']]), mine=data.get('mine'), trust=data.get('trust'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -3006,6 +3012,8 @@ class KnowledgeRecord:
     title: str
     summary: str
     at_ms: int
+    mine: bool
+    trust: str
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3021,12 +3029,16 @@ class KnowledgeRecord:
             result['summary'] = self.summary
         if hasattr(self, 'at_ms') and self.at_ms is not None:
             result['at_ms'] = self.at_ms
+        if hasattr(self, 'mine') and self.mine is not None:
+            result['mine'] = self.mine
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeRecord':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), type=data.get('type'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), at_ms=data.get('at_ms'))
+        return cls(id=data.get('id'), type=data.get('type'), kind=data.get('kind'), title=data.get('title'), summary=data.get('summary'), at_ms=data.get('at_ms'), mine=data.get('mine'), trust=data.get('trust'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -4281,6 +4293,7 @@ class AdminEntity:
     aliases: List[str]
     owners: List[str]
     updated_ms: int
+    trust: str
     summary: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -4299,12 +4312,14 @@ class AdminEntity:
             result['owners'] = self.owners
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
             result['updated_ms'] = self.updated_ms
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminEntity':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), owners=data.get('owners'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), kind=data.get('kind'), label=data.get('label'), aliases=data.get('aliases'), summary=data.get('summary'), owners=data.get('owners'), updated_ms=data.get('updated_ms'), trust=data.get('trust'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -4325,6 +4340,7 @@ class AdminFact:
     status: str
     owners: List[str]
     created_ms: int
+    trust: str
     object: Optional[str] = None
     object_label: Optional[str] = None
     value: Optional[str] = None
@@ -4357,12 +4373,14 @@ class AdminFact:
             result['valid_to_ms'] = self.valid_to_ms
         if hasattr(self, 'created_ms') and self.created_ms is not None:
             result['created_ms'] = self.created_ms
+        if hasattr(self, 'trust') and self.trust is not None:
+            result['trust'] = self.trust
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AdminFact':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), subject=data.get('subject'), subject_label=data.get('subject_label'), relation=data.get('relation'), object=data.get('object'), object_label=data.get('object_label'), value=data.get('value'), status=data.get('status'), owners=data.get('owners'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), created_ms=data.get('created_ms'))
+        return cls(id=data.get('id'), subject=data.get('subject'), subject_label=data.get('subject_label'), relation=data.get('relation'), object=data.get('object'), object_label=data.get('object_label'), value=data.get('value'), status=data.get('status'), owners=data.get('owners'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), created_ms=data.get('created_ms'), trust=data.get('trust'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

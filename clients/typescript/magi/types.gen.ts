@@ -934,7 +934,10 @@ export interface RetryReleaseRequest {
  * direction "out": entity relation other (or value); "in": other
  * relation entity. status is "current" or "ended". mine: the caller owns
  * it (and can change it). supported: evidence supports it, or a person
- * wrote it. stale: a fact that it was derived from changed.
+ * wrote it. stale: a fact that it was derived from changed. trust is
+ * "own" or "untrusted": an untrusted record is text of a web page, of
+ * mail, or of other people that the person did not promote (operation
+ * "promote" of change-knowledge). Prompts do not show it.
  */
 export interface KnowledgeFact {
   id: string;
@@ -950,6 +953,7 @@ export interface KnowledgeFact {
   stale: boolean;
   mine: boolean;
   disputed: boolean;
+  trust: string;
 }
 
 export interface KnowledgeItem {
@@ -963,10 +967,13 @@ export interface KnowledgeItem {
   locator?: string;
   facts: KnowledgeFact[];
   mine: boolean;
+  trust: string;
 }
 
 /**
  * An episode (a thing that occurred) or a procedure (how to do a thing).
+ * mine: the caller owns it (and can promote it). trust is as in
+ * KnowledgeFact.
  */
 export interface KnowledgeRecord {
   id: string;
@@ -975,6 +982,8 @@ export interface KnowledgeRecord {
   title: string;
   summary: string;
   atMs: number;
+  mine: boolean;
+  trust: string;
 }
 
 /**
@@ -998,7 +1007,9 @@ export interface QueryKnowledgeResponse {
  * entity, by name) or value. subject "me" is the caller. When a current
  * fact has the same subject and relation and another object or value,
  * nothing is recorded unless also is true: the note tells which fact,
- * so that the caller can change it instead (fix or update).
+ * so that the caller can change it instead (fix or update). recorded is
+ * false also when the same fact was there and the request changed
+ * nothing: the note says so.
  */
 export interface RememberRequest {
   subject: string;
@@ -1022,7 +1033,9 @@ export interface RememberResponse {
  * operation: "fix" (it was wrong), "update" (it was true and changed; facts
  * only), "retract" (it was never true, or forget it), or "undo" (id is a
  * change, chg_; the record gets its state before that change; only with
- * the token of a person). field and value give the new value: for a fact,
+ * the token of a person), or "promote" (an untrusted record becomes
+ * trusted, one record at each request; only with the token of a person).
+ * field and value give the new value: for a fact,
  * field "value" (default) or "object" (a name) or "relation"; for an
  * entity, "label" (default), "summary", or "kind".
  */
@@ -1341,6 +1354,7 @@ export interface AdminTurnLogResponse {
  * The knowledge graph of all people (role "admin.knowledge", decision
  * record 0022). owners are the subjects and groups that own a record.
  * names gives the display name of each owner that signed in.
+ * trust is "own" or "untrusted", as in KnowledgeFact.
  */
 export interface AdminEntity {
   id: string;
@@ -1350,11 +1364,13 @@ export interface AdminEntity {
   summary?: string;
   owners: string[];
   updatedMs: number;
+  trust: string;
 }
 
 /**
  * A fact: the subject, the relation, and an object (an entity) or a value.
- * status: "current", "ended", "replaced", or "retracted".
+ * status: "current", "ended", "replaced", or "retracted". trust is "own"
+ * or "untrusted".
  */
 export interface AdminFact {
   id: string;
@@ -1369,6 +1385,7 @@ export interface AdminFact {
   validFromMs?: number;
   validToMs?: number;
   createdMs: number;
+  trust: string;
 }
 
 /**

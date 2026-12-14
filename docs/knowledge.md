@@ -127,6 +127,7 @@ and `undoes` set to the change.
 | `retract` | Gives each retracted record its status from before the retraction. |
 | `create` | Retracts the record. |
 | `merge` | Does an unmerge (the row has the operation `unmerge`). |
+| `promote` | Makes the record untrusted again (see "Trust"). |
 
 An undo also clears the `stale` marks that the change set. A mark from
 another change stays.
@@ -142,6 +143,8 @@ The knowledge service refuses an undo, and tells why, in these cases:
 - The change is the `create` of a claim that an update made. Undo the
   update.
 - The record was erased. An erase keeps nothing to restore.
+- The change is the `promote` of an entity, and a trusted claim needs the
+  entity. Undo the promote of the claim first.
 
 The undo locks the row of the record before it looks for later changes.
 A `change` of the same record also locks the row first. Thus a fix and an
@@ -170,6 +173,66 @@ person decides it:
   change CHANGE: " and the change in short words, and confirms or rejects
   it in the web app or the Android app. A confirmed undo runs one time,
   for the person.
+
+## Trust
+
+Owner decision O4 (`docs/decisions/0026-hardening-decisions.md`,
+decision 4) lets text of others into the knowledge graph as untrusted
+records. Text of others is text of a web page, of mail, or of other
+people. Each entity, claim, episode, and procedure has the column
+`trust`: `own` (trusted) or `untrusted`. Evidence has no trust of its
+own. The records from before the column are `own`.
+
+A write is untrusted when its `origin` has `"trust": "untrusted"`. The
+knowledge service applies these rules:
+
+- An untrusted write makes only untrusted records. It cannot change a
+  trusted record, make the self of a person, or promote.
+- A trusted write finds only trusted records. A `put-entity` of "Dana"
+  does not attach to an untrusted "Dana": it makes a trusted "Dana"
+  beside it. Thus a page cannot put a name first and catch the facts
+  of the person (squatting).
+- A trusted claim needs a trusted subject and a trusted object.
+- A person who states the same fact as an untrusted claim gets a new
+  trusted claim. The untrusted claim does not change.
+- A `fix` or an `update` keeps the trust of the record. A change never
+  makes a record more trusted.
+- A `put-entity` or an `assert` that finds the same record and changes
+  nothing gives `unchanged`. The persona tool `remember` and the API
+  `remember` then say "Already recorded" (`recorded` is false).
+
+The prompt context of a persona turn and the lookups of a persona
+(`query_knowledge`) use only trusted records. `recall` shows the
+untrusted records too, each as one quoted line that starts with
+"untrusted record". A `recall` with an untrusted record marks the turn,
+as a web page does (`docs/prompt-injection.md`, section 9).
+
+Only `promote` makes a record trusted. The person promotes each record
+alone: a claim needs a trusted subject and object first. The history
+gets a row with the operation `promote`. An undo of it makes the record
+untrusted again.
+
+Who can promote:
+
+- A person can promote their own records (a user token with no
+  `act_for`, or `act_for` the person).
+- A service needs the exact scope `knowledge:promote`. A wildcard,
+  `knowledge:admin`, and `knowledge:act-as` do not give it.
+- The Magi service has `knowledge:promote`. `change-knowledge` with the
+  operation `promote` needs the token of a person. Magi refuses a
+  service token.
+- The persona tool `change_knowledge` has the operation `promote`. The
+  tool gate holds each promote in each turn, as an undo. The held call
+  quotes the exact text of the record. The person confirms or rejects
+  it in the web app or the Android app.
+- The web app (Knowledge) and the Android app (Admin, Knowledge) show an
+  untrusted record with the label "untrusted". The owner gets the button
+  Promote. The app shows the exact text before the promote.
+
+A write that the person confirmed as a held call is trusted: the person
+saw its content. Its origin names the held call (`confirmed held_...`).
+No path of Magi writes an untrusted record today. A service that writes
+text of others for a person sets `"trust": "untrusted"` in the origin.
 
 ## Access
 

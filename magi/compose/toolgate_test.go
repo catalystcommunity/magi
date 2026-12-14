@@ -73,14 +73,17 @@ func TestEachToolHasAGateRule(t *testing.T) {
 			t.Errorf("tool %q: untrusted = %d, want trustOther", name, got)
 		}
 	}
-	for _, name := range []string{"recall", "query_knowledge", "list_tasks", "list_todos", "free_busy", "remember"} {
+	for _, name := range []string{"query_knowledge", "list_tasks", "list_todos", "free_busy", "remember"} {
 		if got := toolRules[name].untrusted; got != trustOwn {
 			t.Errorf("tool %q: untrusted = %d, want trustOwn", name, got)
 		}
 	}
-	// The handler of magi_system marks the turn for a diagnosis.
-	if got := toolRules["magi_system"].untrusted; got != trustOtherSometimes {
-		t.Errorf("magi_system: untrusted = %d, want trustOtherSometimes", got)
+	// The handler of magi_system marks the turn for a diagnosis, and the
+	// handler of recall for an untrusted record.
+	for _, name := range []string{"magi_system", "recall"} {
+		if got := toolRules[name].untrusted; got != trustOtherSometimes {
+			t.Errorf("%s: untrusted = %d, want trustOtherSometimes", name, got)
+		}
 	}
 	// Owner decision O6: knowledge, new work, and text to others.
 	for _, name := range []string{"remember", "change_knowledge", "start_code_change", "start_task_queue", "investigate", "send_notice",

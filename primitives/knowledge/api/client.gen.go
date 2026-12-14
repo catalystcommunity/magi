@@ -134,6 +134,19 @@ func (c *KnowledgeClient) Undo(ctx context.Context, req UndoRequest) (Change, er
 	return DecodeChange(csilResp)
 }
 
+func (c *KnowledgeClient) Promote(ctx context.Context, req PromoteRequest) (Change, error) {
+	var csilZero Change
+	csilReq, csilErr := EncodePromoteRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "promote", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeChange(csilResp)
+}
+
 func (c *KnowledgeClient) RecordEpisode(ctx context.Context, req RecordEpisodeRequest) (Episode, error) {
 	var csilZero Episode
 	csilReq, csilErr := EncodeRecordEpisodeRequest(req)

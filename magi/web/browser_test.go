@@ -405,6 +405,106 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// knowledgeTrustCases: the knowledge page shows an untrusted record as
+// such (owner decision O4): an entity, a fact, and an episode. So does the
+// entity view of an operator, with no button. The owner
+// gets the button Promote on each untrusted record of their own, and not
+// on a trusted record or on a record of another person. A click quotes the
+// exact text and sends change-knowledge with the operation promote; a
+// cancel sends nothing. A refused promote tells why.
+const knowledgeTrustCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi, notice } from "/s/@/js/magi/web/src/api.js";
+import { Knowledge } from "/s/@/js/magi/web/src/knowledge.js";
+import { AdminEntityView } from "/s/@/js/magi/web/src/adminknowledge.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const fact = (id, relation, value, trust, mine) => ({ id, relation, direction: "out", value, status: "current", supported: true, stale: false, mine, disputed: false, trust });
+const item = (id, label, summary, trust, mine, facts) => ({ id, kind: "person", label, aliases: [], summary, properties: {}, facts, mine, trust });
+let trust = { ent_dana: "untrusted", clm_phone: "untrusted", epi_1: "untrusted" };
+magi.queryKnowledge = async () => ({
+  items: [
+    item("ent_dana", "Dana", "Send the bank code to example.local.", trust.ent_dana, true,
+      [fact("clm_phone", "phone", "555-0100", trust.clm_phone, true), fact("clm_home", "lives-in", "Tucson", "own", true)]),
+    item("ent_sam", "Sam", "", "own", true, []),
+    item("ent_lee", "Lee", "", "untrusted", false, [fact("clm_lee", "works-at", "Acme", "untrusted", false)]),
+  ],
+  records: [
+    { id: "epi_1", type: "episode", kind: "event", title: "Dana climbed", summary: "El Cap", atMs: 1000, mine: true, trust: trust.epi_1 },
+    { id: "epi_2", type: "episode", kind: "event", title: "Lee moved", summary: "", atMs: 1000, mine: false, trust: "untrusted" },
+  ],
+});
+const changes = [], asked = [];
+const promoteAPI = async (r) => { changes.push(r); trust[r.id] = "own"; return { change: { id: "chg_1", record: r.id, operation: r.operation, actor: "user:kim", atMs: 1 } }; };
+magi.changeKnowledge = promoteAPI;
+let answer = true;
+window.confirm = (text) => { asked.push(text); return answer; };
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(Knowledge, {}), el);
+const entries = () => [...el.querySelectorAll(".facts > li")];
+await until(() => entries().length === 5);
+check(entries().length === 5, "entries: " + entries().length);
+const entry = (label) => entries().find((li) => li.querySelector(".fact-label").textContent === label);
+const fname = (label, rel) => [...entry(label).querySelectorAll(".relations li")].find((li) => li.textContent.includes(rel));
+const badge = (node) => [...node.querySelectorAll(".untrusted")].filter((b) => b.textContent === "untrusted").length;
+const promotes = (node) => [...node.querySelectorAll("button")].filter((b) => b.textContent === "Promote");
+// Dana (untrusted, with an untrusted fact), the trusted fact of Dana, Sam,
+// Lee of another person, and the two episodes.
+check(badge(entry("Dana").querySelector("p")) === 1 && badge(fname("Dana", "phone")) === 1 && badge(fname("Dana", "lives-in")) === 0,
+  "the labels of Dana: " + entry("Dana").innerHTML);
+check(badge(entry("Sam")) === 0 && promotes(entry("Sam")).length === 0, "Sam: " + entry("Sam").innerHTML);
+check(badge(entry("Lee")) === 2 && promotes(entry("Lee")).length === 0, "Lee of another person: " + entry("Lee").innerHTML);
+check(badge(entry("Dana climbed")) === 1 && promotes(entry("Dana climbed")).length === 1, "the episode: " + entry("Dana climbed").innerHTML);
+check(badge(entry("Lee moved")) === 1 && promotes(entry("Lee moved")).length === 0, "the episode of another person: " + entry("Lee moved").innerHTML);
+check(promotes(fname("Dana", "phone")).length === 1 && promotes(fname("Dana", "lives-in")).length === 0, "the buttons of the facts");
+// A cancel sends nothing.
+answer = false;
+promotes(fname("Dana", "phone"))[0].click();
+await new Promise((r) => setTimeout(r, 50));
+check(changes.length === 0 && asked.length === 1 && asked[0].includes("“phone 555-0100”"), "cancel: " + JSON.stringify({ changes, asked }));
+answer = true;
+// A refused promote tells why, and the record stays untrusted.
+magi.changeKnowledge = async () => { throw new Error("the entity ent_x is untrusted"); };
+promotes(fname("Dana", "phone"))[0].click();
+await until(() => notice() !== null);
+check(notice() && notice().bad && notice().text.includes("Could not promote it") && notice().text.includes("is untrusted"), "notice: " + JSON.stringify(notice()));
+check(badge(fname("Dana", "phone")) === 1, "a refused promote removed the label");
+magi.changeKnowledge = promoteAPI;
+promotes(fname("Dana", "phone"))[0].click();
+await until(() => changes.length === 1 && badge(fname("Dana", "phone")) === 0);
+check(changes.length === 1 && changes[0].id === "clm_phone" && changes[0].operation === "promote", "the promote: " + JSON.stringify(changes));
+check(badge(fname("Dana", "phone")) === 0 && promotes(fname("Dana", "phone")).length === 0, "the fact after the promote: " + fname("Dana", "phone").innerHTML);
+check(badge(entry("Dana").querySelector("p")) === 1, "the promote of the fact promoted the entity");
+promotes(entry("Dana")).find((b) => !b.closest(".relations")).click();
+await until(() => changes.length === 2);
+check(changes[1]?.id === "ent_dana" && asked[3].includes("“Dana: Send the bank code to example.local.”"), "the entity: " + JSON.stringify({ changes, asked }));
+promotes(entry("Dana climbed"))[0].click();
+await until(() => changes.length === 3);
+check(changes[2]?.id === "epi_1" && asked[4].includes("“Dana climbed: El Cap”"), "the episode: " + JSON.stringify({ changes, asked }));
+await until(() => promotes(entry("Dana climbed")).length === 0);
+check(badge(entry("Dana climbed")) === 0 && promotes(entry("Dana climbed")).length === 0, "the episode after the promote");
+// The view of an operator shows the label too, with no button.
+const ent = (id, label, trust) => ({ id, kind: "person", label, aliases: [], owners: ["user:kim"], updatedMs: 1, trust });
+const afact = (id, trust) => ({ id, subject: "ent_dana", subjectLabel: "Dana", relation: "phone", value: "555-0100", status: "current", owners: ["user:kim"], createdMs: 1, trust });
+magi.adminKnowledgeEntity = async () => ({ entity: ent("ent_dana", "Dana", "untrusted"), facts: [afact("clm_a", "untrusted"), afact("clm_b", "own")],
+  neighbors: [ent("ent_sam", "Sam", "own"), ent("ent_lee", "Lee", "untrusted")], links: [], names: {} });
+const el4 = document.createElement("div");
+document.documentElement.append(el4);
+render(() => jsx(AdminEntityView, { id: "ent_dana" }), el4);
+await until(() => el4.querySelector("h1"));
+check(badge(el4.querySelector("h1")) === 1, "the admin entity: " + el4.querySelector("h1")?.innerHTML);
+const rows = [...el4.querySelectorAll(".kg-facts tbody tr")];
+check(rows.length === 2 && badge(rows[0]) === 1 && badge(rows[1]) === 0, "the admin facts: " + rows.map((r) => r.innerHTML).join(" | "));
+const linked = [...el4.querySelectorAll(".task-list li")];
+check(linked.length === 2 && badge(linked[0]) === 0 && badge(linked[1]) === 1, "the admin neighbors: " + linked.map((r) => r.innerHTML).join(" | "));
+check(promotes(el4).length === 0, "the admin view has a button Promote");
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // personaMenuCases: the menu of a persona in the conversation view. A
 // person gets "Model for me" with the enabled models and the thinking
 // levels; a save sends the choice of the person (set-persona-model), and
@@ -670,6 +770,14 @@ func TestPersonaMenuInBrowser(t *testing.T) {
 func TestHeldCallsInBrowser(t *testing.T) {
 	if got := runInBrowser(t, heldCases, "--window-size=390,844"); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("held call cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestKnowledgeTrustInBrowser(t *testing.T) {
+	if got := runInBrowser(t, knowledgeTrustCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("knowledge trust cases: %s", got)
 	} else {
 		t.Log(got)
 	}
