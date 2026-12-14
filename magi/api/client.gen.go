@@ -1096,6 +1096,45 @@ func (c *MagiClient) DismissInjectionDetection(ctx context.Context, req DismissI
 	return DecodeInjectionDetection(csilResp)
 }
 
+func (c *MagiClient) ListHeldCalls(ctx context.Context, req ListHeldCallsRequest) (ListHeldCallsResponse, error) {
+	var csilZero ListHeldCallsResponse
+	csilReq, csilErr := EncodeListHeldCallsRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "list-held-calls", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeListHeldCallsResponse(csilResp)
+}
+
+func (c *MagiClient) ConfirmHeldCall(ctx context.Context, req ConfirmHeldCallRequest) (HeldCall, error) {
+	var csilZero HeldCall
+	csilReq, csilErr := EncodeConfirmHeldCallRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "confirm-held-call", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeHeldCall(csilResp)
+}
+
+func (c *MagiClient) RejectHeldCall(ctx context.Context, req RejectHeldCallRequest) (HeldCall, error) {
+	var csilZero HeldCall
+	csilReq, csilErr := EncodeRejectHeldCallRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "reject-held-call", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeHeldCall(csilResp)
+}
+
 func (c *MagiClient) Connect(ctx context.Context, req ConnectRequest) (ConnectResponse, error) {
 	var csilZero ConnectResponse
 	csilReq, csilErr := EncodeConnectRequest(req)

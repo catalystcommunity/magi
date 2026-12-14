@@ -5093,6 +5093,108 @@ export function toDismissInjectionDetectionRequestCbor(v) {
 export function fromDismissInjectionDetectionRequestCbor(bytes) {
     return fromDismissInjectionDetectionRequestCborValue(decode(bytes));
 }
+export function toHeldCallCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    csilMap.set("args", new Map(Object.entries(v.args).map(([csilK, csilV]) => [csilK, csilV])));
+    csilMap.set("tool", v.tool);
+    csilMap.set("marks", v.marks);
+    csilMap.set("state", v.state);
+    if (v.result !== undefined)
+        csilMap.set("result", v.result);
+    csilMap.set("stream", v.stream);
+    csilMap.set("persona", v.persona);
+    csilMap.set("summary", v.summary);
+    csilMap.set("created_ms", v.createdMs);
+    csilMap.set("expires_ms", v.expiresMs);
+    return csilMap;
+}
+export function fromHeldCallCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        persona: asString(requireKey(value, "persona")),
+        stream: asString(requireKey(value, "stream")),
+        tool: asString(requireKey(value, "tool")),
+        args: Object.fromEntries(Array.from(asMap(requireKey(value, "args")), ([csilK, csilV]) => [asString(csilK), asString(csilV)])),
+        summary: asString(requireKey(value, "summary")),
+        marks: asArray(requireKey(value, "marks")).map((csilE) => asString(csilE)),
+        state: asString(requireKey(value, "state")),
+        createdMs: asNumber(requireKey(value, "created_ms")),
+        expiresMs: asNumber(requireKey(value, "expires_ms")),
+        result: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "result")),
+    };
+}
+export function toHeldCallCbor(v) {
+    return encodeValue(toHeldCallCborValue(v));
+}
+export function fromHeldCallCbor(bytes) {
+    return fromHeldCallCborValue(decode(bytes));
+}
+export function toListHeldCallsRequestCborValue(v) {
+    const csilMap = new Map();
+    if (v.persona !== undefined)
+        csilMap.set("persona", v.persona);
+    return csilMap;
+}
+export function fromListHeldCallsRequestCborValue(value) {
+    return {
+        persona: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "persona")),
+    };
+}
+export function toListHeldCallsRequestCbor(v) {
+    return encodeValue(toListHeldCallsRequestCborValue(v));
+}
+export function fromListHeldCallsRequestCbor(bytes) {
+    return fromListHeldCallsRequestCborValue(decode(bytes));
+}
+export function toListHeldCallsResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("calls", v.calls.map((csilE) => toHeldCallCborValue(csilE)));
+    return csilMap;
+}
+export function fromListHeldCallsResponseCborValue(value) {
+    return {
+        calls: asArray(requireKey(value, "calls")).map((csilE) => fromHeldCallCborValue(csilE)),
+    };
+}
+export function toListHeldCallsResponseCbor(v) {
+    return encodeValue(toListHeldCallsResponseCborValue(v));
+}
+export function fromListHeldCallsResponseCbor(bytes) {
+    return fromListHeldCallsResponseCborValue(decode(bytes));
+}
+export function toConfirmHeldCallRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    return csilMap;
+}
+export function fromConfirmHeldCallRequestCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+    };
+}
+export function toConfirmHeldCallRequestCbor(v) {
+    return encodeValue(toConfirmHeldCallRequestCborValue(v));
+}
+export function fromConfirmHeldCallRequestCbor(bytes) {
+    return fromConfirmHeldCallRequestCborValue(decode(bytes));
+}
+export function toRejectHeldCallRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    return csilMap;
+}
+export function fromRejectHeldCallRequestCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+    };
+}
+export function toRejectHeldCallRequestCbor(v) {
+    return encodeValue(toRejectHeldCallRequestCborValue(v));
+}
+export function fromRejectHeldCallRequestCbor(bytes) {
+    return fromRejectHeldCallRequestCborValue(decode(bytes));
+}
 export function toRunnerClaimRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("queue", v.queue);

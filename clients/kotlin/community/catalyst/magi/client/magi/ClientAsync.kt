@@ -259,6 +259,15 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun dismissInjectionDetection(request: DismissInjectionDetectionRequest): InjectionDetection {
         return decode<InjectionDetection>(transport.call("MagiService", "dismiss-injection-detection", encode(request)))
     }
+    suspend fun listHeldCalls(request: ListHeldCallsRequest): ListHeldCallsResponse {
+        return decode<ListHeldCallsResponse>(transport.call("MagiService", "list-held-calls", encode(request)))
+    }
+    suspend fun confirmHeldCall(request: ConfirmHeldCallRequest): HeldCall {
+        return decode<HeldCall>(transport.call("MagiService", "confirm-held-call", encode(request)))
+    }
+    suspend fun rejectHeldCall(request: RejectHeldCallRequest): HeldCall {
+        return decode<HeldCall>(transport.call("MagiService", "reject-held-call", encode(request)))
+    }
     suspend fun connect(request: ConnectRequest): ConnectResponse {
         return decode<ConnectResponse>(transport.call("MagiService", "connect", encode(request)))
     }

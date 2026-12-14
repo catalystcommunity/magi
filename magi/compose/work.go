@@ -147,6 +147,45 @@ func (s *System) workTool(ctx context.Context, owner, key, name string, args map
 	return out, true
 }
 
+// eventHasGuests is true when create_event or change_event makes or
+// changes an event that goes to people other than the person: the
+// calendar sends them the text. A change looks the event up. When the
+// look-up fails, the answer is true, so that the gate holds the call.
+func (s *System) eventHasGuests(ctx context.Context, owner, name string, args map[string]string) bool {
+	uid, dom, _ := userParts(owner)
+	self := uid + "@" + dom
+	switch name {
+	case "create_event":
+		for _, a := range strings.Split(args["attendees"], ",") {
+			if a = strings.TrimSpace(a); a != "" && !strings.EqualFold(a, self) {
+				return true
+			}
+		}
+		return false
+	case "change_event":
+		if s.Calendar == nil {
+			return false // the handler says that there is no calendar
+		}
+		tr, err := s.Calendar.transport(ctx, owner)
+		if err != nil {
+			return true
+		}
+		e, err := cal.NewEventClient(tr).GetEvent(ctx, cal.EventID(strings.TrimSpace(args["event"])))
+		if err != nil {
+			return true
+		}
+		for _, at := range e.Attendees {
+			isSelf := strings.EqualFold(deref(at.Email), self) ||
+				at.Identity != nil && at.Identity.Domain == dom && (deref(at.Identity.UserId) == uid || deref(at.Identity.Handle) == uid)
+			if !isSelf {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 // localTime parses a local "YYYY-MM-DD[ HH:MM]". date is true without a time.
 func localTime(v string, loc *time.Location) (t time.Time, date bool, err error) {
 	v = strings.TrimSpace(strings.Replace(v, "T", " ", 1))

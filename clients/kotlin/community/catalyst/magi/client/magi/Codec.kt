@@ -5453,6 +5453,121 @@ fun dismissInjectionDetectionRequestFromCborValue(cbor: CborValue): DismissInjec
 /** Decode CSIL CBOR bytes into a DismissInjectionDetectionRequest. */
 fun dismissInjectionDetectionRequestFromCbor(bytes: ByteArray): DismissInjectionDetectionRequest = dismissInjectionDetectionRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a HeldCall (deep, canonical key order). */
+fun HeldCall.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    csilEntries.add(CborValue.CText("args") to CborValue.CMap((this.args).map { (csilK, csilV) -> CborValue.CText(csilK) to CborValue.CText(csilV) }))
+    csilEntries.add(CborValue.CText("tool") to CborValue.CText(this.tool))
+    csilEntries.add(CborValue.CText("marks") to CborValue.CArray((this.marks).map { csilE -> CborValue.CText(csilE) }))
+    csilEntries.add(CborValue.CText("state") to CborValue.CText(this.state))
+    this.result?.let { csilV -> csilEntries.add(CborValue.CText("result") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("stream") to CborValue.CText(this.stream))
+    csilEntries.add(CborValue.CText("persona") to CborValue.CText(this.persona))
+    csilEntries.add(CborValue.CText("summary") to CborValue.CText(this.summary))
+    csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
+    csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(this.expiresMs))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a HeldCall to canonical CSIL CBOR bytes. */
+fun HeldCall.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a HeldCall from a decoded CBOR value tree. */
+fun heldCallFromCborValue(cbor: CborValue): HeldCall {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val persona = CsilCbor.asText(CsilCbor.require(cbor, "persona"))
+    val stream = CsilCbor.asText(CsilCbor.require(cbor, "stream"))
+    val tool = CsilCbor.asText(CsilCbor.require(cbor, "tool"))
+    val args = CsilCbor.asMap(CsilCbor.require(cbor, "args")).associate { (csilK, csilV) -> CsilCbor.asText(csilK) to CsilCbor.asText(csilV) }
+    val summary = CsilCbor.asText(CsilCbor.require(cbor, "summary"))
+    val marks = CsilCbor.asArray(CsilCbor.require(cbor, "marks")).map { csilE -> CsilCbor.asText(csilE) }
+    val state = CsilCbor.asText(CsilCbor.require(cbor, "state"))
+    val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
+    val expiresMs = CsilCbor.asULong(CsilCbor.require(cbor, "expires_ms"))
+    val result = CsilCbor.mapGet(cbor, "result")?.let { csilV -> CsilCbor.asText(csilV) }
+    return HeldCall(id = id, persona = persona, stream = stream, tool = tool, args = args, summary = summary, marks = marks, state = state, createdMs = createdMs, expiresMs = expiresMs, result = result)
+}
+
+/** Decode CSIL CBOR bytes into a HeldCall. */
+fun heldCallFromCbor(bytes: ByteArray): HeldCall = heldCallFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ListHeldCallsRequest (deep, canonical key order). */
+fun ListHeldCallsRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    this.persona?.let { csilV -> csilEntries.add(CborValue.CText("persona") to CborValue.CText(csilV)) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ListHeldCallsRequest to canonical CSIL CBOR bytes. */
+fun ListHeldCallsRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ListHeldCallsRequest from a decoded CBOR value tree. */
+fun listHeldCallsRequestFromCborValue(cbor: CborValue): ListHeldCallsRequest {
+    val persona = CsilCbor.mapGet(cbor, "persona")?.let { csilV -> CsilCbor.asText(csilV) }
+    return ListHeldCallsRequest(persona = persona)
+}
+
+/** Decode CSIL CBOR bytes into a ListHeldCallsRequest. */
+fun listHeldCallsRequestFromCbor(bytes: ByteArray): ListHeldCallsRequest = listHeldCallsRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ListHeldCallsResponse (deep, canonical key order). */
+fun ListHeldCallsResponse.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("calls") to CborValue.CArray((this.calls).map { csilE -> csilE.toCborValue() }))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ListHeldCallsResponse to canonical CSIL CBOR bytes. */
+fun ListHeldCallsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ListHeldCallsResponse from a decoded CBOR value tree. */
+fun listHeldCallsResponseFromCborValue(cbor: CborValue): ListHeldCallsResponse {
+    val calls = CsilCbor.asArray(CsilCbor.require(cbor, "calls")).map { csilE -> heldCallFromCborValue(csilE) }
+    return ListHeldCallsResponse(calls = calls)
+}
+
+/** Decode CSIL CBOR bytes into a ListHeldCallsResponse. */
+fun listHeldCallsResponseFromCbor(bytes: ByteArray): ListHeldCallsResponse = listHeldCallsResponseFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a ConfirmHeldCallRequest (deep, canonical key order). */
+fun ConfirmHeldCallRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a ConfirmHeldCallRequest to canonical CSIL CBOR bytes. */
+fun ConfirmHeldCallRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a ConfirmHeldCallRequest from a decoded CBOR value tree. */
+fun confirmHeldCallRequestFromCborValue(cbor: CborValue): ConfirmHeldCallRequest {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    return ConfirmHeldCallRequest(id = id)
+}
+
+/** Decode CSIL CBOR bytes into a ConfirmHeldCallRequest. */
+fun confirmHeldCallRequestFromCbor(bytes: ByteArray): ConfirmHeldCallRequest = confirmHeldCallRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a RejectHeldCallRequest (deep, canonical key order). */
+fun RejectHeldCallRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a RejectHeldCallRequest to canonical CSIL CBOR bytes. */
+fun RejectHeldCallRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a RejectHeldCallRequest from a decoded CBOR value tree. */
+fun rejectHeldCallRequestFromCborValue(cbor: CborValue): RejectHeldCallRequest {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    return RejectHeldCallRequest(id = id)
+}
+
+/** Decode CSIL CBOR bytes into a RejectHeldCallRequest. */
+fun rejectHeldCallRequestFromCbor(bytes: ByteArray): RejectHeldCallRequest = rejectHeldCallRequestFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a RunnerClaimRequest (deep, canonical key order). */
 fun RunnerClaimRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -6530,6 +6645,11 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is ListInjectionDetectionsRequest -> value.toCborValue()
     is ListInjectionDetectionsResponse -> value.toCborValue()
     is DismissInjectionDetectionRequest -> value.toCborValue()
+    is HeldCall -> value.toCborValue()
+    is ListHeldCallsRequest -> value.toCborValue()
+    is ListHeldCallsResponse -> value.toCborValue()
+    is ConfirmHeldCallRequest -> value.toCborValue()
+    is RejectHeldCallRequest -> value.toCborValue()
     is RunnerClaimRequest -> value.toCborValue()
     is RunnerAssignment -> value.toCborValue()
     is RunnerClaimResponse -> value.toCborValue()
@@ -6778,6 +6898,11 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     ListInjectionDetectionsRequest::class -> listInjectionDetectionsRequestFromCborValue(cbor)
     ListInjectionDetectionsResponse::class -> listInjectionDetectionsResponseFromCborValue(cbor)
     DismissInjectionDetectionRequest::class -> dismissInjectionDetectionRequestFromCborValue(cbor)
+    HeldCall::class -> heldCallFromCborValue(cbor)
+    ListHeldCallsRequest::class -> listHeldCallsRequestFromCborValue(cbor)
+    ListHeldCallsResponse::class -> listHeldCallsResponseFromCborValue(cbor)
+    ConfirmHeldCallRequest::class -> confirmHeldCallRequestFromCborValue(cbor)
+    RejectHeldCallRequest::class -> rejectHeldCallRequestFromCborValue(cbor)
     RunnerClaimRequest::class -> runnerClaimRequestFromCborValue(cbor)
     RunnerAssignment::class -> runnerAssignmentFromCborValue(cbor)
     RunnerClaimResponse::class -> runnerClaimResponseFromCborValue(cbor)

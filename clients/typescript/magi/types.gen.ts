@@ -2031,6 +2031,56 @@ export interface DismissInjectionDetectionRequest {
 }
 
 /**
+ * HeldCall is a tool call of a persona that Magi held: the turn read text
+ * that other people or systems wrote, and that text can ask for the call
+ * (docs/prompt-injection.md). The call runs only when its person confirms
+ * it. tool and args are the call as the persona gave it; summary is a
+ * short form of them for a person. marks name what the turn read. state
+ * is "open", "confirmed", "rejected", or "expired". A held call expires
+ * 24 hours after created_ms. result is the result of a confirmed call.
+ */
+export interface HeldCall {
+  id: string;
+  persona: string;
+  stream: string;
+  tool: string;
+  args: Record<string, string>;
+  summary: string;
+  marks: string[];
+  state: string;
+  createdMs: number;
+  expiresMs: number;
+  result?: string;
+}
+
+/**
+ * The open held calls of the caller, the newest first. persona limits
+ * the list to the calls of one persona.
+ */
+export interface ListHeldCallsRequest {
+  persona?: string;
+}
+
+export interface ListHeldCallsResponse {
+  calls: HeldCall[];
+}
+
+/**
+ * Only the person of the held call confirms or rejects it, with their
+ * own user token. A service token, a persona, and text in the
+ * conversation cannot. A confirm runs the call one time, and its result
+ * goes into the stream of the persona. A call that is not open is
+ * refused (409).
+ */
+export interface ConfirmHeldCallRequest {
+  id: string;
+}
+
+export interface RejectHeldCallRequest {
+  id: string;
+}
+
+/**
  * RunnerService is for runners: programs on other machines that connect
  * to Magi, claim workflow steps from their own queues, and run them there.
  * A runner never listens on the network. A runner token has the scope

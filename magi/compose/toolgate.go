@@ -23,30 +23,81 @@ type toolRule struct {
 	person bool
 	// effect: the tool changes something that stays after the turn.
 	effect bool
+	// untrusted: can the result carry text that other people or systems
+	// wrote? Such a result marks the turn (docs/prompt-injection.md). Each
+	// rule sets it: a test refuses the zero value, so a new tool must say
+	// what it reads.
+	untrusted trust
+	// held: does the gate hold the call in a marked turn (owner decision
+	// O6)? Each rule sets it, as untrusted.
+	held hold
 }
 
+// trust tells if a tool result can carry text that other people or
+// systems wrote.
+type trust uint8
+
+const (
+	// trustUnset is no value. No rule has it.
+	trustUnset trust = iota
+	// trustOwn: the records of Magi, the words of the person, or the state
+	// of Magi.
+	trustOwn
+	// trustOther: a page, an event, a Longhouse item, task output, or
+	// messages of other people.
+	trustOther
+	// trustOtherSometimes: the handler marks the turn when its result has
+	// such text (magi_system: the logs of a diagnosis).
+	trustOtherSometimes
+)
+
+// hold tells when the gate holds a call in a turn that read text of
+// others: that text can ask for the call.
+type hold uint8
+
+const (
+	// holdUnset is no value. No rule has it.
+	holdUnset hold = iota
+	holdNever
+	// holdAlways: the tool keeps knowledge, starts work, or sends text to
+	// other people or systems.
+	holdAlways
+	// holdGuests: the tool makes or changes a calendar event, and the
+	// event goes to guests other than the person.
+	holdGuests
+)
+
 var (
-	readRule   = toolRule{person: true}
-	writeRule  = toolRule{person: true, effect: true}
-	publicRule = toolRule{}
+	readRule  = toolRule{person: true, untrusted: trustOwn, held: holdNever}
+	readOther = toolRule{person: true, untrusted: trustOther, held: holdNever}
+	writeRule = toolRule{person: true, effect: true, untrusted: trustOwn, held: holdNever}
+	// heldRule is a write that text of others must not cause: knowledge
+	// (rl-0011), new work, and text to other people or systems.
+	heldRule   = toolRule{person: true, effect: true, untrusted: trustOwn, held: holdAlways}
+	publicRule = toolRule{untrusted: trustOther, held: holdNever}
 )
 
 // toolRules has the rule of each tool.
 var toolRules = map[string]toolRule{
-	"recall": readRule, "query_knowledge": readRule, "search_conversation": readRule, "remember": writeRule, "change_knowledge": writeRule,
+	"recall": readRule, "query_knowledge": readRule, "search_conversation": readOther, "remember": heldRule, "change_knowledge": heldRule,
 	// Only the note taker has record_event (an "event" item).
-	"record_event":      writeRule,
-	"start_code_change": writeRule, "investigate": writeRule, "decide_task": writeRule, "cancel_task": writeRule, "start_task_queue": writeRule,
-	"magi_system": readRule,
-	"list_tasks":  readRule, "task_status": readRule, "task_diff": readRule, "terminal_link": readRule, "list_runners": readRule, "list_models": readRule,
-	"send_notice": writeRule, "list_devices": readRule, "quiet_mode": writeRule,
+	"record_event":      heldRule,
+	"start_code_change": heldRule, "investigate": heldRule, "decide_task": writeRule, "cancel_task": writeRule,
+	// The result names the Longhouse project.
+	"start_task_queue": {person: true, effect: true, untrusted: trustOther, held: holdAlways},
+	"magi_system":      {person: true, untrusted: trustOtherSometimes, held: holdNever},
+	"list_tasks":       readRule, "task_status": readOther, "task_diff": readOther, "terminal_link": readRule, "list_runners": readRule, "list_models": readRule,
+	"send_notice": heldRule, "list_devices": readRule, "quiet_mode": writeRule,
 	"web_search": publicRule, "read_page": publicRule,
 	"add_todo": writeRule, "set_reminder": writeRule, "list_todos": readRule, "finish_todo": writeRule, "change_todo": writeRule,
 	"make_page": writeRule, "connect_account": writeRule,
-	"calendar_events": readRule, "find_events": readRule, "free_busy": readRule,
-	"create_event": writeRule, "change_event": writeRule, "cancel_event": writeRule,
-	"longhouse_projects": readRule, "longhouse_tasks": readRule,
-	"add_longhouse_task": writeRule, "update_longhouse_task": writeRule, "add_longhouse_project": writeRule,
+	"calendar_events": readOther, "find_events": readOther, "free_busy": readRule,
+	"create_event": {person: true, effect: true, untrusted: trustOwn, held: holdGuests},
+	// The result shows the event as the calendar has it, with the text of
+	// its other people.
+	"change_event": {person: true, effect: true, untrusted: trustOther, held: holdGuests}, "cancel_event": writeRule,
+	"longhouse_projects": readOther, "longhouse_tasks": readOther,
+	"add_longhouse_task": heldRule, "update_longhouse_task": heldRule, "add_longhouse_project": heldRule,
 }
 
 // maxToolResult is the most bytes of a tool result that a model gets. The
@@ -139,14 +190,23 @@ type intent struct {
 // the actions that started and have no effect (open, one for each key),
 // and if it posted the reply.
 func (s *System) loadEffects(ctx context.Context, utterance string) (effects map[string]effect, open []intent, replied bool) {
+	effects, open, replied, err := s.readEffects(ctx, utterance)
+	if err != nil {
+		s.Log.Warn("read the effects of the turn", "utterance", utterance, "err", err)
+	}
+	return effects, open, replied
+}
+
+// readEffects is loadEffects with the error of the read. A confirmed held
+// call does not run when Magi cannot read what the turn did.
+func (s *System) readEffects(ctx context.Context, utterance string) (effects map[string]effect, open []intent, replied bool, err error) {
 	effects = map[string]effect{}
 	if s.Conversation == nil {
-		return effects, nil, false
+		return effects, nil, false, nil
 	}
 	res, err := s.Conversation.ListAnnotations(ctx, conversationapi.ListAnnotationsRequest{Utterance: utterance})
 	if err != nil {
-		s.Log.Warn("read the effects of the turn", "utterance", utterance, "err", err)
-		return effects, nil, false
+		return effects, nil, false, err
 	}
 	started := map[string]intent{}
 	gone := map[string]uint64{}
@@ -176,7 +236,7 @@ func (s *System) loadEffects(ctx context.Context, utterance string) (effects map
 		open = append(open, in)
 	}
 	sort.Slice(open, func(i, j int) bool { return open[i].StartedMs < open[j].StartedMs })
-	return effects, open, replied
+	return effects, open, replied, nil
 }
 
 // effectsOf reads only the effects.
@@ -275,6 +335,9 @@ type toolTurn struct {
 	tools []string
 	// by names the caller when it is not the persona model ("note-taker").
 	by string
+	// confirmed is the id of the held call that the person confirmed and
+	// that this turn runs: the gate does not hold it again.
+	confirmed string
 }
 
 // toolResult is one tool call that went through the gate.
@@ -301,12 +364,15 @@ func gateArgs(raw string) (map[string]string, bool) {
 
 // toolGate runs one tool call of a persona turn (docs/decisions/0003). It
 // is the only caller of the tool handlers. Steps: find the tool, check
-// the arguments, check the authority, run, limit the result, record. The
-// caller puts Out in the fence of the turn. args is nil when the
+// the arguments, check the authority, hold a call that text of others can
+// have caused (it waits for the person: heldcall.go), run, limit the
+// result, mark the turn after text of others, record. The caller puts Out
+// in the fence of the turn. args is nil when the
 // arguments were not valid.
 func (s *System) toolGate(ctx context.Context, t *toolTurn, name string, args map[string]string) toolResult {
 	start := time.Now()
 	ctx = withKnowledgeOrigin(ctx, map[string]string{"persona": t.as.persona, "tool": name, "utterance": t.utt.Id, "run": t.a.Run, "by": t.by})
+	before, held := len(t.ts.untrusted), len(t.ts.held)
 	out, ref, refused := s.gated(ctx, t, name, args)
 	// A handler refuses with the same form as the gate.
 	refused = refused || strings.HasPrefix(out, refusalMark)
@@ -314,6 +380,22 @@ func (s *System) toolGate(ctx context.Context, t *toolTurn, name string, args ma
 	call := map[string]any{"tool": name, "args": args, "result": out, "ms": time.Since(start).Milliseconds()}
 	if refused {
 		call["refused"] = true
+	}
+	if len(t.ts.held) > held {
+		call["held"] = t.ts.held[len(t.ts.held)-1]
+	}
+	if t.confirmed != "" {
+		call["confirmed"] = t.confirmed
+	}
+	// The handler ran and its result can carry text of others: the rest
+	// of the turn, and the next turn, cannot act on it. An error counts:
+	// it can repeat the words of the other system.
+	marks := !refused && toolRules[name].untrusted == trustOther
+	if marks {
+		t.ts.mark(name)
+	}
+	if marks || len(t.ts.untrusted) > before {
+		call["untrusted"] = true
 	}
 	if t.by != "" {
 		call["by"] = t.by
@@ -362,6 +444,9 @@ func (s *System) gated(ctx context.Context, t *toolTurn, name string, args map[s
 				"Magi stopped during this action in an earlier start of this turn, and it could not find out if the action made its change.",
 				doubtText+" Say what Magi tried to do, ask the person to look, and tell them that they can ask again."), nil, true
 		}
+		if s.holds(ctx, t, name, rule, args) {
+			return s.holdCall(ctx, t, name, args), nil, true
+		}
 		// The record comes before the change: a restart after the change
 		// then finds the action and does not repeat it (settle.go).
 		in := intent{Key: key, Tool: name, Args: args, StartedMs: nowMs(), By: t.by}
@@ -385,6 +470,35 @@ func (s *System) gated(ctx context.Context, t *toolTurn, name string, args map[s
 	}
 	out, ref = s.runTool(ctx, t, name, args)
 	return out, ref, false
+}
+
+// mark records that the turn read text that other people or systems
+// wrote. source names the tool or the context, never the text.
+func (ts *turnState) mark(source string) {
+	if !slices.Contains(ts.untrusted, source) {
+		ts.untrusted = append(ts.untrusted, source)
+	}
+}
+
+// marked is true when this turn or the turn before it read text of others.
+func (ts *turnState) marked() bool { return len(ts.untrusted)+len(ts.carried) > 0 }
+
+// holds is true when the gate holds the call: the turn is marked, and the
+// rule of the tool holds it (owner decision O6). Text of others can ask
+// for the call, and the model cannot tell an instruction of the person
+// from one of the text. A call that the person confirmed in the app is not
+// held again.
+func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolRule, args map[string]string) bool {
+	if t.confirmed != "" || !t.ts.marked() {
+		return false
+	}
+	switch rule.held {
+	case holdAlways:
+		return true
+	case holdGuests:
+		return s.eventHasGuests(ctx, t.a.Owner, name, args)
+	}
+	return false
 }
 
 // doubtText tells the model that Magi does not know the result of an

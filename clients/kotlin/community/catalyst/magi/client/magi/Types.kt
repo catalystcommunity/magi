@@ -1940,6 +1940,43 @@ data class DismissInjectionDetectionRequest(
     val id: String
 )
 
+/** HeldCall record. */
+data class HeldCall(
+    val id: String,
+    val persona: String,
+    val stream: String,
+    val tool: String,
+    val args: Map<String, String>,
+    val summary: String,
+    val marks: List<String>,
+    val state: String,
+    // wire key: created_ms
+    val createdMs: ULong,
+    // wire key: expires_ms
+    val expiresMs: ULong,
+    val result: String? = null
+)
+
+/** ListHeldCallsRequest record. */
+data class ListHeldCallsRequest(
+    val persona: String? = null
+)
+
+/** ListHeldCallsResponse record. */
+data class ListHeldCallsResponse(
+    val calls: List<HeldCall>
+)
+
+/** ConfirmHeldCallRequest record. */
+data class ConfirmHeldCallRequest(
+    val id: String
+)
+
+/** RejectHeldCallRequest record. */
+data class RejectHeldCallRequest(
+    val id: String
+)
+
 /** RunnerClaimRequest record. */
 data class RunnerClaimRequest(
     val queue: String,

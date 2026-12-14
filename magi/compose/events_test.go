@@ -341,11 +341,13 @@ func TestEventTurnAfterADeployment(t *testing.T) {
 	for _, acts := range []bool{false, true} {
 		m := &scriptModel{}
 		m.reply = func(n int, _ []model.Message) (model.Message, error) {
+			// A notice after task_status is held: the status is text of the
+			// task (toolRule.held).
 			switch {
+			case n == 1 && acts:
+				return toolCall("send_notice", `{"title":"Shop page","text":"The wider cards are live. I start the next change now."}`), nil
 			case n == 1:
 				return toolCall("task_status", `{"task":"run_e1"}`), nil
-			case n == 2 && acts:
-				return toolCall("send_notice", `{"title":"Shop page","text":"The wider cards are live. I start the next change now."}`), nil
 			}
 			return model.Message{Role: "assistant", Content: "The change is merged and deployed."}, nil
 		}
@@ -477,8 +479,12 @@ func TestToldDecisionNeedsNoConfirmation(t *testing.T) {
 	one := start("Fix the worker")
 	turn := func(text string, read bool) func(map[string]string) toolResult {
 		utt := conversationapi.Utterance{Id: "utt_p", Stream: "str_1", Author: turnOwner, AuthorKind: "human", Text: text}
+		ts := &turnState{pages: map[string]bool{}}
+		if read {
+			ts.mark("task_diff")
+		}
 		g := &toolTurn{a: taskStep(sys, one.Id, 0), as: conversationLens{person: turnOwner, persona: Engineering}, utt: utt,
-			ts: &turnState{pages: map[string]bool{}, readTask: read}, tools: profiles[Engineering].tools}
+			ts: ts, tools: profiles[Engineering].tools}
 		return func(args map[string]string) toolResult { return sys.toolGate(ctx, g, "decide_task", args) }
 	}
 	// A summary is no instruction: the confirmation stays.

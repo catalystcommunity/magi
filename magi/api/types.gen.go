@@ -1570,6 +1570,41 @@ type DismissInjectionDetectionRequest struct {
 	Id string `json:"id" yaml:"id"`
 }
 
+// HeldCall represents a structured data type
+type HeldCall struct {
+	Id        string            `json:"id" yaml:"id"`
+	Persona   string            `json:"persona" yaml:"persona"`
+	Stream    string            `json:"stream" yaml:"stream"`
+	Tool      string            `json:"tool" yaml:"tool"`
+	Args      map[string]string `json:"args" yaml:",inline"`
+	Summary   string            `json:"summary" yaml:"summary"`
+	Marks     []string          `json:"marks" yaml:"marks"`
+	State     string            `json:"state" yaml:"state"`
+	CreatedMs uint64            `json:"created_ms" yaml:"created_ms"`
+	ExpiresMs uint64            `json:"expires_ms" yaml:"expires_ms"`
+	Result    *string           `json:"result,omitempty" yaml:"result,omitempty"`
+}
+
+// ListHeldCallsRequest represents a structured data type
+type ListHeldCallsRequest struct {
+	Persona *string `json:"persona,omitempty" yaml:"persona,omitempty"`
+}
+
+// ListHeldCallsResponse represents a structured data type
+type ListHeldCallsResponse struct {
+	Calls []HeldCall `json:"calls" yaml:"calls"`
+}
+
+// ConfirmHeldCallRequest represents a structured data type
+type ConfirmHeldCallRequest struct {
+	Id string `json:"id" yaml:"id"`
+}
+
+// RejectHeldCallRequest represents a structured data type
+type RejectHeldCallRequest struct {
+	Id string `json:"id" yaml:"id"`
+}
+
 // RunnerClaimRequest represents a structured data type
 type RunnerClaimRequest struct {
 	Queue  string  `json:"queue" yaml:"queue"`

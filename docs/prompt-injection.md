@@ -457,6 +457,37 @@ Actions, in order:
   add and update of Longhouse tasks, send_notice, start_code_change,
   decide_task, connect_account, remember, and change_knowledge. decide_task
   already has this rule for task output; make it the rule for all.
+  **Done 2026-12-13** (owner decisions O6 and O7), in `toolGate`
+  (`magi/compose/toolgate.go`, `magi/compose/heldcall.go`):
+  - Each rule of `toolRules` sets `untrusted`. A test refuses a rule with
+    no value. A result of `web_search`, `read_page`, `calendar_events`,
+    `find_events`, `longhouse_*`, `task_status`, `task_diff`, or
+    `search_conversation`, and the logs of a `magi_system` diagnosis, mark
+    the turn. The context of the calendar, of Longhouse, of messages of
+    other members, and of an answer event also marks the turn.
+  - The turn log of the reply keeps the mark. The next turn of the same
+    stream starts marked, so "yes, do it" cannot launder the text. The
+    note taker of that turn reads only the newest message.
+  - In a marked turn the gate holds these calls: `remember`,
+    `change_knowledge`, `start_code_change`, `start_task_queue`,
+    `investigate`, `send_notice`, each Longhouse write, and
+    `create_event` or `change_event` for an event with a guest other than
+    the person. `decide_task` keeps its own check.
+  - A held call does not run. Magi keeps it in the artifact store for 24
+    hours (it lives through a restart), with the arguments and the marks.
+    The answer to the model names the held call and tells the model to
+    send the person to the Magi app. In a voice turn the persona tells the
+    person to check the app.
+  - The web app and the Android app show the open held calls in the
+    conversation of their persona, with Confirm and Reject
+    (`list-held-calls`, `confirm-held-call`, `reject-held-call`). Only a
+    user token of the person of the call can confirm or reject it. A
+    service token, a persona, and text in the conversation cannot.
+  - A confirm runs the call through `toolGate` as a normal call, with the
+    intent and effect records of the turn that held it (record 0004), so
+    a confirm after a restart does not run it again. The result goes into
+    the stream as a message of the persona. A call that is confirmed,
+    rejected, or expired is refused with the reason.
 - **D. Canary evaluation.** Use the SpikeStrip method on ourselves: put
   keyed decoys into the fixtures of the world evaluation (a web page, the
   description of an invite from Alex, a Longhouse comment, a comment in the
