@@ -50,6 +50,11 @@ func (s *Store) Change(ctx context.Context, w Who, in ChangeInput) (api.ChangeRe
 		if err != nil {
 			return err
 		}
+		// The lock orders the change with an undo of the same record
+		// (undo.go): the old values below are the values after the undo.
+		if _, err := s.lockRecord(ctx, tx, t, in.ID); err != nil {
+			return err
+		}
 		owners, _, gone, err := s.ownersOf(ctx, tx, in.ID)
 		if err != nil {
 			return err
@@ -195,8 +200,10 @@ func (s *Store) fix(ctx context.Context, tx pgx.Tx, w Who, t string, owners []st
 		return "", err
 	}
 	if t == "claim" {
-		if err := s.markStale(ctx, tx, []string{in.ID}); err != nil {
+		if stale, err := s.markStale(ctx, tx, []string{in.ID}); err != nil {
 			return "", err
+		} else if len(stale) > 0 {
+			after["stale"] = stale
 		}
 		// The wrong object can be an entity that exists only because of
 		// this claim ("Tucson" of "Dana lives in Tucson"). Remove it too:
@@ -244,10 +251,11 @@ func (s *Store) reindex(ctx context.Context, tx pgx.Tx, t, id string) error {
 	return err
 }
 
-// markStale marks the current claims derived from ids.
-func (s *Store) markStale(ctx context.Context, tx pgx.Tx, ids []string) error {
-	_, err := tx.Exec(ctx, `UPDATE claims SET stale = true WHERE derived_from && $1 AND status = 'current'`, ids)
-	return err
+// markStale marks the current claims derived from ids, and gives the
+// claims that it marked. The change keeps them as "stale" in its after,
+// so that an undo clears only these marks (undo.go).
+func (s *Store) markStale(ctx context.Context, tx pgx.Tx, from []string) ([]string, error) {
+	return ids(ctx, tx, `UPDATE claims SET stale = true WHERE derived_from && $1 AND status = 'current' AND NOT stale RETURNING id`, from)
 }
 
 // update ends a claim and makes the claim that replaces it.
@@ -315,15 +323,19 @@ func (s *Store) update(ctx context.Context, tx pgx.Tx, w Who, owners []string, i
 			return "", err
 		}
 	}
-	if err := s.markStale(ctx, tx, []string{c.Id}); err != nil {
+	stale, err := s.markStale(ctx, tx, []string{c.Id})
+	if err != nil {
 		return "", err
 	}
 	if _, _, err := s.change(ctx, tx, n.Id, "create", w, owners, in.Reason, in.Utterance, nil, map[string]any{"replaces": c.Id}); err != nil {
 		return "", err
 	}
+	after := map[string]any{"replaced_by": n.Id, "valid_to_ms": at, "relation": n.Relation, "object": n.Object, "value": n.Value}
+	if len(stale) > 0 {
+		after["stale"] = stale
+	}
 	id, _, err := s.change(ctx, tx, c.Id, "update", w, owners, in.Reason, in.Utterance,
-		map[string]any{"relation": c.Relation, "object": c.Object, "value": c.Value, "valid_to_ms": c.ValidToMs},
-		map[string]any{"replaced_by": n.Id, "valid_to_ms": at, "relation": n.Relation, "object": n.Object, "value": n.Value})
+		map[string]any{"relation": c.Relation, "object": c.Object, "value": c.Value, "valid_to_ms": c.ValidToMs}, after)
 	return id, err
 }
 
@@ -352,12 +364,14 @@ func (s *Store) retract(ctx context.Context, tx pgx.Tx, w Who, t string, owners 
 	if t == "entity" {
 		claims = ids[1:]
 	}
+	after := map[string]any{"records": ids, "erased": in.Erase}
 	if t == "claim" || t == "entity" {
-		if err := s.markStale(ctx, tx, claims); err != nil {
+		if stale, err := s.markStale(ctx, tx, claims); err != nil {
 			return "", err
+		} else if len(stale) > 0 {
+			after["stale"] = stale
 		}
 	}
-	after := map[string]any{"records": ids, "erased": in.Erase}
 	// The statuses before the retraction: an entity takes current and
 	// ended claims with it, and only this row tells which one was which.
 	// An erase keeps no content in the history, so it keeps no statuses.
@@ -566,50 +580,54 @@ func (s *Store) Unmerge(ctx context.Context, w Who, change string) (api.Change, 
 		if err := json.Unmarshal([]byte(*after), &m); err != nil {
 			return err
 		}
-		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM entities WHERE id = $1 FOR UPDATE`, m.Merge).Scan(&status); err != nil {
-			return notFound(err)
-		}
-		if status != "merged" {
-			return invalid("the entity is not merged")
-		}
-		for _, q := range []struct {
-			sql string
-			ids []string
-		}{
-			{`UPDATE claims SET subject = $2 WHERE id = ANY($1) AND subject = $3`, m.ClaimsSubject},
-			{`UPDATE claims SET object = $2 WHERE id = ANY($1) AND object = $3`, m.ClaimsObject},
-			{`UPDATE episodes SET entities = array_append(array_remove(entities, $3), $2) WHERE id = ANY($1)`, m.Episodes},
-			{`UPDATE procedures SET entities = array_append(array_remove(entities, $3), $2) WHERE id = ANY($1)`, m.Procedures},
-			{`UPDATE evidence SET subject = $2 WHERE id = ANY($1) AND subject = $3`, m.Evidence},
-		} {
-			if _, err := tx.Exec(ctx, q.sql, nonNil(q.ids), m.Merge, m.Keep); err != nil {
-				return err
-			}
-		}
-		now := s.now()
-		if _, err := tx.Exec(ctx, `UPDATE entities SET aliases = ARRAY(SELECT a FROM unnest(aliases) a WHERE NOT a = ANY($2)),
-			summary = CASE WHEN $3 THEN '' ELSE summary END, properties = properties - $4::text[], updated_ms = $5 WHERE id = $1`,
-			m.Keep, nonNil(m.Aliases), m.Summary, nonNil(m.Properties), now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE entities SET status = 'current', merged_into = NULL, updated_ms = $2 WHERE id = $1`, m.Merge, now); err != nil {
-			return err
-		}
-		for _, e := range []string{m.Keep, m.Merge} {
-			if err := s.refreshEntity(ctx, tx, e); err != nil {
-				return err
-			}
-		}
-		id, _, err := s.change(ctx, tx, m.Merge, "unmerge", w, owners, nil, nil, nil, map[string]any{"merge_change": change})
+		id, err := s.unmerge(ctx, tx, w, change, m, owners, nil)
 		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE changes SET undoes = $2 WHERE id = $1`, id, change); err != nil {
 			return err
 		}
 		out, err = scanChange(tx.QueryRow(ctx, `SELECT `+changeCols+` FROM changes h WHERE id = $1`, id))
 		return err
 	})
 	return out, notFound(err)
+}
+
+// unmerge moves back what the merge of change moved, and writes the
+// "unmerge" row with undoes = change: the merge counts as undone. Unmerge
+// and Undo both use it.
+func (s *Store) unmerge(ctx context.Context, tx pgx.Tx, w Who, change string, m merged, owners []string, reason *string) (string, error) {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM entities WHERE id = $1 FOR UPDATE`, m.Merge).Scan(&status); err != nil {
+		return "", notFound(err)
+	}
+	if status != "merged" {
+		return "", invalid("the entity is not merged")
+	}
+	for _, q := range []struct {
+		sql string
+		ids []string
+	}{
+		{`UPDATE claims SET subject = $2 WHERE id = ANY($1) AND subject = $3`, m.ClaimsSubject},
+		{`UPDATE claims SET object = $2 WHERE id = ANY($1) AND object = $3`, m.ClaimsObject},
+		{`UPDATE episodes SET entities = array_append(array_remove(entities, $3), $2) WHERE id = ANY($1)`, m.Episodes},
+		{`UPDATE procedures SET entities = array_append(array_remove(entities, $3), $2) WHERE id = ANY($1)`, m.Procedures},
+		{`UPDATE evidence SET subject = $2 WHERE id = ANY($1) AND subject = $3`, m.Evidence},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, nonNil(q.ids), m.Merge, m.Keep); err != nil {
+			return "", err
+		}
+	}
+	now := s.now()
+	if _, err := tx.Exec(ctx, `UPDATE entities SET aliases = ARRAY(SELECT a FROM unnest(aliases) a WHERE NOT a = ANY($2)),
+		summary = CASE WHEN $3 THEN '' ELSE summary END, properties = properties - $4::text[], updated_ms = $5 WHERE id = $1`,
+		m.Keep, nonNil(m.Aliases), m.Summary, nonNil(m.Properties), now); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE entities SET status = 'current', merged_into = NULL, updated_ms = $2 WHERE id = $1`, m.Merge, now); err != nil {
+		return "", err
+	}
+	for _, e := range []string{m.Keep, m.Merge} {
+		if err := s.refreshEntity(ctx, tx, e); err != nil {
+			return "", err
+		}
+	}
+	return s.writeUndo(ctx, tx, m.Merge, "unmerge", w, owners, reason, nil, map[string]any{"merge_change": change}, change)
 }

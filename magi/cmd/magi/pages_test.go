@@ -49,6 +49,14 @@ type fakePages struct {
 	// request.
 	history    []magiapi.KnowledgeChange
 	historyReq magiapi.KnowledgeHistoryRequest
+	// changeReq is the last request of change-knowledge.
+	changeReq magiapi.ChangeKnowledgeRequest
+}
+
+func (f *fakePages) ChangeKnowledge(_ context.Context, r magiapi.ChangeKnowledgeRequest) (magiapi.ChangeKnowledgeResponse, error) {
+	f.changeReq = r
+	return magiapi.ChangeKnowledgeResponse{Change: magiapi.KnowledgeChange{Id: "chg_9", Record: r.Id + "_record", Operation: r.Operation, Actor: "user:a@example.local",
+		Undoes: ptr(r.Id), AtMs: 1770000000000}}, nil
 }
 
 func (f *fakePages) KnowledgeHistory(_ context.Context, r magiapi.KnowledgeHistoryRequest) (magiapi.KnowledgeHistoryResponse, error) {
@@ -242,6 +250,25 @@ func TestDevicesCommand(t *testing.T) {
 		if !found {
 			t.Fatalf("device %s: expected next line %q", p.id, p.want)
 		}
+	}
+}
+
+// undo sends change-knowledge with the operation undo, the change, and the
+// reason, and prints the change of the undo.
+func TestUndoCommand(t *testing.T) {
+	f := &fakePages{}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+	out := capture(t, func() error { return c.run("undo", []string{"chg_1", "-m", "it was right"}) })
+	if r := f.changeReq; r.Id != "chg_1" || r.Operation != "undo" || r.Reason == nil || *r.Reason != "it was right" || r.Value != nil || r.Field != nil {
+		t.Fatalf("change-knowledge request %+v", r)
+	}
+	if out != "chg_9 undo chg_1_record undoes chg_1\n" {
+		t.Fatalf("undo output %q", out)
+	}
+	if err := c.run("undo", nil); err == nil || err.Error() != "undo CHANGE [-m REASON]" {
+		t.Fatalf("undo with no change: %v", err)
 	}
 }
 

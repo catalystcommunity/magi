@@ -1019,10 +1019,11 @@ export interface RememberResponse {
 /**
  * Changes a record of the caller (docs/knowledge.md, "Changes").
  * operation: "fix" (it was wrong), "update" (it was true and changed; facts
- * only), or "retract" (it was never true, or forget it). field and value
- * give the new value: for a fact, field "value" (default) or "object" (a
- * name) or "relation"; for an entity, "label" (default), "summary", or
- * "kind".
+ * only), "retract" (it was never true, or forget it), or "undo" (id is a
+ * change, chg_; the record gets its state before that change; only with
+ * the token of a person). field and value give the new value: for a fact,
+ * field "value" (default) or "object" (a name) or "relation"; for an
+ * entity, "label" (default), "summary", or "kind".
  */
 export interface ChangeKnowledgeRequest {
   id: string;

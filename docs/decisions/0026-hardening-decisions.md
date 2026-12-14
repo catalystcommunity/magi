@@ -74,7 +74,11 @@ the undo as in decision 7.
 Reason: An undo is an action too. The same confirmation keeps the
 control with the person.
 
-State: to do.
+State: done in this commit for knowledge changes. The persona tool
+`change_knowledge` has the operation `undo`. The tool gate holds each
+undo as a held call, also in a turn that read no text of others. The
+person confirms it with the button in the app (`docs/knowledge.md`,
+"Audit and undo").
 
 ### 6. Held tools
 

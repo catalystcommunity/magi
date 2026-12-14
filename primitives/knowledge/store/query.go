@@ -504,9 +504,15 @@ func (s *Store) History(ctx context.Context, w Who, id string, since uint64, lim
 	return cs, err
 }
 
-// Get gives one visible record of any type.
+// Get gives one visible record of any type, or a change that w owns.
 func (s *Store) Get(ctx context.Context, w Who, id string) (api.GetResponse, error) {
 	var out api.GetResponse
+	if strings.HasPrefix(id, "chg_") {
+		args := []any{id}
+		c, err := scanChange(s.DB.QueryRow(ctx, `SELECT `+changeCols+` FROM changes h WHERE h.id = $1 AND `+access(w, "h", true, &args), args...))
+		out.Change = &c
+		return out, err
+	}
 	t, err := s.TypeOf(ctx, s.DB, id)
 	if err != nil {
 		return out, err

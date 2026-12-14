@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UnmergeRequest } from "./types.gen.ts";
+import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1082,6 +1082,32 @@ export function fromUnmergeRequestCbor(bytes: Uint8Array): UnmergeRequest {
   return fromUnmergeRequestCborValue(decode(bytes));
 }
 
+export function toUndoRequestCborValue(v: UndoRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("change", v.change);
+  if (v.origin !== undefined) csilMap.set("origin", v.origin);
+  if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  return csilMap;
+}
+
+export function fromUndoRequestCborValue(value: CborValue): UndoRequest {
+  return {
+    change: asString(requireKey(value, "change")),
+    reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+    actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    origin: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
+  };
+}
+
+export function toUndoRequestCbor(v: UndoRequest): Uint8Array {
+  return encodeValue(toUndoRequestCborValue(v));
+}
+
+export function fromUndoRequestCbor(bytes: Uint8Array): UndoRequest {
+  return fromUndoRequestCborValue(decode(bytes));
+}
+
 export function toRecordEpisodeRequestCborValue(v: RecordEpisodeRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.id !== undefined) csilMap.set("id", v.id);
@@ -1653,6 +1679,7 @@ export function fromGetRequestCbor(bytes: Uint8Array): GetRequest {
 export function toGetResponseCborValue(v: GetResponse): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.claim !== undefined) csilMap.set("claim", toClaimCborValue(v.claim));
+  if (v.change !== undefined) csilMap.set("change", toChangeCborValue(v.change));
   if (v.entity !== undefined) csilMap.set("entity", toEntityCborValue(v.entity));
   if (v.episode !== undefined) csilMap.set("episode", toEpisodeCborValue(v.episode));
   if (v.evidence !== undefined) csilMap.set("evidence", toEvidenceCborValue(v.evidence));
@@ -1667,6 +1694,7 @@ export function fromGetResponseCborValue(value: CborValue): GetResponse {
     episode: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromEpisodeCborValue(csilV))(mapGet(value, "episode")),
     procedure: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromProcedureCborValue(csilV))(mapGet(value, "procedure")),
     evidence: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromEvidenceCborValue(csilV))(mapGet(value, "evidence")),
+    change: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromChangeCborValue(csilV))(mapGet(value, "change")),
   };
 }
 

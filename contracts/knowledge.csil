@@ -123,15 +123,15 @@ Evidence = {
 }
 
 ;;; One change of a record. operation is "create", "edit", "fix",
-;;; "update", "retract", "merge", "unmerge", or "dispute". "edit" is a
+;;; "update", "retract", "merge", "unmerge", "undo", or "dispute". "edit" is a
 ;;; put-entity, a record-episode, a link-evidence, or a put-group that
 ;;; changed a field of an existing record. before and after are JSON text of
 ;;; the changed fields; an erased retraction keeps neither. The before of a
 ;;; retraction has the statuses of the retracted records. actor is the
 ;;; subject that the change is for. via is the caller that acted for the
 ;;; actor (act_for). origin is the JSON object of the write request.
-;;; undoes is the change that this change reverts (an unmerge gives its
-;;; merge).
+;;; undoes is the change that this change reverts (an undo gives the
+;;; change, an unmerge gives its merge).
 Change = {
   id: text,
   record: text,
@@ -242,6 +242,16 @@ ChangeResponse = { change: Change, ? entity: Entity, ? claim: Claim, ? episode: 
 MergeRequest = { keep: text, merge: text, ? reason: text, ? act_for: text, ? utterance: text, ? origin: text }
 UnmergeRequest = { change: text, ? act_for: text, ? origin: text }
 
+;;; Reverts the change of a record (docs/knowledge.md, "Audit and undo"):
+;;; a create, fix, update, retract, or merge. The record gets the state
+;;; that it had before the change. The response is the change of the undo;
+;;; its undoes is the change. A change that is undone, a record with a
+;;; later change that is not undone, an entity that a claim needs, and an
+;;; erased record give "invalid". Permitted for a person for their own
+;;; records, for knowledge:admin, and for a token with the exact scope
+;;; knowledge:undo.
+UndoRequest = { change: text, ? reason: text, ? act_for: text, ? origin: text }
+
 ;;; key, on a new episode, makes the request safe to send again: a second
 ;;; request with the same key records nothing and gives the first episode.
 RecordEpisodeRequest = {
@@ -341,8 +351,9 @@ TimelineResponse = { episodes: [* Episode], claims: [* Claim], changes: [* Chang
 HistoryRequest = { id: text, ? since_ms: uint, ? limit: uint, ? act_for: text }
 HistoryResponse = { changes: [* Change] }
 
+;;; A change id (chg_) gives the change, when the caller owns it.
 GetRequest = { id: text, ? act_for: text }
-GetResponse = { ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedure: Procedure, ? evidence: Evidence }
+GetResponse = { ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedure: Procedure, ? evidence: Evidence, ? change: Change }
 
 service KnowledgeService {
   put-entity: PutEntityRequest -> Entity,
@@ -351,6 +362,7 @@ service KnowledgeService {
   change: ChangeRequest -> ChangeResponse,
   merge: MergeRequest -> Change,
   unmerge: UnmergeRequest -> Change,
+  undo: UndoRequest -> Change,
   record-episode: RecordEpisodeRequest -> Episode,
   put-procedure: PutProcedureRequest -> Procedure,
   link-evidence: LinkEvidenceRequest -> Evidence,

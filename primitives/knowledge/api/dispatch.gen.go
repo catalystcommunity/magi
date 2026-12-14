@@ -73,6 +73,17 @@ func KnowledgeServiceOps(impl KnowledgeService) map[string]func(context.Context,
 			}
 			return EncodeChange(resp)
 		},
+		"undo": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeUndoRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.Undo(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeChange(resp)
+		},
 		"record-episode": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeRecordEpisodeRequest(b)
 			if err != nil {

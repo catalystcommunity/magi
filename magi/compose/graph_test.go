@@ -112,7 +112,7 @@ func graphSystem(t *testing.T) *System {
 	})
 	testIssuer, testVerifier = iss, srv.Verifier
 	tok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService,
-		Scopes: []string{knowledgeserver.ScopeActAs, "workflow:act-as", "workflow:worker", "workflow:decide"}}, time.Hour)
+		Scopes: []string{knowledgeserver.ScopeActAs, knowledgeserver.ScopeUndo, "workflow:act-as", "workflow:worker", "workflow:decide"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -349,6 +350,19 @@ func (m *Service) ChangeKnowledge(ctx context.Context, req magiapi.ChangeKnowled
 		return magiapi.ChangeKnowledgeResponse{}, err
 	}
 	sctx := m.S.AsService(apiOrigin(ctx, "change-knowledge"))
+	if req.Operation == "undo" {
+		// An undo takes back what the person did or confirmed: only the
+		// person decides it (owner decision O5). A persona proposes it as
+		// a held call, which the person confirms in the app.
+		if caller.Kind != authn.KindUser {
+			return magiapi.ChangeKnowledgeResponse{}, rpc.Denied("an undo needs the token of a person, signed in with their own account")
+		}
+		c, item, err := m.S.undoKnowledge(sctx, caller.Subject, req.Id, deref(req.Reason))
+		if err != nil {
+			return magiapi.ChangeKnowledgeResponse{}, err
+		}
+		return magiapi.ChangeKnowledgeResponse{Change: knowledgeChange(c), Item: item}, nil
+	}
 	r, err := m.S.changeRecord(sctx, caller.Subject, caller.Name, req.Id, req.Operation, deref(req.Field), deref(req.Value), deref(req.Reason),
 		req.Erase != nil && *req.Erase, nil)
 	if err != nil {

@@ -134,15 +134,15 @@ export interface Evidence {
 
 /**
  * One change of a record. operation is "create", "edit", "fix",
- * "update", "retract", "merge", "unmerge", or "dispute". "edit" is a
+ * "update", "retract", "merge", "unmerge", "undo", or "dispute". "edit" is a
  * put-entity, a record-episode, a link-evidence, or a put-group that
  * changed a field of an existing record. before and after are JSON text of
  * the changed fields; an erased retraction keeps neither. The before of a
  * retraction has the statuses of the retracted records. actor is the
  * subject that the change is for. via is the caller that acted for the
  * actor (act_for). origin is the JSON object of the write request.
- * undoes is the change that this change reverts (an unmerge gives its
- * merge).
+ * undoes is the change that this change reverts (an undo gives the
+ * change, an unmerge gives its merge).
  */
 export interface Change {
   id: string;
@@ -284,6 +284,23 @@ export interface MergeRequest {
 
 export interface UnmergeRequest {
   change: string;
+  actFor?: string;
+  origin?: string;
+}
+
+/**
+ * Reverts the change of a record (docs/knowledge.md, "Audit and undo"):
+ * a create, fix, update, retract, or merge. The record gets the state
+ * that it had before the change. The response is the change of the undo;
+ * its undoes is the change. A change that is undone, a record with a
+ * later change that is not undone, an entity that a claim needs, and an
+ * erased record give "invalid". Permitted for a person for their own
+ * records, for knowledge:admin, and for a token with the exact scope
+ * knowledge:undo.
+ */
+export interface UndoRequest {
+  change: string;
+  reason?: string;
   actFor?: string;
   origin?: string;
 }
@@ -479,6 +496,9 @@ export interface HistoryResponse {
   changes: Change[];
 }
 
+/**
+ * A change id (chg_) gives the change, when the caller owns it.
+ */
 export interface GetRequest {
   id: string;
   actFor?: string;
@@ -490,5 +510,6 @@ export interface GetResponse {
   episode?: Episode;
   procedure?: Procedure;
   evidence?: Evidence;
+  change?: Change;
 }
 

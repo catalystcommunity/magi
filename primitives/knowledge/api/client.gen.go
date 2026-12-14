@@ -121,6 +121,19 @@ func (c *KnowledgeClient) Unmerge(ctx context.Context, req UnmergeRequest) (Chan
 	return DecodeChange(csilResp)
 }
 
+func (c *KnowledgeClient) Undo(ctx context.Context, req UndoRequest) (Change, error) {
+	var csilZero Change
+	csilReq, csilErr := EncodeUndoRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "undo", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeChange(csilResp)
+}
+
 func (c *KnowledgeClient) RecordEpisode(ctx context.Context, req RecordEpisodeRequest) (Episode, error) {
 	var csilZero Episode
 	csilReq, csilErr := EncodeRecordEpisodeRequest(req)

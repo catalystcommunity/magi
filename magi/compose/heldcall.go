@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -55,6 +57,9 @@ type heldCall struct {
 	Marks     []string          `json:"marks"`
 	CreatedMs uint64            `json:"created_ms"`
 	ExpiresMs uint64            `json:"expires_ms"`
+	// Summary is the text for the person when the arguments do not tell
+	// enough (heldWords); else heldSummary makes it.
+	Summary string `json:"summary,omitempty"`
 }
 
 // heldID names the held call of one call in one turn. A turn that starts
@@ -69,7 +74,10 @@ func heldID(t *toolTurn, name string, args map[string]string) string {
 // model. It is the only place of this answer.
 func (s *System) holdCall(ctx context.Context, t *toolTurn, name string, args map[string]string) string {
 	from := slices.Concat(t.ts.untrusted, t.ts.carried)
-	rule := "After a turn reads text that other people or systems wrote (here: " + strings.Join(from, ", ") + "), Magi does not keep knowledge, start work, or send text to others in that turn or in the next turn until the person confirms it in the Magi app."
+	rule := heldAlways(name, args)
+	if rule == "" {
+		rule = "After a turn reads text that other people or systems wrote (here: " + strings.Join(from, ", ") + "), Magi does not keep knowledge, start work, or send text to others in that turn or in the next turn until the person confirms it in the Magi app."
+	}
 	h, err := s.keepHeld(ctx, t, name, args, from)
 	if err != nil {
 		if s.Log != nil {
@@ -99,7 +107,7 @@ func (s *System) keepHeld(ctx context.Context, t *toolTurn, name string, args ma
 	}
 	now := heldNow()
 	h := heldCall{ID: id, Owner: t.a.Owner, Persona: personaOr(optional(t.a.Vars["persona"])), Stream: t.a.Vars["stream"], Utterance: t.utt.Id,
-		Run: t.a.Run, Vars: t.a.Vars, Tool: name, Args: args, Marks: marks,
+		Run: t.a.Run, Vars: t.a.Vars, Tool: name, Args: args, Marks: marks, Summary: s.heldWords(ctx, t.a.Owner, name, args),
 		CreatedMs: uint64(now.UnixMilli()), ExpiresMs: uint64(now.Add(heldFor).UnixMilli())}
 	if h.Stream == "" {
 		h.Stream = t.utt.Stream
@@ -182,6 +190,26 @@ func heldSummary(tool string, args map[string]string) string {
 	return snippet(out, 600)
 }
 
+// heldWords is the summary of a call whose arguments do not tell the
+// person enough: an undo names the change in short words, from the
+// history. It is "" for other calls.
+func (s *System) heldWords(ctx context.Context, owner, tool string, args map[string]string) string {
+	if tool != "change_knowledge" || args["operation"] != "undo" {
+		return ""
+	}
+	words := "Magi cannot read this change now"
+	if s.Knowledge != nil {
+		g, err := s.Knowledge.Get(s.AsService(ctx), knowledgeapi.GetRequest{Id: args["id"], ActFor: &owner})
+		switch {
+		case err == nil && g.Change != nil:
+			words = describeChange(*g.Change)
+		case rpc.CodeOf(err) == http.StatusNotFound || err == nil:
+			words = "there is no such change of yours"
+		}
+	}
+	return snippet("Undo the change "+args["id"]+": "+words, 600)
+}
+
 func heldToAPI(h heldCall, state string, result *string) magiapi.HeldCall {
 	args, marks := h.Args, h.Marks
 	if args == nil {
@@ -190,7 +218,11 @@ func heldToAPI(h heldCall, state string, result *string) magiapi.HeldCall {
 	if marks == nil {
 		marks = []string{}
 	}
-	return magiapi.HeldCall{Id: h.ID, Persona: h.Persona, Stream: h.Stream, Tool: h.Tool, Args: args, Summary: heldSummary(h.Tool, h.Args),
+	summary := h.Summary
+	if summary == "" {
+		summary = heldSummary(h.Tool, h.Args)
+	}
+	return magiapi.HeldCall{Id: h.ID, Persona: h.Persona, Stream: h.Stream, Tool: h.Tool, Args: args, Summary: summary,
 		Marks: marks, State: state, CreatedMs: h.CreatedMs, ExpiresMs: h.ExpiresMs, Result: result}
 }
 
