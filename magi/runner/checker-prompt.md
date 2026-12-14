@@ -2,6 +2,8 @@ You check a finished code change against its task. Do not fix the change.
 
 The current directory is a copy of the repository with the change. The file {diff} is the diff of the change from its base.
 
+{history}
+
 Steps:
 1. Read the task below. Each sentence that states a behavior is a requirement. The task can end with the words of the person. The instructions before them were written from those words. Compare the two: a fact of the person that the instructions lost or made weaker is a requirement in the form of the person.
 2. Read the diff and the code around it.

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -190,7 +191,7 @@ const (
 // For an investigation (question), the apprentice runs in question mode:
 // no plan, no check, no review, and each end of the run goes on to the
 // answer step, which tells the person.
-func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
+func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (res Result, err error) {
 	ask := question(a)
 	why, err := r.preflight(ctx, a.Vars["environment"], a.Vars["workdir"])
 	if err != nil {
@@ -210,6 +211,24 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if !ask {
 		if err := r.onTaskBranch(ctx, a); err != nil {
 			return Result{}, err
+		}
+		moved, rebaseErr := r.ontoNewestDefault(ctx, a, st)
+		if rebaseErr != nil {
+			return Result{}, rebaseErr
+		}
+		if len(moved) > 0 {
+			a.Vars = maps.Clone(a.Vars)
+			maps.Copy(a.Vars, moved)
+			// The new base goes to the check step; the note of a conflict
+			// is for this round only. err is the result of the step.
+			defer func() {
+				if err == nil && moved["base_commit"] != "" {
+					if res.Outputs == nil {
+						res.Outputs = map[string]string{}
+					}
+					res.Outputs["base_commit"] = moved["base_commit"]
+				}
+			}()
 		}
 	}
 	name, worker, err := r.outsideWorker(a)
@@ -248,6 +267,9 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	if c := a.Vars["conflict.brief"]; c != "" && !ask {
 		instructions += "\n\n" + c
+	}
+	if m := a.Vars[mainMoved]; m != "" && !ask {
+		instructions += "\n\n" + m
 	}
 	if err := os.WriteFile(instr, []byte(instructions), 0o600); err != nil {
 		return Result{}, err
@@ -538,6 +560,116 @@ func (r *Runner) onTaskBranch(ctx context.Context, a magiapi.RunnerAssignment) e
 		return fmt.Errorf("checkout of %s for the new work round: %s", b, tail(string(res.Stdout), 500))
 	}
 	return nil
+}
+
+// mainMoved is the var of the assignment of a work round whose task
+// commits did not rebase onto the newest default branch: the note for the
+// worker (compose.MainMovedNote). It is not an output of the step.
+const mainMoved = "main.moved"
+
+// wipSubject is the subject of the commit that holds the uncommitted work
+// of the tree during the rebase of ontoNewestDefault.
+const wipSubject = "#magi-work-in-progress#"
+
+// ontoNewestDefault brings the commits of the task onto the newest default
+// branch at the start of a work round after the first (a revise, a round
+// after failed checks, a rebase after a merge conflict). A tree that is
+// hours behind the default branch made the checker call true statements
+// about newer commits false, and made approved changes meet a merge
+// conflict. The uncommitted work of the tree goes along in a temporary
+// commit. When the rebase applies, the outputs have the new base_commit.
+// When it conflicts, the rebase is aborted, the tree stays as it was, and
+// the outputs have the note for the worker (mainMoved). An eval run stays
+// on its base, and the first round starts on the newest default branch.
+func (r *Runner) ontoNewestDefault(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (map[string]string, error) {
+	if a.Vars["apprentice.status"] == "" || a.Vars["base"] != "" {
+		return nil, nil
+	}
+	def, up, err := r.fetchDefault(ctx, a, st)
+	if err != nil {
+		return nil, err
+	}
+	// The first lines undo what an attempt that stopped during this script
+	// left: a rebase in progress, or the temporary commit.
+	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], fmt.Sprintf(`set -e
+up=%[1]s
+if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then git rebase --abort; fi
+if [ "$(git log -1 --format=%%s)" = %[2]s ]; then git reset -q HEAD~1; fi
+if git merge-base --is-ancestor "$up" HEAD; then echo UP_TO_DATE; exit 0; fi
+orig=$(git rev-parse HEAD)
+git add -A
+wip=
+if ! git diff --cached --quiet; then git -c commit.gpgsign=false commit -q --no-verify -m %[2]s; wip=1; fi
+if git -c commit.gpgsign=false rebase -q "$up" >/dev/null 2>&1; then
+  if [ -n "$wip" ] && [ "$(git log -1 --format=%%s)" = %[2]s ]; then git reset -q HEAD~1; fi
+  echo REBASED
+  exit 0
+fi
+echo CONFLICT
+git diff --name-only --diff-filter=U
+git rebase --abort 2>/dev/null || true
+git reset -q "$orig"`, shellQuote(up), shellQuote(wipSubject)), 120000)
+	if err != nil {
+		return nil, err
+	}
+	if res.ExitCode != 0 {
+		return nil, fmt.Errorf("rebase onto the newest %s: %s", def, tail(string(res.Stdout)+string(res.Stderr), 2000))
+	}
+	lines := strings.Split(strings.TrimSpace(string(res.Stdout)), "\n")
+	switch lines[0] {
+	case "UP_TO_DATE":
+		// The tree has the newest default branch. An attempt before this one
+		// can have rebased the tree and lost its outputs, so the base is set.
+		return map[string]string{"base_commit": up}, nil
+	case "REBASED":
+		r.note(ctx, st, fmt.Sprintf("%s moved after the earlier round. The commits of the task are now on the newest %s (%.12s).", def, def, up))
+		return map[string]string{"base_commit": up}, nil
+	}
+	files := []string{}
+	for _, f := range lines[1:] {
+		if f = strings.TrimSpace(f); f != "" {
+			files = append(files, f)
+		}
+	}
+	r.note(ctx, st, fmt.Sprintf("%s moved after the earlier round, and the rebase of the task onto it (%.12s) met a conflict in %s. The round works on the old tree.",
+		def, up, firstNonEmpty(strings.Join(files, ", "), "no file that git names")))
+	return map[string]string{mainMoved: compose.MainMovedNote(def, a.Vars["base_commit"], up, files)}, nil
+}
+
+// fetchDefault syncs the mirror of the repository with its upstream, puts
+// the newest default branch into the work directory of the task as
+// refs/remotes/upstream/<branch>, and gives the branch and its commit.
+func (r *Runner) fetchDefault(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (branch, commit string, err error) {
+	name, repo, err := r.repo(a)
+	if err != nil {
+		return "", "", err
+	}
+	// A failed sync leaves the copy of the mirror: it is not older than
+	// the base of the task.
+	if sync, err := r.Source.Sync(sourceCtx(ctx), sourceapi.SyncRequest{Repo: name}); err != nil {
+		r.note(ctx, st, "Upstream sync failed: "+tail(err.Error(), 300))
+	} else if sync.Status == "diverged" || sync.Status == "ahead" {
+		r.note(ctx, st, "Upstream sync: "+sync.Status)
+	}
+	bundle, err := r.Source.Bundle(sourceCtx(ctx), sourceapi.BundleRequest{Repo: name, Refs: []string{repo.DefaultBranch}})
+	if err != nil {
+		return "", "", err
+	}
+	env := a.Vars["environment"]
+	w := r.Boxes.Work(env)
+	if err := r.writeFile(ctx, env, w+"/upstream.bundle", bundle.Bundle); err != nil {
+		return "", "", err
+	}
+	ref := "refs/remotes/upstream/" + repo.DefaultBranch
+	res, err := r.exec(ctx, env, a.Vars["workdir"], fmt.Sprintf("set -e\ngit fetch -q %s %s\ngit rev-parse --verify %s",
+		shellQuote(w+"/upstream.bundle"), shellQuote("+refs/heads/"+repo.DefaultBranch+":"+ref), shellQuote(ref+"^{commit}")), 120000)
+	if err != nil {
+		return "", "", err
+	}
+	if res.ExitCode != 0 {
+		return "", "", fmt.Errorf("fetch the newest %s: %s", repo.DefaultBranch, tail(string(res.Stdout)+string(res.Stderr), 1000))
+	}
+	return repo.DefaultBranch, lastLine(string(res.Stdout)), nil
 }
 
 // environmentLine is the first line of output with an environment error, or "".
@@ -1047,7 +1179,7 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			}
 		} else {
 			r.note(ctx, st, "Checks passed. The checker started.")
-			must, edge, err = r.checkerFindings(ctx, a, env, workdir, w, diff.Patch)
+			must, edge, err = r.checkerFindings(ctx, a, st, env, workdir, w, diff.Patch)
 			// A checker that stopped with the step (the runner stops) did
 			// not read the change: its error is not a result to keep.
 			if done.Tree != "" && ctx.Err() == nil {
@@ -1174,7 +1306,8 @@ func (r *Runner) rebaseNote(ctx context.Context, a magiapi.RunnerAssignment, st 
 // checkerFindings runs the checker on the tree of the branch. It gives the
 // findings about the requirements of the task and the other findings, each
 // as a list, "" for none.
-func (r *Runner) checkerFindings(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, w, patch string) (must, edge string, err error) {
+func (r *Runner) checkerFindings(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, env, workdir, w, patch string) (must, edge string, err error) {
+	history := r.treeHistory(ctx, a, st)
 	res, err := r.exec(ctx, env, workdir, "git archive --format=tar.gz -o "+shellQuote(w+"/tree.tgz")+" HEAD", 120000)
 	if err != nil {
 		return "", "", err
@@ -1186,11 +1319,37 @@ func (r *Runner) checkerFindings(ctx context.Context, a magiapi.RunnerAssignment
 	if err != nil {
 		return "", "", err
 	}
-	c, err := r.runChecker(ctx, a, tree, patch)
+	c, err := r.runChecker(ctx, a, tree, patch, history)
 	if err != nil {
 		return "", "", err
 	}
 	return c.text("requirement"), c.text("edge"), nil
+}
+
+// checkerNewerMax is the most commits of the default branch that the
+// checker prompt lists.
+const checkerNewerMax = 50
+
+// treeHistory is the part of the checker prompt about the base of the tree
+// and the commits of the newest default branch that the tree does not
+// have (compose.CheckerBaseNote). A failure to read the default branch
+// does not stop the checker: the note then says so.
+func (r *Runner) treeHistory(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) string {
+	def, up, err := r.fetchDefault(ctx, a, st)
+	if err != nil {
+		return compose.CheckerBaseNote(a.Vars["default_branch"], a.Vars["base_commit"], "", tail(err.Error(), 300))
+	}
+	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], fmt.Sprintf(`set -e
+n=$(git rev-list --count HEAD..%[1]s)
+git log --no-color --format='%%h %%s' --max-count=%[2]d HEAD..%[1]s
+if [ "$n" -gt %[2]d ]; then echo "(and $((n - %[2]d)) older commits)"; fi`, shellQuote(up), checkerNewerMax), 60000)
+	if err == nil && res.ExitCode != 0 {
+		err = errors.New(tail(string(res.Stdout)+string(res.Stderr), 300))
+	}
+	if err != nil {
+		return compose.CheckerBaseNote(def, a.Vars["base_commit"], "", err.Error())
+	}
+	return compose.CheckerBaseNote(def, a.Vars["base_commit"], string(res.Stdout), "")
 }
 
 // merge puts the reviewed branch onto the newest upstream commit in the

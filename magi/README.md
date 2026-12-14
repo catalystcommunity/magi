@@ -87,6 +87,17 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
 - `prepare` creates an environment, moves the repository in as a Git bundle,
   and makes branch `task/<run>`.
 - `work` is done by the apprentice (queue `apprentice`).
+- Each work round after the first (a revise, a round after failed checks,
+  a rebase after a merge conflict) starts on the newest default branch.
+  The runner fetches the default branch and rebases the commits of the
+  task onto it. The uncommitted work of the tree goes along and stays
+  uncommitted. The new base is the output `base_commit`, so the review
+  diff has only the change of the task. When the rebase meets a conflict,
+  the runner aborts it and keeps the old tree. The worker then learns that
+  the default branch moved and which files conflict
+  (`compose.MainMovedNote`). An eval run stays on its base. (2026-12-14:
+  a tree that was hours behind the default branch made the checker call a
+  true statement about a newer commit false.)
 - `check` runs `./tools/check.sh`. On success it commits and moves the branch
   out as a bundle (`push-bundle`). After three failures, the run goes to
   `backup`. A failure with an environment error in the output (for example
@@ -844,7 +855,10 @@ Set the command in the configuration of the runner:
   the diff, `{schema}` is the JSON Schema of the result, and `{out}` is the
   file where the command must write the result.
 - The task and the instructions for the checker come on standard input
-  (`runner/checker-prompt.md`).
+  (`runner/checker-prompt.md`). The instructions name the base commit of
+  the tree and the commits of the newest default branch that the tree
+  does not have (at most 50, short hash and subject), so that the checker
+  does not call their code missing (`compose.CheckerBaseNote`).
 - The result has a verdict (`approve` or `revise`) and findings. Each
   finding has a severity, a file, a line, the sentence of the task, the
   problem, and the evidence. The severity is `requirement` (a sentence of
