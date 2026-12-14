@@ -260,6 +260,11 @@ The largest risks are:
 
 ### M8. The GitHub token is open to all code in an engineering task sandbox
 
+- Status on 2026-12-14: corrected in part (fix 4). A task gets the GitHub
+  rule only at the step `pr-merge`, or at each step with the per-task grant
+  of the engineering persona. The sandbox has no `GH_TOKEN` without that
+  grant. Still open: fixes 1 to 3 are in the rules file of the operator.
+
 - Severity: Medium (the impact depends on the rules file, which is not in the repository)
 - Files: magi/compose/egress.go:123-135 (TaskEnv), egress.go:179-195
   (secretRules), magi/compose/conversation.go:69-76 (the caller selects the

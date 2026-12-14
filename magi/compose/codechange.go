@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,7 +152,9 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 			task("pr-release", "magi.release", map[string]string{"done": "rollout", "skipped": "rollout", "build-failed": "cleanup", "rolled-back": "cleanup", "fail": "cleanup"}, 3),
 			// pr-merge runs in the sandbox of the task: the request goes
 			// through the egress proxy, which puts in the GitHub token only
-			// for a task of the engineering persona (GH_TOKEN placeholder).
+			// for a task of the engineering persona (GH_TOKEN placeholder),
+			// and at the steps before only with the per-task grant
+			// (githubSteps).
 			// It merges only when the checks of the pull request are green.
 			// "pending": a check runs; the task waits one minute (pr-ci) and
 			// the step looks again. A failed check, or checks that do not
@@ -295,7 +298,7 @@ func (s *System) prepare(ctx context.Context, a workflowapi.Assignment, note fun
 			Image: s.Cfg.EnvImage, CpuMillis: ptr(uint64(2000)), MemoryMb: ptr(uint64(4096)), DiskMb: ptr(uint64(8192)),
 			Network: ptr(s.Cfg.EnvNetwork), TtlSeconds: ptr(uint64(4 * 3600)), Workdir: ptr("/work"),
 			Labels: map[string]string{"magi.run": a.Run},
-			Env:    s.taskEnv(a.Owner, a.Vars, map[string]string{"GOFLAGS": "-mod=mod"}),
+			Env:    s.taskEnv(a.Owner, a.Step, a.Vars, map[string]string{"GOFLAGS": "-mod=mod"}),
 		},
 	})
 	if err != nil {
@@ -902,14 +905,17 @@ func (s *System) fleetRollout(ctx context.Context, p fleetProgram, a workflowapi
 }
 
 // taskEnv adds the placeholder variables of the egress secret rules that
-// the dispatch of the task of owner has. Work with no dispatch gets none.
-func (s *System) taskEnv(owner string, vars, env map[string]string) map[string]string {
+// the dispatch of the task of owner has at step. Work with no dispatch
+// gets none. The sandbox keeps the variables of the step that starts it:
+// GH_TOKEN is in it only with the per-task grant of GitHub (grantsNow).
+func (s *System) taskEnv(owner, step string, vars, env map[string]string) map[string]string {
 	au, err := s.restore(owner, vars)
 	if err != nil || s.EgressRules == nil {
 		return env
 	}
+	now := s.grantsNow(au.Principal, au.Persona, step, au.GitHub)
 	for _, r := range s.EgressRules.Secrets {
-		if r.Env != "" && au.has(r.Placeholder) {
+		if r.Env != "" && au.has(r.Placeholder) && slices.Contains(now, r.Placeholder) {
 			env[r.Env] = r.Placeholder
 		}
 	}

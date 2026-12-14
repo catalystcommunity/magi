@@ -662,7 +662,9 @@ func (r *Runners) EgressAccess(ctx context.Context, req magiapi.RunnerStep) (mag
 		out.SshKnownHosts = ptr("* " + p.SSHPub)
 	}
 	if run, err := r.S.Workflow.GetRun(sctx, workflowapi.GetRunRequest{Id: req.Run}); err == nil {
-		if env := r.S.taskEnv(run.Owner, run.Vars, map[string]string{}); len(env) > 0 {
+		// The step that the runner holds: githubCall at pr-merge reads
+		// GH_TOKEN here, and the sandbox that prepare starts does not get it.
+		if env := r.S.taskEnv(run.Owner, req.Step, run.Vars, map[string]string{}); len(env) > 0 {
 			out.Env = env
 		}
 	}

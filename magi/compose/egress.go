@@ -61,6 +61,17 @@ type EgressSecretRule struct {
 // use a credential that the runner itself has (the token of a forge).
 func (s EgressSecretRule) grant() bool { return strings.HasPrefix(s.Placeholder, "magi-grant-") }
 
+// github tells if the rule is the GitHub rule: it gives GH_TOKEN, the
+// variable that githubCall of the runner reads, or it puts a secret into
+// requests to GitHub. A task gets it only at the steps that need it
+// (grantsNow). The hosts count too, so that a GitHub token with a
+// different variable, or with none, does not reach each step.
+func (s EgressSecretRule) github() bool {
+	return s.Env == "GH_TOKEN" || slices.ContainsFunc(s.Hosts, func(h string) bool {
+		return hostMatch("github.com", h) || hostMatch("*.github.com", h)
+	})
+}
+
 type EgressRule struct {
 	Hosts   []string `json:"hosts"`
 	Methods []string `json:"methods,omitempty"`
@@ -300,7 +311,9 @@ func (e *Egress) SecretRules(ctx context.Context, req magiapi.EgressSecretRulesR
 
 // secretRules gives the secret rules of a flow. The flow of a task gets
 // only the secrets of the dispatch of the task that the policy still
-// gives: a task that started before a rule existed does not get the rule.
+// gives at the current step of the task: a task that started before a
+// rule existed does not get the rule, and a task gets the GitHub rule only
+// at a step that calls GitHub or with the per-task grant (grantsNow).
 func (e *Egress) secretRules(ctx context.Context, f magiapi.EgressFlow) []magiapi.EgressSecretRule {
 	var p *string
 	persona := func() string {
@@ -312,8 +325,9 @@ func (e *Egress) secretRules(ctx context.Context, f magiapi.EgressFlow) []magiap
 	rules := e.rules().secretRules(f, persona)
 	if run, ok := e.flowRun(ctx, f); ok {
 		au, err := e.S.restore(run.Owner, run.Vars)
+		now := e.S.grantsNow(au.Principal, au.Persona, run.CurrentStep, au.GitHub)
 		rules = slices.DeleteFunc(rules, func(r magiapi.EgressSecretRule) bool {
-			return err != nil || run.Owner != f.Owner || !au.has(r.Placeholder)
+			return err != nil || run.Owner != f.Owner || !au.has(r.Placeholder) || !slices.Contains(now, r.Placeholder)
 		})
 	}
 	return rules

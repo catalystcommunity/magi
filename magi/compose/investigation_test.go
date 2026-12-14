@@ -166,7 +166,7 @@ func TestInvestigation(t *testing.T) {
 	if err != nil || len(au.Grants) != 0 || au.Persona != Engineering {
 		t.Fatalf("the dispatch of the investigation = %+v, %v: want no grants", au, err)
 	}
-	if env := s.taskEnv(person, run.Vars, map[string]string{}); len(env) != 0 {
+	if env := s.taskEnv(person, "pr-merge", run.Vars, map[string]string{}); len(env) != 0 {
 		t.Fatalf("the environment of the question has secret variables: %v", env)
 	}
 
@@ -246,9 +246,10 @@ func TestInvestigation(t *testing.T) {
 	if err != nil || len(changes.Runs) != 1 || changes.Runs[0].Vars["request"] != words {
 		t.Fatalf("the change of the event turn (%q): runs %+v, %v: want the words of the person", started.Out, changes.Runs, err)
 	}
-	// The change can use the forge: its environment has the placeholder
-	// of the secret, as a change that the person asks for directly.
-	if env := s.taskEnv(person, changes.Runs[0].Vars, map[string]string{}); len(env) != 1 {
+	// The change can use the forge at its merge: its environment has the
+	// placeholder of the secret there, as a change that the person asks
+	// for directly.
+	if env := s.taskEnv(person, "pr-merge", changes.Runs[0].Vars, map[string]string{}); len(env) != 1 {
 		t.Fatalf("the secret variables of a change after a question: %v, want the one of the forge", env)
 	}
 	if _, err := s.personaTurn(ctx, turn, nil); err != nil {
