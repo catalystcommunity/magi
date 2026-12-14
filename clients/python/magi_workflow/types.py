@@ -103,6 +103,7 @@ class Progress:
     at_ms: int
     note: str
     ref: Optional[str] = None
+    cost_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -112,12 +113,14 @@ class Progress:
             result['note'] = self.note
         if hasattr(self, 'ref') and self.ref is not None:
             result['ref'] = self.ref
+        if hasattr(self, 'cost_usd') and self.cost_usd is not None:
+            result['cost_usd'] = self.cost_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Progress':
         """Create instance from dictionary."""
-        return cls(at_ms=data.get('at_ms'), note=data.get('note'), ref=data.get('ref'))
+        return cls(at_ms=data.get('at_ms'), note=data.get('note'), ref=data.get('ref'), cost_usd=data.get('cost_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -562,6 +565,7 @@ class ProgressRequest:
     claim: str
     note: str
     ref: Optional[str] = None
+    cost_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -575,12 +579,14 @@ class ProgressRequest:
             result['note'] = self.note
         if hasattr(self, 'ref') and self.ref is not None:
             result['ref'] = self.ref
+        if hasattr(self, 'cost_usd') and self.cost_usd is not None:
+            result['cost_usd'] = self.cost_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'ProgressRequest':
         """Create instance from dictionary."""
-        return cls(run=data.get('run'), step=data.get('step'), claim=data.get('claim'), note=data.get('note'), ref=data.get('ref'))
+        return cls(run=data.get('run'), step=data.get('step'), claim=data.get('claim'), note=data.get('note'), ref=data.get('ref'), cost_usd=data.get('cost_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

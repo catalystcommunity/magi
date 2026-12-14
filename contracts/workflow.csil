@@ -40,10 +40,13 @@ Definition = {
   steps: [* Step],
 }
 
+;;; cost_usd: the dollars that the work of the step attempt spent until
+;;; this note, as its worker reports them. The newest value counts.
 Progress = {
   at_ms: uint,
   note: text,
   ? ref: text,
+  ? cost_usd: float,
 }
 
 ;;; status: "pending", "claimed", "waiting", "done", "failed", "cancelled".
@@ -118,7 +121,7 @@ Assignment = {
 ClaimResponse = { ? assignment: Assignment }
 
 HeartbeatRequest = { run: text, step: text, claim: text, ? lease_ms: uint }
-ProgressRequest = { run: text, step: text, claim: text, note: text, ? ref: text }
+ProgressRequest = { run: text, step: text, claim: text, note: text, ? ref: text, ? cost_usd: float }
 Ack = { ok: bool }
 
 ;;; Finishes a claimed task step. outputs merge into run vars.

@@ -34,7 +34,7 @@ export interface Endpoint {
  * as_of_ms: when the operator read the price. Prices change: select
  * tells when a price is older than 90 days ("cost stale").
  * source: where the price came from, for example a URL.
- * max_run_usd: the most dollars of one work round of the apprentice on a
+ * max_run_usd: the most dollars of all model calls of one task on a
  * paid model, when the task names no cost limit (docs/models.md, "Cost
  * limit of a run").
  */

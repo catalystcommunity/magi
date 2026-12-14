@@ -555,6 +555,7 @@ type TaskStep struct {
 	StartedMs uint64   `json:"started_ms" yaml:"started_ms"`
 	EndedMs   *uint64  `json:"ended_ms,omitempty" yaml:"ended_ms,omitempty"`
 	Output    *string  `json:"output,omitempty" yaml:"output,omitempty"`
+	CostUsd   *float64 `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
 }
 
 // Task represents a structured data type
@@ -576,6 +577,7 @@ type Task struct {
 	Terminal    *bool      `json:"terminal,omitempty" yaml:"terminal,omitempty"`
 	PullRequest *string    `json:"pull_request,omitempty" yaml:"pull_request,omitempty"`
 	MergeAfter  *string    `json:"merge_after,omitempty" yaml:"merge_after,omitempty"`
+	CostUsd     *float64   `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
 }
 
 // StartTaskRequest represents a structured data type
@@ -1641,9 +1643,10 @@ type RunnerStep struct {
 
 // RunnerProgressRequest represents a structured data type
 type RunnerProgressRequest struct {
-	Step RunnerStep `json:"step" yaml:"step"`
-	Note string     `json:"note" yaml:"note"`
-	Ref  *string    `json:"ref,omitempty" yaml:"ref,omitempty"`
+	Step    RunnerStep `json:"step" yaml:"step"`
+	Note    string     `json:"note" yaml:"note"`
+	Ref     *string    `json:"ref,omitempty" yaml:"ref,omitempty"`
+	CostUsd *float64   `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
 }
 
 // RunnerCompleteRequest represents a structured data type

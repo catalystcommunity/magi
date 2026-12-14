@@ -651,6 +651,31 @@ class CostLimitTest(unittest.TestCase):
         self.assertEqual(len(model.requests), 4)
         self.assertEqual(len([n for n in records(tr, "budget_note") if n["note"].startswith("Cost:")]), 2)
 
+    def test_the_spend_goes_out_after_each_paid_call(self):
+        # The worker reports the dollars of the run while it goes on, and the
+        # last call for the summary counts too.
+        spent = []
+        a, _, _, _ = apprentice(self.edits(2) + [reply(content="summary", usage=self.DOLLAR)],
+                                limits=Limits(self_review=False, max_steps=2), price=self.PRICE, on_cost=spent.append)
+        r = a.run(Task("t"))
+        self.assertEqual((r.status, spent), ("step_limit", [1.0, 2.0, 3.0]))
+        # A model with no cost reports nothing.
+        spent = []
+        a, _, _, _ = apprentice([reply(call("finish", summary="s"))], limits=Limits(self_review=False),
+                                on_cost=spent.append)
+        a.run(Task("t"))
+        self.assertEqual(spent, [])
+
+    def test_a_run_counts_on_from_the_spend_before_it(self):
+        # The spec step spent 1.5 dollars before the run: the run stops at
+        # its limit after one call of its own. Without the spend before, it
+        # would make two calls.
+        spent = {"prompt_tokens": 1_500_000, "completion_tokens": 0, "cached_tokens": 0, "cost": 1.5}
+        a, model, _, _ = apprentice(self.edits(3), limits=Limits(self_review=False, max_cost_usd=2.4), price=self.PRICE)
+        r = a.run(Task("t"), spent=spent)
+        self.assertEqual((r.status, r.steps, r.usage["cost"], r.usage["prompt_tokens"]), ("cost_limit", 1, 2.5, 2_500_000))
+        self.assertEqual(spent["cost"], 1.5)
+
     def test_a_note_at_80_percent_of_the_limit(self):
         script = self.edits(2) + [reply(call("finish", summary="done"), usage=self.DOLLAR)]
         a, model, _, tr = apprentice(script, limits=Limits(self_review=False, max_cost_usd=2.5), price=self.PRICE)

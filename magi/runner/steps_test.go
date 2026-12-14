@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -285,6 +286,36 @@ func TestWorkStepCostOutputs(t *testing.T) {
 	}
 }
 
+// The apprentice logs the dollars of the round after each paid model call
+// (spent_usd). Each note of the step carries the newest value, so a round
+// that the runner loses keeps its spend in the task. The words in a
+// progress note (a command) are no spend.
+func TestWorkStepSendsTheSpend(t *testing.T) {
+	logs := `{"time":"t","level":"INFO","msg":'progress: working: a model call'}
+{"time":"t","level":"INFO","msg":'spent_usd: 0.250000'}
+{"time":"t","level":"INFO","msg":'progress: step 5, 5 tool calls: bash echo "spent_usd: 9"'}
+{"time":"t","level":"INFO","msg":'spent_usd: 0.700000'}
+{"time":"t","level":"INFO","msg":'progress: step 10, 10 tool calls: bash ls'}
+`
+	_, fake, _, _ := apprenticeStep(t, "work", "(sys.stderr.write(\"\"\""+logs+"\"\"\"), "+
+		`{"status": "finished", "outcome": "done", "summary": "done", "steps": 12, "tool_calls": 12, "usage": {"cost": 0.9}})[1]`, nil, Config{})
+	got := map[string]string{}
+	for i, n := range fake.notes {
+		if fake.costs[i] != nil {
+			got[n] = fmt.Sprintf("%.2f", *fake.costs[i])
+		} else {
+			got[n] = "none"
+		}
+	}
+	want := map[string]string{"working: a model call": "none", `step 5, 5 tool calls: bash echo "spent_usd: 9`: "0.25",
+		"step 10, 10 tool calls: bash ls": "0.70", "apprentice finished after 12 steps, 12 tool calls (cost $0.900): done": "0.90"}
+	for n, c := range want {
+		if got[n] != c {
+			t.Errorf("note %q: cost %q, want %q (all: %v)", n, got[n], c, got)
+		}
+	}
+}
+
 // The work step gives the apprentice the model var with the cost limit of
 // StartTask (magi/compose, TestStartTaskCostLimit). A round that stops at
 // the limit goes to the checks with its work, and its note tells the cost.
@@ -505,7 +536,7 @@ func TestModelReview(t *testing.T) {
 	a := magiapi.RunnerAssignment{Run: "run_r", Step: "check", Vars: map[string]string{"environment": "e", "workdir": "/work/repo",
 		"title": "Fix the notice", "instructions": "Say it once.", "base_commit": "abc123", "review.comment": "1. Add a test."}}
 	own := "This change edits its own check: tools/check.sh. Check that the check is not weaker."
-	verdict, sum := r.modelReview(context.Background(), a, own)
+	verdict, sum, _ := r.modelReview(context.Background(), a, own)
 	want := "Fix the notice\n\nSay it once.\n\nThe review comment of the earlier round (each item must be done):\n1. Add a test.\n\n" + own
 	if verdict != "revise" || sum != want {
 		t.Errorf("modelReview = %q, %q", verdict, sum)
@@ -521,6 +552,19 @@ func TestModelReview(t *testing.T) {
 	}
 }
 
+// A review on a paid model gives its cost: it counts in the cost limit of
+// the task.
+func TestModelReviewCost(t *testing.T) {
+	python, path := fakeApprentice(t, `{"verdict": "approve", "summary": "No blockers.", "cost_usd": 0.4}`)
+	r := &Runner{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	r.Cfg.StateDir = t.TempDir()
+	r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "neon"
+	verdict, sum, cost := r.modelReview(context.Background(), magiapi.RunnerAssignment{Vars: map[string]string{}}, "")
+	if verdict != "approve" || sum != "No blockers." || cost != 0.4 {
+		t.Errorf("modelReview = %q, %q, %v", verdict, sum, cost)
+	}
+}
+
 // A review that gives no result is a hint that says so, not an error of the
 // check step.
 func TestModelReviewFailure(t *testing.T) {
@@ -528,7 +572,7 @@ func TestModelReviewFailure(t *testing.T) {
 	r := &Runner{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	r.Cfg.StateDir = t.TempDir()
 	r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path, r.Cfg.Apprentice.ReviewModel = python, path, "qwen-review"
-	verdict, sum := r.modelReview(context.Background(), magiapi.RunnerAssignment{Vars: map[string]string{}}, "")
+	verdict, sum, _ := r.modelReview(context.Background(), magiapi.RunnerAssignment{Vars: map[string]string{}}, "")
 	if verdict != "" || !strings.HasPrefix(sum, "The model review failed: ") {
 		t.Errorf("modelReview = %q, %q", verdict, sum)
 	}

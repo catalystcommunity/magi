@@ -46,6 +46,7 @@ type fakeMagi struct {
 	mu        sync.Mutex
 	posts     []string
 	notes     []string
+	costs     []*float64 // the cost of each note
 	artifacts map[string][]byte
 	proxy     *magiapi.RunnerEgressProxy
 	hellos    int
@@ -69,6 +70,7 @@ func (f *fakeMagi) Progress(_ context.Context, req magiapi.RunnerProgressRequest
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.notes = append(f.notes, req.Note)
+	f.costs = append(f.costs, req.CostUsd)
 	return magiapi.RunnerAck{Ok: true}, nil
 }
 func (f *fakeMagi) Complete(_ context.Context, req magiapi.RunnerCompleteRequest) (magiapi.RunnerAck, error) {

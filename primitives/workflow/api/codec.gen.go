@@ -824,12 +824,15 @@ func csilEncProgress(csilV Progress, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 3)
+	csilEntries := make(cborMap, 0, 4)
 	if csilV.Ref != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("ref"), cborText((*csilV.Ref))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("note"), cborText(csilV.Note)})
 	csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint(csilV.AtMs)})
+	if csilV.CostUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("cost_usd"), cborFloat((*csilV.CostUsd))})
+	}
 	return csilEntries, nil
 }
 
@@ -864,6 +867,13 @@ func csilDecProgress(csilRoot cborValue) (Progress, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Ref = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "cost_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CostUsd = &csilVal
 	}
 	return csilOut, nil
 }
@@ -1858,7 +1868,7 @@ func csilEncProgressRequest(csilV ProgressRequest, csilDepth int) (cborValue, er
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	if csilV.Ref != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("ref"), cborText((*csilV.Ref))})
 	}
@@ -1866,6 +1876,9 @@ func csilEncProgressRequest(csilV ProgressRequest, csilDepth int) (cborValue, er
 	csilEntries = append(csilEntries, cborEntry{cborText("note"), cborText(csilV.Note)})
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
 	csilEntries = append(csilEntries, cborEntry{cborText("claim"), cborText(csilV.Claim)})
+	if csilV.CostUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("cost_usd"), cborFloat((*csilV.CostUsd))})
+	}
 	return csilEntries, nil
 }
 
@@ -1922,6 +1935,13 @@ func csilDecProgressRequest(csilRoot cborValue) (ProgressRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Ref = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "cost_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CostUsd = &csilVal
 	}
 	return csilOut, nil
 }

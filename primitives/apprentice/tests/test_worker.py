@@ -173,12 +173,28 @@ class CostLimitTest(unittest.TestCase):
         self.assertIn("apprentice cost_limit after 2 steps, 2 tool calls (cost $2.000): "
                       "Stopped: cost limit: 2.00 of 2.00 dollars.", notes)
 
+    def test_each_progress_note_tells_the_spend_so_far(self):
+        # A provider that tells the cost of each call: 0.5 dollars. A note
+        # for each tool call. Magi keeps the newest value of the round, also
+        # when the worker is lost before the end.
+        model = FakeModel([reply(call("write_file", path=f"f{i}", content="1"), usage={"cost": 0.5}) for i in range(2)]
+                          + [reply(call("finish", summary="s"), usage={"cost": 0.5})])
+        s = FakeServices([assignment(environment="e", instructions="t")])
+        Worker(workflow=wf.WorkflowClient(s), execution=MemExecution(), artifacts=art.ArtifactClient(s),
+               model_cfg=ModelConfig(), limits=Limits(self_review=False, test_gate=False, progress_every=1),
+               model=model, lease_ms=3000, claim_wait_ms=1, check_command=None).serve(max_tasks=1)
+        sent = [(p.note.split(":")[0], p.cost_usd) for p in s.of("progress")]
+        self.assertEqual(sent, [("apprentice started (attempt 2, model magi-coder)", None),
+                                ("step 1, 1 tool calls", 0.5), ("step 2, 2 tool calls", 1.0),
+                                ("step 3, 3 tool calls", 1.5), ("apprentice finished after 3 steps, 3 tool calls (cost $1.500)", 1.5)])
+
     def test_a_round_with_no_cost_tells_none(self):
         s = FakeServices([assignment(environment="e", instructions="t")])
         worker(s, FakeModel([reply(call("finish", summary="s"))]), check_command=None).serve(max_tasks=1)
         done = s.of("complete")[0]
         self.assertNotIn("apprentice.cost_usd", done.outputs)
         self.assertFalse([p.note for p in s.of("progress") if "cost" in p.note])
+        self.assertEqual([p.cost_usd for p in s.of("progress")], [None] * len(s.of("progress")))
 
 
 class HttpTransportTest(unittest.TestCase):

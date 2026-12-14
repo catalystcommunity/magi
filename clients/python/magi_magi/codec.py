@@ -2654,6 +2654,9 @@ def _encode_task_step_value(v: "TaskStep") -> Dict[Any, Any]:
     csil_x = v.outcome
     if csil_x is not None:
         csil_m["outcome"] = csil_x
+    csil_x = v.cost_usd
+    if csil_x is not None:
+        csil_m["cost_usd"] = csil_x
     csil_x = v.ended_ms
     if csil_x is not None:
         csil_m["ended_ms"] = csil_x
@@ -2670,6 +2673,7 @@ def _decode_task_step_value(tree: Any) -> "TaskStep":
         started_ms=_csil_expect_uint(tree["started_ms"]),
         ended_ms=(None if tree.get("ended_ms") is None else _csil_expect_uint(tree["ended_ms"])),
         output=(None if tree.get("output") is None else _csil_expect_text(tree["output"])),
+        cost_usd=(None if tree.get("cost_usd") is None else _csil_expect_float(tree["cost_usd"])),
     )
 
 
@@ -2701,6 +2705,9 @@ def _encode_task_value(v: "Task") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["branch"] = csil_x
     csil_m["status"] = v.status
+    csil_x = v.cost_usd
+    if csil_x is not None:
+        csil_m["cost_usd"] = csil_x
     csil_x = v.terminal
     if csil_x is not None:
         csil_m["terminal"] = csil_x
@@ -2741,6 +2748,7 @@ def _decode_task_value(tree: Any) -> "Task":
         terminal=(None if tree.get("terminal") is None else _csil_expect_bool(tree["terminal"])),
         pull_request=(None if tree.get("pull_request") is None else _csil_expect_text(tree["pull_request"])),
         merge_after=(None if tree.get("merge_after") is None else _csil_expect_text(tree["merge_after"])),
+        cost_usd=(None if tree.get("cost_usd") is None else _csil_expect_float(tree["cost_usd"])),
     )
 
 
@@ -7013,6 +7021,9 @@ def _encode_runner_progress_request_value(v: "RunnerProgressRequest") -> Dict[An
         csil_m["ref"] = csil_x
     csil_m["note"] = v.note
     csil_m["step"] = _encode_runner_step_value(v.step)
+    csil_x = v.cost_usd
+    if csil_x is not None:
+        csil_m["cost_usd"] = csil_x
     return csil_m
 
 def _decode_runner_progress_request_value(tree: Any) -> "RunnerProgressRequest":
@@ -7021,6 +7032,7 @@ def _decode_runner_progress_request_value(tree: Any) -> "RunnerProgressRequest":
         step=_decode_runner_step_value(tree["step"]),
         note=_csil_expect_text(tree["note"]),
         ref=(None if tree.get("ref") is None else _csil_expect_text(tree["ref"])),
+        cost_usd=(None if tree.get("cost_usd") is None else _csil_expect_float(tree["cost_usd"])),
     )
 
 

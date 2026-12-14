@@ -19,7 +19,7 @@ Each model has:
 | `inference` | a model of the inference hosts: `host` (a pin), `need_mib`, `file`, `adapters` ("Models of the inference hosts") |
 | `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker`, `choice-only` |
 | `attributes` | `base: gemma-4-12b`, `context: 32768` |
-| `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price. `max_run_usd`: the cost limit of one work round in dollars ("Cost limit of a run") |
+| `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price. `max_run_usd`: the cost limit of one task in dollars ("Cost limit of a run") |
 | `scores` | eval results, for example `notetaker/data5-test: 0.93` |
 | `calibration` | the temperature of each decision question (`record: 1.57`) |
 | `enabled` | a disabled model is never selected |
@@ -149,9 +149,9 @@ takes the field `model`. It is a JSON object for the apprentice:
 - `max_tokens`, `max_steps`, `max_seconds`, `context_tokens`,
   `temperature`: optional limits of the run. They replace the limits of
   the catalog ("Limits of a run").
-- `max_cost_usd`: optional. The most dollars of the model calls of one
-  work round, a number above 0. It replaces `cost.max_run_usd` of the
-  catalog ("Cost limit of a run"). `MagiService/start` refuses a different
+- `max_cost_usd`: optional. The most dollars of the model calls of all
+  rounds of the task, a number above 0. It replaces `cost.max_run_usd` of
+  the catalog ("Cost limit of a run"). `MagiService/start` refuses a different
   value.
 - `review_model`: the catalog model of the reviews of the run. Without it,
   the reviews use the review model of the runner. Name the model of the
@@ -195,8 +195,8 @@ when the fingerprint did not change.
 
 ## Cost limit of a run
 
-A work round on a paid model has a cost limit in dollars. A paid model has
-a cost in the catalog: `cost.input_per_mtok` or `cost.output_per_mtok` is
+A task on a paid model has a cost limit in dollars. A paid model has a
+cost in the catalog: `cost.input_per_mtok` or `cost.output_per_mtok` is
 more than 0. The limit is one of these values, in this sequence:
 
 1. `max_cost_usd` of the model choice of the task (`MagiService/start`).
@@ -204,6 +204,39 @@ more than 0. The limit is one of these values, in this sequence:
 
 A model with no cost has no cost limit. A paid model with no
 `max_run_usd` has no cost limit when the task names none.
+
+The limit is for the task, not for one work round. It is the most dollars
+of all model calls of all rounds of the task. A task can have more rounds:
+a revise, a round after a failed check, and a round that runs again after
+its worker was lost (a runner update after the maximum wait, a restart).
+The model review of the check step, and the spec step, the review, and the
+tester of a work round count when their model has a cost. The planner, the
+checker, and an outside worker of the runner host use the sign-in of the
+person who owns the host: Magi does not count them.
+
+The spend of a task comes from the progress notes of its steps. The
+apprentice reports the dollars of its round after each model call with a
+cost, and the runner sends the newest value with each progress note of the
+step (`cost_usd` of `RunnerService/progress`). The workflow service keeps
+the value in the note (`cost_usd` of `Progress`). The newest value of each
+step attempt counts. Thus a round whose worker is lost keeps its spend in
+the task.
+
+When a runner claims a work round, Magi does these steps
+(`magi/compose/runner.go`, `roundCost`):
+
+1. It adds the spend of all step attempts of the task.
+2. When something of the limit is left, Magi gives the rest to the round:
+   `max_cost_usd` of the `model` var of the assignment. The other fields of
+   the var stay.
+3. When nothing is left, the round does not start. The step gets the note
+   "The work round does not start: cost limit: N of M dollars spent." The
+   step ends with the outcome `done`, the status `cost_limit`, and the
+   summary "Stopped: cost limit: N of M dollars spent." The checks then
+   decide about the work that is there, as after the step limit. A change
+   that passes the checks goes to the review. Else the task goes to the
+   backup step (`apprentice.guard_stop`), which tells the person. No step
+   tries the round again by itself.
 
 Magi gives the cost of the model to the apprentice in the answer to
 `GET /runner/v1/models/<name>`: the field `cost` has `input_per_mtok`,
@@ -216,15 +249,23 @@ has no `cost` field. The apprentice then does these steps:
    `input_per_mtok`. The completion tokens cost `output_per_mtok`.
 2. Before each model call, it estimates the cost of the call: the tokens of
    the context, at the input price.
-3. When the estimate takes the cost of the round above the limit, the
-   apprentice does not make the call. The round ends with the status
-   `cost_limit` and the summary "Stopped: cost limit: N of M dollars." The
-   work of the round stays, and the checks decide about the change, as
-   after the step limit.
+3. When the estimate takes the cost of the round above the limit of the
+   round, the apprentice does not make the call. The round ends with the
+   status `cost_limit` and the summary "Stopped: cost limit: N of M
+   dollars." The work of the round stays, and the checks decide about the
+   change, as after the step limit.
 
-At 80 % of the limit, the apprentice tells the model to finish. The note
-of the work step in the task record shows the cost of the round, for
-example "(cost $1.994)" (`primitives/apprentice/README.md`, "Cost limit").
+At 80 % of the limit of the round, the apprentice tells the model to
+finish. The note of the work step in the task record shows the cost of the
+round, for example "(cost $1.994)" (`primitives/apprentice/README.md`,
+"Cost limit"). The task record (`MagiService/get-task`) also has
+`cost_usd` for each step and the total `cost_usd` of the task. A round
+whose worker was lost gets the note "lost, cost $0.500".
+
+The apprentice worker that claims from the workflow service directly (the
+queue `apprentice`, with no runner) reports its spend in the same way. Magi
+does not see its claims, so that worker gets the whole limit of the
+catalog or of the task for each round.
 
 ## Placement
 
@@ -694,7 +735,7 @@ apply the entry:
 
 The cost of Neon is 3 dollars for each million input tokens and 15 dollars
 for each million output tokens (as of 2026-12-13). The owner pays for the
-Gemini account: each work round on a Gemini model stops at 2 dollars
+Gemini account: each task on a Gemini model stops at 2 dollars
 (`max_run_usd`), unless the task names its own limit ("Cost limit of a
 run"). The default selections
 do not change: the defaults of the persona turns have `"none":

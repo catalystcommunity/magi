@@ -729,6 +729,11 @@ export interface TaskStep {
   startedMs: number;
   endedMs?: number;
   output?: string;
+  /**
+   * cost_usd: the dollars that the model calls of this step attempt
+   * spent, also when its worker was lost.
+   */
+  costUsd?: number;
 }
 
 /**
@@ -764,6 +769,11 @@ export interface Task {
    * merge_after: the task that this change waits for at the step merge-wait.
    */
   mergeAfter?: string;
+  /**
+   * cost_usd: the dollars of all model calls of all steps of the task
+   * (the sum of cost_usd of the steps), when a step reported a cost.
+   */
+  costUsd?: number;
 }
 
 /**
@@ -780,8 +790,8 @@ export interface StartTaskRequest {
    * The model of the code change: a JSON object for the apprentice
    * ({"name": <catalog model name>, and optional "max_tokens",
    * "max_steps", "context_tokens", "temperature", "max_cost_usd"}).
-   * max_cost_usd: the most dollars of the model calls of one work round,
-   * a number above 0. Only an operator can set it.
+   * max_cost_usd: the most dollars of the model calls of all rounds of
+   * the task, a number above 0. Only an operator can set it.
    */
   model?: string;
   /**
@@ -2133,10 +2143,17 @@ export interface RunnerStep {
   claim: string;
 }
 
+/**
+ * cost_usd: the dollars that the model calls of the step spent so far
+ * (the apprentice of a work round, a model review). Magi keeps the
+ * newest value of the step attempt, also when the runner loses the step
+ * later (docs/models.md, "Cost limit of a run").
+ */
 export interface RunnerProgressRequest {
   step: RunnerStep;
   note: string;
   ref?: string;
+  costUsd?: number;
 }
 
 export interface RunnerCompleteRequest {

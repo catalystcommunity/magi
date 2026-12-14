@@ -442,6 +442,9 @@ TaskStep = {
   started_ms: uint,
   ? ended_ms: uint,
   ? output: text,
+  ;;; cost_usd: the dollars that the model calls of this step attempt
+  ;;; spent, also when its worker was lost.
+  ? cost_usd: float,
 }
 
 ;;; A unit of work that Magi does for a person. waiting_for is the prompt
@@ -469,6 +472,9 @@ Task = {
   ? pull_request: text,
   ;;; merge_after: the task that this change waits for at the step merge-wait.
   ? merge_after: text,
+  ;;; cost_usd: the dollars of all model calls of all steps of the task
+  ;;; (the sum of cost_usd of the steps), when a step reported a cost.
+  ? cost_usd: float,
 }
 
 ;;; Starts a task directly, without interpretation of a message.
@@ -482,8 +488,8 @@ StartTaskRequest = {
   ;;; The model of the code change: a JSON object for the apprentice
   ;;; ({"name": <catalog model name>, and optional "max_tokens",
   ;;; "max_steps", "context_tokens", "temperature", "max_cost_usd"}).
-  ;;; max_cost_usd: the most dollars of the model calls of one work round,
-  ;;; a number above 0. Only an operator can set it.
+  ;;; max_cost_usd: the most dollars of the model calls of all rounds of
+  ;;; the task, a number above 0. Only an operator can set it.
   ? model: text,
   ;;; The commit of the default branch where the change starts (7 to 40
   ;;; hex characters): an eval run, which ends at review and never
@@ -1307,7 +1313,11 @@ RunnerAssignment = {
 }
 RunnerClaimResponse = { ? assignment: RunnerAssignment }
 RunnerStep = { run: text, step: text, claim: text }
-RunnerProgressRequest = { step: RunnerStep, note: text, ? ref: text }
+;;; cost_usd: the dollars that the model calls of the step spent so far
+;;; (the apprentice of a work round, a model review). Magi keeps the
+;;; newest value of the step attempt, also when the runner loses the step
+;;; later (docs/models.md, "Cost limit of a run").
+RunnerProgressRequest = { step: RunnerStep, note: text, ? ref: text, ? cost_usd: float }
 RunnerCompleteRequest = {
   step: RunnerStep,
   outcome: text,

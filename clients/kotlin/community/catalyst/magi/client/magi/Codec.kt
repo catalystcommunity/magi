@@ -2216,6 +2216,7 @@ fun TaskStep.toCborValue(): CborValue {
     this.output?.let { csilV -> csilEntries.add(CborValue.CText("output") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
     this.outcome?.let { csilV -> csilEntries.add(CborValue.CText("outcome") to CborValue.CText(csilV)) }
+    this.costUsd?.let { csilV -> csilEntries.add(CborValue.CText("cost_usd") to CborValue.CFloat(csilV)) }
     this.endedMs?.let { csilV -> csilEntries.add(CborValue.CText("ended_ms") to CborValue.CUint(csilV)) }
     csilEntries.add(CborValue.CText("started_ms") to CborValue.CUint(this.startedMs))
     return CborValue.CMap(csilEntries)
@@ -2233,7 +2234,8 @@ fun taskStepFromCborValue(cbor: CborValue): TaskStep {
     val startedMs = CsilCbor.asULong(CsilCbor.require(cbor, "started_ms"))
     val endedMs = CsilCbor.mapGet(cbor, "ended_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
     val output = CsilCbor.mapGet(cbor, "output")?.let { csilV -> CsilCbor.asText(csilV) }
-    return TaskStep(step = step, status = status, outcome = outcome, notes = notes, startedMs = startedMs, endedMs = endedMs, output = output)
+    val costUsd = CsilCbor.mapGet(cbor, "cost_usd")?.let { csilV -> CsilCbor.asDouble(csilV) }
+    return TaskStep(step = step, status = status, outcome = outcome, notes = notes, startedMs = startedMs, endedMs = endedMs, output = output, costUsd = costUsd)
 }
 
 /** Decode CSIL CBOR bytes into a TaskStep. */
@@ -2251,6 +2253,7 @@ fun Task.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("title") to CborValue.CText(this.title))
     this.branch?.let { csilV -> csilEntries.add(CborValue.CText("branch") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
+    this.costUsd?.let { csilV -> csilEntries.add(CborValue.CText("cost_usd") to CborValue.CFloat(csilV)) }
     this.terminal?.let { csilV -> csilEntries.add(CborValue.CText("terminal") to CborValue.CBool(csilV)) }
     this.decisions?.let { csilV -> csilEntries.add(CborValue.CText("decisions") to CborValue.CArray((csilV).map { csilE -> CborValue.CText(csilE) })) }
     csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
@@ -2284,7 +2287,8 @@ fun taskFromCborValue(cbor: CborValue): Task {
     val terminal = CsilCbor.mapGet(cbor, "terminal")?.let { csilV -> CsilCbor.asBoolean(csilV) }
     val pullRequest = CsilCbor.mapGet(cbor, "pull_request")?.let { csilV -> CsilCbor.asText(csilV) }
     val mergeAfter = CsilCbor.mapGet(cbor, "merge_after")?.let { csilV -> CsilCbor.asText(csilV) }
-    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal, pullRequest = pullRequest, mergeAfter = mergeAfter)
+    val costUsd = CsilCbor.mapGet(cbor, "cost_usd")?.let { csilV -> CsilCbor.asDouble(csilV) }
+    return Task(id = id, kind = kind, title = title, status = status, currentStep = currentStep, waitingFor = waitingFor, decisions = decisions, branch = branch, repo = repo, steps = steps, refs = refs, error = error, createdMs = createdMs, updatedMs = updatedMs, terminal = terminal, pullRequest = pullRequest, mergeAfter = mergeAfter, costUsd = costUsd)
 }
 
 /** Decode CSIL CBOR bytes into a Task. */
@@ -5678,6 +5682,7 @@ fun RunnerProgressRequest.toCborValue(): CborValue {
     this.ref?.let { csilV -> csilEntries.add(CborValue.CText("ref") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("note") to CborValue.CText(this.note))
     csilEntries.add(CborValue.CText("step") to this.step.toCborValue())
+    this.costUsd?.let { csilV -> csilEntries.add(CborValue.CText("cost_usd") to CborValue.CFloat(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -5689,7 +5694,8 @@ fun runnerProgressRequestFromCborValue(cbor: CborValue): RunnerProgressRequest {
     val step = runnerStepFromCborValue(CsilCbor.require(cbor, "step"))
     val note = CsilCbor.asText(CsilCbor.require(cbor, "note"))
     val ref = CsilCbor.mapGet(cbor, "ref")?.let { csilV -> CsilCbor.asText(csilV) }
-    return RunnerProgressRequest(step = step, note = note, ref = ref)
+    val costUsd = CsilCbor.mapGet(cbor, "cost_usd")?.let { csilV -> CsilCbor.asDouble(csilV) }
+    return RunnerProgressRequest(step = step, note = note, ref = ref, costUsd = costUsd)
 }
 
 /** Decode CSIL CBOR bytes into a RunnerProgressRequest. */

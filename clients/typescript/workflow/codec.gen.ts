@@ -545,6 +545,7 @@ export function toProgressCborValue(v: Progress): CborValue {
   if (v.ref !== undefined) csilMap.set("ref", v.ref);
   csilMap.set("note", v.note);
   csilMap.set("at_ms", v.atMs);
+  if (v.costUsd !== undefined) csilMap.set("cost_usd", v.costUsd);
   return csilMap;
 }
 
@@ -553,6 +554,7 @@ export function fromProgressCborValue(value: CborValue): Progress {
     atMs: asNumber(requireKey(value, "at_ms")),
     note: asString(requireKey(value, "note")),
     ref: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ref")),
+    costUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
   };
 }
 
@@ -895,6 +897,7 @@ export function toProgressRequestCborValue(v: ProgressRequest): CborValue {
   csilMap.set("note", v.note);
   csilMap.set("step", v.step);
   csilMap.set("claim", v.claim);
+  if (v.costUsd !== undefined) csilMap.set("cost_usd", v.costUsd);
   return csilMap;
 }
 
@@ -905,6 +908,7 @@ export function fromProgressRequestCborValue(value: CborValue): ProgressRequest 
     claim: asString(requireKey(value, "claim")),
     note: asString(requireKey(value, "note")),
     ref: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ref")),
+    costUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
   };
 }
 

@@ -29,9 +29,10 @@ type Definition struct {
 
 // Progress represents a structured data type
 type Progress struct {
-	AtMs uint64  `json:"at_ms" yaml:"at_ms"`
-	Note string  `json:"note" yaml:"note"`
-	Ref  *string `json:"ref,omitempty" yaml:"ref,omitempty"`
+	AtMs    uint64   `json:"at_ms" yaml:"at_ms"`
+	Note    string   `json:"note" yaml:"note"`
+	Ref     *string  `json:"ref,omitempty" yaml:"ref,omitempty"`
+	CostUsd *float64 `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
 }
 
 // StepState represents a structured data type
@@ -138,11 +139,12 @@ type HeartbeatRequest struct {
 
 // ProgressRequest represents a structured data type
 type ProgressRequest struct {
-	Run   string  `json:"run" yaml:"run"`
-	Step  string  `json:"step" yaml:"step"`
-	Claim string  `json:"claim" yaml:"claim"`
-	Note  string  `json:"note" yaml:"note"`
-	Ref   *string `json:"ref,omitempty" yaml:"ref,omitempty"`
+	Run     string   `json:"run" yaml:"run"`
+	Step    string   `json:"step" yaml:"step"`
+	Claim   string   `json:"claim" yaml:"claim"`
+	Note    string   `json:"note" yaml:"note"`
+	Ref     *string  `json:"ref,omitempty" yaml:"ref,omitempty"`
+	CostUsd *float64 `json:"cost_usd,omitempty" yaml:"cost_usd,omitempty"`
 }
 
 // Ack represents a structured data type

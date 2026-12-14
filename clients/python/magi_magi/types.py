@@ -2276,6 +2276,7 @@ class TaskStep:
     outcome: Optional[str] = None
     ended_ms: Optional[int] = None
     output: Optional[str] = None
+    cost_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2293,12 +2294,14 @@ class TaskStep:
             result['ended_ms'] = self.ended_ms
         if hasattr(self, 'output') and self.output is not None:
             result['output'] = self.output
+        if hasattr(self, 'cost_usd') and self.cost_usd is not None:
+            result['cost_usd'] = self.cost_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'TaskStep':
         """Create instance from dictionary."""
-        return cls(step=data.get('step'), status=data.get('status'), outcome=data.get('outcome'), notes=data.get('notes'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), output=data.get('output'))
+        return cls(step=data.get('step'), status=data.get('status'), outcome=data.get('outcome'), notes=data.get('notes'), started_ms=data.get('started_ms'), ended_ms=data.get('ended_ms'), output=data.get('output'), cost_usd=data.get('cost_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -2329,6 +2332,7 @@ class Task:
     terminal: Optional[bool] = None
     pull_request: Optional[str] = None
     merge_after: Optional[str] = None
+    cost_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -2366,12 +2370,14 @@ class Task:
             result['pull_request'] = self.pull_request
         if hasattr(self, 'merge_after') and self.merge_after is not None:
             result['merge_after'] = self.merge_after
+        if hasattr(self, 'cost_usd') and self.cost_usd is not None:
+            result['cost_usd'] = self.cost_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Task':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), status=data.get('status'), current_step=data.get('current_step'), waiting_for=data.get('waiting_for'), decisions=data.get('decisions'), branch=data.get('branch'), repo=data.get('repo'), steps=(None if data.get('steps') is None else [TaskStep.from_dict(item0) for item0 in data['steps']]), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), error=data.get('error'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'), terminal=data.get('terminal'), pull_request=data.get('pull_request'), merge_after=data.get('merge_after'))
+        return cls(id=data.get('id'), kind=data.get('kind'), title=data.get('title'), status=data.get('status'), current_step=data.get('current_step'), waiting_for=data.get('waiting_for'), decisions=data.get('decisions'), branch=data.get('branch'), repo=data.get('repo'), steps=(None if data.get('steps') is None else [TaskStep.from_dict(item0) for item0 in data['steps']]), refs=(None if data.get('refs') is None else [Ref.from_dict(item0) for item0 in data['refs']]), error=data.get('error'), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'), terminal=data.get('terminal'), pull_request=data.get('pull_request'), merge_after=data.get('merge_after'), cost_usd=data.get('cost_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -6845,6 +6851,7 @@ class RunnerProgressRequest:
     step: RunnerStep
     note: str
     ref: Optional[str] = None
+    cost_usd: Optional[float] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -6854,12 +6861,14 @@ class RunnerProgressRequest:
             result['note'] = self.note
         if hasattr(self, 'ref') and self.ref is not None:
             result['ref'] = self.ref
+        if hasattr(self, 'cost_usd') and self.cost_usd is not None:
+            result['cost_usd'] = self.cost_usd
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RunnerProgressRequest':
         """Create instance from dictionary."""
-        return cls(step=(None if data.get('step') is None else RunnerStep.from_dict(data['step'])), note=data.get('note'), ref=data.get('ref'))
+        return cls(step=(None if data.get('step') is None else RunnerStep.from_dict(data['step'])), note=data.get('note'), ref=data.get('ref'), cost_usd=data.get('cost_usd'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
