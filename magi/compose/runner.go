@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -149,9 +151,135 @@ func (r *Runners) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (ma
 	if !r.S.permitted(r.S.AsService(ctx), *a) {
 		return magiapi.RunnerClaimResponse{}, nil
 	}
+	vars := a.Vars
+	if a.Step == "work" {
+		if vars, err = r.S.roundCost(r.S.AsService(ctx), *a); err != nil || vars == nil {
+			return magiapi.RunnerClaimResponse{}, err
+		}
+	}
 	return magiapi.RunnerClaimResponse{Assignment: &magiapi.RunnerAssignment{
-		Run: a.Run, Step: a.Step, Attempt: a.Attempt, Claim: a.Claim, Owner: a.Owner, Vars: a.Vars,
+		Run: a.Run, Step: a.Step, Attempt: a.Attempt, Claim: a.Claim, Owner: a.Owner, Vars: vars,
 	}}, nil
+}
+
+// roundCost gives the vars of a work round of a code change under the cost
+// limit of the task (docs/models.md, "Cost limit of a run"). The limit is
+// for all rounds of the task: a revise, a round after the checks, and a
+// round that runs again after its worker was lost would each get the whole
+// limit again. So the model var of the round gets the rest of the limit as
+// max_cost_usd, and the apprentice stops the round there.
+//
+// When nothing is left, the round does not start: roundCost ends the step
+// as the apprentice ends a round at its step limit, and gives nil. The
+// checks decide about the work that is there. A change that passes goes to
+// the review; else guard_stop sends the task to the backup step, which
+// tells the person. A plain "fail" of the step would start no review, and a
+// "retry" would claim the same empty budget again.
+func (s *System) roundCost(ctx context.Context, a workflowapi.Assignment) (map[string]string, error) {
+	limit := s.costLimit(ctx, a.Vars["model"])
+	if limit <= 0 {
+		return a.Vars, nil
+	}
+	run, err := s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: a.Run})
+	if err != nil {
+		return nil, err
+	}
+	if run.Definition != CodeChange {
+		return a.Vars, nil
+	}
+	spent := runCost(run)
+	if spent >= limit {
+		why := fmt.Sprintf("cost limit: %.2f of %.2f dollars spent", spent, limit)
+		if _, err := s.Workflow.Progress(ctx, workflowapi.ProgressRequest{Run: a.Run, Step: a.Step, Claim: a.Claim,
+			Note: "The work round does not start: " + why + "."}); err != nil {
+			return nil, err
+		}
+		_, err := s.Workflow.Complete(ctx, workflowapi.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: "done",
+			Outputs: map[string]string{"apprentice.status": "cost_limit", "apprentice.summary": "Stopped: " + why + ".",
+				"apprentice.steps": "0", "apprentice.tool_calls": "0", "apprentice.error": "", "apprentice.blocked": "",
+				"apprentice.guard_stop": "true", "apprentice.cost_usd": ""}})
+		return nil, err
+	}
+	m := map[string]any{}
+	if v := strings.TrimSpace(a.Vars["model"]); strings.HasPrefix(v, "{") {
+		if json.Unmarshal([]byte(v), &m) != nil {
+			// The apprentice refuses the var and ends the step with the
+			// reason; a refused claim would come back again and again.
+			return a.Vars, nil
+		}
+	} else if v != "" {
+		m["name"] = v
+	}
+	// To the micro-dollar: a difference of two floats has digits that are
+	// no money.
+	m["max_cost_usd"] = math.Round((limit-spent)*1e6) / 1e6
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	vars := maps.Clone(a.Vars)
+	vars["model"] = string(b)
+	return vars, nil
+}
+
+// costLimit gives the cost limit of a task in dollars, 0 for none: the
+// max_cost_usd of the model var, else cost.max_run_usd of the catalog
+// model of the work. A model with no cost in the catalog has no limit.
+func (s *System) costLimit(ctx context.Context, model string) float64 {
+	var m struct {
+		Name    string   `json:"name"`
+		MaxCost *float64 `json:"max_cost_usd"`
+	}
+	if v := strings.TrimSpace(model); strings.HasPrefix(v, "{") {
+		json.Unmarshal([]byte(v), &m)
+	} else {
+		m.Name = v
+	}
+	var sel *modelsapi.Selector
+	if m.Name != "" && m.Name != "coder" {
+		sel = &modelsapi.Selector{Name: ptr(m.Name), OnlyName: ptr(true)}
+	}
+	ms, err := s.Router.Models(ctx, "step."+CodeChange+".work", sel, false)
+	if err != nil {
+		// The apprentice reads the catalog again; its limit of the round is
+		// the limit of the catalog.
+		s.Log.Warn("cost limit", "model", m.Name, "err", err)
+	}
+	if len(ms) > 0 {
+		if c := ms[0].Cost; c.InputPerMtok == 0 && c.OutputPerMtok == 0 {
+			return 0
+		}
+	}
+	if m.MaxCost != nil {
+		return *m.MaxCost
+	}
+	if len(ms) > 0 && ms[0].Cost.MaxRunUsd != nil {
+		return *ms[0].Cost.MaxRunUsd
+	}
+	return 0
+}
+
+// stepCost gives the dollars that a step attempt spent: the newest cost of
+// its progress, or nil when its worker reported none.
+func stepCost(st workflowapi.StepState) *float64 {
+	for i := len(st.Progress) - 1; i >= 0; i-- {
+		if c := st.Progress[i].CostUsd; c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+// runCost gives the dollars of all steps of run, also of the attempts
+// whose worker was lost.
+func runCost(run workflowapi.Run) float64 {
+	sum := 0.0
+	for _, st := range run.History {
+		if c := stepCost(st); c != nil {
+			sum += *c
+		}
+	}
+	return sum
 }
 
 func (r *Runners) Heartbeat(ctx context.Context, req magiapi.RunnerStep) (magiapi.RunnerAck, error) {
@@ -172,7 +300,8 @@ func (r *Runners) Progress(ctx context.Context, req magiapi.RunnerProgressReques
 	if err != nil {
 		return magiapi.RunnerAck{}, err
 	}
-	_, err = r.S.Workflow.Progress(sctx, workflowapi.ProgressRequest{Run: req.Step.Run, Step: req.Step.Step, Claim: req.Step.Claim, Note: req.Note, Ref: req.Ref})
+	_, err = r.S.Workflow.Progress(sctx, workflowapi.ProgressRequest{Run: req.Step.Run, Step: req.Step.Step, Claim: req.Step.Claim, Note: req.Note, Ref: req.Ref,
+		CostUsd: req.CostUsd})
 	return magiapi.RunnerAck{Ok: err == nil}, err
 }
 
@@ -561,8 +690,9 @@ type runnerModel struct {
 // such attribute gives no such limit, and the apprentice keeps its own.
 // A paid model also gives "cost", the cost of the catalog: the apprentice
 // counts the dollars of its calls with it, and max_run_usd is the cost
-// limit of a round that names none. A free model gives no cost, and so no
-// cost limit.
+// limit of a task that names none. A work round of a runner gets the rest
+// of that limit in its model var (roundCost). A free model gives no cost,
+// and so no cost limit.
 func RunnerModelLimits(ver *authn.Verifier, c *model.Client, router *ModelRouter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

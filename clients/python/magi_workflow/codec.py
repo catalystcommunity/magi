@@ -537,6 +537,9 @@ def _encode_progress_value(v: "Progress") -> Dict[Any, Any]:
         csil_m["ref"] = csil_x
     csil_m["note"] = v.note
     csil_m["at_ms"] = v.at_ms
+    csil_x = v.cost_usd
+    if csil_x is not None:
+        csil_m["cost_usd"] = csil_x
     return csil_m
 
 def _decode_progress_value(tree: Any) -> "Progress":
@@ -545,6 +548,7 @@ def _decode_progress_value(tree: Any) -> "Progress":
         at_ms=_csil_expect_uint(tree["at_ms"]),
         note=_csil_expect_text(tree["note"]),
         ref=(None if tree.get("ref") is None else _csil_expect_text(tree["ref"])),
+        cost_usd=(None if tree.get("cost_usd") is None else _csil_expect_float(tree["cost_usd"])),
     )
 
 
@@ -972,6 +976,9 @@ def _encode_progress_request_value(v: "ProgressRequest") -> Dict[Any, Any]:
     csil_m["note"] = v.note
     csil_m["step"] = v.step
     csil_m["claim"] = v.claim
+    csil_x = v.cost_usd
+    if csil_x is not None:
+        csil_m["cost_usd"] = csil_x
     return csil_m
 
 def _decode_progress_request_value(tree: Any) -> "ProgressRequest":
@@ -982,6 +989,7 @@ def _decode_progress_request_value(tree: Any) -> "ProgressRequest":
         claim=_csil_expect_text(tree["claim"]),
         note=_csil_expect_text(tree["note"]),
         ref=(None if tree.get("ref") is None else _csil_expect_text(tree["ref"])),
+        cost_usd=(None if tree.get("cost_usd") is None else _csil_expect_float(tree["cost_usd"])),
     )
 
 

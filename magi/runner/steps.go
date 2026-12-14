@@ -376,19 +376,28 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		}
 	}()
 	// The apprentice logs "progress: ..." lines; they become step notes.
+	// It also logs the dollars of the round after each paid model call.
+	// Each note carries the newest value: when the runner loses the round,
+	// its spend stays in the task, and the next round gets the rest of the
+	// cost limit of the task (compose.roundCost).
 	var last []string
 	lastSteps, lastCalls := 0, 0
+	var spent *float64
 	sc := bufio.NewScanner(stderr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
-		if i := strings.Index(line, "progress: "); i >= 0 {
+		if m := spentLine.FindStringSubmatch(line); m != nil {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				spent = &v
+			}
+		} else if i := strings.Index(line, "progress: "); i >= 0 {
 			note := strings.TrimRight(strings.TrimSpace(line[i+10:]), `"'}`)
 			if m := statusLine.FindStringSubmatch(note); m != nil {
 				lastSteps, _ = strconv.Atoi(m[1])
 				lastCalls, _ = strconv.Atoi(m[2])
 			}
-			r.note(ctx, st, note)
+			r.noteCost(ctx, st, note, spent)
 		}
 		last = append(last, line)
 		if len(last) > 40 {
@@ -460,6 +469,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if out.Usage.Cost > 0 {
 		usage += fmt.Sprintf(" (cost $%.3f)", out.Usage.Cost)
 		outputs["apprentice.cost_usd"] = fmt.Sprintf("%.3f", out.Usage.Cost)
+		spent = &out.Usage.Cost
 	}
 	if b, err := os.ReadFile(transcript); err == nil {
 		if d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/x-ndjson", Body: b,
@@ -469,8 +479,8 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 			outputs["apprentice.transcript_error"] = tail(err.Error(), 500)
 		}
 	}
-	r.note(ctx, st, fmt.Sprintf("apprentice %s after %d steps, %d tool calls%s: %s",
-		out.Status, out.Steps, out.ToolCalls, usage, out.Summary))
+	r.noteCost(ctx, st, fmt.Sprintf("apprentice %s after %d steps, %d tool calls%s: %s",
+		out.Status, out.Steps, out.ToolCalls, usage, out.Summary), spent)
 	if ask {
 		// The summary is the answer, or what the apprentice found until a
 		// limit or a guard stopped it. The answer step tells the person in
@@ -550,6 +560,12 @@ func shortCount(n int) string {
 // statusLine matches a status line of the apprentice: "step 12, 30 tool
 // calls: ...".
 var statusLine = regexp.MustCompile(`^step (\d+), (\d+) tool calls: `)
+
+// spentLine matches the log line of the apprentice with the dollars of
+// the round so far (on_cost in __main__.py): the message of the line is
+// "spent_usd: 0.512000". The message must start with it: a progress note
+// can have the same words in a command.
+var spentLine = regexp.MustCompile(`"msg":['"]spent_usd: ([0-9]+(?:\.[0-9]+)?)['"]\}$`)
 
 // environmentPatterns are errors that the environment causes. The apprentice
 // has the same list (guards.ENVIRONMENT_PATTERNS) for its tool results.
@@ -724,9 +740,11 @@ func (r *Runner) reviewModel(vars map[string]string) string {
 // (primitives/apprentice prereview.py). The result is a hint in the review
 // request of a person, so a failed review gives a text that says so and
 // the review of the person goes on.
-// own is the line of ownCheck, "" for none.
-func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, own string) (verdict, summary string) {
-	fail := func(why string) (string, string) { return "", "The model review failed: " + why }
+// own is the line of ownCheck, "" for none. cost is the dollars of the
+// model calls of the review, 0 for a model with no cost: they count in the
+// cost limit of the task.
+func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, own string) (verdict, summary string, cost float64) {
+	fail := func(why string) (string, string, float64) { return "", "The model review failed: " + why, 0 }
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "review-")
 	if err != nil {
 		return fail(err.Error())
@@ -757,8 +775,9 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, ow
 	cmd.Stderr = &stderr
 	stdout, runErr := cmd.Output()
 	var res struct {
-		Verdict string `json:"verdict"`
-		Summary string `json:"summary"`
+		Verdict string  `json:"verdict"`
+		Summary string  `json:"summary"`
+		Cost    float64 `json:"cost_usd"`
 	}
 	if err := json.Unmarshal(stdout, &res); err != nil || res.Summary == "" {
 		why := tail(stderr.String(), 300)
@@ -767,7 +786,7 @@ func (r *Runner) modelReview(ctx context.Context, a magiapi.RunnerAssignment, ow
 		}
 		return fail(why)
 	}
-	return res.Verdict, res.Summary
+	return res.Verdict, res.Summary, res.Cost
 }
 
 // outputSection holds one section of check output. A section starts only at
@@ -1243,7 +1262,11 @@ git rev-parse HEAD`, a.Vars["base_commit"], branch, shellQuote(w)), 120000)
 			verdict, sum = rv.Verdict, rv.Summary
 		} else {
 			r.note(ctx, st, "Checks passed. The model review started.")
-			verdict, sum = r.modelReview(ctx, a, own)
+			var cost float64
+			verdict, sum, cost = r.modelReview(ctx, a, own)
+			if cost > 0 {
+				r.noteCost(ctx, st, fmt.Sprintf("The model review ended (cost $%.3f).", cost), &cost)
+			}
 			if done.Tree != "" && ctx.Err() == nil {
 				done.Review = &reviewRecord{Verdict: verdict, Summary: sum}
 				r.saveResume(env, "check", done)

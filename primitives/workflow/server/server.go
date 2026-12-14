@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -420,7 +421,10 @@ func (s *Service) Progress(ctx context.Context, req api.ProgressRequest) (api.Ac
 			return err
 		}
 		st := &r.History[t.Index]
-		st.Progress = append(st.Progress, api.Progress{AtMs: now(), Note: req.Note, Ref: req.Ref})
+		if c := req.CostUsd; c != nil && (!(*c >= 0) || math.IsInf(*c, 1)) {
+			return rpc.Invalid("cost_usd must be a number of dollars, 0 or more")
+		}
+		st.Progress = append(st.Progress, api.Progress{AtMs: now(), Note: req.Note, Ref: req.Ref, CostUsd: req.CostUsd})
 		return nil
 	})
 	return api.Ack{Ok: err == nil}, storeErr(err, "run "+req.Run)

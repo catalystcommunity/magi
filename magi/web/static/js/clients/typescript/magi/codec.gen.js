@@ -2091,6 +2091,8 @@ export function toTaskStepCborValue(v) {
     csilMap.set("status", v.status);
     if (v.outcome !== undefined)
         csilMap.set("outcome", v.outcome);
+    if (v.costUsd !== undefined)
+        csilMap.set("cost_usd", v.costUsd);
     if (v.endedMs !== undefined)
         csilMap.set("ended_ms", v.endedMs);
     csilMap.set("started_ms", v.startedMs);
@@ -2105,6 +2107,7 @@ export function fromTaskStepCborValue(value) {
         startedMs: asNumber(requireKey(value, "started_ms")),
         endedMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
         output: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "output")),
+        costUsd: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
     };
 }
 export function toTaskStepCbor(v) {
@@ -2127,6 +2130,8 @@ export function toTaskCborValue(v) {
     if (v.branch !== undefined)
         csilMap.set("branch", v.branch);
     csilMap.set("status", v.status);
+    if (v.costUsd !== undefined)
+        csilMap.set("cost_usd", v.costUsd);
     if (v.terminal !== undefined)
         csilMap.set("terminal", v.terminal);
     if (v.decisions !== undefined)
@@ -2161,6 +2166,7 @@ export function fromTaskCborValue(value) {
         terminal: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "terminal")),
         pullRequest: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pull_request")),
         mergeAfter: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "merge_after")),
+        costUsd: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
     };
 }
 export function toTaskCbor(v) {
@@ -5295,6 +5301,8 @@ export function toRunnerProgressRequestCborValue(v) {
         csilMap.set("ref", v.ref);
     csilMap.set("note", v.note);
     csilMap.set("step", toRunnerStepCborValue(v.step));
+    if (v.costUsd !== undefined)
+        csilMap.set("cost_usd", v.costUsd);
     return csilMap;
 }
 export function fromRunnerProgressRequestCborValue(value) {
@@ -5302,6 +5310,7 @@ export function fromRunnerProgressRequestCborValue(value) {
         step: fromRunnerStepCborValue(requireKey(value, "step")),
         note: asString(requireKey(value, "note")),
         ref: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ref")),
+        costUsd: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
     };
 }
 export function toRunnerProgressRequestCbor(v) {

@@ -718,7 +718,9 @@ data class TaskStep(
     val startedMs: ULong,
     // wire key: ended_ms
     val endedMs: ULong? = null,
-    val output: String? = null
+    val output: String? = null,
+    // wire key: cost_usd
+    val costUsd: Double? = null
 )
 
 /** Task record. */
@@ -745,7 +747,9 @@ data class Task(
     // wire key: pull_request
     val pullRequest: String? = null,
     // wire key: merge_after
-    val mergeAfter: String? = null
+    val mergeAfter: String? = null,
+    // wire key: cost_usd
+    val costUsd: Double? = null
 )
 
 /** StartTaskRequest record. */
@@ -2016,7 +2020,9 @@ data class RunnerStep(
 data class RunnerProgressRequest(
     val step: RunnerStep,
     val note: String,
-    val ref: String? = null
+    val ref: String? = null,
+    // wire key: cost_usd
+    val costUsd: Double? = null
 )
 
 /** RunnerCompleteRequest record. */

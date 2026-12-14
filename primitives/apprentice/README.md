@@ -173,6 +173,19 @@ model ("Limits from the model endpoint").
   the summary also has the estimate: a last call that passes the limit
   does not go out. The work stays: the outcome is `done`, as after the
   step limit.
+- The limit is for the task, not for one run. Magi gives each work round
+  the rest of the limit of the task as `max_cost_usd` of the `model` var.
+- The calls of the spec step, of the review, and of the tester count in
+  the cost of the run and in its limit. They cost the price of their model:
+  `run` asks the model endpoint for the price of `--review-model`.
+- The harness reports the dollars of the run while it runs, after each
+  model call with a cost. `run` logs the line `spent_usd: 0.512000`. The
+  runner sends the newest value with each progress note of the step. The
+  worker sends it in `cost_usd` of each progress request. Magi keeps the
+  newest value of the round, so a round whose worker is lost keeps its
+  spend in the task.
+- `review` (the model review of the check step) prints `cost_usd` when its
+  model has a cost.
 
 ## Question mode
 
@@ -488,7 +501,7 @@ Assignment vars:
 | `check_output` | Output of a failed check from an earlier attempt. |
 | `review.comment` | Changes that a reviewer asked for. |
 | `lessons` | Review lessons of this repository that relate to the task. The first message shows them before the task instructions. |
-| `model` | A model name, or JSON with `name`, `temperature`, `max_tokens`, `max_steps`, `max_seconds`, `context_tokens`, `max_cost_usd` (dollars above 0; see "Cost limit"). The base URL and the key cannot change through vars. See "Limits from the model endpoint". |
+| `model` | A model name, or JSON with `name`, `temperature`, `max_tokens`, `max_steps`, `max_seconds`, `context_tokens`, `max_cost_usd` (dollars above 0, the rest of the limit of the task; see "Cost limit"). The base URL and the key cannot change through vars. See "Limits from the model endpoint". |
 
 Outputs: `apprentice.summary`, `apprentice.transcript` (artifact digest), `apprentice.steps`,
 `apprentice.status`, `apprentice.tool_calls`, `apprentice.check_passed` (when a check

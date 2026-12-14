@@ -34,7 +34,7 @@ export function Steps(props: { steps: () => TaskStep[] }) {
   return <ol class="steps">
     <For each={props.steps}>{(s) =>
       <li class={"step " + s.status}>
-        <span class="step-name">{s.step}</span> <span class="quiet">{s.status}{s.outcome && s.outcome !== s.status ? `, ${s.outcome}` : ""}</span>
+        <span class="step-name">{s.step}</span> <span class="quiet">{s.status}{s.outcome && s.outcome !== s.status ? `, ${s.outcome}` : ""}{s.costUsd !== undefined ? `, cost $${s.costUsd.toFixed(3)}` : ""}</span>
         {/* The last note is the result of the step; the earlier notes are progress. */}
         {s.notes.length > 2 ? <details><summary>Progress ({s.notes.length - 1} notes)</summary>
           <For each={s.notes.slice(0, -1)}>{(n: string) => <p class="step-note">{n}</p>}</For></details> : ""}
@@ -117,7 +117,8 @@ export function TaskView(props: { id: string }) {
     <Show when={error}><p class="error">Could not read the task: {error}</p></Show>
     <Show when={t}>{(task: () => Task) => <>
       <div class="page-head"><h1>{() => task().title}</h1><Status s={task().status} /></div>
-      <p class="quiet">{() => (task().currentStep ? `Step ${task().currentStep}. ` : "") + (task().branch ? `Branch ${task().branch}.` : "No branch yet.")}</p>
+      <p class="quiet">{() => (task().currentStep ? `Step ${task().currentStep}. ` : "") + (task().branch ? `Branch ${task().branch}.` : "No branch yet.") +
+        (task().costUsd !== undefined ? ` Cost of the model calls: $${task().costUsd!.toFixed(3)}.` : "")}</p>
       {() => task().error ? <p class="error">{task().error}</p> : ""}
       <Steps steps={() => task().steps} />
       {() => task().waitingFor ? <div class="decision">

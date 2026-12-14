@@ -104,10 +104,10 @@ class Worker:
             done += 1
         return done
 
-    def _progress(self, a: Any, note: str, ref: str | None = None) -> None:
+    def _progress(self, a: Any, note: str, ref: str | None = None, cost: float | None = None) -> None:
         try:
             self.wf.progress(wf.ProgressRequest(run=a.run, step=a.step, claim=a.claim,
-                                                note=note[:NOTE_MAX], ref=ref))
+                                                note=note[:NOTE_MAX], ref=ref, cost_usd=cost))
         except Exception as e:
             log.warning("progress failed: %s", e)
 
@@ -153,6 +153,10 @@ class Worker:
             # summary is the answer. The limits fit a person who waits.
             task = Task(instructions=instructions, workdir=task.workdir, title=task.title, mode=QUESTION)
             limits = question_limits(limits)
+        # The dollars of the round so far. Each progress note carries the
+        # newest value, so a round whose worker is lost keeps its spend in
+        # the task (docs/models.md, "Cost limit of a run").
+        spent: dict[str, float] = {}
         with Heartbeat(self.wf, a, self.lease_ms) as hb:
             self._progress(a, f"apprentice started (attempt {a.attempt}, model {model_cfg.name})")
             out = run_task(
@@ -161,8 +165,9 @@ class Worker:
                 labels={"run": a.run, "step": a.step, "attempt": str(a.attempt)},
                 model=self.model, steering=self.steering_for(a),
                 should_stop=lambda: hb.lost or ("worker stopping" if self.stopping.is_set() else None),
-                on_progress=lambda note: self._progress(a, note),
-                extra_secrets=self.extra_secrets())
+                on_progress=lambda note: self._progress(a, note, cost=spent.get("usd")),
+                extra_secrets=self.extra_secrets(),
+                on_cost=lambda c: spent.update(usd=c))
             r = out.result
             if hb.lost:
                 log.warning("claim lost for run=%s; not completing", a.run)
@@ -180,7 +185,8 @@ class Worker:
             if cost > 0:
                 outputs["apprentice.cost_usd"] = f"{cost:.3f}"
             self._progress(a, f"apprentice {r.status} after {r.steps} steps, {r.tool_calls} tool calls"
-                              f"{f' (cost ${cost:.3f})' if cost > 0 else ''}: {r.summary}", ref=out.transcript_digest)
+                              f"{f' (cost ${cost:.3f})' if cost > 0 else ''}: {r.summary}", ref=out.transcript_digest,
+                           cost=cost if cost > 0 else None)
         outcome = outcome_of(r.status)
         # Each round sets it, so that a later round does not see an old value.
         outputs["apprentice.blocked"] = "true" if outcome == "blocked" else ""

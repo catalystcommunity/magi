@@ -2255,6 +2255,7 @@ export function toTaskStepCborValue(v: TaskStep): CborValue {
   if (v.output !== undefined) csilMap.set("output", v.output);
   csilMap.set("status", v.status);
   if (v.outcome !== undefined) csilMap.set("outcome", v.outcome);
+  if (v.costUsd !== undefined) csilMap.set("cost_usd", v.costUsd);
   if (v.endedMs !== undefined) csilMap.set("ended_ms", v.endedMs);
   csilMap.set("started_ms", v.startedMs);
   return csilMap;
@@ -2269,6 +2270,7 @@ export function fromTaskStepCborValue(value: CborValue): TaskStep {
     startedMs: asNumber(requireKey(value, "started_ms")),
     endedMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ended_ms")),
     output: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "output")),
+    costUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
   };
 }
 
@@ -2291,6 +2293,7 @@ export function toTaskCborValue(v: Task): CborValue {
   csilMap.set("title", v.title);
   if (v.branch !== undefined) csilMap.set("branch", v.branch);
   csilMap.set("status", v.status);
+  if (v.costUsd !== undefined) csilMap.set("cost_usd", v.costUsd);
   if (v.terminal !== undefined) csilMap.set("terminal", v.terminal);
   if (v.decisions !== undefined) csilMap.set("decisions", v.decisions);
   csilMap.set("created_ms", v.createdMs);
@@ -2321,6 +2324,7 @@ export function fromTaskCborValue(value: CborValue): Task {
     terminal: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "terminal")),
     pullRequest: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "pull_request")),
     mergeAfter: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "merge_after")),
+    costUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
   };
 }
 
@@ -5859,6 +5863,7 @@ export function toRunnerProgressRequestCborValue(v: RunnerProgressRequest): Cbor
   if (v.ref !== undefined) csilMap.set("ref", v.ref);
   csilMap.set("note", v.note);
   csilMap.set("step", toRunnerStepCborValue(v.step));
+  if (v.costUsd !== undefined) csilMap.set("cost_usd", v.costUsd);
   return csilMap;
 }
 
@@ -5867,6 +5872,7 @@ export function fromRunnerProgressRequestCborValue(value: CborValue): RunnerProg
     step: fromRunnerStepCborValue(requireKey(value, "step")),
     note: asString(requireKey(value, "note")),
     ref: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "ref")),
+    costUsd: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "cost_usd")),
   };
 }
 

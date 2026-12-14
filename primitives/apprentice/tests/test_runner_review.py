@@ -4,7 +4,7 @@ from unittest import mock
 from fakes import FakeModel, MemExecution, call, reply
 
 from magi_apprentice.apprentice import Task
-from magi_apprentice.config import Limits, ModelConfig
+from magi_apprentice.config import Limits, ModelConfig, Price
 from magi_apprentice.runner import run_task
 
 
@@ -48,6 +48,45 @@ class RunTaskModelReviewTest(unittest.TestCase):
                      model=model, review_model="qwen-review", on_progress=notes.append)
         self.assertIn("working: the review of the change", notes)
         self.assertIn("working: a model call of the review", notes)
+
+    def test_the_calls_of_the_spec_step_and_the_review_count_in_the_cost(self):
+        # The worker model and the review model cost 1 dollar for each
+        # million prompt tokens. The spec step costs 0.25, each call of the
+        # worker 1, and the review 0.5 dollars.
+        price = Price(input_per_mtok=1_000_000, output_per_mtok=0)
+
+        def tokens(dollars):
+            return {"prompt_tokens": int(dollars * 1_000_000), "completion_tokens": 0}
+
+        def fake_checks(model, instructions):
+            model.model = FakeModel([reply(content="1. A check.", usage=tokens(0.25))])
+            return model.complete([], []).content, {}
+
+        def fake_pre_review(model, tools, task, base, lessons="", samples=1):
+            model.model = FakeModel([reply(content="no blockers", usage=tokens(0.5))])
+            model.complete([], [])
+            return {"verdict": "approve", "seconds": 1.0, "blockers": []}
+
+        def run(max_cost_usd):
+            spent = []
+            model = FakeModel([reply(call("finish", summary="a"), usage=tokens(1)),
+                               reply(call("finish", summary="b"), usage=tokens(1))])
+            with mock.patch("magi_apprentice.runner.pre_review", fake_pre_review), \
+                    mock.patch("magi_apprentice.runner.acceptance_checks", fake_checks):
+                out = run_task(Task("make A return 3"), execution=MemExecution(), environment="env_1",
+                               model_cfg=ModelConfig(name="worker", api_key="k-abcdef", price=price),
+                               limits=Limits(test_gate=False, max_cost_usd=max_cost_usd), model=model,
+                               review_model="qwen-review", review_price=price, on_cost=spent.append)
+            return out.result, spent
+
+        r, spent = run(0.0)
+        self.assertEqual((r.status, r.summary), ("finished", "b"))
+        self.assertEqual(spent, [1.25, 1.75, 2.75])
+        self.assertEqual((r.usage["cost"], r.usage["prompt_tokens"]), (2.75, 2_750_000))
+        # The review counts in the cost limit: without it, 1.25 dollars and
+        # the next call fit in 1.7.
+        r, spent = run(1.7)
+        self.assertEqual((r.status, r.usage["cost"], spent), ("cost_limit", 1.75, [1.25, 1.75]))
 
     def test_no_review_model_keeps_the_checklist(self):
         out, model, calls = self.run_task(None)

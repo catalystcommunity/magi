@@ -20,8 +20,10 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
 func TestRunnerName(t *testing.T) {
@@ -601,4 +603,218 @@ func TestRunnerModelsHideTheCatalogError(t *testing.T) {
 		t.Fatalf("got %d %q, want 502 %q", resp.StatusCode, out.Error.Message, want)
 	}
 	hiddenUpstream(t, "runner models", out.Error.Message, logs)
+}
+
+// costWorkflow holds one code-change run whose work step a runner claims
+// again and again: each claim is a new attempt in the history. Progress
+// keeps its cost in the attempt, as the workflow service does.
+type costWorkflow struct {
+	workflowapi.WorkflowService
+	mu       sync.Mutex
+	model    string
+	run      workflowapi.Run
+	progress []workflowapi.ProgressRequest
+	complete []workflowapi.CompleteRequest
+}
+
+func (w *costWorkflow) Claim(context.Context, workflowapi.ClaimRequest) (workflowapi.ClaimResponse, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := uint64(len(w.run.History) + 1)
+	w.run.History = append(w.run.History, workflowapi.StepState{Step: "work", Attempt: n, Status: "claimed", Progress: []workflowapi.Progress{}})
+	return workflowapi.ClaimResponse{Assignment: &workflowapi.Assignment{Run: w.run.Id, Step: "work", Attempt: n, Claim: fmt.Sprint("c", n),
+		Owner: w.run.Owner, Vars: map[string]string{"model": w.model, "persona": Engineering, dispatchVar: testDispatch(w.run.Owner, Engineering)}}}, nil
+}
+
+func (w *costWorkflow) Heartbeat(context.Context, workflowapi.HeartbeatRequest) (workflowapi.Ack, error) {
+	return workflowapi.Ack{Ok: true}, nil
+}
+
+func (w *costWorkflow) GetRun(context.Context, workflowapi.GetRunRequest) (workflowapi.Run, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.run
+	r.History = slices.Clone(w.run.History)
+	return r, nil
+}
+
+func (w *costWorkflow) Progress(_ context.Context, r workflowapi.ProgressRequest) (workflowapi.Ack, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.progress = append(w.progress, r)
+	st := &w.run.History[len(w.run.History)-1]
+	st.Progress = append(st.Progress, workflowapi.Progress{Note: r.Note, CostUsd: r.CostUsd})
+	return workflowapi.Ack{Ok: true}, nil
+}
+
+func (w *costWorkflow) Complete(_ context.Context, r workflowapi.CompleteRequest) (workflowapi.Run, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.complete = append(w.complete, r)
+	st := &w.run.History[len(w.run.History)-1]
+	st.Status, st.Outcome = "done", ptr(r.Outcome)
+	if r.Outcome == "lost" {
+		st.Status = "failed"
+	}
+	return w.run, nil
+}
+
+// costEnv serves Magi with the runner service through the HTTP transport,
+// a workflow with a code-change run of the model var model, and a catalog
+// with the paid model "neon" (cost limit 1 dollar) and the free model
+// "local". It gives the generated runner client.
+func costEnv(t *testing.T, model string) (*magiapi.RunnerClient, *costWorkflow) {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	wf := &costWorkflow{model: model, run: workflowapi.Run{Id: "run_c", Definition: CodeChange, Owner: "user:a@example.local", Status: "running"}}
+	wsrv := &rpc.Server{Verifier: ver, Log: log}
+	wsrv.Register("WorkflowService", workflowapi.WorkflowServiceOps(wf))
+	wh := httptest.NewServer(rpc.Mux(wsrv, nil))
+	t.Cleanup(wh.Close)
+	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
+	sys := New(Config{Workflow: wh.URL, ServiceToken: svcTok, Runner: "pi"}, nil, log)
+	endpoint := func(n string) modelsapi.Endpoint {
+		return modelsapi.Endpoint{BaseUrl: ptr("http://" + n + ".invalid/v1"), Model: n, KeyRef: ptr("inference")}
+	}
+	sys.Router = catalogRouter(t, &proxyCatalog{
+		tasks:  map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr("neon")}},
+		byTask: map[string][]string{"step." + CodeChange + ".work": {"neon"}},
+		models: map[string]modelsapi.Model{
+			"neon":  {Name: "neon", Endpoint: endpoint("neon"), Enabled: true, Cost: modelsapi.Cost{InputPerMtok: 3000000, OutputPerMtok: 15000000, MaxRunUsd: ptr(1.0)}},
+			"local": {Name: "local", Endpoint: endpoint("local"), Enabled: true},
+		}})
+	srv := &rpc.Server{Verifier: ver, Log: log}
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	tok, _ := iss.Issue(authn.Principal{Subject: "runner:pi", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
+	return magiapi.NewRunnerClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), wf
+}
+
+// claimWork claims the work step, and gives the model var of the round
+// (nil when the round did not start) and its step.
+func claimWork(t *testing.T, c *magiapi.RunnerClient) (map[string]any, magiapi.RunnerStep) {
+	t.Helper()
+	res, err := c.Claim(context.Background(), magiapi.RunnerClaimRequest{Queue: "runner.pi.work", WaitMs: ptr(uint64(0))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Assignment == nil {
+		return nil, magiapi.RunnerStep{}
+	}
+	a := res.Assignment
+	m := map[string]any{}
+	if err := json.Unmarshal([]byte(a.Vars["model"]), &m); err != nil {
+		t.Fatalf("model var %q: %v", a.Vars["model"], err)
+	}
+	return m, magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
+}
+
+// The cost limit is for the task: each work round gets the rest of the
+// limit. The spend of a round comes with the progress notes of the runner
+// (through the HTTP transport and the generated client), also from a round
+// that the runner lost. With nothing left, no round starts: the step ends
+// with the reason, and the checks and the review decide, as after the step
+// limit.
+func TestCostLimitIsForTheTask(t *testing.T) {
+	ctx := context.Background()
+	c, wf := costEnv(t, `{"name": "neon", "max_cost_usd": 1, "review_model": "neon"}`)
+	m, st := claimWork(t, c)
+	if m["max_cost_usd"] != 1.0 || m["name"] != "neon" || m["review_model"] != "neon" {
+		t.Fatalf("model var of round 1: %v", m)
+	}
+	for _, cost := range []float64{0.25, 0.7} {
+		if _, err := c.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: "step", CostUsd: ptr(cost)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.Complete(ctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := wf.progress[1]; p.CostUsd == nil || *p.CostUsd != 0.7 || p.Claim != st.Claim {
+		t.Fatalf("the workflow did not get the cost: %+v", p)
+	}
+	// Round 2 (a revise): 0.3 dollars are left. The runner loses it after
+	// it reported 0.5 dollars, so the spend goes over the limit.
+	m, st = claimWork(t, c)
+	if v, _ := m["max_cost_usd"].(float64); v != 0.3 || m["name"] != "neon" {
+		t.Fatalf("model var of round 2: %v", m)
+	}
+	if _, err := c.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: "step", CostUsd: ptr(0.5)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Complete(ctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: "lost"}); err != nil {
+		t.Fatal(err)
+	}
+	// Round 3 does not start.
+	if m, _ := claimWork(t, c); m != nil {
+		t.Fatalf("a round started with nothing left: %v", m)
+	}
+	done := wf.complete[len(wf.complete)-1]
+	want := map[string]string{"apprentice.status": "cost_limit", "apprentice.summary": "Stopped: cost limit: 1.20 of 1.00 dollars spent.",
+		"apprentice.steps": "0", "apprentice.tool_calls": "0", "apprentice.error": "", "apprentice.blocked": "",
+		"apprentice.guard_stop": "true", "apprentice.cost_usd": ""}
+	if done.Outcome != "done" || done.Claim != "c3" || !maps.Equal(done.Outputs, want) {
+		t.Fatalf("end of round 3: %+v", done)
+	}
+	if n := wf.progress[len(wf.progress)-1]; n.Note != "The work round does not start: cost limit: 1.20 of 1.00 dollars spent." || n.CostUsd != nil {
+		t.Fatalf("note of round 3: %+v", n)
+	}
+	// The task record shows the spend of each round, the lost round, and
+	// the total.
+	run, _ := wf.GetRun(ctx, workflowapi.GetRunRequest{})
+	tk := task(run)
+	if tk.CostUsd == nil || *tk.CostUsd != 1.2 || len(tk.Steps) != 3 {
+		t.Fatalf("task: %+v", tk)
+	}
+	if s := tk.Steps[0]; s.CostUsd == nil || *s.CostUsd != 0.7 || slices.ContainsFunc(s.Notes, func(n string) bool { return strings.HasPrefix(n, "lost") }) {
+		t.Fatalf("round 1: %+v", s)
+	}
+	if s := tk.Steps[1]; s.CostUsd == nil || *s.CostUsd != 0.5 || s.Notes[len(s.Notes)-1] != "lost, cost $0.500" {
+		t.Fatalf("lost round 2: %+v", s)
+	}
+	if s := tk.Steps[2]; s.CostUsd != nil {
+		t.Fatalf("round 3 spent nothing: %+v", s)
+	}
+}
+
+// The catalog limit of the model (cost.max_run_usd) is for the task too,
+// also with no model var. A model with no cost is not limited, also with
+// a max_cost_usd, and its var stays as it is.
+func TestCostLimitOfTheCatalogAndOfAFreeModel(t *testing.T) {
+	ctx := context.Background()
+	c, _ := costEnv(t, "")
+	_, st := claimWork(t, c)
+	if _, err := c.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: "step", CostUsd: ptr(0.75)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Complete(ctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := claimWork(t, c); len(m) != 1 || m["max_cost_usd"] != 0.25 {
+		t.Fatalf("model var of round 2 of the catalog model: %v", m)
+	}
+
+	c, wf := costEnv(t, `{"name": "local", "max_cost_usd": 1}`)
+	for i := range 3 {
+		res, err := c.Claim(ctx, magiapi.RunnerClaimRequest{Queue: "runner.pi.work", WaitMs: ptr(uint64(0))})
+		if err != nil || res.Assignment == nil || res.Assignment.Vars["model"] != `{"name": "local", "max_cost_usd": 1}` {
+			t.Fatalf("round %d of a free model: %+v, %v", i+1, res, err)
+		}
+		st := magiapi.RunnerStep{Run: res.Assignment.Run, Step: "work", Claim: res.Assignment.Claim}
+		if _, err := c.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: "step", CostUsd: ptr(2.0)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Complete(ctx, magiapi.RunnerCompleteRequest{Step: st, Outcome: "done"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range wf.complete {
+		if d.Outputs["apprentice.status"] == "cost_limit" {
+			t.Fatalf("a free model was limited: %+v", d)
+		}
+	}
 }

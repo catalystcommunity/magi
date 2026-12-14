@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -518,6 +519,12 @@ func task(r workflowapi.Run) magiapi.Task {
 		t.WaitingFor, t.Decisions = ptr(stepVar.ReplaceAllStringFunc(deref(st.Prompt), func(m string) string { return r.Vars[m[2:len(m)-1]] })), st.Outcomes
 	}
 	t.Steps = taskSteps(r)
+	for _, st := range t.Steps {
+		if st.CostUsd != nil {
+			t.CostUsd = ptr(runCost(r))
+			break
+		}
+	}
 	for _, k := range []string{"check.output", "apprentice.transcript"} {
 		if v := r.Vars[k]; v != "" {
 			t.Refs = append(t.Refs, magiapi.Ref{Kind: "artifact", Ref: v, Title: ptr(k)})
@@ -541,6 +548,12 @@ func taskSteps(r workflowapi.Run) []magiapi.TaskStep {
 		}
 		if st.Comment != nil {
 			ts.Notes = append(ts.Notes, "Comment: "+*st.Comment)
+		}
+		ts.CostUsd = stepCost(st)
+		if o := deref(st.Outcome); ts.CostUsd != nil && st.Status == "failed" && (o == "lost" || o == "expired") {
+			// A round whose worker was lost (given back, or no heartbeat
+			// until the lease ended) has no final note with its cost.
+			ts.Notes = append(ts.Notes, fmt.Sprintf("lost, cost $%.3f", *ts.CostUsd))
 		}
 		steps = append(steps, ts)
 	}

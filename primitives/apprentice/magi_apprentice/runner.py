@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from ._clients import artifacts as art
-from .apprentice import Apprentice, Result, Steering, Task, model_wait_recorder
+from .apprentice import NO_USAGE, Apprentice, Result, Steering, Task, add_usage, model_wait_recorder
 from .config import Limits, ModelConfig, Price
 from .model import ChatModel, Model
 from .prereview import pre_review
@@ -151,18 +151,24 @@ def task_text(t: Task) -> str:
     return text
 
 
-class _Noting:
+class Metered:
     """A model whose calls write a status line when the run was quiet: one
-    review is many model calls, and no step of the apprentice."""
+    review is many model calls, and no step of the apprentice. count gets
+    each answer with the price of the model, so that its cost counts in the
+    usage and in the cost limit of the task."""
 
-    def __init__(self, model: Model):
-        self.model = model
+    def __init__(self, model: Model, price: Price | None = None):
+        self.model, self.price = model, price
         self.alive: Callable[[str], None] | None = None
+        self.count: Callable[[Any, Price | None], Any] | None = None
 
     def complete(self, messages: list[dict], tools: list[dict]) -> Any:
         if self.alive:
             self.alive("a model call of the review")
-        return self.model.complete(messages, tools)
+        reply = self.model.complete(messages, tools)
+        if self.count:
+            self.count(reply, self.price)
+        return reply
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.model, name)
@@ -176,7 +182,12 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
              transcript_path: str | None = None,
              extra_secrets: tuple[str | None, ...] = (),
              supervisor_model: str | None = None,
-             review_model: str | None = None) -> Outcome:
+             review_model: str | None = None,
+             review_price: Price | None = None,
+             on_cost: Callable[[float], None] | None = None) -> Outcome:
+    """Run the task. review_price is the catalog price of review_model:
+    the calls of the review count at it. on_cost gets the dollars of the
+    task so far after each model call with a cost."""
     redactor = default_redactor(model_cfg.api_key, *extra_secrets)
     tr = Transcript(redactor, transcript_path)
     tr.record("config", model=model_cfg.name, base_url=model_cfg.base_url,
@@ -188,10 +199,11 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
     supervisor = (Supervisor(ChatModel(replace(model_cfg, name=supervisor_model, max_tokens=4096, temperature=0.2)),
                              limits.max_steps) if supervisor_model else None)
     reviewer = None
+    spec_usage = dict(NO_USAGE)
     if review_model:
         # The lens answers are long: each lens writes out what it checked.
-        rm = _Noting(ChatModel(replace(model_cfg, name=review_model, max_tokens=max(model_cfg.max_tokens, 12000),
-                                       temperature=0.6)))
+        rm = Metered(ChatModel(replace(model_cfg, name=review_model, max_tokens=max(model_cfg.max_tokens, 12000),
+                                       temperature=0.6)), review_price)
 
         def reviewer(tools: Tools, t: Task) -> dict:
             # The tester first: its findings come from a run, so they go
@@ -212,22 +224,23 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
         if limits.spec_step and not has_checks(task.instructions):
             if on_progress:
                 on_progress("working: the spec step")
-            checks, rec = acceptance_checks(
-                ChatModel(replace(model_cfg, name=review_model, max_tokens=12000, temperature=0.3)),
-                task.instructions)
+            spec = Metered(ChatModel(replace(model_cfg, name=review_model, max_tokens=12000, temperature=0.3)), review_price)
+            spec.count = lambda reply, price: add_usage(spec_usage, reply, price)
+            checks, rec = acceptance_checks(spec, task.instructions)
             task.instructions = with_checks(task.instructions, checks)
             tr.record("spec_step", model=review_model, **rec)
     worker_model = model or ChatModel(model_cfg, on_wait=model_wait_recorder(tr, on_progress))
     # The tester is the worker model with an empty context.
-    tester_model = _Noting(worker_model) if review_model else None
+    tester_model = Metered(worker_model, model_cfg.price) if review_model else None
     apprentice = Apprentice(worker_model,
                   Tools(Workspace(execution, environment, task.workdir, limits)),
                   limits, tr, steering=steering, should_stop=should_stop, on_progress=on_progress,
-                  supervisor=supervisor, reviewer=reviewer, price=model_cfg.price)
+                  supervisor=supervisor, reviewer=reviewer, price=model_cfg.price, on_cost=on_cost)
     if review_model:
         rm.alive = tester_model.alive = apprentice.alive
+        rm.count = tester_model.count = apprentice.count
     try:
-        result = apprentice.run(task)
+        result = apprentice.run(task, spent=spec_usage)
     except Exception as e:  # keep the evidence of a crashed task
         tr.record("crash", error=f"{type(e).__name__}: {e}")
         result = Result(status="error", summary="The apprentice crashed.", error=f"{type(e).__name__}: {e}")

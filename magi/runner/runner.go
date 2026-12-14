@@ -1073,7 +1073,13 @@ func claimGone(err error) bool {
 }
 
 func (r *Runner) note(ctx context.Context, st magiapi.RunnerStep, msg string) {
-	if _, err := r.Magi.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: msg}); err != nil {
+	r.noteCost(ctx, st, msg, nil)
+}
+
+// noteCost sends a note with the dollars that the step spent so far; nil
+// for no cost.
+func (r *Runner) noteCost(ctx context.Context, st magiapi.RunnerStep, msg string, cost *float64) {
+	if _, err := r.Magi.Progress(ctx, magiapi.RunnerProgressRequest{Step: st, Note: msg, CostUsd: cost}); err != nil {
 		r.Log.Warn("progress failed", "err", err)
 	}
 }

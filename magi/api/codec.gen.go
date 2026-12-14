@@ -5666,7 +5666,7 @@ func csilEncTaskStep(csilV TaskStep, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 8)
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), cborText(csilV.Step)})
 	csilEntries = append(csilEntries, cborEntry{cborText("notes"), csilE.val(cborEncArray(csilV.Notes, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
 	if csilV.Output != nil {
@@ -5675,6 +5675,9 @@ func csilEncTaskStep(csilV TaskStep, csilDepth int) (cborValue, error) {
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
 	if csilV.Outcome != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("outcome"), cborText((*csilV.Outcome))})
+	}
+	if csilV.CostUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("cost_usd"), cborFloat((*csilV.CostUsd))})
 	}
 	if csilV.EndedMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("ended_ms"), cborUint((*csilV.EndedMs))})
@@ -5751,6 +5754,13 @@ func csilDecTaskStep(csilRoot cborValue) (TaskStep, error) {
 		}
 		csilOut.Output = &csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "cost_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CostUsd = &csilVal
+	}
 	return csilOut, nil
 }
 
@@ -5775,7 +5785,7 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 17)
+	csilEntries := make(cborMap, 0, 18)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("kind"), cborText(csilV.Kind)})
 	csilEntries = append(csilEntries, cborEntry{cborText("refs"), csilE.val(cborEncArray(csilV.Refs, func(csilElem Ref) (cborValue, error) { return csilEncRef(csilElem, csilDepth+1) }))})
@@ -5791,6 +5801,9 @@ func csilEncTask(csilV Task, csilDepth int) (cborValue, error) {
 		csilEntries = append(csilEntries, cborEntry{cborText("branch"), cborText((*csilV.Branch))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	if csilV.CostUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("cost_usd"), cborFloat((*csilV.CostUsd))})
+	}
 	if csilV.Terminal != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("terminal"), cborBool((*csilV.Terminal))})
 	}
@@ -5969,6 +5982,13 @@ func csilDecTask(csilRoot cborValue) (Task, error) {
 			return csilOut, csilErr
 		}
 		csilOut.MergeAfter = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "cost_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CostUsd = &csilVal
 	}
 	return csilOut, nil
 }
@@ -15990,12 +16010,15 @@ func csilEncRunnerProgressRequest(csilV RunnerProgressRequest, csilDepth int) (c
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 3)
+	csilEntries := make(cborMap, 0, 4)
 	if csilV.Ref != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("ref"), cborText((*csilV.Ref))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("note"), cborText(csilV.Note)})
 	csilEntries = append(csilEntries, cborEntry{cborText("step"), csilE.val(csilEncRunnerStep(csilV.Step, csilDepth+1))})
+	if csilV.CostUsd != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("cost_usd"), cborFloat((*csilV.CostUsd))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -16030,6 +16053,13 @@ func csilDecRunnerProgressRequest(csilRoot cborValue) (RunnerProgressRequest, er
 			return csilOut, csilErr
 		}
 		csilOut.Ref = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "cost_usd"); csilOk {
+		csilVal, csilErr := (cborAsF64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CostUsd = &csilVal
 	}
 	return csilOut, nil
 }

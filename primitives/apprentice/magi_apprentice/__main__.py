@@ -11,13 +11,13 @@ import time
 from dataclasses import replace
 
 from ._clients import artifacts as art, execution as ex, token_source, transport, workflow as wf
-from .apprentice import QUESTION, Task
+from .apprentice import NO_USAGE, QUESTION, Task, add_usage
 from .config import Limits, ModelConfig, ServiceConfig
 from .guards import outcome_of
 from .local import LocalExecution
 from .model import ChatModel, ModelError
 from .prereview import pre_review, summary
-from .runner import apply_model_override, fetch_limits, run_task
+from .runner import Metered, apply_model_override, fetch_limits, price_of, run_task
 from .tools import Tools, Workspace
 from .worker import DEFAULT_CHECK, Worker, question_limits
 
@@ -80,13 +80,20 @@ def cmd_run(args: argparse.Namespace) -> int:
                 check_output=args.check_output, title=args.title, review_comment=args.review_comment,
                 base_commit=args.base_commit,
                 lessons=args.lessons, mode=QUESTION if args.question else "change")
+    review_price = None
+    if args.review_model:
+        review_price = (model_cfg.price if args.review_model == model_cfg.name
+                        else price_of(fetch_limits(replace(model_cfg, name=args.review_model)).get("cost")))
     t0 = time.monotonic()
+    # The runner sends the newest "spent_usd" with each progress note
+    # (magi/runner/steps.go), so a round that it loses keeps its spend.
     out = run_task(task, execution=execution, environment=env_id, model_cfg=model_cfg, limits=limits,
                    artifacts=artifacts, labels={"run": "cli", "step": "cli"},
                    on_progress=lambda n: logging.info("progress: %s", n),
                    transcript_path=args.transcript, extra_secrets=(token_source(sc.token_file)(),),
                    supervisor_model=args.supervisor_model or None,
-                   review_model=args.review_model or None)
+                   review_model=args.review_model or None, review_price=review_price,
+                   on_cost=lambda c: logging.info("spent_usd: %.6f", c))
     r = out.result
     print(json.dumps({"status": r.status, "outcome": outcome_of(r.status), "summary": r.summary, "steps": r.steps,
                       "tool_calls": r.tool_calls, "check_passed": r.check_passed, "error": r.error,
@@ -115,11 +122,18 @@ def cmd_review(args: argparse.Namespace) -> int:
                                                  timeout=limits.bash_timeout_max_s + 120))
         env_id, workdir = _need(args.environment or "", "--environment"), args.workdir or "/work/repo"
     tools = Tools(Workspace(execution, env_id, workdir, limits))
+    # A review on a paid model counts in the cost limit of the task: the
+    # runner sends cost_usd to Magi with a note of the check step.
+    usage = dict(NO_USAGE)
+    model = Metered(ChatModel(model_cfg), price_of(fetch_limits(model_cfg).get("cost")))
+    model.count = lambda reply, price: add_usage(usage, reply, price)
     try:
-        out = pre_review(ChatModel(model_cfg), tools, task, args.base, args.lessons or "", samples=args.samples)
+        out = pre_review(model, tools, task, args.base, args.lessons or "", samples=args.samples)
     except (ModelError, OSError) as e:
         out = {"verdict": "revise", "blockers": [], "error": str(e)}
     out["summary"] = summary(out)
+    if usage["cost"] > 0:
+        out["cost_usd"] = usage["cost"]
     print(json.dumps(out, indent=2))
     return 0
 

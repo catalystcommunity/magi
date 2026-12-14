@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -460,6 +461,29 @@ func TestLostIsNotAResultOfAStep(t *testing.T) {
 		r := must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: OutcomeLost}))
 		if r.Status != RunRunning || r.CurrentStep != "build" || len(r.History) != 2 || r.History[1].Attempt != 2 {
 			t.Fatalf("after a step that was given back: %+v", r)
+		}
+	})
+}
+
+// The spend that a worker reports with its progress stays in the attempt,
+// also after the worker gave the step back. A bad amount is refused.
+func TestProgressKeepsTheCost(t *testing.T) {
+	backends(t, func(t *testing.T, q func(*testing.T) Queue) {
+		ctx := context.Background()
+		_, alice, w := setup(t, q(t))
+		must[api.Definition](t)(alice.PutDefinition(ctx, testDef()))
+		must[api.Run](t)(alice.Start(ctx, api.StartRequest{Definition: "change"}))
+		a := claim(t, w, "builds", 60000)
+		must[api.Ack](t)(w.Progress(ctx, api.ProgressRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Note: "step 5", CostUsd: ptr(0.25)}))
+		must[api.Ack](t)(w.Progress(ctx, api.ProgressRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Note: "step 10", CostUsd: ptr(0.5)}))
+		for _, bad := range []float64{-0.1, math.NaN(), math.Inf(1)} {
+			_, err := w.Progress(ctx, api.ProgressRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Note: "bad", CostUsd: ptr(bad)})
+			code(t, err, 400)
+		}
+		r := must[api.Run](t)(w.Complete(ctx, api.CompleteRequest{Run: a.Run, Step: a.Step, Claim: a.Claim, Outcome: OutcomeLost}))
+		p := r.History[0].Progress
+		if *r.History[0].Outcome != OutcomeLost || len(p) != 2 || p[0].CostUsd == nil || *p[0].CostUsd != 0.25 || p[1].CostUsd == nil || *p[1].CostUsd != 0.5 {
+			t.Fatalf("progress of the lost attempt: %+v", r.History[0])
 		}
 	})
 }

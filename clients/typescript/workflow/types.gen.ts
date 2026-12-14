@@ -49,10 +49,15 @@ export interface Definition {
   steps: Step[];
 }
 
+/**
+ * cost_usd: the dollars that the work of the step attempt spent until
+ * this note, as its worker reports them. The newest value counts.
+ */
 export interface Progress {
   atMs: number;
   note: string;
   ref?: string;
+  costUsd?: number;
 }
 
 /**
@@ -175,6 +180,7 @@ export interface ProgressRequest {
   claim: string;
   note: string;
   ref?: string;
+  costUsd?: number;
 }
 
 export interface Ack {
