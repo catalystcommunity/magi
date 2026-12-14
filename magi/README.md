@@ -1405,6 +1405,16 @@ A secret rule can have:
   and runner sandboxes that the rule applies to get this variable, with the
   placeholder as its value. Other tasks do not get the variable.
 
+The GitHub rule is a secret rule with `env` `GH_TOKEN`, or with a host
+`github.com` or a host below it. A task gets this rule only at the step
+`pr-merge`. At the other steps the apprentice runs commands that a model
+wrote, and the egress proxy does not put the token in. The sandbox gets
+`GH_TOKEN` only with the per-task grant: the engineering persona can give
+the grant to one task (the argument `github` of `start_code_change`).
+Magi refuses the argument from a different persona. The `personas` of the
+rule still apply. The step `pr-merge` gets the placeholder from Magi and
+sets `GH_TOKEN` for its own request only.
+
 A review rule has the verdict `pass`, `review`, or `block`. Only `default`
 can be `model`.
 

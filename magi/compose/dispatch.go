@@ -44,8 +44,13 @@ type dispatch struct {
 	// Tools are the tools that the persona had at the start.
 	Tools []string `json:"tools,omitempty"`
 	// Grants are the placeholders of the egress secret rules that applied
-	// at the start.
+	// at the start. Each step narrows them (grantsNow).
 	Grants []string `json:"grants,omitempty"`
+	// GitHub is the per-task grant of the GitHub rule: the engineering
+	// persona gave this one task the GitHub token at each step, not only
+	// at githubSteps (owner decision of 2026-11-16; only that persona may
+	// use the token). child does not copy it.
+	GitHub bool `json:"github,omitempty"`
 	// Chain is the number of events between a message of a person and
 	// this work (docs/decisions/0009).
 	Chain int   `json:"chain,omitempty"`
@@ -68,9 +73,21 @@ type authority struct {
 // errNoDispatch: there is no fallback identity for work with no dispatch.
 var errNoDispatch = errors.New("the work has no dispatch: it does not run")
 
+// githubSteps are the steps of a code change whose own code calls the
+// GitHub API with the GitHub rule (githubCall of the runner). At the other
+// steps the apprentice runs commands that a model wrote, and an injected
+// instruction could use the token (security review M8).
+var githubSteps = []string{"pr-merge"}
+
+// anyStep is the step of grantsNow for a dispatch: the dispatch keeps each
+// grant that a step of its work can use.
+const anyStep = "*"
+
 // grantsNow gives the placeholders of the secret rules that the policy
-// gives now to a task of owner that persona started.
-func (s *System) grantsNow(owner, persona string) []string {
+// gives now to a task of owner that persona started, at step of the task.
+// The task gets the GitHub rule only at githubSteps, or at each step with
+// the per-task grant (github).
+func (s *System) grantsNow(owner, persona, step string, github bool) []string {
 	out := []string{}
 	if s.EgressRules == nil {
 		return out
@@ -78,6 +95,9 @@ func (s *System) grantsNow(owner, persona string) []string {
 	for _, r := range s.EgressRules.Secrets {
 		if (len(r.Owners) > 0 && !slices.Contains(r.Owners, owner)) ||
 			(len(r.Personas) > 0 && !slices.Contains(r.Personas, personaOr(&persona))) {
+			continue
+		}
+		if r.github() && step != anyStep && !github && !slices.Contains(githubSteps, step) {
 			continue
 		}
 		out = append(out, r.Placeholder)
@@ -98,11 +118,12 @@ func toolsNow(persona string) []string {
 // the policy now. persona is "" when a person starts the work directly.
 func (s *System) newDispatch(principal, persona, stream, cause string) dispatch {
 	return dispatch{Principal: principal, Persona: persona, Stream: stream, Cause: cause,
-		Tools: toolsNow(persona), Grants: s.grantsNow(principal, persona), AtMs: time.Now().UnixMilli()}
+		Tools: toolsNow(persona), Grants: s.grantsNow(principal, persona, anyStep, false), AtMs: time.Now().UnixMilli()}
 }
 
 // child makes the dispatch of work that work with authority au starts: the
-// same principal and persona, and no more than au has now.
+// same principal and persona, and no more than au has now. The per-task
+// grant of GitHub stays with the task that got it.
 func (au authority) child(stream, cause string) dispatch {
 	return dispatch{Principal: au.Principal, Persona: au.Persona, Stream: firstNonEmpty(stream, au.Stream), Cause: cause,
 		Tools: slices.Clone(au.Tools), Grants: slices.Clone(au.Grants), Chain: au.Chain, AtMs: time.Now().UnixMilli()}
@@ -142,7 +163,7 @@ func (s *System) restore(owner string, vars map[string]string) (authority, error
 	}
 	au := authority{dispatch: d}
 	au.Tools, _ = both(d.Tools, toolsNow(d.Persona))
-	au.Grants, au.revoked = both(d.Grants, s.grantsNow(d.Principal, d.Persona))
+	au.Grants, au.revoked = both(d.Grants, s.grantsNow(d.Principal, d.Persona, anyStep, false))
 	if len(au.revoked) > 0 {
 		return au, fmt.Errorf("a grant that the work started with was revoked (%s): it does not continue", strings.Join(au.revoked, ", "))
 	}

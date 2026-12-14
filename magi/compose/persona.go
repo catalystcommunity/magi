@@ -53,6 +53,7 @@ func personaTools() []model.Tool {
 			"instructions": str("Complete instructions for the apprentice: what to change, where, and how to verify it."),
 			"repo":         str("Repository name. Default: magi."),
 			"runner":       str("Name of the runner (machine) to do the work on, only when the person names one. Default: Magi chooses."),
+			"github":       map[string]any{"type": "boolean", "description": "True only when the work itself needs the GitHub API with the GitHub token in each step of this task, for example to read the issues of a repository. Omit it otherwise: the merge of the pull request does not need it."},
 			"approval":     map[string]any{"type": "string", "enum": gateNames, "description": "Only when the person says in this message what approves this change. 'ci': the checks of the pull request, and no person reviews it (\"merge it when CI is green\", \"no review needed\"). 'review': a person reviews the pull request on the forge of the repository, GitHub or VCSStar (\"I want to review this one\"). 'task': a person approves it in Magi before a pull request opens. Omit it when the person does not say: the rule of the repository then holds."},
 		}, "title", "instructions")},
 		{Name: "search_conversation", Description: "Search earlier conversation with this person (and what others shared with you) by words.", Parameters: obj(map[string]any{
@@ -707,11 +708,22 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		// The key makes the start safe when Magi stops between the start
 		// and the record of the effect: the next start of the turn gets
 		// the same run.
-		d, err := s.childDispatch(a, utt.Stream, utt.Id)
+		au, err := s.restore(a.Owner, a.Vars)
 		if err != nil {
 			return "error: " + err.Error(), nil
 		}
-		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d}
+		d := au.child(utt.Stream, utt.Id)
+		// The per-task grant of the GitHub token. The owner permits it to
+		// the engineering persona only; the policy (the personas of the
+		// rule) still decides if the task gets the token at all.
+		if args["github"] == "true" {
+			if au.Persona != Engineering {
+				return refusal("the task did not start.", "Only the engineering persona can give a task the GitHub token.",
+					"Start the task again with no github argument: Magi merges the pull request of the task with the token at its merge step."), nil
+			}
+			d.GitHub = true
+		}
+		from := origin{stream: utt.Stream, utterance: utt.Id, persona: as.persona, key: "turn/" + utt.Id + "/" + effectKey(name, args), dispatch: d.encode()}
 		// The rule of the repository says what approves a change. Only the
 		// person can take the review of a person away for one change: code
 		// looks for it in the words of the person, not in the call.
@@ -737,6 +749,9 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		started := fmt.Sprintf("Task %s started.", run.Id)
 		if g := taskGateWords(firstNonEmpty(gate, s.repoGate(repo))); g != "" {
 			started += " Approval of the change: " + g + "."
+		}
+		if d.GitHub {
+			started += " The task can use the GitHub token in each step."
 		}
 		return started, &conversationapi.Ref{Kind: "workflow-run", Ref: run.Id, Title: ptr(args["title"])}
 	case "cancel_task":

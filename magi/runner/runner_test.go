@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ type fakeMagi struct {
 }
 
 func (f *fakeMagi) EgressAccess(context.Context, magiapi.RunnerStep) (magiapi.RunnerEgressAccessResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return magiapi.RunnerEgressAccessResponse{Proxy: f.proxy}, nil
 }
 
@@ -307,7 +310,11 @@ func TestSandboxEgressThroughMagi(t *testing.T) {
 
 func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 	// The egress proxy: it answers each request with the request line and
-	// the proxy user.
+	// the proxy user, and keeps the request lines.
+	var lines struct {
+		sync.Mutex
+		seen []string
+	}
 	pl, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +332,9 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 				if err != nil {
 					return
 				}
+				lines.Lock()
+				lines.seen = append(lines.seen, req.Method+" "+req.RequestURI)
+				lines.Unlock()
 				body := req.Method + " " + req.RequestURI + " " + req.Header.Get("Proxy-Authorization")
 				io.WriteString(c, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+itoa(len(body))+"\r\n\r\n"+body)
 			}()
@@ -380,6 +390,29 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 	}
 	if res, _ := r.exec(ctx, "run_2", "/work", `curl -sS --noproxy '*' --max-time 3 `+ts.URL+`/`, 30000); res.ExitCode == 0 {
 		t.Fatalf("the sandbox reached the network directly: %q", res.Stdout)
+	}
+	// Magi gave the sandbox of prepare no GH_TOKEN. githubCall gets the
+	// placeholder of its own step from Magi and sets it for its script
+	// only.
+	if res, err := r.exec(ctx, "run_2", "/work", `printf %s "${GH_TOKEN-none}"`, 30000); err != nil || string(res.Stdout) != "none" {
+		t.Fatalf("GH_TOKEN in the sandbox of prepare: %q %v", res.Stdout, err)
+	}
+	merge := magiapi.RunnerAssignment{Run: "run_2", Step: "pr-merge", Claim: "c", Owner: a.Owner, Vars: map[string]string{"environment": "run_2", "workdir": "/work"}}
+	if gh, err := githubCall(r, ctx, merge, "GET", "repos/o/r/pulls/7", ""); err != nil || gh.Exit != 3 || !strings.Contains(gh.Text, "no GH_TOKEN") {
+		t.Fatalf("githubCall with no GH_TOKEN from Magi: %+v %v", gh, err)
+	}
+	fake.mu.Lock()
+	fake.proxy.Env = map[string]string{"GH_TOKEN": "magi-secret-github"}
+	fake.mu.Unlock()
+	gh, err := githubCall(r, ctx, merge, "GET", "repos/o/r/pulls/7", "")
+	lines.Lock()
+	asked := slices.Contains(lines.seen, "CONNECT api.github.com:443")
+	lines.Unlock()
+	if err != nil || gh.Exit == 3 || !asked {
+		t.Fatalf("githubCall with GH_TOKEN from Magi: %+v %v; the proxy got %q", gh, err, lines.seen)
+	}
+	if res, _ := r.exec(ctx, "run_2", "/work", `printf %s "${GH_TOKEN-none}"`, 30000); string(res.Stdout) != "none" {
+		t.Fatalf("githubCall left GH_TOKEN in the sandbox: %q", res.Stdout)
 	}
 	// A restarted runner serves the proxy of a kept environment again.
 	// The old envd stops with the old runner (bubblewrap --die-with-parent;

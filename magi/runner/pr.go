@@ -183,12 +183,22 @@ type ghAnswer struct {
 }
 
 // githubCall is one request to the GitHub API from the sandbox of the
-// task. The sandbox reaches GitHub only through the egress proxy and has
-// only a placeholder in GH_TOKEN; the proxy puts the token in for a task
-// of a persona that the egress rules permit (the engineering persona).
-// The runner's own GitHub login is not used. It is a variable for the
-// tests.
+// task. The sandbox reaches GitHub only through the egress proxy, and the
+// request has only a placeholder in GH_TOKEN; the proxy puts the token in
+// for a task of a persona that the egress rules permit (the engineering
+// persona), at a step that calls GitHub. The sandbox itself has no
+// GH_TOKEN without the per-task grant, so the script gets the placeholder
+// that Magi gives for this step. The runner's own GitHub login is not
+// used. It is a variable for the tests.
 var githubCall = func(r *Runner, ctx context.Context, a magiapi.RunnerAssignment, method, path, body string) (ghAnswer, error) {
+	acc, err := r.Magi.EgressAccess(ctx, magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim})
+	if err != nil {
+		return ghAnswer{}, fmt.Errorf("egress access: %w", err)
+	}
+	token := ""
+	if acc.Proxy != nil {
+		token = acc.Proxy.Env["GH_TOKEN"]
+	}
 	args := ""
 	if method != "GET" {
 		args = "-X " + shellQuote(method) + " "
@@ -197,6 +207,7 @@ var githubCall = func(r *Runner, ctx context.Context, a magiapi.RunnerAssignment
 		args += "-d " + shellQuote(body) + " "
 	}
 	script := `set -e
+GH_TOKEN=` + shellQuote(token) + `
 if [ -z "$GH_TOKEN" ]; then echo "no GH_TOKEN: this task may not use the GitHub token"; exit 3; fi
 curl -sS --max-time 60 ` + args + `-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" ` + shellQuote("https://api.github.com/"+path)
 	res, err := r.exec(ctx, a.Vars["environment"], a.Vars["workdir"], script, 120000)
