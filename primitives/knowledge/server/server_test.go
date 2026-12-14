@@ -964,3 +964,59 @@ func TestAuditOrigin(t *testing.T) {
 		t.Fatalf("change origin: %v", o)
 	}
 }
+
+// TestAuditLog checks history with an empty id: the changes of all
+// records that the caller owns, newest first, cut by since_ms and limit.
+func TestAuditLog(t *testing.T) {
+	e := newEnv(t)
+	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
+	must(e.bob.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Bob's friend"}))
+	time.Sleep(2 * time.Millisecond)
+	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	time.Sleep(2 * time.Millisecond)
+	since := uint64(time.Now().UnixMilli())
+	time.Sleep(2 * time.Millisecond)
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"value": "Phoenix"}}))
+	must(e.bob.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Bob's town"}))
+
+	h := must(e.alice.History(ctx, api.HistoryRequest{}))
+	var got []string
+	for _, c := range h.Changes {
+		got = append(got, c.Operation+" "+c.Record)
+	}
+	if want := []string{"fix " + lives.Id, "create " + lives.Id, "create " + dana.Id}; !slices.Equal(got, want) {
+		t.Fatalf("audit log of alice = %v, want %v", got, want)
+	}
+	if h := must(e.alice.History(ctx, api.HistoryRequest{SinceMs: &since})); len(h.Changes) != 1 || h.Changes[0].Operation != "fix" {
+		t.Fatalf("since_ms: %+v", h.Changes)
+	}
+	if h := must(e.alice.History(ctx, api.HistoryRequest{Limit: ptr(uint64(2))})); len(h.Changes) != 2 || h.Changes[0].Operation != "fix" {
+		t.Fatalf("limit 2: %+v", h.Changes)
+	}
+	// The limit of the history of one record keeps the newest changes, oldest first.
+	if h := must(e.alice.History(ctx, api.HistoryRequest{Id: lives.Id, Limit: ptr(uint64(1))})); len(h.Changes) != 1 || h.Changes[0].Operation != "fix" {
+		t.Fatalf("limit 1 of a record: %+v", h.Changes)
+	}
+	if h := must(e.alice.History(ctx, api.HistoryRequest{Id: lives.Id})); len(h.Changes) != 2 || h.Changes[0].Operation != "create" {
+		t.Fatalf("history of a record: %+v", h.Changes)
+	}
+	if h := must(e.carol.History(ctx, api.HistoryRequest{})); len(h.Changes) != 0 {
+		t.Fatalf("carol read the changes of others: %+v", h.Changes)
+	}
+	// A service that acts for alice reads her audit log.
+	if h := must(e.magi.History(ctx, api.HistoryRequest{ActFor: ptr(alice)})); len(h.Changes) != 3 {
+		t.Fatalf("act_for: %+v", h.Changes)
+	}
+
+	// More changes than the maximum: 0 gives 100, 5000 gives 1000.
+	if _, err := e.st.DB.Exec(ctx, `INSERT INTO changes (id, record, operation, actor, owners, at_ms)
+		SELECT 'chg_many_' || i, 'ent_many', 'edit', $1, ARRAY[$1], i FROM generate_series(1, 1200) i`, alice); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ limit, want uint64 }{{0, 100}, {5000, 1000}, {1000, 1000}, {150, 150}} {
+		h := must(e.alice.History(ctx, api.HistoryRequest{Limit: &c.limit}))
+		if uint64(len(h.Changes)) != c.want || h.Changes[0].Operation != "fix" {
+			t.Fatalf("limit %d: %d changes, want %d", c.limit, len(h.Changes), c.want)
+		}
+	}
+}

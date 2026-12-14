@@ -1585,13 +1585,17 @@ export function fromTimelineResponseCbor(bytes: Uint8Array): TimelineResponse {
 export function toHistoryRequestCborValue(v: HistoryRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
+  if (v.limit !== undefined) csilMap.set("limit", v.limit);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  if (v.sinceMs !== undefined) csilMap.set("since_ms", v.sinceMs);
   return csilMap;
 }
 
 export function fromHistoryRequestCborValue(value: CborValue): HistoryRequest {
   return {
     id: asString(requireKey(value, "id")),
+    sinceMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "since_ms")),
+    limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
   };
 }

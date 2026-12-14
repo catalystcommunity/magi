@@ -782,9 +782,12 @@ type KnowledgeChange struct {
 	Record    string  `json:"record" yaml:"record"`
 	Operation string  `json:"operation" yaml:"operation"`
 	Actor     string  `json:"actor" yaml:"actor"`
+	Via       *string `json:"via,omitempty" yaml:"via,omitempty"`
 	Reason    *string `json:"reason,omitempty" yaml:"reason,omitempty"`
 	Before    *string `json:"before,omitempty" yaml:"before,omitempty"`
 	After     *string `json:"after,omitempty" yaml:"after,omitempty"`
+	Origin    *string `json:"origin,omitempty" yaml:"origin,omitempty"`
+	Undoes    *string `json:"undoes,omitempty" yaml:"undoes,omitempty"`
 	AtMs      uint64  `json:"at_ms" yaml:"at_ms"`
 }
 
@@ -808,7 +811,9 @@ type UnmergeKnowledgeRequest struct {
 
 // KnowledgeHistoryRequest represents a structured data type
 type KnowledgeHistoryRequest struct {
-	Id string `json:"id" yaml:"id"`
+	Id      string  `json:"id" yaml:"id"`
+	SinceMs *uint64 `json:"since_ms,omitempty" yaml:"since_ms,omitempty"`
+	Limit   *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
 }
 
 // KnowledgeHistoryResponse represents a structured data type

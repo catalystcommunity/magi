@@ -334,7 +334,11 @@ NeighborsResponse = { entities: [* Entity], claims: [* Claim] }
 TimelineRequest = { ? entity: text, from_ms: uint, to_ms: uint, ? limit: uint, ? act_for: text }
 TimelineResponse = { episodes: [* Episode], claims: [* Claim], changes: [* Change] }
 
-HistoryRequest = { id: text, ? act_for: text }
+;;; The changes of the record id, oldest first. An empty id gives the
+;;; changes of all records that the caller owns, newest first (an audit
+;;; log). since_ms: only the changes at or after that time. limit: the
+;;; newest changes to give; 0 means 100, at most 1000.
+HistoryRequest = { id: text, ? since_ms: uint, ? limit: uint, ? act_for: text }
 HistoryResponse = { changes: [* Change] }
 
 GetRequest = { id: text, ? act_for: text }

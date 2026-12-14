@@ -1033,14 +1033,22 @@ export interface ChangeKnowledgeRequest {
   erase?: boolean;
 }
 
+/**
+ * via: the service that acted for the actor. origin: a JSON object that
+ * tells where the write came from (persona, tool, run, by). undoes: the
+ * change that this change reverts.
+ */
 export interface KnowledgeChange {
   id: string;
   record: string;
   operation: string;
   actor: string;
+  via?: string;
   reason?: string;
   before?: string;
   after?: string;
+  origin?: string;
+  undoes?: string;
   atMs: number;
 }
 
@@ -1064,8 +1072,16 @@ export interface UnmergeKnowledgeRequest {
   change: string;
 }
 
+/**
+ * The changes of the record id, oldest first. An empty id gives the
+ * changes of all records of the caller, newest first (an audit log).
+ * since_ms: only the changes at or after that time. limit: the newest
+ * changes to give; 0 means 100, at most 1000.
+ */
 export interface KnowledgeHistoryRequest {
   id: string;
+  sinceMs?: number;
+  limit?: number;
 }
 
 export interface KnowledgeHistoryResponse {

@@ -1903,15 +1903,23 @@ TimelineResponse.from_cbor = staticmethod(_timeline_response_from_cbor)
 def _encode_history_request_value(v: "HistoryRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
+    csil_x = v.limit
+    if csil_x is not None:
+        csil_m["limit"] = csil_x
     csil_x = v.act_for
     if csil_x is not None:
         csil_m["act_for"] = csil_x
+    csil_x = v.since_ms
+    if csil_x is not None:
+        csil_m["since_ms"] = csil_x
     return csil_m
 
 def _decode_history_request_value(tree: Any) -> "HistoryRequest":
     tree = _csil_expect_map(tree)
     return HistoryRequest(
         id=_csil_expect_text(tree["id"]),
+        since_ms=(None if tree.get("since_ms") is None else _csil_expect_uint(tree["since_ms"])),
+        limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
     )
 

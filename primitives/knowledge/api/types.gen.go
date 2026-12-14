@@ -390,8 +390,10 @@ type TimelineResponse struct {
 
 // HistoryRequest represents a structured data type
 type HistoryRequest struct {
-	Id     string  `json:"id" yaml:"id"`
-	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Id      string  `json:"id" yaml:"id"`
+	SinceMs *uint64 `json:"since_ms,omitempty" yaml:"since_ms,omitempty"`
+	Limit   *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+	ActFor  *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
 }
 
 // HistoryResponse represents a structured data type

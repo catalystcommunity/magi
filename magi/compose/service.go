@@ -392,7 +392,7 @@ func (m *Service) KnowledgeHistory(ctx context.Context, req magiapi.KnowledgeHis
 	if err != nil {
 		return magiapi.KnowledgeHistoryResponse{}, err
 	}
-	h, err := m.S.Knowledge.History(m.S.AsService(ctx), knowledgeapi.HistoryRequest{Id: req.Id, ActFor: &caller.Subject})
+	h, err := m.S.Knowledge.History(m.S.AsService(ctx), knowledgeapi.HistoryRequest{Id: req.Id, SinceMs: req.SinceMs, Limit: req.Limit, ActFor: &caller.Subject})
 	if err != nil {
 		return magiapi.KnowledgeHistoryResponse{}, err
 	}

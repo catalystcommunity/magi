@@ -1504,12 +1504,18 @@ class TimelineResponse:
 @dataclass
 class HistoryRequest:
     id: str
+    since_ms: Optional[int] = None
+    limit: Optional[int] = None
     act_for: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
         if hasattr(self, 'id') and self.id is not None:
             result['id'] = self.id
+        if hasattr(self, 'since_ms') and self.since_ms is not None:
+            result['since_ms'] = self.since_ms
+        if hasattr(self, 'limit') and self.limit is not None:
+            result['limit'] = self.limit
         if hasattr(self, 'act_for') and self.act_for is not None:
             result['act_for'] = self.act_for
         return result
@@ -1517,7 +1523,7 @@ class HistoryRequest:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'HistoryRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), act_for=data.get('act_for'))
+        return cls(id=data.get('id'), since_ms=data.get('since_ms'), limit=data.get('limit'), act_for=data.get('act_for'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

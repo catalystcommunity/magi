@@ -5,12 +5,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	knowledgeserver "github.com/catalystcommunity/magi/primitives/knowledge/server"
 	knowledgestore "github.com/catalystcommunity/magi/primitives/knowledge/store"
@@ -209,5 +212,105 @@ func TestFixShapesObject(t *testing.T) {
 	}
 	if got := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Chen work?"); !strings.Contains(got, "Dr. Chen works-at Oak Hill Dental") {
 		t.Fatalf("context:\n%s", got)
+	}
+}
+
+// knowledge-history with an empty id is the audit log of the caller: the
+// changes of the own records, newest first, with via, origin, and undoes.
+// It goes through the Magi API with a user token.
+func TestKnowledgeAuditLog(t *testing.T) {
+	s := graphSystem(t)
+	ctx := context.Background()
+	rememberAll(t, s,
+		fact{subject: "Dana", subjectKind: "person", relation: "birthday", value: "March 3, 1990"},
+		fact{subject: "Danielle", subjectKind: "person", relation: "lives-in", value: "Tucson"},
+	)
+	const other = "user:lee@example.local"
+	if _, note, err := s.remember(ctx, other, "Lee", fact{subject: "me", relation: "lives-in", value: "Boise"}, true, nil); err != nil || strings.HasPrefix(note, "Not recorded") {
+		t.Fatalf("remember for %s: %v %s", other, err, note)
+	}
+	srv := &rpc.Server{Verifier: testVerifier, Log: s.Log}
+	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	client := func(subject string) *magiapi.MagiClient {
+		tok, err := testIssuer.Issue(authn.Principal{Subject: subject, Kind: authn.KindUser}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return magiapi.NewMagiClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))
+	}
+	kim, lee := client(graphOwner), client(other)
+
+	before, err := kim.KnowledgeHistory(ctx, magiapi.KnowledgeHistoryRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Changes) == 0 {
+		t.Fatal("no audit log")
+	}
+	for i, c := range before.Changes {
+		if c.Actor != graphOwner || c.Via == nil || *c.Via != "service:magi" {
+			t.Fatalf("change of another person or with no via: %+v", c)
+		}
+		if i > 0 && c.AtMs > before.Changes[i-1].AtMs {
+			t.Fatalf("not newest first: %+v", before.Changes)
+		}
+	}
+
+	ids := map[string]string{}
+	found, err := s.Knowledge.Search(s.AsService(ctx), knowledgeapi.SearchRequest{Text: ptr("Dana Danielle"), Types: []string{"entity"}, ActFor: ptr(graphOwner)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range found.Entities {
+		ids[e.Label] = e.Id
+	}
+	time.Sleep(2 * time.Millisecond)
+	since := uint64(time.Now().UnixMilli())
+	time.Sleep(2 * time.Millisecond)
+	merged, err := kim.MergeKnowledge(ctx, magiapi.MergeKnowledgeRequest{Keep: ids["Dana"], Merge: ids["Danielle"], Reason: ptr("the same person")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kim.UnmergeKnowledge(ctx, magiapi.UnmergeKnowledgeRequest{Change: merged.Change.Id}); err != nil {
+		t.Fatal(err)
+	}
+
+	last, err := kim.KnowledgeHistory(ctx, magiapi.KnowledgeHistoryRequest{Limit: ptr(uint64(1))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Changes) != 1 || last.Changes[0].Operation != "unmerge" || last.Changes[0].Undoes == nil || *last.Changes[0].Undoes != merged.Change.Id {
+		t.Fatalf("limit 1: %+v", last.Changes)
+	}
+	var origin map[string]string
+	if o := last.Changes[0].Origin; o == nil || json.Unmarshal([]byte(*o), &origin) != nil || origin["tool"] != "unmerge-knowledge" || origin["by"] != graphOwner {
+		t.Fatalf("origin of the unmerge: %v", origin)
+	}
+	recent, err := kim.KnowledgeHistory(ctx, magiapi.KnowledgeHistoryRequest{SinceMs: &since})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []string
+	for _, c := range recent.Changes {
+		ops = append(ops, c.Operation)
+	}
+	if !slices.Equal(ops, []string{"unmerge", "merge"}) {
+		t.Fatalf("since_ms: %v", ops)
+	}
+
+	// The other person reads only the own changes.
+	theirs, err := lee.KnowledgeHistory(ctx, magiapi.KnowledgeHistoryRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(theirs.Changes) == 0 {
+		t.Fatal("no audit log of the other person")
+	}
+	for _, c := range theirs.Changes {
+		if c.Actor != other {
+			t.Fatalf("the other person read a change of %s: %+v", c.Actor, c)
+		}
 	}
 }

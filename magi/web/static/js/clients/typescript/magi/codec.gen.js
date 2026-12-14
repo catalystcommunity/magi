@@ -2752,15 +2752,21 @@ export function fromChangeKnowledgeRequestCbor(bytes) {
 export function toKnowledgeChangeCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
+    if (v.via !== undefined)
+        csilMap.set("via", v.via);
     csilMap.set("actor", v.actor);
     if (v.after !== undefined)
         csilMap.set("after", v.after);
     csilMap.set("at_ms", v.atMs);
     if (v.before !== undefined)
         csilMap.set("before", v.before);
+    if (v.origin !== undefined)
+        csilMap.set("origin", v.origin);
     if (v.reason !== undefined)
         csilMap.set("reason", v.reason);
     csilMap.set("record", v.record);
+    if (v.undoes !== undefined)
+        csilMap.set("undoes", v.undoes);
     csilMap.set("operation", v.operation);
     return csilMap;
 }
@@ -2770,9 +2776,12 @@ export function fromKnowledgeChangeCborValue(value) {
         record: asString(requireKey(value, "record")),
         operation: asString(requireKey(value, "operation")),
         actor: asString(requireKey(value, "actor")),
+        via: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "via")),
         reason: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
         before: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "before")),
         after: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "after")),
+        origin: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "origin")),
+        undoes: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "undoes")),
         atMs: asNumber(requireKey(value, "at_ms")),
     };
 }
@@ -2841,11 +2850,17 @@ export function fromUnmergeKnowledgeRequestCbor(bytes) {
 export function toKnowledgeHistoryRequestCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
+    if (v.limit !== undefined)
+        csilMap.set("limit", v.limit);
+    if (v.sinceMs !== undefined)
+        csilMap.set("since_ms", v.sinceMs);
     return csilMap;
 }
 export function fromKnowledgeHistoryRequestCborValue(value) {
     return {
         id: asString(requireKey(value, "id")),
+        sinceMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "since_ms")),
+        limit: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     };
 }
 export function toKnowledgeHistoryRequestCbor(v) {

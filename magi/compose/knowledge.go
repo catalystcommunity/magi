@@ -577,7 +577,8 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 }
 
 func knowledgeChange(c knowledgeapi.Change) magiapi.KnowledgeChange {
-	return magiapi.KnowledgeChange{Id: c.Id, Record: c.Record, Operation: c.Operation, Actor: c.Actor, Reason: c.Reason, Before: c.Before, After: c.After, AtMs: c.AtMs}
+	return magiapi.KnowledgeChange{Id: c.Id, Record: c.Record, Operation: c.Operation, Actor: c.Actor, Via: c.Via, Reason: c.Reason, Before: c.Before, After: c.After,
+		Origin: c.Origin, Undoes: c.Undoes, AtMs: c.AtMs}
 }
 
 // changedItem is the item of the entity that a change response names.

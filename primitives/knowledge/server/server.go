@@ -30,6 +30,8 @@ const (
 
 	defaultLimit = 50
 	maxLimit     = 500
+	historyLimit = 100
+	maxHistory   = 1000
 	maxDepth     = 3
 	maxText      = 4096
 	maxLong      = 64 << 10
@@ -586,7 +588,15 @@ func (s *Service) History(ctx context.Context, req api.HistoryRequest) (api.Hist
 	if err != nil {
 		return api.HistoryResponse{}, err
 	}
-	cs, err := s.Store.History(ctx, w, req.Id)
+	// An audit log is longer than a page of search hits: its own limits.
+	n, since := uint64(historyLimit), uint64(0)
+	if req.Limit != nil && *req.Limit > 0 {
+		n = min(*req.Limit, maxHistory)
+	}
+	if req.SinceMs != nil {
+		since = *req.SinceMs
+	}
+	cs, err := s.Store.History(ctx, w, req.Id, since, int(n))
 	return api.HistoryResponse{Changes: cs}, mapErr(err, "record")
 }
 

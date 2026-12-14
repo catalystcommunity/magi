@@ -2906,12 +2906,15 @@ fun changeKnowledgeRequestFromCbor(bytes: ByteArray): ChangeKnowledgeRequest = c
 fun KnowledgeChange.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.via?.let { csilV -> csilEntries.add(CborValue.CText("via") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("actor") to CborValue.CText(this.actor))
     this.after?.let { csilV -> csilEntries.add(CborValue.CText("after") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("at_ms") to CborValue.CUint(this.atMs))
     this.before?.let { csilV -> csilEntries.add(CborValue.CText("before") to CborValue.CText(csilV)) }
+    this.origin?.let { csilV -> csilEntries.add(CborValue.CText("origin") to CborValue.CText(csilV)) }
     this.reason?.let { csilV -> csilEntries.add(CborValue.CText("reason") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("record") to CborValue.CText(this.record))
+    this.undoes?.let { csilV -> csilEntries.add(CborValue.CText("undoes") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("operation") to CborValue.CText(this.operation))
     return CborValue.CMap(csilEntries)
 }
@@ -2925,11 +2928,14 @@ fun knowledgeChangeFromCborValue(cbor: CborValue): KnowledgeChange {
     val record = CsilCbor.asText(CsilCbor.require(cbor, "record"))
     val operation = CsilCbor.asText(CsilCbor.require(cbor, "operation"))
     val actor = CsilCbor.asText(CsilCbor.require(cbor, "actor"))
+    val via = CsilCbor.mapGet(cbor, "via")?.let { csilV -> CsilCbor.asText(csilV) }
     val reason = CsilCbor.mapGet(cbor, "reason")?.let { csilV -> CsilCbor.asText(csilV) }
     val before = CsilCbor.mapGet(cbor, "before")?.let { csilV -> CsilCbor.asText(csilV) }
     val after = CsilCbor.mapGet(cbor, "after")?.let { csilV -> CsilCbor.asText(csilV) }
+    val origin = CsilCbor.mapGet(cbor, "origin")?.let { csilV -> CsilCbor.asText(csilV) }
+    val undoes = CsilCbor.mapGet(cbor, "undoes")?.let { csilV -> CsilCbor.asText(csilV) }
     val atMs = CsilCbor.asULong(CsilCbor.require(cbor, "at_ms"))
-    return KnowledgeChange(id = id, record = record, operation = operation, actor = actor, reason = reason, before = before, after = after, atMs = atMs)
+    return KnowledgeChange(id = id, record = record, operation = operation, actor = actor, via = via, reason = reason, before = before, after = after, origin = origin, undoes = undoes, atMs = atMs)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeChange. */
@@ -3002,6 +3008,8 @@ fun unmergeKnowledgeRequestFromCbor(bytes: ByteArray): UnmergeKnowledgeRequest =
 fun KnowledgeHistoryRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
     csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.limit?.let { csilV -> csilEntries.add(CborValue.CText("limit") to CborValue.CUint(csilV)) }
+    this.sinceMs?.let { csilV -> csilEntries.add(CborValue.CText("since_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -3011,7 +3019,9 @@ fun KnowledgeHistoryRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborVal
 /** Reconstruct a KnowledgeHistoryRequest from a decoded CBOR value tree. */
 fun knowledgeHistoryRequestFromCborValue(cbor: CborValue): KnowledgeHistoryRequest {
     val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
-    return KnowledgeHistoryRequest(id = id)
+    val sinceMs = CsilCbor.mapGet(cbor, "since_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
+    val limit = CsilCbor.mapGet(cbor, "limit")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return KnowledgeHistoryRequest(id = id, sinceMs = sinceMs, limit = limit)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeHistoryRequest. */

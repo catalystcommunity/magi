@@ -462,8 +462,16 @@ export interface TimelineResponse {
   changes: Change[];
 }
 
+/**
+ * The changes of the record id, oldest first. An empty id gives the
+ * changes of all records that the caller owns, newest first (an audit
+ * log). since_ms: only the changes at or after that time. limit: the
+ * newest changes to give; 0 means 100, at most 1000.
+ */
 export interface HistoryRequest {
   id: string;
+  sinceMs?: number;
+  limit?: number;
   actFor?: string;
 }
 

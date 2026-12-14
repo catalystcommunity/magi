@@ -3224,9 +3224,12 @@ class KnowledgeChange:
     operation: str
     actor: str
     at_ms: int
+    via: Optional[str] = None
     reason: Optional[str] = None
     before: Optional[str] = None
     after: Optional[str] = None
+    origin: Optional[str] = None
+    undoes: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3238,12 +3241,18 @@ class KnowledgeChange:
             result['operation'] = self.operation
         if hasattr(self, 'actor') and self.actor is not None:
             result['actor'] = self.actor
+        if hasattr(self, 'via') and self.via is not None:
+            result['via'] = self.via
         if hasattr(self, 'reason') and self.reason is not None:
             result['reason'] = self.reason
         if hasattr(self, 'before') and self.before is not None:
             result['before'] = self.before
         if hasattr(self, 'after') and self.after is not None:
             result['after'] = self.after
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
+        if hasattr(self, 'undoes') and self.undoes is not None:
+            result['undoes'] = self.undoes
         if hasattr(self, 'at_ms') and self.at_ms is not None:
             result['at_ms'] = self.at_ms
         return result
@@ -3251,7 +3260,7 @@ class KnowledgeChange:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeChange':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), record=data.get('record'), operation=data.get('operation'), actor=data.get('actor'), reason=data.get('reason'), before=data.get('before'), after=data.get('after'), at_ms=data.get('at_ms'))
+        return cls(id=data.get('id'), record=data.get('record'), operation=data.get('operation'), actor=data.get('actor'), via=data.get('via'), reason=data.get('reason'), before=data.get('before'), after=data.get('after'), origin=data.get('origin'), undoes=data.get('undoes'), at_ms=data.get('at_ms'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -3350,17 +3359,23 @@ class UnmergeKnowledgeRequest:
 @dataclass
 class KnowledgeHistoryRequest:
     id: str
+    since_ms: Optional[int] = None
+    limit: Optional[int] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
         if hasattr(self, 'id') and self.id is not None:
             result['id'] = self.id
+        if hasattr(self, 'since_ms') and self.since_ms is not None:
+            result['since_ms'] = self.since_ms
+        if hasattr(self, 'limit') and self.limit is not None:
+            result['limit'] = self.limit
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeHistoryRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'))
+        return cls(id=data.get('id'), since_ms=data.get('since_ms'), limit=data.get('limit'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

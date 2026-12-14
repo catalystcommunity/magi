@@ -620,14 +620,20 @@ RememberResponse = { recorded: bool, ? note: text, item: KnowledgeItem }
 ;;; name) or "relation"; for an entity, "label" (default), "summary", or
 ;;; "kind".
 ChangeKnowledgeRequest = { id: text, operation: text, ? field: text, ? value: text, ? reason: text, ? erase: bool }
+;;; via: the service that acted for the actor. origin: a JSON object that
+;;; tells where the write came from (persona, tool, run, by). undoes: the
+;;; change that this change reverts.
 KnowledgeChange = {
   id: text,
   record: text,
   operation: text,
   actor: text,
+  ? via: text,
   ? reason: text,
   ? before: text,
   ? after: text,
+  ? origin: text,
+  ? undoes: text,
   at_ms: uint,
 }
 ChangeKnowledgeResponse = { change: KnowledgeChange, ? item: KnowledgeItem }
@@ -636,7 +642,11 @@ ChangeKnowledgeResponse = { change: KnowledgeChange, ? item: KnowledgeItem }
 ;;; reverts a merge by the id of its change.
 MergeKnowledgeRequest = { keep: text, merge: text, ? reason: text }
 UnmergeKnowledgeRequest = { change: text }
-KnowledgeHistoryRequest = { id: text }
+;;; The changes of the record id, oldest first. An empty id gives the
+;;; changes of all records of the caller, newest first (an audit log).
+;;; since_ms: only the changes at or after that time. limit: the newest
+;;; changes to give; 0 means 100, at most 1000.
+KnowledgeHistoryRequest = { id: text, ? since_ms: uint, ? limit: uint }
 KnowledgeHistoryResponse = { changes: [* KnowledgeChange] }
 
 VoiceInfo = { id: text, name: text, language: text }
