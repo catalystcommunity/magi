@@ -8,7 +8,9 @@ import urllib.error
 import fakes  # noqa: F401  (sets sys.path)
 
 from magi_apprentice.config import ModelConfig
-from magi_apprentice.model import ChatModel, ModelError, Reply, ToolCall, parse_text_tool_calls
+from magi_apprentice import review_agent
+from magi_apprentice.model import SCHEMA_LISTS, ChatModel, ModelError, Reply, ToolCall, parse_text_tool_calls
+from magi_apprentice.tools import TOOL_SPECS
 
 OK = {"choices": [{"finish_reason": "tool_calls", "message": {
     "role": "assistant", "content": "",
@@ -90,6 +92,35 @@ class ModelTest(unittest.TestCase):
         self.assertTrue(body["stream"])
         self.assertEqual(timeout, 600.0)  # the wait for the start of the answer
         self.assertEqual(r.message()["tool_calls"][0]["function"]["name"], "bash")
+
+    def test_null_schema_lists_go_as_empty_lists(self):
+        # Gemini refuses "required": null with 400 (seen on 2026-12-13).
+        params = {"type": "object", "required": None, "properties": {
+            "kind": {"type": "string", "enum": None},
+            "size": {"anyOf": [{"oneOf": None, "allOf": None}], "maximum": 12}}}
+        tool = {"type": "function", "function": {"name": "list_files", "parameters": params}}
+        op = Opener([OK])
+        m, _ = model(op)
+        m.complete([{"role": "user", "content": "hi"}], [tool])
+        sent = json.loads(op.requests[0][0].data)["tools"][0]["function"]["parameters"]
+        self.assertEqual(sent, {"type": "object", "required": [], "properties": {
+            "kind": {"type": "string", "enum": []},
+            "size": {"anyOf": [{"oneOf": [], "allOf": []}], "maximum": 12}}})
+        self.assertIsNone(params["required"], "the tool of the caller changed")
+
+    def test_tool_specs_have_no_null_lists(self):
+        def nulls(v, path):
+            if isinstance(v, dict):
+                return [f"{path}.{k}" for k, x in v.items() if x is None and k in SCHEMA_LISTS] + \
+                    [p for k, x in v.items() for p in nulls(x, f"{path}.{k}")]
+            if isinstance(v, list):
+                return [p for i, x in enumerate(v) for p in nulls(x, f"{path}[{i}]")]
+            return []
+        specs = TOOL_SPECS + review_agent.SPECS
+        self.assertTrue(specs)
+        for s in specs:
+            self.assertEqual(nulls(s, s["function"]["name"]), [])
+            self.assertIsInstance(s["function"]["parameters"]["required"], list)
 
     def test_retries_429_5xx_and_connection_errors(self):
         op = Opener([http_error(429, {"Retry-After": "2"}), http_error(524),

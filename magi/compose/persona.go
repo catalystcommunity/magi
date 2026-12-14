@@ -42,7 +42,9 @@ Rules:
 
 func personaTools() []model.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		// With no req, req is nil and marshals to null; Gemini refuses
+		// "required": null with 400.
+		return map[string]any{"type": "object", "properties": props, "required": append([]string{}, req...)}
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return append(knowledgeTools(obj, str), []model.Tool{

@@ -464,7 +464,7 @@ func filterResults(ctx context.Context, m model.Chatter, question string, rs []S
 
 func searchTools() []model.Tool {
 	obj := func(props map[string]any, req ...string) map[string]any {
-		return map[string]any{"type": "object", "properties": props, "required": req}
+		return map[string]any{"type": "object", "properties": props, "required": append([]string{}, req...)}
 	}
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
 	return []model.Tool{

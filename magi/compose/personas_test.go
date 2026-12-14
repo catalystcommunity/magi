@@ -2,6 +2,9 @@ package compose
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,5 +107,50 @@ func TestTaskStatusTellsTheRebuildWaitTarget(t *testing.T) {
 	out3 := status("run_wait")
 	if strings.Contains(out3, "to reach the default branch") {
 		t.Fatalf("rebuild step should not have the new line: %s", out3)
+	}
+}
+
+// No tool of a persona sends null for a schema list: Gemini refuses
+// "required": null with 400 "value at top-level must be a list".
+func TestPersonaToolsHaveNoNullLists(t *testing.T) {
+	lists := []string{"required", "enum", "anyOf", "oneOf", "allOf"}
+	var check func(tool, path string, v any)
+	check = func(tool, path string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				if x == nil && slices.Contains(lists, k) {
+					t.Errorf("tool %s: %s.%s is null", tool, path, k)
+				}
+				check(tool, path+"."+k, x)
+			}
+		case []any:
+			for i, x := range v {
+				check(tool, fmt.Sprintf("%s[%d]", path, i), x)
+			}
+		}
+	}
+	var tools, noneRequired int
+	for id, p := range profiles {
+		for _, tl := range p.toolList() {
+			tools++
+			b, err := json.Marshal(tl.Parameters)
+			if err != nil {
+				t.Fatalf("persona %s, tool %s: %v", id, tl.Name, err)
+			}
+			var v map[string]any
+			if err := json.Unmarshal(b, &v); err != nil {
+				t.Fatalf("persona %s, tool %s: %s: %v", id, tl.Name, b, err)
+			}
+			check(tl.Name, "parameters", v)
+			if r, ok := v["required"].([]any); ok && len(r) == 0 {
+				noneRequired++
+			}
+		}
+	}
+	// The tools with no required parameter (list_tasks) are the case that
+	// Gemini refused.
+	if tools == 0 || noneRequired == 0 {
+		t.Fatalf("%d tools, %d with no required parameter", tools, noneRequired)
 	}
 }

@@ -110,6 +110,22 @@ MESSAGE_FIELDS = {"role", "content", "tool_calls", *REASONING_FIELDS}
 TOOL_CALL_FIELDS = {"index", "id", "type", "function"}
 
 
+# The JSON Schema keywords whose value is a list. Gemini refuses a null list
+# in a tool schema with 400 "value at top-level must be a list" (seen on
+# 2026-12-13 with "required": null).
+SCHEMA_LISTS = {"required", "enum", "anyOf", "oneOf", "allOf"}
+
+
+def no_null_lists(v: Any) -> Any:
+    """A copy of v in which each null value of SCHEMA_LISTS is an empty
+    list, at each depth. A copy: the tool specs are shared."""
+    if isinstance(v, dict):
+        return {k: [] if x is None and k in SCHEMA_LISTS else no_null_lists(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [no_null_lists(x) for x in v]
+    return v
+
+
 def unknown_fields(d: dict, known: set[str]) -> dict:
     """The fields of d that are not in known. A null field holds nothing to
     send back, and OpenAI-style answers have many ("refusal": null)."""
@@ -289,7 +305,7 @@ class ChatModel:
         body: dict[str, Any] = {"model": self.cfg.name, "messages": messages,
                                 "max_tokens": self.cfg.max_tokens}
         if tools:
-            body["tools"] = tools
+            body["tools"] = no_null_lists(tools)
             body["tool_choice"] = "auto"
         if self.cfg.temperature is not None:
             body["temperature"] = self.cfg.temperature

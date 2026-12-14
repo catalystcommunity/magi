@@ -2,6 +2,7 @@ package hostsetup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -221,5 +222,19 @@ Available devices:
 	}
 	if PickDevice(nil, g) != "" {
 		t.Fatal("no devices")
+	}
+}
+
+// Each setup tool sends "required" as a list: Gemini refuses null.
+func TestToolsRequiredIsAList(t *testing.T) {
+	tools := Tools()
+	if len(tools) == 0 {
+		t.Fatal("no tools")
+	}
+	for _, tl := range tools {
+		b, err := json.Marshal(tl.Parameters["required"])
+		if err != nil || !strings.HasPrefix(string(b), "[") {
+			t.Errorf("tool %s: required is %s %v", tl.Name, b, err)
+		}
 	}
 }
