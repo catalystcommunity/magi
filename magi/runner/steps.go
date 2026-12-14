@@ -897,12 +897,8 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 	if res.ExitCode != 0 || res.TimedOut {
 		return failed(tail(output, 6000))
 	}
-	msg := a.Vars["title"]
-	if sum := a.Vars["apprentice.summary"]; sum != "" {
-		msg += "\n\n" + sum
-	}
 	w := r.Boxes.Work(env)
-	if err := r.writeFile(ctx, env, w+"/commit-message", []byte(msg)); err != nil {
+	if err := r.writeFile(ctx, env, w+"/commit-message", []byte(compose.CommitMessage(a.Vars))); err != nil {
 		return Result{}, err
 	}
 	res, err = r.exec(ctx, env, workdir, fmt.Sprintf(`set -e

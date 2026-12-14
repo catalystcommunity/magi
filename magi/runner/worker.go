@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
@@ -905,7 +906,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		// the checks decide.
 		summary = why + ". The work goes to the checks."
 	}
-	outputs := map[string]string{"apprentice.summary": tail(summary, 4000), "apprentice.steps": strconv.Itoa(res.Turns),
+	outputs := map[string]string{"apprentice.summary": summaryTail(summary, 4000), "apprentice.steps": strconv.Itoa(res.Turns),
 		"apprentice.status": "done", "apprentice.tool_calls": strconv.Itoa(tools), "apprentice.worker": name,
 		"apprentice.blocked": "", "apprentice.guard_stop": ""}
 	if why != "" {
@@ -926,6 +927,32 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	r.note(ctx, st, fmt.Sprintf("The outside worker %s ended after %s, %d turns%s%s, %d files changed: %s",
 		name, time.Since(start).Round(time.Second), res.Turns, calls, cost, files, tail(summary, 600)))
 	return Result{Outcome: "done", Outputs: outputs}, nil
+}
+
+// summaryTail gives the end of the summary s in at most n bytes: the end
+// has the requirements that the worker did not do. The summary is the
+// body of the commit, so the cut is at the start of a line: a heading
+// such as "**What I changed**" stays whole or goes whole. When the end is
+// one long line, the cut is at the start of a word, and never in a UTF-8
+// character.
+func summaryTail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	// From the byte before the cut: a cut just after a newline or a
+	// space is already at a start.
+	at := len(s) - n - 1
+	if i := strings.IndexByte(s[at:], '\n'); i >= 0 {
+		return strings.TrimLeft(s[at+i:], "\n")
+	}
+	if i := strings.IndexAny(s[at:], " \t"); i >= 0 {
+		return strings.TrimLeft(s[at+i:], " \t")
+	}
+	t := s[at+1:]
+	for len(t) > 0 && !utf8.RuneStart(t[0]) {
+		t = t[1:]
+	}
+	return t
 }
 
 // numstatFiles gives the paths of a git diff.
