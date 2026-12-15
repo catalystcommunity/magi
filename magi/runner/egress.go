@@ -164,6 +164,7 @@ func (r *Runner) removeBox(id string) error {
 		ln.Close()
 		delete(r.proxies, id)
 	}
+	delete(r.browserTrees, id)
 	r.mu.Unlock()
 	return r.Boxes.Remove(id)
 }

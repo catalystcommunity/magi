@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -254,6 +255,11 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	if name != "" {
 		return r.outsideWork(ctx, a, st, name, worker)
+	}
+	if r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"] != "" {
+		// The tree of this round, after the rebase above: its commands get
+		// the runner browser only when the tree can use it (taskBrowser).
+		r.browserTree(ctx, a.Vars["environment"], a.Vars["workdir"])
 	}
 	dir, err := os.MkdirTemp(r.Cfg.StateDir, "apprentice-")
 	if err != nil {
@@ -963,14 +969,58 @@ else
   echo old
 fi`
 
-// browserTree runs browserTreeScript in the work tree. An error is "no
+// browserTree runs browserTreeScript in the work tree, and keeps its output
+// for the commands of the apprentice in env (taskBrowser). An error is "no
 // harness": the check then gets no browser.
 func (r *Runner) browserTree(ctx context.Context, env, workdir string) string {
-	res, err := r.exec(ctx, env, workdir, browserTreeScript, 60000)
-	if err != nil || res.ExitCode != 0 {
-		return ""
+	tree := ""
+	if res, err := r.exec(ctx, env, workdir, browserTreeScript, 60000); err == nil && res.ExitCode == 0 {
+		tree = strings.TrimSpace(string(res.Stdout))
 	}
-	return strings.TrimSpace(string(res.Stdout))
+	r.mu.Lock()
+	if r.browserTrees == nil {
+		r.browserTrees = map[string]string{}
+	}
+	r.browserTrees[env] = tree
+	r.mu.Unlock()
+	return tree
+}
+
+// taskBrowser gives the variables of a command of the apprentice in env.
+// MAGI_TEST_BROWSER is in the environment of each command of the sandbox,
+// and the apprentice runs the check command in its finish gate. On a tree
+// that cannot use the runner browser, the old browser tests would fail
+// there with no result in 30 s, and the gate would refuse the finish for
+// failures that the change did not cause. So such a tree gets no browser,
+// as in the check step. envd cannot unset a variable: an empty
+// MAGI_TEST_BROWSER is no browser for the harness (os.Getenv).
+func (r *Runner) taskBrowser(env string, vars map[string]string) map[string]string {
+	r.mu.Lock()
+	tree, ok := r.browserTrees[env]
+	r.mu.Unlock()
+	if !ok || tree == "runner" {
+		return vars
+	}
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out["MAGI_TEST_BROWSER"], out["MAGI_REQUIRE_BROWSER"] = "", ""
+	return out
+}
+
+// agentBrowser takes the runner browser (shareBrowser) out of env, the
+// environment of an outside agent (the checker or a worker) on a copy of
+// the tree of the task a, when that tree cannot use it. Its old browser
+// tests then skip, as in the check step. The test of the tree runs in the
+// sandbox of the task: the runner does not read a work tree from the host
+// side. An agent with its own browser keeps it.
+func (r *Runner) agentBrowser(ctx context.Context, a magiapi.RunnerAssignment, env []string) []string {
+	b := "MAGI_TEST_BROWSER=" + r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"]
+	if b == "MAGI_TEST_BROWSER=" || !slices.Contains(env, b) || r.browserTree(ctx, a.Vars["environment"], a.Vars["workdir"]) == "runner" {
+		return env
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(e string) bool { return e == b })
 }
 
 // touches reports whether the work tree of the task has a change under dir

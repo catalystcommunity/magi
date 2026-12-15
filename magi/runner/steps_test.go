@@ -18,6 +18,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 )
 
 func hasNote(notes []string, want string) bool {
@@ -1140,5 +1141,105 @@ func TestCheckRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {
 	if got := check(""); !strings.Contains(got, "require=unset") ||
 		!hasNote(fake.notes, "The change touches magi/web/, but this runner has no browser in its tools") {
 		t.Fatalf("a change of magi/web/ with no browser: output %q, notes %q", got, fake.notes)
+	}
+}
+
+// apprenticeExec runs script in the environment run_1 through the
+// execution API of the apprentice (localExec), with the variables vars.
+func apprenticeExec(t *testing.T, r *Runner, workdir, script string, vars map[string]string) string {
+	t.Helper()
+	tok, err := os.ReadFile(r.execTokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := executionapi.NewExecutionClient(rpc.NewClient(r.execURL, rpc.StaticToken(string(tok))))
+	res, err := ex.Exec(context.Background(), executionapi.ExecRequest{Environment: "run_1", Argv: []string{"bash", "-c", script},
+		Cwd: &workdir, Env: vars})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%s: %v %s%s", script, err, res.Stdout, res.Stderr)
+	}
+	return strings.TrimSpace(string(res.Stdout))
+}
+
+// The work step gives the commands of the apprentice the runner browser
+// only on a tree with its harness. The finish gate of the apprentice runs
+// the check command with these commands: on an older tree they get no
+// MAGI_TEST_BROWSER and no MAGI_REQUIRE_BROWSER, though the sandbox of
+// the task has the browser, and the old browser tests skip.
+func TestApprenticeGetsTheBrowserOnlyOnATreeWithItsHarness(t *testing.T) {
+	const browser = "/tools/browser/chrome"
+	const probe = `echo "browser=${MAGI_TEST_BROWSER:-unset} require=${MAGI_REQUIRE_BROWSER:-unset}"`
+	require := map[string]string{"MAGI_REQUIRE_BROWSER": "1"}
+	work := func(harness string) (before, after string) {
+		t.Helper()
+		r, out, _, err := prepareWith(t, harnessUpstream(t, harness), map[string]string{"repo": "r", "title": "Say hello"}, func(r *Runner, _ *fakeMagi) {
+			r.Cfg.Sandbox.AllowHostNetwork = true
+			r.Cfg.Sandbox.Env = map[string]string{"MAGI_TEST_BROWSER": browser}
+			r.Boxes.Cfg.Env = r.Cfg.Sandbox.Env
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = apprenticeExec(t, r, out["workdir"], probe, require)
+		r.Cfg.Apprentice.Python, r.Cfg.Apprentice.Path = fakeApprentice(t, `{"status": "finished", "summary": "done"}`)
+		vars := map[string]string{"repo": "r", "title": "Say hello", "instructions": "Write the greeting.", "check_command": probe}
+		for k, v := range out {
+			vars[k] = v
+		}
+		if _, err := r.work(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}); err != nil {
+			t.Fatal(err)
+		}
+		return before, apprenticeExec(t, r, out["workdir"], probe, require)
+	}
+	// Before the work step, the runner does not know the tree: the commands
+	// get the sandbox as it is.
+	if before, after := work(oldHarness); before != "browser="+browser+" require=1" || after != "browser=unset require=unset" {
+		t.Fatalf("an older tree: before the work step %q, after it %q", before, after)
+	}
+	if before, after := work(runnerHarness); before != "browser="+browser+" require=1" || after != "browser="+browser+" require=1" {
+		t.Fatalf("a tree with the harness: before the work step %q, after it %q", before, after)
+	}
+}
+
+// An outside worker on a tree with an older harness gets no runner
+// browser (shareBrowser); on a tree with the harness it gets it. A worker
+// with a browser of its own keeps that browser also on an older tree.
+func TestOutsideWorkerGetsTheBrowserOnlyOnATreeWithItsHarness(t *testing.T) {
+	const browser = "/tools/browser/chrome"
+	work := func(harness, own string) string {
+		t.Helper()
+		r, out, _, err := prepareVars(t, harnessUpstream(t, harness), map[string]string{"repo": "r", "title": "Say hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		needView(t)
+		command, seen := fakeWorker(t, `echo "browser=${MAGI_TEST_BROWSER:-unset}" > "$(dirname "$0")/seen.browser"`, 0)
+		r.Cfg.Sandbox.Env = map[string]string{"MAGI_TEST_BROWSER": browser}
+		r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{Command: command, Writable: []string{filepath.Dir(seen)},
+			Env: map[string]string{"MAGI_TEST_BROWSER": own}}}}
+		r.Cfg.Apprentice.Workers = []string{"claude-agent"}
+		vars := map[string]string{"repo": "r", "title": "Say hello", "instructions": "Write the greeting.", "check_command": "true"}
+		for k, v := range out {
+			vars[k] = v
+		}
+		if _, err := r.work(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "work", Claim: "c", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: "work", Claim: "c"}); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(seen + ".browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if got := work(oldHarness, browser); got != "browser=unset" {
+		t.Fatalf("an older tree: %q", got)
+	}
+	if got := work(runnerHarness, browser); got != "browser="+browser {
+		t.Fatalf("a tree with the harness: %q", got)
+	}
+	if got := work(oldHarness, "/usr/bin/chromium"); got != "browser=/usr/bin/chromium" {
+		t.Fatalf("an older tree, a worker with its own browser: %q", got)
 	}
 }

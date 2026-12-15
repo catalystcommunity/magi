@@ -134,6 +134,7 @@ func (l *localExec) Exec(ctx context.Context, req executionapi.ExecRequest) (exe
 	if err != nil {
 		return executionapi.ExecResult{}, err
 	}
+	req.Env = l.r.taskBrowser(req.Environment, req.Env)
 	return c.Exec(ctx, req)
 }
 
