@@ -33,6 +33,9 @@ Optional: SPEECH_TURN_URL is the speech detection and turn classifier engine
 (the engine "turn"), for detect-speech and classify-turn.
 Optional: SPEECH_SPEAKER_URL is the voice print and extraction engine (the
 engine "speaker"), for verify-speaker.
+Optional: LINKCHAIN_ISSUER and LINKCHAIN_JWKS (set both or neither) let
+the Go services and magi accept linkchain tokens (MAGI_LINKCHAIN_ISSUER,
+MAGI_LINKCHAIN_JWKS; see lib/authn/README.md).
 Secrets are created separately (see deploy/README.md).
 """
 import argparse
@@ -74,6 +77,17 @@ def db_env(name):
     ]
 
 
+# The services that verify tokens with lib/authn. The Rust services
+# (egress, release) and the apprentice do not.
+GO_SERVICES = {"artifacts", "conversation", "credentials", "execution", "identity", "knowledge",
+               "magi", "models", "source", "speech", "workflow"}
+
+
+def linkchain_env(v):
+    """MAGI_LINKCHAIN_ISSUER and MAGI_LINKCHAIN_JWKS of lib/authn; absent when not in the values."""
+    return [{"name": f"MAGI_{k}", "value": v[k]} for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS") if v.get(k)]
+
+
 def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=()):
     """A Deployment and Service for one Magi process."""
     mounts = [{"name": "auth-public", "mountPath": "/etc/magi/auth", "readOnly": True}]
@@ -87,7 +101,8 @@ def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, 
     labels = {**LABELS, "app.kubernetes.io/name": name}
     container = {
         "name": name, "image": image,
-        "env": [{"name": "MAGI_LISTEN", "value": f":{port}"}, {"name": "MAGI_AUTH_KEYS", "value": "/etc/magi/auth/issuer.json"}, *env],
+        "env": [{"name": "MAGI_LISTEN", "value": f":{port}"}, {"name": "MAGI_AUTH_KEYS", "value": "/etc/magi/auth/issuer.json"},
+                *(linkchain_env(v) if name in GO_SERVICES else []), *env],
         "ports": [{"name": "http", "containerPort": port}, *extra_ports],
         "readinessProbe": {"httpGet": {"path": "/healthz", "port": "http"}, "periodSeconds": 10},
         "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": cpu, "memory": mem}},

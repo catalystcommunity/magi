@@ -1,8 +1,10 @@
 // Package authn issues and verifies Magi bearer tokens.
 //
 // A token is "magi1.<payload>.<signature>". The payload is base64url JSON.
-// The signature is Ed25519 over "magi1.<payload>". Authentication only
-// establishes who the caller is. Each service decides what the caller can do.
+// The signature is Ed25519 over "magi1.<payload>". A Verifier can also
+// accept linkchain access tokens: a JWT with the header alg ML-DSA-44 and
+// typ at+jwt. Authentication only establishes who the caller is. Each
+// service decides what the caller can do.
 package authn
 
 import (
@@ -25,10 +27,18 @@ var (
 	ErrExpired = errors.New("token expired")
 )
 
-// Kinds of principal.
+// Kinds of principal. Only linkchain gives machine principals.
 const (
 	KindUser    = "user"
 	KindService = "service"
+	KindMachine = "machine"
+)
+
+// Environment variables of the linkchain verifier. Both empty: a Verifier
+// accepts only magi1 tokens.
+const (
+	EnvLinkchainIssuer = "MAGI_LINKCHAIN_ISSUER"
+	EnvLinkchainJWKS   = "MAGI_LINKCHAIN_JWKS"
 )
 
 // Principal is an authenticated caller.
@@ -88,15 +98,28 @@ func (i *Issuer) Issue(p Principal, ttl time.Duration) (string, error) {
 	return signed + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
+// LinkchainVerifier verifies a linkchain access token for the audience
+// "magi". It returns the subject, the scopes, the expiry and the name of
+// the token.
+type LinkchainVerifier interface {
+	Verify(token string) (Principal, error)
+}
+
 // Verifier checks tokens against known issuer keys.
 type Verifier struct {
 	Issuer string
 	Keys   map[string]ed25519.PublicKey
-	Now    func() time.Time
+	// Linkchain verifies the linkchain tokens. Nil: a linkchain token is
+	// invalid.
+	Linkchain LinkchainVerifier
+	Now       func() time.Time
 }
 
 // Verify returns the principal of a valid, unexpired token.
 func (v *Verifier) Verify(token string) (Principal, error) {
+	if IsLinkchain(token) {
+		return v.verifyLinkchain(token)
+	}
 	var p Principal
 	if !strings.HasPrefix(token, prefix) || len(token) > 8192 {
 		return p, ErrInvalid
@@ -132,6 +155,70 @@ func (v *Verifier) Verify(token string) (Principal, error) {
 	}
 	p.Token = token
 	return p, nil
+}
+
+// IsLinkchain reports whether the JWT header of token has alg ML-DSA-44
+// and typ at+jwt. The header alone selects the verifier, and a token goes
+// to one verifier only: a token that fails as a linkchain token is not
+// tried as a magi1 token.
+func IsLinkchain(token string) bool {
+	head, _, ok := strings.Cut(token, ".")
+	if !ok || len(token) > 16384 {
+		return false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(head)
+	if err != nil {
+		return false
+	}
+	var h struct {
+		Alg string `json:"alg"`
+		Typ string `json:"typ"`
+	}
+	return json.Unmarshal(b, &h) == nil && h.Alg == "ML-DSA-44" && h.Typ == "at+jwt"
+}
+
+func (v *Verifier) verifyLinkchain(token string) (Principal, error) {
+	if v.Linkchain == nil {
+		return Principal{}, ErrInvalid
+	}
+	p, err := v.Linkchain.Verify(token)
+	if err != nil {
+		if errors.Is(err, ErrExpired) {
+			return Principal{}, ErrExpired
+		}
+		return Principal{}, ErrInvalid
+	}
+	kind, _, _ := strings.Cut(p.Subject, ":")
+	if kind != KindUser && kind != KindService && kind != KindMachine {
+		return Principal{}, ErrInvalid
+	}
+	now := time.Now
+	if v.Now != nil {
+		now = v.Now
+	}
+	// The services compare Expires with their own clock, so a token
+	// without an expiry is not valid here.
+	if now().Unix() >= p.Expires {
+		return Principal{}, ErrExpired
+	}
+	p.Kind, p.Token = kind, token
+	return p, nil
+}
+
+// linkchainFromEnv reads the linkchain configuration. Both values empty:
+// no linkchain verifier.
+func linkchainFromEnv() (LinkchainVerifier, error) {
+	issuer, jwks := os.Getenv(EnvLinkchainIssuer), os.Getenv(EnvLinkchainJWKS)
+	switch {
+	case issuer == "" && jwks == "":
+		return nil, nil
+	case issuer == "" || jwks == "":
+		return nil, fmt.Errorf("linkchain tokens: set both %s and %s, or neither (%s=%q, %s=%q)",
+			EnvLinkchainIssuer, EnvLinkchainJWKS, EnvLinkchainIssuer, issuer, EnvLinkchainJWKS, jwks)
+	}
+	// Fail closed: this build has no verifier of linkchain tokens yet
+	// (github.com/catalystcommunity/linkchain/verify is not a dependency).
+	return nil, fmt.Errorf("linkchain tokens: %s and %s are set, but this build cannot verify linkchain tokens", EnvLinkchainIssuer, EnvLinkchainJWKS)
 }
 
 type ctxKey struct{}
@@ -196,8 +283,14 @@ func LoadIssuer(path string) (*Issuer, error) {
 }
 
 // LoadVerifier reads one or more key files. Only public keys are used.
+// It also reads the linkchain configuration from MAGI_LINKCHAIN_ISSUER and
+// MAGI_LINKCHAIN_JWKS, and fails when only one of them is set.
 func LoadVerifier(paths ...string) (*Verifier, error) {
-	v := &Verifier{Keys: map[string]ed25519.PublicKey{}}
+	lc, err := linkchainFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	v := &Verifier{Keys: map[string]ed25519.PublicKey{}, Linkchain: lc}
 	for _, path := range paths {
 		k, err := readKeyFile(path)
 		if err != nil {

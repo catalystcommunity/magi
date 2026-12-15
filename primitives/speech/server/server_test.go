@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -294,6 +295,48 @@ func TestNeedsToken(t *testing.T) {
 	_, err := api.NewSpeechClient(rpc.NewClient(hs.URL, nil)).ListVoices(context.Background(), api.ListVoicesRequest{})
 	if rpc.CodeOf(err) != 401 {
 		t.Fatalf("anonymous call: %v", err)
+	}
+}
+
+// fakeLinkchain stands in for the linkchain verifier. It accepts only
+// good and counts its calls.
+type fakeLinkchain struct {
+	good  string
+	calls int
+}
+
+func (f *fakeLinkchain) Verify(token string) (authn.Principal, error) {
+	f.calls++
+	if token != f.good {
+		return authn.Principal{}, errors.New("bad signature")
+	}
+	return authn.Principal{Subject: "machine:box", Expires: time.Now().Add(time.Minute).Unix()}, nil
+}
+
+func linkchainToken(sub string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc([]byte(`{"alg":"ML-DSA-44","typ":"at+jwt"}`)) + "." + enc([]byte(`{"aud":"magi","sub":"`+sub+`"}`)) + "." + enc([]byte("sig"))
+}
+
+// A linkchain token authenticates a call through the real transport, and a
+// linkchain token that its verifier refuses gives 401.
+func TestLinkchainToken(t *testing.T) {
+	eng := fakeEngine(t)
+	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken)}
+	good := linkchainToken("machine:box")
+	lc := &fakeLinkchain{good: good}
+	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Linkchain: lc}}
+	Register(s, svc)
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	defer hs.Close()
+	ctx := context.Background()
+	v, err := api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(good))).ListVoices(ctx, api.ListVoicesRequest{})
+	if err != nil || len(v.Voices) != 2 || lc.calls != 1 {
+		t.Fatalf("linkchain token: %+v %v, calls %d", v, err, lc.calls)
+	}
+	_, err = api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(linkchainToken("machine:other")))).ListVoices(ctx, api.ListVoicesRequest{})
+	if rpc.CodeOf(err) != 401 || lc.calls != 2 {
+		t.Fatalf("refused linkchain token: %v, calls %d", err, lc.calls)
 	}
 }
 
