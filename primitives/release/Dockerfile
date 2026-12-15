@@ -7,7 +7,11 @@ RUN rustup target add x86_64-unknown-linux-musl
 # ring has C code. With no musl-gcc, the C compiler of the image builds it,
 # as in the build script of the release step.
 ENV CC_x86_64_unknown_linux_musl=cc
-WORKDIR /src
+# The verifier of the bearer tokens is the path dependency
+# ../../lib/authn-rs, so the crate is built at its repository path.
+WORKDIR /src/primitives/release
+COPY lib/authn-rs/Cargo.toml /src/lib/authn-rs/Cargo.toml
+COPY lib/authn-rs/src /src/lib/authn-rs/src
 COPY primitives/release/Cargo.toml primitives/release/Cargo.lock ./
 # Cache dependencies in a separate layer.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
@@ -17,7 +21,7 @@ COPY primitives/release/testdata ./testdata
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked --target x86_64-unknown-linux-musl
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /src/target/x86_64-unknown-linux-musl/release/magi-release /usr/local/bin/magi-release
+COPY --from=build /src/primitives/release/target/x86_64-unknown-linux-musl/release/magi-release /usr/local/bin/magi-release
 USER 65532:65532
 ENV MAGI_LISTEN=:8080 MAGI_RELEASE_DATA=/var/lib/magi-release
 EXPOSE 8080

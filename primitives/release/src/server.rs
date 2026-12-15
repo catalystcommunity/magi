@@ -59,7 +59,7 @@ async fn call(State(s): State<Arc<Server>>, Path((service, op)): Path<(String, S
     let principal = match (&s.verifier, token) {
         (None, _) => return error(401, "authentication is not configured"),
         (_, None) => return error(401, "bearer token required"),
-        (Some(v), Some(t)) => match v.verify(t, (crate::now_ms() / 1000) as i64) {
+        (Some(v), Some(t)) => match v.verify(t, (crate::now_ms() / 1000) as i64).await {
             Ok(p) => p,
             Err(e) => return error(401, &e.to_string()),
         },

@@ -218,13 +218,17 @@ returns `ok`.
 
 `egress:admin` permits all operations.
 
+Each call needs a magi1 token of `lib/authn` or a linkchain token for the
+audience `magi`. The verifier is the crate `lib/authn-rs`.
+
 ## Configuration
 
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `--listen` | `MAGI_LISTEN` | `:8080` (API) |
 | `--proxy-listen` | `MAGI_EGRESS_PROXY_LISTEN` | `:3128` |
-| `--auth-keys` | `MAGI_AUTH_KEYS` | none: the API rejects every call |
+| `--auth-keys` | `MAGI_AUTH_KEYS` | none: the API rejects magi1 tokens |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none: the API rejects linkchain tokens. Set both or neither, else the proxy does not start (`lib/authn-rs/README.md`). |
 | `--policy` | `MAGI_EGRESS_POLICY` | required |
 | `--ca-cert`, `--ca-key` | `MAGI_EGRESS_CA_CERT`, `MAGI_EGRESS_CA_KEY` | required |
 | `--env-key` | `MAGI_EGRESS_ENV_KEY` | required (at least 32 bytes) |
@@ -259,7 +263,8 @@ depth, each plugin action, the fuel and memory limits, calls to Magi,
 reviews (the report to Magi, and the destination check with its cache and
 the one-report limit), protocol detection, layer 4 destinations, DNS, the
 SSH proxy (with a russh host and client), and the flow records through the
-API.
+API. A test sends the linkchain tokens of `lib/authn-rs/testdata` to the
+API, with the JWKS from a server on loopback.
 
 ## Known limits
 

@@ -176,8 +176,8 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 
 // A change of lib/ needs each Go service in the release; after a release
 // with all of them, only the services with a Dockerfile are left for the
-// person. The egress proxy does not use lib/: a change of lib/ does not
-// name it.
+// person. Of lib/ the egress proxy uses only lib/authn-rs: a change of the
+// rest of lib/ does not name it.
 func TestUndeployedAfterALibChange(t *testing.T) {
 	vars := map[string]string{"patch.files": `[{"path":"lib/rpc/rpc.go"}]`}
 	if got := requiredServices(vars); !slices.Equal(got, autoServices) || slices.Contains(got, egressService) {
@@ -189,6 +189,20 @@ func TestUndeployedAfterALibChange(t *testing.T) {
 	}
 	if got := undeployedNames(vars, items); got != "execution, source" {
 		t.Fatalf("undeployed = %q", got)
+	}
+}
+
+// A change of lib/authn-rs, the token verifier of the Rust services, needs
+// the release controller and the egress proxy in the release, and no Go
+// service. The runner builds the same names (ChangedServices).
+func TestRequiredAfterAnAuthnRsChange(t *testing.T) {
+	vars := map[string]string{"patch.files": `[{"path":"lib/authn-rs/src/linkchain.rs"}]`}
+	want := []string{egressService, controllerService}
+	if got := requiredServices(vars); !slices.Equal(got, want) {
+		t.Fatalf("required = %v, want %v", got, want)
+	}
+	if got := ChangedServices(vars); !slices.Equal(got, want) {
+		t.Fatalf("built = %v, want %v", got, want)
 	}
 }
 

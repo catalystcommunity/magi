@@ -48,7 +48,8 @@ const controllerService = "release"
 // egressService is the egress proxy (primitives/egress), a Rust program
 // and a server of Magi. A change of it builds its proxy binary like the
 // release controller, and the release rolls it out before Magi
-// (egressImage). It does not use lib/, so "all services" does not name it.
+// (egressImage). Of lib/ it uses only the Rust crate lib/authn-rs, so "all
+// services" does not name it (undeployedServices).
 // An installation with no egress proxy has no release target for it: then
 // the release leaves it out.
 const egressService = "egress"
@@ -352,7 +353,8 @@ func renderTargets(b []byte) (map[string]bool, error) {
 
 // requiredServices are the services of the change that the release must
 // roll out with Magi. The release controller and the egress proxy are two
-// of them: they do not use lib/, so "all services" does not name them. A
+// of them: of lib/ they use only lib/authn-rs, so "all services" does not
+// name them. A
 // change of the plugins of the egress proxy leaves egress to a person
 // (egressPluginInputs).
 func requiredServices(vars map[string]string) []string {
@@ -1068,7 +1070,12 @@ func undeployedServices(patchFiles []string) []string {
 		// its plugins use contracts/egress.wit.
 		case len(parts) == 2 && strings.HasSuffix(parts[1], ".wit"):
 			set[strings.TrimSuffix(parts[1], ".wit")] = true
-		// lib/ touches all services.
+		// lib/authn-rs/ is the token verifier of the Rust services: it
+		// touches the release controller and the egress proxy only.
+		case len(parts) >= 3 && parts[0] == "lib" && parts[1] == "authn-rs":
+			set[controllerService] = true
+			set[egressService] = true
+		// The rest of lib/ touches all services.
 		case len(parts) >= 2 && parts[0] == "lib":
 			set["all services"] = true
 			// clients/ and magi/ touch nothing.

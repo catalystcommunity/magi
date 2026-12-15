@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
-use magi_release::api;
+use magi_release::{api, auth};
 use magi_release::config::TargetConfig;
 use magi_release::controller::{Cluster, Guard};
 use magi_release::render::{ObjRef, obj_ref};
@@ -282,6 +282,48 @@ async fn validation_and_authorization() {
     assert_eq!(s.call(&none, "list-targets", api::encode_list_targets_request(&api::ListTargetsRequest { name: None }).unwrap()).await.unwrap_err().0, 403);
     let h = reqwest::get(format!("{}/healthz", s.base)).await.unwrap();
     assert_eq!(h.status(), 200);
+}
+
+/// The tokens of the linkchain interop fixture through the HTTP transport.
+/// The service gets the JWKS from a server on loopback with its own fetch
+/// (`auth::Jwks`), and the server verifies with the clock of the host: the
+/// tokens other than `expired` are good until 2100.
+#[tokio::test]
+async fn linkchain_tokens_through_http() {
+    let f: Value = serde_json::from_str(include_str!("../../../lib/authn-rs/testdata/linkchain-tokens.json")).unwrap();
+    let jwks = f["jwks"].to_string();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/jwks/magi.json", l.local_addr().unwrap());
+    let app = axum::Router::new().route("/jwks/magi.json", axum::routing::get(move || async move { jwks }));
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let mut v = magi1_verifier();
+    let now = (magi_release::now_ms() / 1000) as i64;
+    let lc = auth::Linkchain::new(f["issuer"].as_str().unwrap(), &url, auth::Jwks::new().unwrap(), now).await.unwrap();
+    v.linkchain = Some(Arc::new(lc));
+    let dir = tempfile::tempdir().unwrap();
+    let store = magi_release::store::Store::open(dir.path()).unwrap();
+    let fake = Fake::with(&[("web", "web:1"), ("api", "api:1")]);
+    let s = start_auth(dir, store, fake.clone(), targets(), 5, 0, None, "unknown", v).await;
+    let tok = |n: &str| f["tokens"][n].as_str().unwrap().to_string();
+
+    // valid has release:operate.
+    let r = s.create(&tok("valid"), &[("web", "web:2")]).await.unwrap();
+    assert_eq!(r.owner, "user:019d0000-0000-7000-8000-000000000001@example.local");
+    assert_eq!(s.wait(&tok("valid"), &r.id, LONG).await.status, "succeeded");
+    assert_eq!(fake.image("web"), "web:2");
+    // no_scope has no scope: it cannot release, and it sees only its own
+    // records. It has the subject of valid, so the release is its own.
+    assert_eq!(s.create(&tok("no_scope"), &[("web", "web:3")]).await.unwrap_err().0, 403);
+    assert_eq!(s.get(&tok("no_scope"), &r.id).await.id, r.id);
+    let mine = s.create(&token("operator"), &[("api", "api:2")]).await.unwrap();
+    let e = s.call(&tok("no_scope"), "get", api::encode_get_release_request(&api::GetReleaseRequest { id: mine.id.clone() }).unwrap()).await.unwrap_err();
+    assert_eq!(e.0, 404);
+    assert_eq!(s.create(&tok("expired"), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "token expired"})));
+    for n in ["wrong_audience", "wrong_issuer", "other_key", "eddsa_release", "eddsa_wrong_audience"] {
+        assert_eq!(s.create(&tok(n), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "invalid token"})), "{n}");
+    }
+    // The magi1 tokens still work.
+    assert_eq!(s.get(&token("reader"), &r.id).await.owner, r.owner);
 }
 
 /// list-targets with a name gives the image that the target has now. A

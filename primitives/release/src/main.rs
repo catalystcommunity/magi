@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use magi_release::auth::Verifier;
+use magi_release::auth;
 use magi_release::cluster::{GuardSpec, KubeCluster, run_guard};
 use magi_release::config::{Settings, Targets};
 use magi_release::controller::{App, ClusterImages, Worker, is_terminal};
@@ -31,12 +31,16 @@ async fn run() -> anyhow::Result<()> {
         return run_guard(&cluster, &spec).await;
     }
     let cfg = Settings::from_args(&args)?;
-    let verifier = if cfg.auth_keys.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS is empty; every call is rejected");
-        None
-    } else {
-        Some(Verifier::load(&cfg.auth_keys)?)
-    };
+    // Only one of the two linkchain variables stops the start, also with no
+    // MAGI_AUTH_KEYS, as in lib/authn.
+    let linkchain = auth::linkchain_env()?;
+    if let Some((issuer, jwks)) = &linkchain {
+        tracing::info!(issuer, jwks, "linkchain tokens for the audience magi");
+    }
+    let verifier = auth::load_service(&cfg.auth_keys, linkchain, auth::Jwks::new, (magi_release::now_ms() / 1000) as i64).await?;
+    if verifier.is_none() {
+        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every call is rejected");
+    }
     // The targets file is read again at each use (a release can change
     // the ConfigMap release-targets).
     let targets = Arc::new(Targets::load(&cfg.targets)?);

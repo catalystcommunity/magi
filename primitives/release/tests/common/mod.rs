@@ -42,6 +42,18 @@ pub async fn start_with<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfi
 /// `start_with` on a store that the test made in `dir`, for example a store
 /// on a slow disk.
 pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
+    start_auth(dir, store, cluster, targets, timeout, stabilize, operator, image, magi1_verifier()).await
+}
+
+/// The verifier with the issuer key of the magi1 vector.
+pub fn magi1_verifier() -> Verifier {
+    let mut v = Verifier::default();
+    v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
+    v
+}
+
+/// `start_on` with the verifier `v`.
+pub async fn start_auth<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str, v: Verifier) -> Running {
     let store = Arc::new(store);
     let targets = Arc::new(magi_release::config::Targets::fixed(targets));
     let images = Arc::new(ClusterImages(cluster.clone()));
@@ -49,8 +61,6 @@ pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, 
     let w = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: Duration::from_secs(timeout), stabilize: Duration::from_secs(stabilize) };
     tokio::spawn(w.run(rx));
     let incidents = Arc::new(magi_release::watch::Incidents::open(None).unwrap());
-    let mut v = Verifier::default();
-    v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
     let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator, controller_image: image.into(), images: Some(images) }, verifier: Some(v) });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());

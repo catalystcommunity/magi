@@ -3,6 +3,7 @@
 /test-results/
 __pycache__/
 *.pyc
+/lib/authn-rs/target/
 /primitives/release/target/
 /primitives/egress/target/
 /primitives/egress/plugins/target/

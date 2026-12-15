@@ -17,7 +17,7 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use magi_egress::api;
-use magi_egress::auth::{KeyFile, Verifier};
+use magi_egress::auth::{self, KeyFile, Verifier};
 use magi_egress::ca::{self, Ca};
 use magi_egress::flow::Proxy;
 use magi_egress::magi::Magi;
@@ -313,14 +313,51 @@ impl World {
     }
 
     async fn rpc(&self, op: &str, token: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
-        let c = net::client(net::roots(None).unwrap()).unwrap();
-        let req = http::Request::post(format!("http://{}/rpc/EgressService/{op}", self.api_addr))
-            .header("authorization", format!("Bearer {token}"))
-            .body(Full::new(Bytes::from(body)))
-            .unwrap();
-        let r = c.request(req).await.unwrap();
-        let s = r.status().as_u16();
-        (s, r.into_body().collect().await.unwrap().to_bytes().to_vec())
+        rpc(self.api_addr, op, token, body).await
+    }
+}
+
+/// Calls operation `op` of the API at `addr`.
+async fn rpc(addr: std::net::SocketAddr, op: &str, token: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
+    let c = net::client(net::roots(None).unwrap()).unwrap();
+    let req = http::Request::post(format!("http://{addr}/rpc/EgressService/{op}"))
+        .header("authorization", format!("Bearer {token}"))
+        .body(Full::new(Bytes::from(body)))
+        .unwrap();
+    let r = c.request(req).await.unwrap();
+    let s = r.status().as_u16();
+    (s, r.into_body().collect().await.unwrap().to_bytes().to_vec())
+}
+
+/// The API with the tokens of the linkchain interop fixture. The proxy gets
+/// the JWKS from a server on loopback with its own client (`auth::Jwks`).
+/// The fixture tokens have no egress scope, so a good token gets 403, not
+/// 401.
+#[tokio::test]
+async fn api_verifies_linkchain_tokens() {
+    let f: serde_json::Value = serde_json::from_str(include_str!("../../../lib/authn-rs/testdata/linkchain-tokens.json")).unwrap();
+    let body = f["jwks"].to_string();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/jwks/magi.json", l.local_addr().unwrap());
+    let app = axum::Router::new().route("/jwks/magi.json", axum::routing::get(move || async move { body }));
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let jwks = auth::Jwks(net::client(net::roots(None).unwrap()).unwrap());
+    let lc = auth::Linkchain::new(f["issuer"].as_str().unwrap(), &url, jwks, (magi_egress::now_ms() / 1000) as i64).await.unwrap();
+    let v = Verifier { linkchain: Some(Arc::new(lc)), ..Verifier::default() };
+    let srv = Arc::new(server::Server { records: Arc::new(Records::new(10)), verifier: Some(v) });
+    let al = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = al.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(al, server::router(srv)).await.unwrap() });
+    let req = api::encode_list_flows_request(&api::ListFlowsRequest { environment: None, owner: None, limit: None }).unwrap();
+    let call = |n: &str| rpc(addr, "list-flows", f["tokens"][n].as_str().unwrap(), req.clone());
+    let message = |b: Vec<u8>| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["message"].as_str().unwrap().to_string();
+    let (s, b) = call("valid").await;
+    assert_eq!((s, message(b)), (403, "scope egress:read is required".to_string()));
+    let (s, b) = call("expired").await;
+    assert_eq!((s, message(b)), (401, "token expired".to_string()));
+    for n in ["wrong_audience", "wrong_issuer", "other_key", "eddsa_release", "eddsa_wrong_audience"] {
+        let (s, b) = call(n).await;
+        assert_eq!((s, message(b)), (401, "invalid token".to_string()), "{n}");
     }
 }
 

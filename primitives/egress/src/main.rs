@@ -3,7 +3,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use magi_egress::auth::Verifier;
+use magi_egress::auth;
 use magi_egress::ca::{self, Ca};
 use magi_egress::config::{Settings, flag};
 use magi_egress::flow::Proxy;
@@ -84,12 +84,17 @@ fn read_key(p: &Path) -> anyhow::Result<Vec<u8>> {
 
 async fn serve(cfg: Settings) -> anyhow::Result<()> {
     let policy = Policy::load(&cfg.policy)?;
-    let verifier = if cfg.auth_keys.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS is empty; every API call is rejected");
-        None
-    } else {
-        Some(Verifier::load(&cfg.auth_keys)?)
-    };
+    // Only one of the two linkchain variables stops the start, also with no
+    // MAGI_AUTH_KEYS, as in lib/authn.
+    let linkchain = auth::linkchain_env()?;
+    if let Some((issuer, jwks)) = &linkchain {
+        tracing::info!(issuer, jwks, "linkchain tokens for the audience magi");
+    }
+    let jwks = || Ok(auth::Jwks(net::client(net::roots(None)?)?));
+    let verifier = auth::load_service(&cfg.auth_keys, linkchain, jwks, (magi_egress::now_ms() / 1000) as i64).await?;
+    if verifier.is_none() {
+        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every API call is rejected");
+    }
     let upstream = net::client(net::roots(cfg.upstream_ca.as_deref())?)?;
     let magi = match (&cfg.magi_url, &cfg.magi_token) {
         (Some(u), Some(t)) => Some(Arc::new(Magi::new(u, t.clone(), net::client(net::roots(None)?)?))),

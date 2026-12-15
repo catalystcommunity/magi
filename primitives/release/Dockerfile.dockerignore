@@ -1,4 +1,6 @@
 *
+!lib/authn-rs/Cargo.toml
+!lib/authn-rs/src/**
 !primitives/release/Cargo.toml
 !primitives/release/Cargo.lock
 !primitives/release/src/**
