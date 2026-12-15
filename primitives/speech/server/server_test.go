@@ -349,7 +349,7 @@ func TestLinkchainToken(t *testing.T) {
 	client := func(tok string) *api.SpeechClient {
 		return api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(tok)))
 	}
-	v, err := client(sign(nil, "machine:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
+	v, err := client(sign(nil, "runner:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
 	if err != nil || len(v.Voices) != 2 {
 		t.Fatalf("linkchain token: %+v %v", v, err)
 	}
@@ -366,7 +366,7 @@ func TestLinkchainToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client(sign(other, "machine:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
+	_, err = client(sign(other, "runner:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
 	if rpc.CodeOf(err) != 401 {
 		t.Fatalf("token of another key: %v", err)
 	}
