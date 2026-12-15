@@ -2,12 +2,15 @@
 """Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
 of the release controller, the release target and the network policy of
 the egress proxy, the health port of each release target that the release
-controller must reach, and the credentials service."""
+controller must reach, the credentials service, and the render of a
+release."""
 import contextlib
 import importlib.util
 import io
 import json
 import os
+import sys
+import tempfile
 import unittest
 from collections import defaultdict
 
@@ -234,6 +237,136 @@ class LinkchainTest(unittest.TestCase):
         self.assertIn("magi", names)
         for name in names:
             self.assertFalse([k for k in env_of(objs, name) if k.startswith("MAGI_LINKCHAIN_")], name)
+
+
+class ReleaseRenderTest(unittest.TestCase):
+    """The release of a change renders the released commit with the values
+    of the installation (ConfigMap magi-render-values) and placeholder
+    images (--release)."""
+
+    def main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        old = sys.argv
+        sys.argv = ["render.py", *args]
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                render.main()
+        finally:
+            sys.argv = old
+        return json.loads(out.getvalue())
+
+    def test_the_values_are_in_a_configmap_that_magi_mounts(self):
+        v = {**VALUES, "GRANTS": "true"}
+        objs, _ = run(v)
+        cm = next(o for o in objs if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "magi-render-values")
+        text = cm["data"]["values.env"]
+        self.assertEqual(text.splitlines()[0], "ALLOWED_DOMAINS=example.local")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "values.env")
+            with open(path, "w") as f:
+                f.write(text)
+            self.assertEqual(render.load_env(path), v)
+        self.assertEqual(env_of(objs, "magi")["MAGI_RENDER_VALUES"], "/etc/magi/render/values.env")
+        magi = next(o for o in objs if o["kind"] == "Deployment" and o["metadata"]["name"] == "magi")
+        self.assertIn({"name": "magi-render-values", "configMap": {"name": "magi-render-values"}}, magi["spec"]["template"]["spec"]["volumes"])
+
+    def test_release_render_has_placeholder_images(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "values.env")
+            with open(path, "w") as f:
+                f.write("".join(f"{k}={v}\n" for k, v in {**VALUES, "GRANTS": "true"}.items()))
+            out = self.main("--release", "--values", path)
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.main("--release", "--images", path, "--values", path)
+        self.assertEqual(out["kind"], "List")
+        images = {}
+        for o in out["items"]:
+            if o["kind"] == "Deployment":
+                for c in o["spec"]["template"]["spec"]["containers"]:
+                    images[(o["metadata"]["name"], c["name"])] = c["image"]
+        self.assertEqual(images[("credentials", "credentials")], "magi-release-image/credentials")
+        self.assertEqual(images[("corndogs", "probe")], "magi-release-image/workflow")
+        self.assertTrue(all(i.startswith("magi-release-image/") for i in images.values()), images)
+        self.assertIn("credentials", targets_of(out["items"]))
+
+
+# The kinds that the release controller applies (primitives/release/src/render.rs, KINDS).
+RELEASE_KINDS = {"Deployment", "Service", "ConfigMap", "PersistentVolumeClaim", "NetworkPolicy", "HTTPRoute"}
+# The Deployments with a service account and its token, as the live
+# installation has them: the release refuses a new one.
+ACCOUNTS = {"execution": "execution", "release": "release"}
+FULL = {**VALUES, "EGRESS": "true", "EGRESS_SSH": "true", "EGRESS_RULES": "true", "MODEL_EGRESS": "true", "SEARCH": "true",
+        "SEARCH_IMAGE": "registry.example.local/searxng:1", "GRANTS": "true", "PUBLIC_ROUTE": "true", "WATCHES": "true",
+        "PERSONA_LOCAL_URL": "http://inference.example.local/v1", "DETECTOR_URL": "http://speech.example.local:8094"}
+
+
+class ReleaseGuardTest(unittest.TestCase):
+    """The release controller refuses a render that asks for more than the
+    installation gives (primitives/release/README.md, "Guards"). The render
+    of this commit must pass each guard, else no release can apply it."""
+
+    def renders(self):
+        for v in (VALUES, FULL):
+            objs, _ = run(v)
+            yield v, objs
+
+    def test_pods_have_no_privilege(self):
+        for v, objs in self.renders():
+            for d in (o for o in objs if o["kind"] == "Deployment"):
+                name, pod = d["metadata"]["name"], d["spec"]["template"]["spec"]
+                with self.subTest(values=len(v), deployment=name):
+                    for k in ("hostNetwork", "hostPID", "hostIPC"):
+                        self.assertFalse(pod.get(k), k)
+                    self.assertFalse([vol for vol in pod["volumes"] if "hostPath" in vol])
+                    for c in pod["containers"] + pod.get("initContainers", []):
+                        sc = c["securityContext"]
+                        self.assertFalse(sc.get("privileged"), c["name"])
+                        # Not set means true in Kubernetes: the guard needs false.
+                        self.assertIs(sc["allowPrivilegeEscalation"], False, c["name"])
+                        self.assertLessEqual(set(sc.get("capabilities", {}).get("add", [])), {"NET_BIND_SERVICE"})
+                        self.assertFalse([p for p in c.get("ports", []) if p.get("hostPort")], c["name"])
+
+    def test_only_the_known_accounts_mount_a_token(self):
+        for v, objs in self.renders():
+            for d in (o for o in objs if o["kind"] == "Deployment"):
+                name, pod = d["metadata"]["name"], d["spec"]["template"]["spec"]
+                with self.subTest(values=len(v), deployment=name):
+                    self.assertEqual(pod.get("serviceAccountName", "default"), ACCOUNTS.get(name, "default"))
+                    # Not set means true in Kubernetes: each other pod says false.
+                    self.assertIs(pod["automountServiceAccountToken"], name in ACCOUNTS)
+
+    def test_routes_go_to_services_of_the_render(self):
+        objs, _ = run(FULL)
+        services = {o["metadata"]["name"] for o in objs if o["kind"] == "Service"}
+        routes = [o for o in objs if o["kind"] == "HTTPRoute"]
+        self.assertEqual([r["metadata"]["name"] for r in routes], ["magi"])
+        spec = routes[0]["spec"]
+        self.assertEqual(spec["hostnames"], ["magi.example.local"])
+        self.assertEqual(spec["parentRefs"], [{"name": "gw", "namespace": "gw", "sectionName": "http"}])
+        for rule in spec["rules"]:
+            self.assertTrue(rule["backendRefs"], rule)
+            for b in rule["backendRefs"]:
+                self.assertIn(b["name"], services)
+                self.assertNotIn("namespace", b)
+        # Without PUBLIC_ROUTE there is no route: the release cannot add one.
+        objs, _ = run(VALUES)
+        self.assertFalse([o for o in objs if o["kind"] == "HTTPRoute"])
+
+    def test_the_release_applies_only_its_kinds(self):
+        for v, objs in self.renders():
+            self.assertLessEqual({o["kind"] for o in objs}, RELEASE_KINDS)
+            self.assertFalse([o for o in objs if o["kind"] == "Namespace"])
+
+    def test_the_namespace_is_in_base_with_pod_security(self):
+        text = render.base({**VALUES, "NAMESPACE": "magi-test"})
+        ns = json.loads(text.split("\n---\n")[0])
+        self.assertEqual(ns, {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "magi-test", "labels": {
+            "pod-security.kubernetes.io/enforce": "baseline",
+            "pod-security.kubernetes.io/warn": "restricted",
+            "pod-security.kubernetes.io/audit": "restricted"}}})
+        # The PostgreSQL cluster and the registry follow.
+        self.assertIn("kind: Cluster", text)
+        self.assertIn("namespace: magi-test", text)
 
 
 if __name__ == "__main__":

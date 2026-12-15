@@ -5,12 +5,14 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use k8s_openapi::api::apps::v1::{Deployment, ReplicaSet};
-use k8s_openapi::api::core::v1::Pod;
-use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
+use k8s_openapi::api::core::v1::{Pod, Secret};
+use kube::api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, LogParams, Patch, PatchParams, PostParams};
+use serde_json::Value;
 use tokio::time::{Instant, sleep};
 
 use crate::config::TargetConfig;
 use crate::controller::{Cluster, Guard};
+use crate::render::{FIELD_MANAGER, ObjRef, obj_ref, plural};
 
 pub const ANN_ID: &str = "magi.release/id";
 pub const ANN_PREVIOUS: &str = "magi.release/previous-image";
@@ -71,6 +73,14 @@ impl KubeCluster {
 
     fn deployments(&self, ns: &str) -> Api<Deployment> {
         Api::namespaced(self.client.clone(), ns)
+    }
+
+    /// The API of a kind of `render::KINDS`.
+    fn objects(&self, api_version: &str, kind: &str, ns: &str) -> anyhow::Result<Api<DynamicObject>> {
+        let p = plural(api_version, kind).ok_or_else(|| anyhow!("a release does not apply the kind {api_version} {kind}"))?;
+        let (group, version) = api_version.split_once('/').unwrap_or(("", api_version));
+        let ar = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(group, version, kind), p);
+        Ok(Api::namespaced_with(self.client.clone(), ns, &ar))
     }
 
     /// The ReplicaSet of the current Deployment revision and its pods.
@@ -254,7 +264,7 @@ impl Cluster for KubeCluster {
             "spec": {"template": {"spec": {"containers": [{"name": t.container, "image": image}]}}},
         });
         self.deployments(&t.namespace)
-            .patch(&t.deployment, &PatchParams { field_manager: Some("magi-release".into()), ..Default::default() }, &Patch::Strategic(&patch))
+            .patch(&t.deployment, &PatchParams { field_manager: Some(FIELD_MANAGER.into()), ..Default::default() }, &Patch::Strategic(&patch))
             .await?;
         Ok(())
     }
@@ -355,6 +365,33 @@ impl Cluster for KubeCluster {
             pods.delete(&name, &DeleteParams::background()).await.with_context(|| format!("delete guard pod {name}"))?;
         }
         Ok(())
+    }
+
+    async fn get_object(&self, r: &ObjRef) -> anyhow::Result<Option<Value>> {
+        let o = self.objects(&r.api_version, &r.kind, &r.namespace)?.get_opt(&r.name).await?;
+        Ok(o.map(serde_json::to_value).transpose()?)
+    }
+
+    /// Server-side apply with force: the objects of a manual render belong
+    /// to the field manager of kubectl, and the release takes the fields
+    /// of the render over. The fields of other managers stay.
+    async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
+        let r = obj_ref(obj);
+        self.objects(&r.api_version, &r.kind, &r.namespace)?
+            .patch(&r.name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(obj)).await?;
+        Ok(())
+    }
+
+    /// Only the metadata: the controller does not read the values of a
+    /// Secret.
+    async fn secret_exists(&self, namespace: &str, name: &str) -> anyhow::Result<bool> {
+        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), namespace);
+        Ok(secrets.get_metadata_opt(name).await?.is_some())
+    }
+
+    async fn list_objects(&self, api_version: &str, kind: &str, namespace: &str, selector: &str) -> anyhow::Result<Vec<Value>> {
+        let items = self.objects(api_version, kind, namespace)?.list(&ListParams::default().labels(selector)).await?.items;
+        items.into_iter().map(|o| serde_json::to_value(o).map_err(Into::into)).collect()
     }
 
     async fn verify(&self, t: &TargetConfig, window: Duration) -> anyhow::Result<()> {
@@ -524,15 +561,16 @@ mod tests {
                 id: "rel_self".into(), owner: "service:magi".into(), status: "rolling".into(), reason: None,
                 items: vec![ReleaseItem { target: "release".into(), image: "release:2".into(), previous_image: "release:1".into(),
                     status: ROLLING_ITSELF.into(), message: None }],
-                created_ms: 1, updated_ms: 1,
+                created_ms: 1, updated_ms: 1, applied: None, not_rendered: None,
             },
             rollback_of: None,
+            manifests: None, targets: None,
         }).unwrap();
         store
     }
 
     fn worker(store: Arc<Store>, cluster: KubeCluster) -> Worker<KubeCluster> {
-        Worker { store, targets: Arc::new(HashMap::from([("release".to_string(), me())])), cluster,
+        Worker { store, targets: Arc::new(crate::config::Targets::fixed(vec![me()])), cluster,
             timeout: Duration::from_secs(20), stabilize: Duration::ZERO }
     }
 

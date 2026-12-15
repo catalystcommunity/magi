@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -232,5 +234,56 @@ func TestReleaseRefusesAnUnapprovedBuild(t *testing.T) {
 	res, err := sys.release(ctx, a, func(string) {})
 	if err != nil || res.Outcome != "build-failed" || !strings.Contains(res.Outputs["release.output"], "the build of conversation") || rel.created != nil {
 		t.Fatalf("an unapproved service build: %+v, %v, %+v", res, err, rel.created)
+	}
+}
+
+// The merge and rebuild steps of a runner with magi:publish get the values
+// file of the installation (RenderValuesVar): the runner renders the
+// released commit with it. A runner with no magi:publish, and the other
+// steps, do not get it. With no file, the claim goes on with no values.
+func TestRenderValuesGoOnlyToAReleaseBuild(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ws := &rpc.Server{Verifier: ver, Log: log}
+	ws.Register("WorkflowService", workflowapi.WorkflowServiceOps(&approvalWorkflow{}))
+	wh := httptest.NewServer(rpc.Mux(ws, nil))
+	t.Cleanup(wh.Close)
+	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
+	values := filepath.Join(t.TempDir(), "values.env")
+	os.WriteFile(values, []byte("NAMESPACE=magi\nGRANTS=true\n"), 0o600)
+	sys := New(Config{Workflow: wh.URL, ServiceToken: svcTok, Runner: "pi", RenderValues: values}, nil, log)
+	srv := &rpc.Server{Verifier: ver, Log: log}
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	client := func(name string, scopes ...string) *magiapi.RunnerClient {
+		tok, _ := iss.Issue(authn.Principal{Subject: "runner:" + name, Kind: authn.KindService, Scopes: scopes}, time.Hour)
+		return magiapi.NewRunnerClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))
+	}
+	claim := func(c *magiapi.RunnerClient, queue string) map[string]string {
+		t.Helper()
+		res, err := c.Claim(context.Background(), magiapi.RunnerClaimRequest{Queue: queue, WaitMs: ptr(uint64(0))})
+		if err != nil || res.Assignment == nil {
+			t.Fatalf("claim %s: %+v, %v", queue, res, err)
+		}
+		return res.Assignment.Vars
+	}
+	pi, studio := client("pi", ScopeRunner), client("studio", ScopeRunner, ScopePublish)
+	for _, s := range []string{"merge", "rebuild"} {
+		if got := claim(studio, "runner.studio."+s)[RenderValuesVar]; got != "NAMESPACE=magi\nGRANTS=true\n" {
+			t.Fatalf("%s of a runner with magi:publish: values %q", s, got)
+		}
+		if got, ok := claim(pi, "runner.pi."+s)[RenderValuesVar]; ok {
+			t.Fatalf("%s of a runner with no magi:publish: values %q", s, got)
+		}
+	}
+	if _, ok := claim(studio, "runner.studio.pr-check")[RenderValuesVar]; ok {
+		t.Fatal("a pr-check step got the values")
+	}
+	os.Remove(values)
+	if vars := claim(studio, "runner.studio.merge"); vars[RenderValuesVar] != "" || vars["persona"] != Engineering {
+		t.Fatalf("with no values file: %v", vars)
 	}
 }

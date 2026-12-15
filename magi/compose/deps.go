@@ -13,6 +13,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	credentialsapi "github.com/catalystcommunity/magi/primitives/credentials/api"
 	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -86,6 +87,21 @@ func (s *System) CheckDeps(ctx context.Context) []DepCheck {
 			_, err := s.Speech.ListVoices(ctx, speechapi.ListVoicesRequest{})
 			return err
 		}},
+	}
+	// The credentials service keeps the Longhouse sessions of people
+	// (MAGI_CREDENTIALS_URL, with GRANTS). The service refuses a list of a
+	// service caller with no owner ("owner is required"), so the check names
+	// the persona of Magi: no person, no values, and a real query of the
+	// database with credentials:read.
+	if s.Credentials != nil {
+		checks = append(checks, struct {
+			name string
+			call func(context.Context) error
+		}{"credentials", func(ctx context.Context) error {
+			owner := Persona
+			_, err := s.Credentials.ListCredentials(ctx, credentialsapi.ListCredentialsRequest{Owner: &owner})
+			return err
+		}})
 	}
 	limits := map[string]time.Duration{}
 	// The egress proxy is a server of Magi: the model calls with

@@ -31,19 +31,22 @@ type ReleaseItem struct {
 
 // Release represents a structured data type
 type Release struct {
-	Id        string        `json:"id" yaml:"id"`
-	Owner     string        `json:"owner" yaml:"owner"`
-	Status    string        `json:"status" yaml:"status"`
-	Reason    *string       `json:"reason,omitempty" yaml:"reason,omitempty"`
-	Items     []ReleaseItem `json:"items" yaml:"items"`
-	CreatedMs uint64        `json:"created_ms" yaml:"created_ms"`
-	UpdatedMs uint64        `json:"updated_ms" yaml:"updated_ms"`
+	Id          string        `json:"id" yaml:"id"`
+	Owner       string        `json:"owner" yaml:"owner"`
+	Status      string        `json:"status" yaml:"status"`
+	Reason      *string       `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Items       []ReleaseItem `json:"items" yaml:"items"`
+	CreatedMs   uint64        `json:"created_ms" yaml:"created_ms"`
+	UpdatedMs   uint64        `json:"updated_ms" yaml:"updated_ms"`
+	Applied     []string      `json:"applied,omitempty" yaml:"applied,omitempty"`
+	NotRendered []string      `json:"not_rendered,omitempty" yaml:"not_rendered,omitempty"`
 }
 
 // CreateReleaseRequest represents a structured data type
 type CreateReleaseRequest struct {
-	Images []TargetImage `json:"images" yaml:"images"`
-	Reason *string       `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Images    []TargetImage `json:"images" yaml:"images"`
+	Reason    *string       `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Manifests *string       `json:"manifests,omitempty" yaml:"manifests,omitempty"`
 }
 
 // GetReleaseRequest represents a structured data type

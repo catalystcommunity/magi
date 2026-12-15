@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -157,9 +158,39 @@ func (r *Runners) Claim(ctx context.Context, req magiapi.RunnerClaimRequest) (ma
 			return magiapi.RunnerClaimResponse{}, err
 		}
 	}
+	if (a.Step == "merge" || a.Step == "rebuild") && approved(ctx) {
+		vars = r.S.withRenderValues(vars)
+	}
 	return magiapi.RunnerClaimResponse{Assignment: &magiapi.RunnerAssignment{
 		Run: a.Run, Step: a.Step, Attempt: a.Attempt, Claim: a.Claim, Owner: a.Owner, Vars: vars,
 	}}, nil
+}
+
+// RenderValuesVar is the variable of a merge or rebuild step of a runner
+// that builds releases: the values file of the installation (Config
+// RenderValues). The runner renders the released commit with it
+// (RenderScript). Magi adds it to the claim only, so that the run
+// variables do not keep it.
+const RenderValuesVar = "render.values"
+
+// withRenderValues gives vars with RenderValuesVar. With no values file,
+// or a file that Magi cannot read, the runner gets no values: then the
+// release rolls out images only, as before, and the log tells why.
+func (s *System) withRenderValues(vars map[string]string) map[string]string {
+	if s.Cfg.RenderValues == "" {
+		return vars
+	}
+	b, err := os.ReadFile(s.Cfg.RenderValues)
+	if err != nil {
+		s.Log.Warn("render values: a release does not apply the render of its commit", "err", err)
+		return vars
+	}
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[RenderValuesVar] = string(b)
+	return out
 }
 
 // roundCost gives the vars of a work round of a code change under the cost

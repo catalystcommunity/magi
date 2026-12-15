@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	credentialsapi "github.com/catalystcommunity/magi/primitives/credentials/api"
 	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -279,4 +281,88 @@ func TestCheckDepsEgressRetriesARefusedDial(t *testing.T) {
 	if took := time.Since(start); took > depTimeout+time.Second {
 		t.Fatalf("egress away: the check took %v, want at most about %v", took, depTimeout)
 	}
+}
+
+// The dependency checks list the credentials service like the other
+// services when Magi uses it (MAGI_CREDENTIALS_URL). An answer that this
+// build cannot decode fails the check, and the handler names it.
+func TestCheckDepsChecksCredentials(t *testing.T) {
+	fake := &fakeCredentials{rows: map[credentialsapi.CredentialRef]credentialsapi.Credential{}}
+	sys, _ := depsEnvWith(t, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"CredentialsService": credentialsapi.CredentialsServiceOps(fake),
+	})
+	got := checksByName(sys.CheckDeps(context.Background()))
+	c, ok := got["credentials"]
+	if !ok || c.Err != nil {
+		t.Fatalf("credentials: checked %v, err %v (checks %v)", ok, c.Err, got)
+	}
+	if len(got) != 9 {
+		t.Fatalf("checks: %v", got)
+	}
+	if !slices.Equal(fake.calls, []string{"list"}) {
+		t.Fatalf("credentials calls: %v", fake.calls)
+	}
+
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/cbor")
+		w.Write([]byte{0xa0})
+	}))
+	defer old.Close()
+	sys.Credentials = credentialsapi.NewCredentialsClient(rpc.NewClient(old.URL, nil))
+	c = checksByName(sys.CheckDeps(context.Background()))["credentials"]
+	if c.Err == nil || !strings.Contains(c.Err.Error(), "missing") {
+		t.Fatalf("credentials: want a decode error for a missing field, got %v", c.Err)
+	}
+	rec := httptest.NewRecorder()
+	sys.DepsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz/deps", nil))
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "credentials fail") {
+		t.Fatalf("handler: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// The credentials service refuses a list of a service caller with no owner
+// (rpc 400 "owner is required"). The check names an owner, so it passes as
+// service:magi, and /healthz/deps (the health path and the preflight of a
+// release of Magi) answers 200.
+func TestCheckDepsCredentialsNamesOwner(t *testing.T) {
+	fake := &fakeCredentials{rows: map[credentialsapi.CredentialRef]credentialsapi.Credential{}}
+	sys, _ := depsEnvWith(t, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"CredentialsService": credentialsapi.CredentialsServiceOps(fake),
+	})
+	// The fake has the owner rule of the real service: a list with no owner
+	// as service:magi fails for that reason.
+	_, err := sys.Credentials.ListCredentials(sys.AsService(context.Background()), credentialsapi.ListCredentialsRequest{})
+	if err == nil || !strings.Contains(err.Error(), "owner is required") {
+		t.Fatalf("list with no owner: want owner is required, got %v", err)
+	}
+	if c := checksByName(sys.CheckDeps(context.Background()))["credentials"]; c.Err != nil {
+		t.Fatalf("credentials check: %v", c.Err)
+	}
+	rec := httptest.NewRecorder()
+	sys.DepsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz/deps", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "credentials ok") {
+		t.Fatalf("handler: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// depsEnvWith is depsEnv with more services and a release controller that
+// answers.
+func depsEnvWith(t *testing.T, more map[string]map[string]func(context.Context, []byte) ([]byte, error)) (*System, *countRelease) {
+	t.Helper()
+	rel := &countRelease{}
+	services := map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ArtifactService":     artifactsapi.ArtifactServiceOps(depArtifacts{}),
+		"ConversationService": conversationapi.ConversationServiceOps(&noticeConv{}),
+		"ExecutionService":    executionapi.ExecutionServiceOps(depExecution{}),
+		"KnowledgeService":    knowledgeapi.KnowledgeServiceOps(&depKnowledge{}),
+		"SourceService":       sourceapi.SourceServiceOps(depSource{}),
+		"SpeechService":       speechapi.SpeechServiceOps(depSpeech{}),
+		"WorkflowService":     workflowapi.WorkflowServiceOps(&depWorkflow{}),
+		"ReleaseService":      releaseapi.ReleaseServiceOps(rel),
+	}
+	for k, v := range more {
+		services[k] = v
+	}
+	sys, _, _ := adminEnv(t, Config{}, services)
+	return sys, rel
 }

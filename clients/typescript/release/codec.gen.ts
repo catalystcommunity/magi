@@ -561,8 +561,10 @@ export function toReleaseCborValue(v: Release): CborValue {
   csilMap.set("owner", v.owner);
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
   csilMap.set("status", v.status);
+  if (v.applied !== undefined) csilMap.set("applied", v.applied);
   csilMap.set("created_ms", v.createdMs);
   csilMap.set("updated_ms", v.updatedMs);
+  if (v.notRendered !== undefined) csilMap.set("not_rendered", v.notRendered);
   return csilMap;
 }
 
@@ -575,6 +577,8 @@ export function fromReleaseCborValue(value: CborValue): Release {
     items: asArray(requireKey(value, "items")).map((csilE) => fromReleaseItemCborValue(csilE)),
     createdMs: asNumber(requireKey(value, "created_ms")),
     updatedMs: asNumber(requireKey(value, "updated_ms")),
+    applied: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "applied")),
+    notRendered: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "not_rendered")),
   };
 }
 
@@ -590,6 +594,7 @@ export function toCreateReleaseRequestCborValue(v: CreateReleaseRequest): CborVa
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("images", v.images.map((csilE): CborValue => toTargetImageCborValue(csilE)));
   if (v.reason !== undefined) csilMap.set("reason", v.reason);
+  if (v.manifests !== undefined) csilMap.set("manifests", v.manifests);
   return csilMap;
 }
 
@@ -597,6 +602,7 @@ export function fromCreateReleaseRequestCborValue(value: CborValue): CreateRelea
   return {
     images: asArray(requireKey(value, "images")).map((csilE) => fromTargetImageCborValue(csilE)),
     reason: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "reason")),
+    manifests: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "manifests")),
   };
 }
 

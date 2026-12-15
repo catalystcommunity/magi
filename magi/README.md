@@ -179,6 +179,20 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   (execution, source) is named in a message: a person deploys it. When the
   release keeps a newer release of Magi, the message names the services
   of the change too.
+- A runner with `magi:publish` also renders the deploy manifests of the
+  released commit (`compose.RenderScript`: `deploy/render.py --release`).
+  Magi gives the values of the installation (`MAGI_RENDER_VALUES`, the
+  ConfigMap `magi-render-values`) to the merge and rebuild steps of that
+  runner only. The runner uploads the render (`build.render`). With a
+  render, the services of the release are the services of the change that
+  have a target in the ConfigMap `release-targets` of the render, not the
+  targets of the running controller. Thus a change that adds a primitive
+  releases its image. Magi gives the render to the controller, which
+  applies the new and changed objects before the images
+  (`primitives/release/README.md`, "Render"). The step tells the person
+  the objects that the release applied and the objects that the render no
+  longer has (`release.applied`, `release.not_rendered`). With no render
+  (no values, an older runner), the release uses the live targets.
 - For each service that the release leaves out, the step also sends a
   health event to the system feed of each admin (record 0025). Its
   urgency is `normal`, not a page. Its title is "Deploy by hand:" and the
@@ -232,6 +246,10 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   `primitives/release/deploy/rbac.yaml`, the release step tells the
   person: "The Role of the release controller changed: apply
   primitives/release/deploy/rbac.yaml". The image still rolls out.
+- `/healthz/deps` and the preflight call each service that Magi uses:
+  workflow, conversation, knowledge, artifacts, execution, source, speech,
+  and, when Magi uses them, egress, credentials (`list-credentials`), and
+  the release controller.
 - A release can fail for a cause outside the change, for example a
   release controller that does not answer. The approved change is not
   lost (`compose/retry.go`):

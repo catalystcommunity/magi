@@ -1,9 +1,8 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use magi_release::auth::Verifier;
 use magi_release::cluster::{GuardSpec, KubeCluster, run_guard};
-use magi_release::config::{Settings, load_targets};
+use magi_release::config::{Settings, Targets};
 use magi_release::controller::{App, ClusterImages, Worker, is_terminal};
 use magi_release::watch::{Blocking, Incidents, KubeWorkloads, Operator, Watch};
 use magi_release::server::{Server, router};
@@ -38,14 +37,15 @@ async fn run() -> anyhow::Result<()> {
     } else {
         Some(Verifier::load(&cfg.auth_keys)?)
     };
-    let targets: HashMap<_, _> = load_targets(&cfg.targets)?.into_iter().map(|t| (t.name.clone(), t)).collect();
-    let targets = Arc::new(targets);
+    // The targets file is read again at each use (a release can change
+    // the ConfigMap release-targets).
+    let targets = Arc::new(Targets::load(&cfg.targets)?);
     let store = Arc::new(Store::open(&cfg.data)?);
     let mut cluster = KubeCluster::connect(cfg.kube_context.clone(), cfg.health_via_proxy).await?;
     cluster.pod_name = cfg.pod_name.clone();
     // The log and health-status tell which version runs, also during a
     // rollout of the controller itself.
-    let controller_image = cluster.running_image(targets.values().find(|t| t.controller)).await;
+    let controller_image = cluster.running_image(targets.get().values().find(|t| t.controller)).await;
     let incidents = Arc::new(Incidents::open(Some(&cfg.data))?);
     let mut operator: Option<Arc<dyn Operator>> = None;
     let watch = cfg.watch_namespace.clone().map(|namespace| {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -110,6 +111,11 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		return s.waitRelease(ctx, a, rel.Id, note)
 	}
 	var body []byte
+	// The render of the released commit: its release targets give the
+	// image list, and the release controller applies its objects. Only a
+	// runner build has it.
+	var manifests string
+	var rendered map[string]bool
 	if a.Vars["runner"] != "" {
 		// The runner built magi-server from the merged change and uploaded it.
 		d := a.Vars["build.binary"]
@@ -145,6 +151,15 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 			return Result{Outcome: "skipped", Outputs: out}, nil
 		}
 		body = got.Body
+		var refused string
+		if manifests, rendered, refused, err = s.releaseRender(ctx, a); err != nil {
+			return Result{}, err
+		} else if refused != "" {
+			msg := "I did not release this change: " + refused + " Nothing was released or published."
+			s.report(ctx, a, "normal", "Release failed", msg)
+			return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed",
+				"release.cause": "Magi did not release the change: " + refused}}, nil
+		}
 	} else {
 		envID, workdir := a.Vars["environment"], a.Vars["workdir"]
 		note("Building magi-server from the merged change.")
@@ -167,7 +182,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	// The services that the change touches and that the runner built go
 	// first: Magi is their client, and the preflight of Magi runs against
 	// them (primitives/release: "List a server before its clients").
-	images, refused, err := s.serviceImages(ctx, rc, a, tag, note)
+	images, refused, err := s.serviceImages(ctx, rc, a, tag, rendered, note)
 	if err != nil {
 		return Result{}, err
 	}
@@ -184,7 +199,11 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 	image := fmt.Sprintf("%s/magi/magi:%s@%s", rc.PullRegistry, tag, digest)
 	images = append(images, releaseapi.TargetImage{Target: rc.Target, Image: image})
 	note("Releasing " + image)
-	rel, err = s.Release.Create(ctx, releaseapi.CreateReleaseRequest{Images: images, Reason: ptr(reason)})
+	req := releaseapi.CreateReleaseRequest{Images: images, Reason: ptr(reason)}
+	if manifests != "" {
+		req.Manifests = ptr(manifests)
+	}
+	rel, err = s.Release.Create(ctx, req)
 	if err != nil {
 		return Result{}, fmt.Errorf("create release: %w", err)
 	}
@@ -252,6 +271,83 @@ func concreteServices(names []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// renderedServices are the services of the change that the release must
+// roll out with Magi when the release has the render of its commit: each
+// one with a target in the ConfigMap release-targets of the render
+// (rendered). The render of the released commit knows a primitive that the
+// change adds; autoServices of the running Magi and the live targets do not
+// (run_2VIh). Magi itself has its own item. A change of the plugins of the
+// egress proxy leaves egress to a person (egressPluginInputs).
+func renderedServices(vars map[string]string, rendered map[string]bool, self string) []string {
+	var out []string
+	for _, n := range concreteServices(ChangedServices(vars)) {
+		if rendered[n] && n != self && (n != egressService || !egressPluginsChanged(vars)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// releaseRender gives the render of the released commit (the run variable
+// build.render, from RenderScript on the runner) and the names of its
+// release targets. A build with no render gives "" and nil: then the
+// release rolls out images only, with the live targets. refused tells why
+// the release must not start.
+func (s *System) releaseRender(ctx context.Context, a workflowapi.Assignment) (manifests string, targets map[string]bool, refused string, err error) {
+	d := a.Vars["build.render"]
+	if d == "" {
+		return "", nil, "", nil
+	}
+	got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
+	if err != nil {
+		return "", nil, "", fmt.Errorf("read the render %s: %w", d, err)
+	}
+	if why := unapprovedBuild(got.Artifact); why != "" {
+		return "", nil, "the render of the deploy manifests " + why, nil
+	}
+	targets, err = renderTargets(got.Body)
+	if err != nil {
+		return "", nil, "the render of the deploy manifests (" + d + ") " + err.Error() + ".", nil
+	}
+	return string(got.Body), targets, "", nil
+}
+
+// renderTargets gives the names of the targets of the ConfigMap
+// release-targets of a render (deploy/render.py).
+func renderTargets(b []byte) (map[string]bool, error) {
+	var list struct {
+		Items []struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		return nil, fmt.Errorf("is not a JSON List: %v", err)
+	}
+	for _, o := range list.Items {
+		if o.Kind != "ConfigMap" || o.Metadata.Name != "release-targets" {
+			continue
+		}
+		var ts struct {
+			Targets []struct {
+				Name string `json:"name"`
+			} `json:"targets"`
+		}
+		if err := json.Unmarshal([]byte(o.Data["targets.json"]), &ts); err != nil {
+			return nil, fmt.Errorf("has a ConfigMap release-targets with no valid targets.json: %v", err)
+		}
+		out := map[string]bool{}
+		for _, t := range ts.Targets {
+			out[t.Name] = true
+		}
+		return out, nil
+	}
+	return nil, errors.New("has no ConfigMap release-targets")
 }
 
 // requiredServices are the services of the change that the release must
@@ -390,6 +486,22 @@ for n in $names; do
 done`, shellQuote(work), strings.Join(list, " "), muslTarget, RustTargetCheck(rustTarget(muslTarget)))
 }
 
+// RenderScript renders the deploy manifests of the repository in the
+// working directory into <work>/out/render.json, with the values file
+// <work>/render-values.env and the placeholder images of `render.py
+// --release`, and prints RENDERED. It removes the values file. A tree with
+// no render.py, or with a render.py that has no --release, prints nothing:
+// then the release rolls out images only.
+func RenderScript(work string) string {
+	return fmt.Sprintf(`set -e
+work=%[1]s
+trap 'rm -f "$work/render-values.env"' EXIT
+[ -f deploy/render.py ] && grep -q -- '"--release"' deploy/render.py || exit 0
+mkdir -p "$work/out"
+python3 deploy/render.py --release --values "$work/render-values.env" > "$work/out/render.json"
+echo RENDERED`, shellQuote(work))
+}
+
 // rustTarget is the target name of RustTargets.
 func rustTarget(name string) RustTarget {
 	for _, t := range RustTargets {
@@ -418,8 +530,9 @@ func IsCommit(s string) bool {
 // serviceImages pushes an image of each service that the runner built
 // from the change (the run variables build.services and
 // build.service.<name>) and that the release controller has a target for.
-// A service with no target is not released: the notice after the release
-// names it.
+// The targets are those of the render of the released commit (rendered),
+// else the live targets of the controller. A service with no target is not
+// released: the notice after the release names it.
 //
 // The release controller sorts its own item last (primitives/release,
 // "The release of the controller itself").
@@ -433,18 +546,24 @@ func IsCommit(s string) bool {
 // release names it (leftOutEvent). The builds of cargo (the release
 // controller, the egress proxy) must be static binaries (staticBinary).
 // refused tells why the release must not start; nothing was pushed then.
-func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
+func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, rendered map[string]bool, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
 	names := requiredServices(a.Vars)
+	if rendered != nil {
+		names = renderedServices(a.Vars, rendered, rc.Target)
+	}
 	if len(names) == 0 {
 		return nil, "", nil
 	}
-	ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{})
-	if err != nil {
-		return nil, "", fmt.Errorf("release targets: %w", err)
-	}
-	known := map[string]bool{}
-	for _, t := range ts.Targets {
-		known[t.Name] = true
+	known := rendered
+	if known == nil {
+		ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{})
+		if err != nil {
+			return nil, "", fmt.Errorf("release targets: %w", err)
+		}
+		known = map[string]bool{}
+		for _, t := range ts.Targets {
+			known[t.Name] = true
+		}
 	}
 	var egressFrom string
 	if slices.Contains(names, egressService) {
@@ -752,6 +871,9 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 			return s.releaseUnknown(ctx, a, id, note), nil
 		}
 		out := map[string]string{"release.id": id, "release.status": rel.Status}
+		if isTerminalRelease(rel.Status) {
+			s.renderNotes(ctx, a, rel, out, note)
+		}
 		switch rel.Status {
 		case "succeeded":
 			s.report(ctx, a, "low", "Released", fmt.Sprintf("Release %s succeeded. The new version is running.", id))
@@ -784,6 +906,29 @@ func (s *System) waitRelease(ctx context.Context, a workflowapi.Assignment, id s
 			return Result{}, ctx.Err()
 		case <-time.After(releasePoll):
 		}
+	}
+}
+
+// isTerminalRelease tells if a release is at its end.
+func isTerminalRelease(status string) bool {
+	return status == "succeeded" || status == "rolled-back" || status == "failed"
+}
+
+// renderNotes tells the person which rendered objects the release applied
+// (a new Deployment, a new env, a new target) and which objects the render
+// no longer has. A release does not delete objects: a person deletes them.
+func (s *System) renderNotes(ctx context.Context, a workflowapi.Assignment, rel releaseapi.Release, out map[string]string, note func(string)) {
+	if len(rel.Applied) > 0 {
+		list := strings.Join(rel.Applied, ", ")
+		out["release.applied"] = list
+		note("Applied the render of the change: " + list + ".")
+		s.post(ctx, a, fmt.Sprintf("Release %s applied the deploy manifests of the change before the images: %s.", rel.Id, list))
+	}
+	if len(rel.NotRendered) > 0 {
+		list := strings.Join(rel.NotRendered, ", ")
+		out["release.not_rendered"] = list
+		note("Not in the render: " + list + ".")
+		s.post(ctx, a, fmt.Sprintf("The installation has objects that the render of the change no longer has: %s. A release does not delete objects: delete them by hand when nothing uses them.", list))
 	}
 }
 

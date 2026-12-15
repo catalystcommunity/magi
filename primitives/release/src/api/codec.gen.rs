@@ -634,7 +634,7 @@ pub fn decode_release_item(csil_data: &[u8]) -> Result<ReleaseItem, CsilCborErro
 
 /// Build the canonical CBOR value tree for a Release.
 fn csil_enc_release(csil_v: &Release) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(7);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(9);
     csil_entries.push((cbor_text("id"), cbor_text(&csil_v.id)));
     csil_entries.push((
         cbor_text("items"),
@@ -645,8 +645,20 @@ fn csil_enc_release(csil_v: &Release) -> Result<CsilCborValue, CsilCborError> {
         csil_entries.push((cbor_text("reason"), cbor_text(csil_inner)));
     }
     csil_entries.push((cbor_text("status"), cbor_text(&csil_v.status)));
+    if let Some(csil_inner) = &csil_v.applied {
+        csil_entries.push((
+            cbor_text("applied"),
+            cbor_enc_array(csil_inner, |csil_elem| Ok(cbor_text(csil_elem)))?,
+        ));
+    }
     csil_entries.push((cbor_text("created_ms"), cbor_uint(csil_v.created_ms)));
     csil_entries.push((cbor_text("updated_ms"), cbor_uint(csil_v.updated_ms)));
+    if let Some(csil_inner) = &csil_v.not_rendered {
+        csil_entries.push((
+            cbor_text("not_rendered"),
+            cbor_enc_array(csil_inner, |csil_elem| Ok(cbor_text(csil_elem)))?,
+        ));
+    }
     Ok(CsilCborValue::Map(csil_entries))
 }
 
@@ -689,6 +701,20 @@ fn csil_dec_release(csil_root: &CsilCborValue) -> Result<Release, CsilCborError>
         let csil_decode = cbor_as_u64;
         csil_decode(csil_field)?
     };
+    let applied = match cbor_map_get(csil_root, "applied") {
+        Some(csil_field) => {
+            let csil_decode = |csil_v| cbor_dec_array(csil_v, cbor_as_text);
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
+    let not_rendered = match cbor_map_get(csil_root, "not_rendered") {
+        Some(csil_field) => {
+            let csil_decode = |csil_v| cbor_dec_array(csil_v, cbor_as_text);
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
     Ok(Release {
         id,
         owner,
@@ -697,6 +723,8 @@ fn csil_dec_release(csil_root: &CsilCborValue) -> Result<Release, CsilCborError>
         items,
         created_ms,
         updated_ms,
+        applied,
+        not_rendered,
     })
 }
 
@@ -716,13 +744,16 @@ pub fn decode_release(csil_data: &[u8]) -> Result<Release, CsilCborError> {
 fn csil_enc_create_release_request(
     csil_v: &CreateReleaseRequest,
 ) -> Result<CsilCborValue, CsilCborError> {
-    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(2);
+    let mut csil_entries: Vec<(CsilCborValue, CsilCborValue)> = Vec::with_capacity(3);
     csil_entries.push((
         cbor_text("images"),
         cbor_enc_array(&csil_v.images, csil_enc_target_image)?,
     ));
     if let Some(csil_inner) = &csil_v.reason {
         csil_entries.push((cbor_text("reason"), cbor_text(csil_inner)));
+    }
+    if let Some(csil_inner) = &csil_v.manifests {
+        csil_entries.push((cbor_text("manifests"), cbor_text(csil_inner)));
     }
     Ok(CsilCborValue::Map(csil_entries))
 }
@@ -743,7 +774,18 @@ fn csil_dec_create_release_request(
         }
         None => None,
     };
-    Ok(CreateReleaseRequest { images, reason })
+    let manifests = match cbor_map_get(csil_root, "manifests") {
+        Some(csil_field) => {
+            let csil_decode = cbor_as_text;
+            Some(csil_decode(csil_field)?)
+        }
+        None => None,
+    };
+    Ok(CreateReleaseRequest {
+        images,
+        reason,
+        manifests,
+    })
 }
 
 /// Encode a CreateReleaseRequest to canonical CSIL CBOR bytes.

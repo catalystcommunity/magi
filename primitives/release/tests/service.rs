@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +10,8 @@ use common::*;
 use magi_release::api;
 use magi_release::config::TargetConfig;
 use magi_release::controller::{Cluster, Guard};
+use magi_release::render::{ObjRef, obj_ref};
+use serde_json::{Value, json};
 
 /// Images named "*:bad-preflight" fail the preflight, "*:bad-rollout" fail
 /// the rollout, and "*:unhealthy" fail the health check. With `break_restore`, restoring any image fails.
@@ -22,6 +24,20 @@ struct Fake {
     own: Option<String>,
     /// The time of each rollout.
     rollout: Duration,
+    /// The objects of the cluster by "Kind/namespace/name". A Deployment
+    /// that the release applies gets the image of its first container in
+    /// `images`.
+    objects: Arc<Mutex<BTreeMap<String, Value>>>,
+    /// The Secrets that exist, by "namespace/name".
+    secrets: Arc<Mutex<Vec<String>>>,
+    /// The API server refuses each read of a Secret.
+    secrets_down: bool,
+    /// The API server refuses each list of objects.
+    lists_down: bool,
+}
+
+fn key(r: &ObjRef) -> String {
+    format!("{}/{}/{}", r.kind, r.namespace, r.name)
 }
 
 impl Fake {
@@ -35,6 +51,17 @@ impl Fake {
     fn image(&self, d: &str) -> String {
         self.images.lock().unwrap()[d].clone()
     }
+    fn put(&self, o: Value) {
+        self.objects.lock().unwrap().insert(key(&obj_ref(&o)), o);
+    }
+    fn object(&self, k: &str) -> Value {
+        self.objects.lock().unwrap()[k].clone()
+    }
+}
+
+/// The image of the first container of a Deployment.
+fn first_image(o: &Value) -> Option<String> {
+    o.pointer("/spec/template/spec/containers/0/image").and_then(Value::as_str).map(String::from)
 }
 
 impl Cluster for Fake {
@@ -47,6 +74,9 @@ impl Cluster for Fake {
         }
         self.log.lock().unwrap().push(format!("{}={image}", t.deployment));
         self.images.lock().unwrap().insert(t.deployment.clone(), image.into());
+        if let Some(o) = self.objects.lock().unwrap().get_mut(&format!("Deployment/{}/{}", t.namespace, t.deployment)) {
+            o["spec"]["template"]["spec"]["containers"][0]["image"] = json!(image);
+        }
         Ok(())
     }
     async fn wait_rollout(&self, t: &TargetConfig, _: Duration) -> anyhow::Result<()> {
@@ -73,6 +103,37 @@ impl Cluster for Fake {
     async fn end_guard(&self, t: &TargetConfig) -> anyhow::Result<()> {
         self.log.lock().unwrap().push(format!("end guard {}", t.deployment));
         Ok(())
+    }
+    async fn get_object(&self, r: &ObjRef) -> anyhow::Result<Option<Value>> {
+        Ok(self.objects.lock().unwrap().get(&key(r)).cloned())
+    }
+    async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
+        let r = obj_ref(obj);
+        let mut o = obj.clone();
+        o["metadata"]["managedFields"] = json!([{"manager": "magi-release", "operation": "Apply"}]);
+        let image = first_image(&o);
+        self.log.lock().unwrap().push(format!("apply {r}{}", image.as_ref().map(|i| format!(" image={i}")).unwrap_or_default()));
+        if let (true, Some(i)) = (r.kind == "Deployment", image) {
+            self.images.lock().unwrap().insert(r.name.clone(), i);
+        }
+        self.put(o);
+        Ok(())
+    }
+    async fn secret_exists(&self, namespace: &str, name: &str) -> anyhow::Result<bool> {
+        if self.secrets_down {
+            anyhow::bail!("the server is currently unable to handle the request");
+        }
+        Ok(self.secrets.lock().unwrap().contains(&format!("{namespace}/{name}")))
+    }
+    async fn list_objects(&self, _api_version: &str, kind: &str, namespace: &str, selector: &str) -> anyhow::Result<Vec<Value>> {
+        if self.lists_down {
+            anyhow::bail!("the server is currently unable to handle the request");
+        }
+        let (k, v) = selector.split_once('=').unwrap();
+        Ok(self.objects.lock().unwrap().values().filter(|o| {
+            let r = obj_ref(o);
+            r.kind == kind && r.namespace == namespace && o["metadata"]["labels"][k] == v
+        }).cloned().collect())
     }
 }
 
@@ -258,13 +319,14 @@ async fn interrupted_release_is_restored_at_start() {
         release: api::Release {
             id: "rel_x".into(), owner: "service:magi".into(), status: "verifying".into(), reason: None,
             items: vec![api::ReleaseItem { target: "web".into(), image: "web:2".into(), previous_image: "web:1".into(), status: "verifying".into(), message: None }],
-            created_ms: 1, updated_ms: 1,
+            created_ms: 1, updated_ms: 1, applied: None, not_rendered: None,
         },
         rollback_of: None,
+        manifests: None, targets: None,
     };
     store.put(rec).unwrap();
     let f = Fake::with(&[("web", "web:2"), ("api", "api:1")]);
-    let targets = Arc::new(targets().into_iter().map(|t| (t.name.clone(), t)).collect());
+    let targets = Arc::new(magi_release::config::Targets::fixed(targets()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     drop(tx);
     Worker { store: store.clone(), targets, cluster: f.clone(), timeout: LONG, stabilize: Duration::ZERO }.run(rx).await;
@@ -291,15 +353,16 @@ fn rolling_itself() -> magi_release::store::Record {
         release: api::Release {
             id: "rel_self".into(), owner: "service:magi".into(), status: "rolling".into(), reason: None,
             items: vec![item("web", "web:2", "web:1", "succeeded"), item("release", "release:2", "release:1", "rolling-itself")],
-            created_ms: 1, updated_ms: 1,
+            created_ms: 1, updated_ms: 1, applied: None, not_rendered: None,
         },
         rollback_of: None,
+        manifests: None, targets: None,
     }
 }
 
 /// The start of a controller process with `store` as its data.
 async fn process(store: Arc<magi_release::store::Store>, f: Fake) {
-    let targets = Arc::new(targets_with_controller().into_iter().map(|t| (t.name.clone(), t)).collect());
+    let targets = Arc::new(magi_release::config::Targets::fixed(targets_with_controller()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     drop(tx);
     magi_release::controller::Worker { store, targets, cluster: f, timeout: LONG, stabilize: Duration::ZERO }.run(rx).await
@@ -590,4 +653,491 @@ async fn answers_while_a_release_runs() {
     // The checks ran while the release ran, not only after it.
     assert!(looks >= 5, "{looks} looks");
     assert_eq!((f.image("web"), f.image("api")), ("web:2".to_string(), "api:2".to_string()));
+}
+
+/// A Deployment of the render: one container, the env, and the Secret
+/// volumes. Its image is the placeholder of `render.py --release`. It has
+/// no token and no privilege escalation, as each Deployment of render.py.
+fn rendered_dep(name: &str, env: Value, secrets: &[&str]) -> Value {
+    json!({"apiVersion": "apps/v1", "kind": "Deployment",
+        "metadata": {"name": name, "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi", "app.kubernetes.io/name": name}},
+        "spec": {"replicas": 1, "template": {"metadata": {"labels": {"app.kubernetes.io/name": name}}, "spec": {
+            "automountServiceAccountToken": false,
+            "imagePullSecrets": [{"name": "magi-registry"}],
+            "containers": [{"name": name, "image": format!("magi-release-image/{name}"), "env": env,
+                "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}],
+            "volumes": secrets.iter().map(|s| json!({"name": s, "secret": {"secretName": s}})).collect::<Vec<_>>()}}}})
+}
+
+fn rendered_svc(name: &str) -> Value {
+    json!({"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"}},
+        "spec": {"selector": {"app.kubernetes.io/name": name}, "ports": [{"name": "http", "port": 8080, "targetPort": "http"}]}})
+}
+
+fn rendered_targets(names: &[&str]) -> Value {
+    let ts: Vec<Value> = names.iter().map(|n| json!({"name": n, "namespace": "magi", "deployment": n, "container": n, "health_path": "/healthz"})).collect();
+    json!({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "release-targets", "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"}},
+        "data": {"targets.json": json!({"targets": ts}).to_string()}})
+}
+
+/// The live object of a rendered object: the image that runs, and a
+/// default of the API server.
+fn live(mut o: Value, image: &str) -> Value {
+    if o["kind"] == "Deployment" {
+        o["spec"]["template"]["spec"]["containers"][0]["image"] = json!(image);
+        o["spec"]["template"]["spec"]["containers"][0]["imagePullPolicy"] = json!("IfNotPresent");
+        o["status"] = json!({"replicas": 1});
+    }
+    o
+}
+
+/// The installation before the change that adds the primitive
+/// credentials (run_2VIh): magi and its Service, the ConfigMap
+/// release-targets with magi only, and the Secrets.
+fn installation(secrets: &[&str]) -> Fake {
+    let f = Fake::with(&[("magi", "magi:1")]);
+    f.put(live(rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}]), &["magi-token-magi"]), "magi:1"));
+    f.put(rendered_svc("magi"));
+    f.put(rendered_targets(&["magi"]));
+    // An object that an earlier release applied and the render no longer
+    // has, and an object of render.py --base that no release applied.
+    let mut old = live(rendered_dep("old-tool", json!([]), &[]), "old:1");
+    old["metadata"]["managedFields"] = json!([{"manager": "magi-release", "operation": "Apply"}]);
+    f.put(old);
+    let mut registry = live(rendered_dep("registry", json!([]), &[]), "registry:2");
+    registry["metadata"]["managedFields"] = json!([{"manager": "kubectl-client-side-apply", "operation": "Update"}]);
+    f.put(registry);
+    *f.secrets.lock().unwrap() = secrets.iter().map(|s| format!("magi/{s}")).collect();
+    f
+}
+
+/// The render of the commit that adds credentials: a new Deployment and
+/// Service, a new env of magi, and a new target.
+fn credentials_render() -> String {
+    list_of(credentials_objects())
+}
+
+fn credentials_objects() -> Vec<Value> {
+    vec![
+        rendered_targets(&["magi", "credentials"]),
+        rendered_dep("credentials", json!([]), &["magi-credentials"]),
+        rendered_svc("credentials"),
+        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}, {"name": "MAGI_CREDENTIALS_URL", "value": "http://credentials.magi.svc:8080"}]), &["magi-token-magi"]),
+        rendered_svc("magi"),
+    ]
+}
+
+fn list_of(items: Vec<Value>) -> String {
+    json!({"apiVersion": "v1", "kind": "List", "items": items}).to_string()
+}
+
+/// A release adds a primitive (run_2VIh). The live targets do not have
+/// it: the targets come from the render. The release applies the rendered
+/// objects before the image rollout: the new Deployment with the image of
+/// its item, and the changed objects with the images that run; an object
+/// that stays the same is not applied. Then it rolls
+/// out the images in the order of the items. The record tells what it
+/// applied and what the render no longer has, whatever its field manager:
+/// also the objects that kubectl applied, of a kind that the render does
+/// not have. It deletes nothing. A second release of the same render
+/// applies nothing, and each object is there one time.
+#[tokio::test]
+async fn a_new_service_in_the_render_is_applied_and_rolled_out() {
+    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    // A PersistentVolumeClaim of render.py --base that kubectl applied. An
+    // object of an other namespace and an object without the label are not
+    // part of the installation in the namespaces of the render.
+    f.put(json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+        "metadata": {"name": "registry-data", "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"},
+            "managedFields": [{"manager": "kubectl-client-side-apply", "operation": "Update"}]}}));
+    let mut elsewhere = rendered_svc("proxy");
+    elsewhere["metadata"]["namespace"] = json!("magi-egress");
+    f.put(elsewhere);
+    let mut unlabeled = rendered_svc("scratch");
+    unlabeled["metadata"].as_object_mut().unwrap().remove("labels");
+    f.put(unlabeled);
+    let file = vec![target("magi", "magi", "magi", "magi", Some("/healthz"), None)];
+    let s = start(f.clone(), file, 5, 0).await;
+    let op = token("operator");
+    // Without the render, the target is unknown, as before.
+    assert_eq!(s.create(&op, &[("credentials", "credentials:2")]).await.unwrap_err().0, 400);
+
+    let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(credentials_render())).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    assert_eq!(r.applied.as_deref().unwrap(), [
+        "changed ConfigMap/release-targets", "created Deployment/credentials", "created Service/credentials", "changed Deployment/magi",
+    ]);
+    assert_eq!(r.not_rendered.as_deref().unwrap(), ["Deployment/old-tool", "Deployment/registry", "PersistentVolumeClaim/registry-data"]);
+    assert_eq!((r.items[0].target.as_str(), r.items[0].previous_image.as_str()), ("credentials", ""));
+    assert_eq!(r.items[1].previous_image, "magi:1");
+    assert_eq!(*f.log.lock().unwrap(), [
+        "apply ConfigMap/release-targets", "apply Deployment/credentials image=credentials:2", "apply Service/credentials",
+        "apply Deployment/magi image=magi:1",
+        "preflight credentials=credentials:2", "credentials=credentials:2", "preflight magi=magi:2", "magi=magi:2",
+    ]);
+    assert_eq!((f.image("credentials"), f.image("magi")), ("credentials:2".to_string(), "magi:2".to_string()));
+    let magi = f.object("Deployment/magi/magi");
+    assert_eq!(magi["spec"]["template"]["spec"]["containers"][0]["env"][1]["name"], "MAGI_CREDENTIALS_URL");
+    assert!(f.object("ConfigMap/magi/release-targets")["data"]["targets.json"].as_str().unwrap().contains("credentials"));
+    // Nothing was deleted.
+    assert!(f.objects.lock().unwrap().contains_key("Deployment/magi/old-tool"));
+    assert!(f.objects.lock().unwrap().contains_key("Deployment/magi/registry"));
+    assert!(f.objects.lock().unwrap().contains_key("PersistentVolumeClaim/magi/registry-data"));
+
+    f.log.lock().unwrap().clear();
+    let again = s.create_with(&op, &[("magi", "magi:3")], Some(credentials_render())).await.unwrap();
+    let again = s.wait(&op, &again.id, LONG).await;
+    assert_eq!(again.status, "succeeded", "{again:?}");
+    assert_eq!(again.applied, None);
+    assert_eq!(*f.log.lock().unwrap(), ["preflight magi=magi:3", "magi=magi:3"]);
+    let names: Vec<String> = f.objects.lock().unwrap().keys().filter(|k| k.contains("credentials") || k.contains("/magi/magi")).cloned().collect();
+    assert_eq!(names, ["Deployment/magi/credentials", "Deployment/magi/magi", "Service/magi/credentials", "Service/magi/magi"]);
+}
+
+/// A rendered object needs a Secret that does not exist: the release fails
+/// before any change, with the name of the Secret and the fix.
+#[tokio::test]
+async fn a_missing_secret_fails_the_release_before_any_change() {
+    let f = installation(&["magi-registry", "magi-token-magi"]);
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(credentials_render())).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "failed");
+    let want = "not applied: the render needs the Secret magi-credentials (for Deployment/credentials) in namespace magi, which does not exist. \
+        Nothing was changed. Create the Secret (deploy/README.md tells the keys of each Secret), then release again";
+    for it in &r.items {
+        assert_eq!((it.status.as_str(), it.message.as_deref()), ("failed", Some(want)));
+    }
+    assert!(f.log.lock().unwrap().is_empty(), "{:?}", f.log.lock().unwrap());
+    assert_eq!(f.image("magi"), "magi:1");
+    assert!(!f.objects.lock().unwrap().contains_key("Deployment/magi/credentials"));
+    assert_eq!(r.applied, None);
+}
+
+/// A Secret that the API server does not tell about is not a missing
+/// Secret: the release fails before any change with the cause.
+#[tokio::test]
+async fn a_secret_that_cannot_be_read_is_not_a_missing_secret() {
+    let mut f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    f.secrets_down = true;
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let r = s.create_with(&op, &[("credentials", "credentials:2")], Some(credentials_render())).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "failed");
+    let m = r.items[0].message.as_deref().unwrap();
+    assert!(m.starts_with("not applied: check the Secret ") && m.contains("unable to handle the request") && !m.contains("does not exist"), "{m}");
+    assert!(f.log.lock().unwrap().is_empty());
+}
+
+/// A render that is not valid is refused at create, and the target of an
+/// item must be in the targets of the render.
+#[tokio::test]
+async fn a_render_is_checked_at_create() {
+    let f = installation(&[]);
+    let s = start(f, vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let (code, body) = s.create_with(&op, &[("magi", "magi:2")], Some("[{".into())).await.unwrap_err();
+    assert!(code == 400 && body["message"].as_str().unwrap().contains("not JSON"), "{body}");
+    let role = json!([{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": {"name": "release", "namespace": "magi"}}]).to_string();
+    let (code, body) = s.create_with(&op, &[("magi", "magi:2")], Some(role)).await.unwrap_err();
+    assert!(code == 400 && body["message"].as_str().unwrap().contains("Role/release"), "{body}");
+    let only_magi = json!([rendered_targets(&["magi"])]).to_string();
+    let (code, body) = s.create_with(&op, &[("credentials", "credentials:2")], Some(only_magi)).await.unwrap_err();
+    assert!(code == 400 && body["message"].as_str().unwrap().contains("unknown target \"credentials\""), "{body}");
+}
+
+/// A new pod template of the Deployment of this controller restarts this
+/// process. The release applies it after its other items, when the
+/// release succeeded.
+#[tokio::test]
+async fn a_changed_deployment_of_the_controller_is_applied_last() {
+    let f = installation(&["magi-registry", "magi-token-magi"]);
+    f.images.lock().unwrap().insert("release".into(), "release:1".into());
+    f.put(live(rendered_dep("release", json!([]), &[]), "release:1"));
+    let mut me = target("release", "magi", "release", "release", None, None);
+    me.controller = true;
+    let mut cm = rendered_targets(&["magi"]);
+    let mut ts: Value = serde_json::from_str(cm["data"]["targets.json"].as_str().unwrap()).unwrap();
+    ts["targets"].as_array_mut().unwrap().push(json!({"name": "release", "namespace": "magi", "deployment": "release", "container": "release", "controller": true}));
+    cm["data"]["targets.json"] = json!(ts.to_string());
+    f.put(cm.clone());
+    let render = json!([cm, rendered_dep("release", json!([{"name": "MAGI_RELEASE_NEW", "value": "1"}]), &[]),
+        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":9090"}]), &["magi-token-magi"])]).to_string();
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None), me], 5, 0).await;
+    let op = token("operator");
+    let r = s.create_with(&op, &[("magi", "magi:2")], Some(render)).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    let end = std::time::Instant::now() + LONG;
+    while s.get(&op, &r.id).await.applied.is_none_or(|a| a.len() < 2) {
+        assert!(std::time::Instant::now() < end, "the Deployment of the controller was not applied");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(s.get(&op, &r.id).await.applied.unwrap(), ["changed Deployment/magi", "changed Deployment/release"]);
+    // The ConfigMap of the render is the live one: the release does not
+    // apply it.
+    assert_eq!(*f.log.lock().unwrap(), ["apply Deployment/magi image=magi:1", "preflight magi=magi:2", "magi=magi:2",
+        "apply Deployment/release image=release:1"]);
+}
+
+fn rendered_policy(name: &str, from: &str) -> Value {
+    json!({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": {"name": name, "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"}},
+        "spec": {"podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}, "policyTypes": ["Ingress"],
+            "ingress": [{"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": from}}}]}]}})
+}
+
+/// An HTTPRoute of the render with one rule for each (path, Service).
+fn rendered_route(name: &str, rules: &[(&str, &str)]) -> Value {
+    json!({"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute",
+        "metadata": {"name": name, "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"}},
+        "spec": {"parentRefs": [{"name": "gw", "namespace": "gw", "sectionName": "http"}], "hostnames": ["magi.example.local"],
+            "rules": rules.iter().map(|(path, svc)| json!({"matches": [{"path": {"type": "PathPrefix", "value": path}}],
+                "backendRefs": [{"name": svc, "port": 8080}], "timeouts": {"request": "120s"}})).collect::<Vec<_>>()}})
+}
+
+/// The live HTTPRoute magi: the API server adds the defaults of the
+/// Gateway API.
+fn live_route(rules: &[(&str, &str)]) -> Value {
+    let mut o = rendered_route("magi", rules);
+    o["spec"]["parentRefs"][0]["group"] = json!("gateway.networking.k8s.io");
+    o["spec"]["parentRefs"][0]["kind"] = json!("Gateway");
+    for r in o["spec"]["rules"].as_array_mut().unwrap() {
+        r["backendRefs"][0]["group"] = json!("");
+        r["backendRefs"][0]["kind"] = json!("Service");
+        r["backendRefs"][0]["weight"] = json!(1);
+    }
+    o
+}
+
+/// The installation of `installation` with all Secrets, the public route
+/// to magi, and the NetworkPolicy of corndogs.
+fn guarded_installation() -> Fake {
+    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    f.put(live_route(&[("/", "magi")]));
+    f.put(rendered_policy("corndogs", "workflow"));
+    f
+}
+
+/// The render that adds credentials, with the route and the NetworkPolicy
+/// of `guarded_installation`.
+fn guarded_objects() -> Vec<Value> {
+    let mut objs = credentials_objects();
+    objs.push(rendered_route("magi", &[("/", "magi")]));
+    objs.push(rendered_policy("corndogs", "workflow"));
+    objs
+}
+
+fn find_mut<'a>(objs: &'a mut [Value], kind: &str, name: &str) -> &'a mut Value {
+    objs.iter_mut().find(|o| o["kind"] == kind && o["metadata"]["name"] == name).unwrap()
+}
+
+fn pod<'a>(objs: &'a mut [Value], name: &str) -> &'a mut Value {
+    &mut find_mut(objs, "Deployment", name)["spec"]["template"]["spec"]
+}
+
+/// The release adds a route rule to a Service of the render and a new
+/// NetworkPolicy. The live route has the defaults of the Gateway API: its
+/// rule stays the same rule. The record has the added rule with its path.
+#[tokio::test]
+async fn a_new_route_rule_and_a_new_network_policy_are_applied() {
+    let f = guarded_installation();
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let mut objs = guarded_objects();
+    *find_mut(&mut objs, "HTTPRoute", "magi") = rendered_route("magi", &[("/rpc/CredentialsService/", "credentials"), ("/", "magi")]);
+    objs.push(rendered_policy("credentials", "magi"));
+    let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(list_of(objs))).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    assert_eq!(r.applied.as_deref().unwrap(), [
+        "changed ConfigMap/release-targets", "created Deployment/credentials", "created Service/credentials", "changed Deployment/magi",
+        "changed HTTPRoute/magi", "HTTPRoute/magi: added the rule /rpc/CredentialsService/ (Service credentials)", "created NetworkPolicy/credentials",
+    ]);
+    let rules = f.object("HTTPRoute/magi/magi")["spec"]["rules"].clone();
+    assert_eq!(rules[0]["backendRefs"][0]["name"], "credentials");
+    assert_eq!(rules.as_array().unwrap().len(), 2);
+    assert_eq!(f.image("credentials"), "credentials:2");
+}
+
+/// Each guard refuses the render before any change. The message names the
+/// object and the field, and tells the person to apply it by hand. The
+/// render without the edit passes (the tests above).
+#[tokio::test]
+async fn a_render_that_asks_for_more_fails_before_any_change() {
+    fn case(edit: fn(&mut Vec<Value>), want: &'static str) -> (fn(&mut Vec<Value>), &'static str) {
+        (edit, want)
+    }
+    let cases = vec![
+        case(|o| pod(o, "credentials")["containers"][0]["securityContext"]["privileged"] = json!(true),
+            "Deployment/credentials: spec.template.spec.containers[credentials].securityContext.privileged is true"),
+        case(|o| pod(o, "credentials")["containers"][0]["securityContext"]["allowPrivilegeEscalation"] = json!(true),
+            "Deployment/credentials: spec.template.spec.containers[credentials].securityContext.allowPrivilegeEscalation is true or not set"),
+        case(|o| pod(o, "credentials")["containers"][0]["securityContext"]["capabilities"]["add"] = json!(["NET_BIND_SERVICE", "SYS_ADMIN"]),
+            "Deployment/credentials: spec.template.spec.containers[credentials].securityContext.capabilities.add has SYS_ADMIN; a release adds only NET_BIND_SERVICE"),
+        case(|o| pod(o, "credentials")["volumes"].as_array_mut().unwrap().push(json!({"name": "node", "hostPath": {"path": "/"}})),
+            "Deployment/credentials: spec.template.spec.volumes[node].hostPath is a path of the node"),
+        case(|o| pod(o, "credentials")["hostNetwork"] = json!(true), "Deployment/credentials: spec.template.spec.hostNetwork is true"),
+        case(|o| pod(o, "credentials")["hostPID"] = json!(true), "Deployment/credentials: spec.template.spec.hostPID is true"),
+        case(|o| pod(o, "credentials")["hostIPC"] = json!(true), "Deployment/credentials: spec.template.spec.hostIPC is true"),
+        case(|o| pod(o, "credentials")["containers"][0]["ports"] = json!([{"name": "http", "containerPort": 8080, "hostPort": 80}]),
+            "Deployment/credentials: spec.template.spec.containers[credentials].ports[0].hostPort is 80"),
+        case(|o| pod(o, "credentials")["serviceAccountName"] = json!("release"),
+            "Deployment/credentials: spec.template.spec.serviceAccountName is \"release\"; a new Deployment has only \"default\""),
+        case(|o| pod(o, "magi")["serviceAccountName"] = json!("release"),
+            "Deployment/magi: spec.template.spec.serviceAccountName is \"release\"; the live object has \"default\""),
+        case(|o| pod(o, "credentials")["automountServiceAccountToken"] = json!(true),
+            "Deployment/credentials: spec.template.spec.automountServiceAccountToken is true or not set (Kubernetes mounts the token); a new Deployment does not mount it"),
+        case(|o| { pod(o, "magi").as_object_mut().unwrap().remove("automountServiceAccountToken"); },
+            "Deployment/magi: spec.template.spec.automountServiceAccountToken is true or not set (Kubernetes mounts the token); the live object does not mount the token"),
+        case(|o| find_mut(o, "NetworkPolicy", "corndogs")["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] = json!("magi"),
+            "NetworkPolicy/corndogs: spec.ingress[0].from[0].podSelector.matchLabels.app.kubernetes.io/name differs from the live object; a release does not change a NetworkPolicy"),
+        case(|o| o.retain(|x| x["kind"] != "NetworkPolicy"),
+            "NetworkPolicy/corndogs: the render no longer has it; a release does not drop a NetworkPolicy"),
+        case(|o| *find_mut(o, "HTTPRoute", "magi") = rendered_route("magi", &[("/", "credentials")]),
+            "HTTPRoute/magi: spec.rules[0] (/) of the live object is changed, dropped, or in an other order in the render"),
+        case(|o| find_mut(o, "HTTPRoute", "magi")["spec"]["hostnames"].as_array_mut().unwrap().push(json!("admin.example.local")),
+            "HTTPRoute/magi: spec.hostnames has the new hostname admin.example.local"),
+        case(|o| find_mut(o, "HTTPRoute", "magi")["spec"]["parentRefs"].as_array_mut().unwrap().push(json!({"name": "public", "namespace": "gw"})),
+            "HTTPRoute/magi: spec.parentRefs[1] is new (gw public)"),
+        // A dropped list is a change too: the rendered fields are a subset
+        // of the live route, but a forced apply removes the live list.
+        case(|o| { find_mut(o, "HTTPRoute", "magi")["spec"].as_object_mut().unwrap().remove("hostnames"); },
+            "HTTPRoute/magi: spec.hostnames of the live object is not in the render; with no hostnames, the route answers each hostname of the listener"),
+        case(|o| {
+            *find_mut(o, "HTTPRoute", "magi") = rendered_route("magi", &[("/rpc/CredentialsService/", "credentials"), ("/", "magi")]);
+            find_mut(o, "HTTPRoute", "magi")["spec"].as_object_mut().unwrap().remove("hostnames");
+        }, "HTTPRoute/magi: spec.hostnames of the live object is not in the render"),
+        case(|o| { find_mut(o, "HTTPRoute", "magi")["spec"].as_object_mut().unwrap().remove("parentRefs"); },
+            "HTTPRoute/magi: spec.parentRefs[0] (gw gw section http) of the live object is not in the render"),
+        case(|o| find_mut(o, "HTTPRoute", "magi")["spec"]["parentRefs"][0]["sectionName"] = json!("https"),
+            "HTTPRoute/magi: spec.parentRefs[0] is new (gw gw section https); HTTPRoute/magi: spec.parentRefs[0] (gw gw section http) of the live object is not in the render"),
+        case(|o| *find_mut(o, "HTTPRoute", "magi") = rendered_route("magi", &[("/admin/", "release"), ("/", "magi")]),
+            "HTTPRoute/magi: spec.rules[0] (/admin/) is a new rule with the backend Service magi/release, which is not a Service of the render"),
+        case(|o| o.push(rendered_route("public", &[("/", "credentials")])),
+            "HTTPRoute/public: spec.parentRefs is new; a new HTTPRoute makes services public"),
+    ];
+    let op = token("operator");
+    for (edit, want) in cases {
+        let f = guarded_installation();
+        let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+        let mut objs = guarded_objects();
+        edit(&mut objs);
+        let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(list_of(objs))).await.unwrap();
+        let r = s.wait(&op, &r.id, LONG).await;
+        assert_eq!(r.status, "failed", "{want}: {r:?}");
+        for it in &r.items {
+            let m = it.message.as_deref().unwrap();
+            assert_eq!(it.status, "failed", "{want}");
+            assert!(m.starts_with("not applied: the render asks for more than the installation gives: "), "{m}");
+            assert!(m.contains(want) && m.contains("Nothing was changed"), "want {want:?} in {m}");
+            assert!(m.ends_with("apply it by hand (deploy/README.md)"), "{m}");
+            assert!(!m.contains("has NET_BIND_SERVICE"), "{m}");
+        }
+        assert!(f.log.lock().unwrap().is_empty(), "{want}: {:?}", f.log.lock().unwrap());
+        assert_eq!(f.image("magi"), "magi:1");
+        assert!(!f.objects.lock().unwrap().contains_key("Deployment/magi/credentials"), "{want}");
+        assert_eq!(f.object("HTTPRoute/magi/magi"), live_route(&[("/", "magi")]), "{want}");
+        assert_eq!(r.applied, None, "{want}");
+    }
+}
+
+/// The NetworkPolicy search of render.py: one rule with `from` and
+/// `ports`, and no egress. The live object has the defaults of the API
+/// server: the protocol of the port.
+fn search_policy(live: bool) -> Value {
+    let mut o = rendered_policy("search", "magi");
+    o["spec"]["policyTypes"] = json!(["Ingress", "Egress"]);
+    o["spec"]["ingress"][0]["ports"] = json!([{"port": 8080}]);
+    if live {
+        o["spec"]["ingress"][0]["ports"][0]["protocol"] = json!("TCP");
+    }
+    o
+}
+
+/// A render that drops a field of an existing NetworkPolicy loosens it:
+/// its rules are atomic lists, and a forced apply replaces them. The
+/// release refuses it before any change, also when the other objects of
+/// the render are new. The same policy with only the defaults left out
+/// passes, and the release does not apply it.
+#[tokio::test]
+async fn a_render_that_drops_a_field_of_a_network_policy_fails_before_any_change() {
+    let op = token("operator");
+    let run = |edit: fn(&mut Value)| {
+        let op = op.clone();
+        async move {
+            let f = guarded_installation();
+            f.put(search_policy(true));
+            let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+            let mut objs = guarded_objects();
+            let mut search = search_policy(false);
+            edit(&mut search);
+            objs.push(search);
+            let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(list_of(objs))).await.unwrap();
+            let r = s.wait(&op, &r.id, LONG).await;
+            (f, r)
+        }
+    };
+
+    let (f, r) = run(|_| {}).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    assert!(!r.applied.as_deref().unwrap().iter().any(|a| a.contains("NetworkPolicy")), "{:?}", r.applied);
+    assert!(!f.log.lock().unwrap().iter().any(|l| l.contains("NetworkPolicy")), "{:?}", f.log.lock().unwrap());
+    assert_eq!(f.object("NetworkPolicy/magi/search"), search_policy(true));
+
+    // The order of policyTypes does not count: the policy is the live one.
+    let (f, r) = run(|o| o["spec"]["policyTypes"] = json!(["Egress", "Ingress"])).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    assert!(!r.applied.as_deref().unwrap().iter().any(|a| a.contains("NetworkPolicy")), "{:?}", r.applied);
+    assert!(!f.log.lock().unwrap().iter().any(|l| l.contains("NetworkPolicy")), "{:?}", f.log.lock().unwrap());
+    assert_eq!(f.object("NetworkPolicy/magi/search"), search_policy(true));
+
+    fn case(edit: fn(&mut Value), want: &'static str) -> (fn(&mut Value), &'static str) {
+        (edit, want)
+    }
+    let cases = vec![
+        case(|o| { o["spec"]["ingress"][0].as_object_mut().unwrap().remove("ports"); },
+            "NetworkPolicy/search: spec.ingress[0].ports of the live object is not in the render; a release does not change a NetworkPolicy"),
+        case(|o| { o["spec"]["ingress"][0].as_object_mut().unwrap().remove("from"); },
+            "NetworkPolicy/search: spec.ingress[0].from of the live object is not in the render; a release does not change a NetworkPolicy"),
+        // Without the field, Kubernetes gives only Ingress: the egress of
+        // the pod is open.
+        case(|o| { o["spec"].as_object_mut().unwrap().remove("policyTypes"); },
+            "NetworkPolicy/search: spec.policyTypes of the live object is not in the render; a release does not change a NetworkPolicy"),
+    ];
+    for (edit, want) in cases {
+        let (f, r) = run(edit).await;
+        assert_eq!(r.status, "failed", "{want}: {r:?}");
+        for it in &r.items {
+            let m = it.message.as_deref().unwrap();
+            assert_eq!(it.status, "failed", "{want}");
+            assert!(m.starts_with("not applied: the render asks for more than the installation gives: "), "{m}");
+            assert!(m.contains(want) && m.contains("Nothing was changed"), "want {want:?} in {m}");
+            assert!(m.ends_with("apply it by hand (deploy/README.md)"), "{m}");
+        }
+        assert!(f.log.lock().unwrap().is_empty(), "{want}: {:?}", f.log.lock().unwrap());
+        assert_eq!(f.object("NetworkPolicy/magi/search"), search_policy(true), "{want}");
+        assert!(!f.objects.lock().unwrap().contains_key("Deployment/magi/credentials"), "{want}");
+        assert_eq!(r.applied, None, "{want}");
+    }
+}
+
+/// The guard of the NetworkPolicies needs the list of the installation. A
+/// list that fails is not an empty list: the release fails before any
+/// change with the cause.
+#[tokio::test]
+async fn a_failed_list_of_the_network_policies_stops_the_release() {
+    let mut f = guarded_installation();
+    f.lists_down = true;
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(list_of(guarded_objects()))).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "failed");
+    let m = r.items[0].message.as_deref().unwrap();
+    assert_eq!(m, "not applied: list the NetworkPolicies in namespace magi: the server is currently unable to handle the request. Nothing was changed");
+    assert!(f.log.lock().unwrap().is_empty());
 }
