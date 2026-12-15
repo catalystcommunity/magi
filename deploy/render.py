@@ -169,8 +169,11 @@ def egress_proxy(img, v):
                               # The preflight pod of a release of Magi checks the
                               # API too (magi/compose/deps.go): it has the label of
                               # the release controller, not the label of Magi.
+                              # The release controller checks GET /healthz of a
+                              # new egress pod (its release target).
                               {"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "magi"}}},
-                                        {"podSelector": {"matchLabels": {PREFLIGHT_LABEL: "magi"}}}],
+                                        {"podSelector": {"matchLabels": {PREFLIGHT_LABEL: "magi"}}},
+                                        {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "release"}}}],
                                "ports": [{"protocol": "TCP", "port": 8080}]}]}})
     return objs
 

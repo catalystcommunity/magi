@@ -446,13 +446,8 @@ impl<C: Cluster> Worker<C> {
     }
 
     async fn succeed(&self, rec: &mut Record) {
-        rec.release.status = SUCCEEDED.into();
-        for item in &mut rec.release.items {
-            item.status = SUCCEEDED.into();
-            item.message = None;
-        }
-        self.save(rec).await;
-        tracing::info!(id = %rec.release.id, "release succeeded");
+        // Mark the original first: a client that sees the rollback succeed
+        // must also see the original rolled back.
         if let Some(orig) = rec.rollback_of.as_deref().and_then(|o| self.store.get(o)) {
             let mut orig = orig;
             orig.release.status = ROLLED_BACK.into();
@@ -462,6 +457,13 @@ impl<C: Cluster> Worker<C> {
             }
             self.save(&mut orig).await;
         }
+        rec.release.status = SUCCEEDED.into();
+        for item in &mut rec.release.items {
+            item.status = SUCCEEDED.into();
+            item.message = None;
+        }
+        self.save(rec).await;
+        tracing::info!(id = %rec.release.id, "release succeeded");
     }
 
     /// Rolls out item `i`, the controller itself, after all other items

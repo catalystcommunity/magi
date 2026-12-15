@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
 of the release controller, the release target and the network policy of
-the egress proxy, and the credentials service."""
+the egress proxy, the health port of each release target that the release
+controller must reach, and the credentials service."""
 import contextlib
 import importlib.util
 import io
@@ -103,6 +104,74 @@ class EgressReleaseTest(unittest.TestCase):
         # The environments reach only the proxy port.
         envs = [r for r in pol["spec"]["ingress"] if any("namespaceSelector" in f for f in r["from"])]
         self.assertEqual([r["ports"] for r in envs], [[{"protocol": "TCP", "port": 3128}]])
+
+
+def pod_labels(objs, name):
+    for o in objs:
+        if o["kind"] == "Deployment" and o["metadata"]["name"] == name:
+            return o["spec"]["template"]["metadata"]["labels"]
+    raise AssertionError(f"no Deployment {name}")
+
+
+def allows(policy, labels, port):
+    """True when an ingress rule of `policy` lets a pod of this namespace
+    with `labels` reach TCP `port`. A rule without "from" allows each
+    source, and a rule without "ports" allows each port."""
+    for rule in policy["spec"].get("ingress", []):
+        ports = rule.get("ports")
+        if ports is not None and not any(p.get("protocol", "TCP") == "TCP" and p.get("port") == port for p in ports):
+            continue
+        sources = rule.get("from")
+        if sources is None:
+            return True
+        for f in sources:
+            sel = f.get("podSelector")
+            if "namespaceSelector" in f or sel is None:
+                continue
+            if sel.get("matchLabels", {}).items() <= labels.items() and not sel.get("matchExpressions"):
+                return True
+    return False
+
+
+# Each service that has a NetworkPolicy.
+WITH_POLICIES = {**VALUES, "EGRESS": "true", "SEARCH": "true", "SEARCH_IMAGE": "registry.example.local/search:1"}
+
+
+class ReleaseHealthReachTest(unittest.TestCase):
+    """The release controller checks health_port of each new pod of a
+    target, so the NetworkPolicy of that service must let it in."""
+
+    def test_controller_reaches_each_health_port(self):
+        objs, _ = run(WITH_POLICIES)
+        release = pod_labels(objs, "release")
+        policies = {}
+        for o in objs:
+            if o["kind"] == "NetworkPolicy":
+                policies[o["spec"]["podSelector"]["matchLabels"].get("app.kubernetes.io/name")] = o
+        checked = []
+        for t in targets_of(objs).values():
+            if "health_port" not in t:
+                continue
+            labels = pod_labels(objs, t["deployment"])
+            pol = policies.get(labels["app.kubernetes.io/name"])
+            if pol is None:
+                continue
+            self.assertTrue(allows(pol, release, t["health_port"]),
+                            f"NetworkPolicy {pol['metadata']['name']} blocks the release controller on port {t['health_port']}")
+            checked.append(t["name"])
+        # The loop must check at least the egress proxy.
+        self.assertIn("egress", checked)
+
+    def test_allows_finds_a_block(self):
+        # The check fails for a policy that does not let the controller in:
+        # only Magi reaches search on 8080, and only workflow reaches corndogs.
+        objs, _ = run(WITH_POLICIES)
+        release = pod_labels(objs, "release")
+        pols = {o["metadata"]["name"]: o for o in objs if o["kind"] == "NetworkPolicy"}
+        self.assertFalse(allows(pols["search"], release, 8080))
+        self.assertTrue(allows(pols["search"], pod_labels(objs, "magi"), 8080))
+        self.assertFalse(allows(pols["corndogs"], release, 5080))
+        self.assertFalse(allows(pols["egress"], release, 3128))
 
 
 def secrets_of(objs, name):
