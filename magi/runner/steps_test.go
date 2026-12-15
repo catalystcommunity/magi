@@ -271,7 +271,8 @@ func TestWorkStepRoundComment(t *testing.T) {
 // with the cost.
 func TestWorkStepCostOutputs(t *testing.T) {
 	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 3, "tool_calls": 7,
-		"usage": {"prompt_tokens": 1200, "completion_tokens": 300, "cached_tokens": 400, "cost": 0.031}}`)
+		"usage": {"prompt_tokens": 1200, "completion_tokens": 300, "cached_tokens": 400, "cost": 0.031,
+			"models": [{"role": "run", "model": "gemini-4-neon", "prompt_tokens": 1200, "completion_tokens": 300, "cached_tokens": 400, "cost": 0.031}]}}`)
 	if outputs["apprentice.cost_usd"] != "0.031" {
 		t.Errorf("cost_usd = %q", outputs["apprentice.cost_usd"])
 	}
@@ -281,7 +282,7 @@ func TestWorkStepCostOutputs(t *testing.T) {
 	if outputs["apprentice.completion_tokens"] != "300" || outputs["apprentice.cached_tokens"] != "400" {
 		t.Errorf("completion_tokens = %q, cached_tokens = %q", outputs["apprentice.completion_tokens"], outputs["apprentice.cached_tokens"])
 	}
-	if !hasNote(notes, "apprentice finished after 3 steps, 7 tool calls, 1k prompt tokens (400 cached), 300 completion tokens (cost $0.031): done") {
+	if !hasNote(notes, "apprentice finished after 3 steps, 7 tool calls (cost $0.031); gemini-4-neon: 1.2k prompt (400 cached), 300 completion, $0.031: done") {
 		t.Errorf("no note with the cost: %q", notes)
 	}
 }
@@ -323,7 +324,8 @@ func TestWorkStepCostLimit(t *testing.T) {
 	model := `{"name": "gemini-4-neon", "max_cost_usd": 2}`
 	res, notes, args := workStepResult(t, `{"status": "cost_limit", "outcome": "done",
 		"summary": "Stopped: cost limit: 1.99 of 2.00 dollars.", "steps": 30, "tool_calls": 41,
-		"usage": {"prompt_tokens": 600000, "completion_tokens": 9000, "cached_tokens": 400000, "cost": 1.994}}`,
+		"usage": {"prompt_tokens": 600000, "completion_tokens": 9000, "cached_tokens": 400000, "cost": 1.994,
+			"models": [{"role": "run", "model": "gemini-4-neon", "prompt_tokens": 600000, "completion_tokens": 9000, "cached_tokens": 400000, "cost": 1.994}]}}`,
 		map[string]string{"model": model})
 	if !strings.Contains(args+"\n", "--model\n"+model+"\n") {
 		t.Errorf("arguments = %q", args)
@@ -331,17 +333,18 @@ func TestWorkStepCostLimit(t *testing.T) {
 	if res.Outcome != "done" || res.Outputs["apprentice.status"] != "cost_limit" || res.Outputs["apprentice.cost_usd"] != "1.994" {
 		t.Errorf("result = %+v", res)
 	}
-	if !hasNote(notes, "apprentice cost_limit after 30 steps, 41 tool calls, 600k prompt tokens (400k cached), 9k completion tokens "+
-		"(cost $1.994): Stopped: cost limit: 1.99 of 2.00 dollars.") {
+	if !hasNote(notes, "apprentice cost_limit after 30 steps, 41 tool calls (cost $1.994); gemini-4-neon: 600k prompt (400k cached), 9.0k completion, $1.994: "+
+		"Stopped: cost limit: 1.99 of 2.00 dollars.") {
 		t.Errorf("no note with the cost: %q", notes)
 	}
 }
 
-// A provider that reports no cost leaves the cost output and the cost in the
-// note out. The tokens stay.
+// A provider that reports no cost leaves the cost output and the cost of the
+// round in the note out. The tokens stay, and the model costs $0.
 func TestWorkStepWithoutCost(t *testing.T) {
 	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 2, "tool_calls": 4,
-		"usage": {"prompt_tokens": 900, "completion_tokens": 100}}`)
+		"usage": {"prompt_tokens": 900, "completion_tokens": 100,
+			"models": [{"role": "run", "model": "local", "prompt_tokens": 900, "completion_tokens": 100}]}}`)
 	for _, k := range []string{"apprentice.cost_usd", "apprentice.cached_tokens"} {
 		if v, ok := outputs[k]; ok {
 			t.Errorf("%s is set without a value: %q", k, v)
@@ -355,7 +358,7 @@ func TestWorkStepWithoutCost(t *testing.T) {
 			t.Errorf("note tells a cost or cached tokens without one: %q", n)
 		}
 	}
-	if !hasNote(notes, "apprentice finished after 2 steps, 4 tool calls, 900 prompt tokens, 100 completion tokens: done") {
+	if !hasNote(notes, "apprentice finished after 2 steps, 4 tool calls; local: 900 prompt, 100 completion, $0: done") {
 		t.Errorf("no note without the cost: %q", notes)
 	}
 }
@@ -364,7 +367,9 @@ func TestWorkStepWithoutCost(t *testing.T) {
 // note all the same. The numbers are of one long coding-eval case.
 func TestWorkStepLocalModelTokens(t *testing.T) {
 	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 80, "tool_calls": 120,
-		"usage": {"prompt_tokens": 11289783, "completion_tokens": 56741, "cached_tokens": 10979488, "cost": 0}}`)
+		"usage": {"prompt_tokens": 11289783, "completion_tokens": 56741, "cached_tokens": 10979488, "cost": 0,
+			"models": [{"role": "run", "model": "qwen3.6-35b-a3b", "prompt_tokens": 11289783, "completion_tokens": 56741,
+				"cached_tokens": 10979488, "cost": 0}]}}`)
 	want := map[string]string{"apprentice.prompt_tokens": "11289783", "apprentice.completion_tokens": "56741",
 		"apprentice.cached_tokens": "10979488"}
 	for k, v := range want {
@@ -375,8 +380,30 @@ func TestWorkStepLocalModelTokens(t *testing.T) {
 	if v, ok := outputs["apprentice.cost_usd"]; ok {
 		t.Errorf("cost_usd is set with cost 0: %q", v)
 	}
-	if !hasNote(notes, "apprentice finished after 80 steps, 120 tool calls, 11.3M prompt tokens (11.0M cached), 57k completion tokens: done") {
+	if !hasNote(notes, "apprentice finished after 80 steps, 120 tool calls; qwen3.6-35b-a3b: 11.3M prompt (11.0M cached), 57k completion, $0: done") {
 		t.Errorf("no note with the tokens: %q", notes)
+	}
+}
+
+// The note tells each model of the round alone, the model of the run first:
+// the cost of the round is the cost of the paid model, and the tokens of
+// the free review model do not count in it. The outputs keep the totals of
+// the round. The numbers are of a live run on gemini-4-neon.
+func TestWorkStepUsageOfEachModel(t *testing.T) {
+	outputs, notes := workStep(t, `{"status": "finished", "summary": "done", "steps": 14, "tool_calls": 24,
+		"usage": {"prompt_tokens": 550000, "completion_tokens": 61600, "cached_tokens": 375000, "cost": 0.389, "models": [
+			{"role": "run", "model": "gemini-4-neon", "prompt_tokens": 432000, "completion_tokens": 7600, "cached_tokens": 375000, "cost": 0.389},
+			{"role": "review", "model": "qwen3.6-35b-a3b", "prompt_tokens": 118000, "completion_tokens": 54000, "cached_tokens": 0, "cost": 0}]}}`)
+	want := map[string]string{"apprentice.cost_usd": "0.389", "apprentice.prompt_tokens": "550000",
+		"apprentice.completion_tokens": "61600", "apprentice.cached_tokens": "375000"}
+	for k, v := range want {
+		if outputs[k] != v {
+			t.Errorf("%s = %q, want %q", k, outputs[k], v)
+		}
+	}
+	if !hasNote(notes, "apprentice finished after 14 steps, 24 tool calls (cost $0.389); gemini-4-neon: 432k prompt (375k cached), "+
+		"7.6k completion, $0.389; review qwen3.6-35b-a3b: 118k prompt, 54k completion, $0: done") {
+		t.Errorf("no note with the usage of each model: %q", notes)
 	}
 }
 
@@ -398,14 +425,15 @@ func TestWorkStepNoUsage(t *testing.T) {
 	}
 }
 
-// The short form keeps a count under 1000, rounds to thousands under one
-// million, and gives millions with one decimal above.
+// The short form keeps a count under 1000, gives thousands with one decimal
+// under 10k, rounds to thousands under one million, and gives millions with
+// one decimal above.
 func TestShortCount(t *testing.T) {
 	cases := []struct {
 		n    int
 		want string
 	}{
-		{0, "0"}, {999, "999"}, {1000, "1k"}, {1499, "1k"}, {56741, "57k"},
+		{0, "0"}, {999, "999"}, {1000, "1.0k"}, {1499, "1.5k"}, {7600, "7.6k"}, {9949, "9.9k"}, {9950, "10k"}, {56741, "57k"},
 		{999499, "999k"}, {999500, "1.0M"}, {1000000, "1.0M"}, {10979488, "11.0M"}, {11289783, "11.3M"},
 	}
 	for _, c := range cases {

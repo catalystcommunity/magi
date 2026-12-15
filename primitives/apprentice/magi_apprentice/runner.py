@@ -155,19 +155,20 @@ class Metered:
     """A model whose calls write a status line when the run was quiet: one
     review is many model calls, and no step of the apprentice. count gets
     each answer with the price of the model, so that its cost counts in the
-    usage and in the cost limit of the task."""
+    usage and in the cost limit of the task. It gets the role and the name
+    of the model too, for the total of the model in the usage (add_usage)."""
 
-    def __init__(self, model: Model, price: Price | None = None):
-        self.model, self.price = model, price
+    def __init__(self, model: Model, price: Price | None = None, role: str = "", name: str = ""):
+        self.model, self.price, self.role, self.name = model, price, role, name
         self.alive: Callable[[str], None] | None = None
-        self.count: Callable[[Any, Price | None], Any] | None = None
+        self.count: Callable[[Any, Price | None, str, str], Any] | None = None
 
     def complete(self, messages: list[dict], tools: list[dict]) -> Any:
         if self.alive:
             self.alive("a model call of the review")
         reply = self.model.complete(messages, tools)
         if self.count:
-            self.count(reply, self.price)
+            self.count(reply, self.price, self.role, self.name)
         return reply
 
     def __getattr__(self, name: str) -> Any:
@@ -196,14 +197,17 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
               environment=environment, supervisor_model=supervisor_model, review_model=review_model)
     # The supervisor uses the route and the key of the worker, with its own
     # model name: another engine, so that its calls keep the worker's cache.
-    supervisor = (Supervisor(ChatModel(replace(model_cfg, name=supervisor_model, max_tokens=4096, temperature=0.2)),
-                             limits.max_steps) if supervisor_model else None)
+    # Its calls count in the usage of the run: the catalog has no price for
+    # it, so it costs what the provider tells.
+    sm = (Metered(ChatModel(replace(model_cfg, name=supervisor_model, max_tokens=4096, temperature=0.2)),
+                  None, "supervisor", supervisor_model) if supervisor_model else None)
+    supervisor = Supervisor(sm, limits.max_steps) if sm else None
     reviewer = None
     spec_usage = dict(NO_USAGE)
     if review_model:
         # The lens answers are long: each lens writes out what it checked.
         rm = Metered(ChatModel(replace(model_cfg, name=review_model, max_tokens=max(model_cfg.max_tokens, 12000),
-                                       temperature=0.6)), review_price)
+                                       temperature=0.6)), review_price, "review", review_model)
 
         def reviewer(tools: Tools, t: Task) -> dict:
             # The tester first: its findings come from a run, so they go
@@ -224,21 +228,25 @@ def run_task(task: Task, *, execution: Any, environment: str, model_cfg: ModelCo
         if limits.spec_step and not has_checks(task.instructions):
             if on_progress:
                 on_progress("working: the spec step")
-            spec = Metered(ChatModel(replace(model_cfg, name=review_model, max_tokens=12000, temperature=0.3)), review_price)
-            spec.count = lambda reply, price: add_usage(spec_usage, reply, price)
+            spec = Metered(ChatModel(replace(model_cfg, name=review_model, max_tokens=12000, temperature=0.3)),
+                           review_price, "review", review_model)
+            spec.count = lambda *call: add_usage(spec_usage, *call)
             checks, rec = acceptance_checks(spec, task.instructions)
             task.instructions = with_checks(task.instructions, checks)
             tr.record("spec_step", model=review_model, **rec)
     worker_model = model or ChatModel(model_cfg, on_wait=model_wait_recorder(tr, on_progress))
     # The tester is the worker model with an empty context.
-    tester_model = Metered(worker_model, model_cfg.price) if review_model else None
+    tester_model = Metered(worker_model, model_cfg.price, "run", model_cfg.name) if review_model else None
     apprentice = Apprentice(worker_model,
                   Tools(Workspace(execution, environment, task.workdir, limits)),
                   limits, tr, steering=steering, should_stop=should_stop, on_progress=on_progress,
-                  supervisor=supervisor, reviewer=reviewer, price=model_cfg.price, on_cost=on_cost)
+                  supervisor=supervisor, reviewer=reviewer, price=model_cfg.price, on_cost=on_cost,
+                  model_name=model_cfg.name)
     if review_model:
         rm.alive = tester_model.alive = apprentice.alive
         rm.count = tester_model.count = apprentice.count
+    if sm:
+        sm.count = apprentice.count
     try:
         result = apprentice.run(task, spent=spec_usage)
     except Exception as e:  # keep the evidence of a crashed task

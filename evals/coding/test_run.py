@@ -57,6 +57,19 @@ class TestWorkTotals(unittest.TestCase):
             "300 completion tokens (cost $0.031): done"])]))
         self.assertEqual(got, {"status": "finished", "steps": 3, "tool_calls": 7, "cost": 0.031})
 
+    def test_usage_of_each_model(self):
+        """The runner gives the cost of the round, then each model alone."""
+        got = R.work_totals(task("waiting", [step("work", "done", [
+            "apprentice finished after 14 steps, 24 tool calls (cost $0.389); gemini-4-neon: 432k prompt "
+            "(375k cached), 7.6k completion, $0.389; review qwen3.6-35b-a3b: 118k prompt, 54k completion, $0: done"])]))
+        self.assertEqual(got, {"status": "finished", "steps": 14, "tool_calls": 24, "cost": 0.389})
+
+    def test_usage_of_each_model_and_no_cost(self):
+        """A local model reports tokens and no cost."""
+        got = R.work_totals(task("waiting", [step("work", "done", [
+            "apprentice finished after 2 steps, 4 tool calls; local: 900 prompt, 100 completion, $0: done"])]))
+        self.assertEqual(got, {"status": "finished", "steps": 2, "tool_calls": 4, "cost": None})
+
     def test_tokens_and_no_cost(self):
         """A local model reports tokens and no cost."""
         got = R.work_totals(task("waiting", [step("work", "done", [

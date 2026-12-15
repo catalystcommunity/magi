@@ -421,11 +421,11 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 		ToolCalls   int    `json:"tool_calls"`
 		CheckPassed *bool  `json:"check_passed"`
 		Error       string `json:"error"`
-		Usage       struct {
-			PromptTokens     int     `json:"prompt_tokens"`
-			CompletionTokens int     `json:"completion_tokens"`
-			CachedTokens     int     `json:"cached_tokens"`
-			Cost             float64 `json:"cost"`
+		// Usage has the totals of the round and one total for each model
+		// (add_usage in the apprentice), the model of the run first.
+		Usage struct {
+			modelUsage
+			Models []modelUsage `json:"models"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(stdout.String()), &out); err != nil {
@@ -448,28 +448,26 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	if out.CheckPassed != nil {
 		outputs["apprentice.check_passed"] = strconv.FormatBool(*out.CheckPassed)
 	}
-	// A local model reports tokens but no cost. The tokens tell a person how
-	// much context the run used, so they do not depend on the cost.
-	usage := ""
+	// The outputs keep the totals of the round. The note tells each model
+	// alone: a reader checks the cost of a model against its tokens.
 	if out.Usage.PromptTokens > 0 {
 		outputs["apprentice.prompt_tokens"] = strconv.Itoa(out.Usage.PromptTokens)
-		usage += ", " + shortCount(out.Usage.PromptTokens) + " prompt tokens"
-		if out.Usage.CachedTokens > 0 {
-			usage += " (" + shortCount(out.Usage.CachedTokens) + " cached)"
-		}
 	}
 	if out.Usage.CachedTokens > 0 {
 		outputs["apprentice.cached_tokens"] = strconv.Itoa(out.Usage.CachedTokens)
 	}
 	if out.Usage.CompletionTokens > 0 {
 		outputs["apprentice.completion_tokens"] = strconv.Itoa(out.Usage.CompletionTokens)
-		usage += ", " + shortCount(out.Usage.CompletionTokens) + " completion tokens"
 	}
+	usage := ""
 	// A provider that reports no cost leaves the cost out.
 	if out.Usage.Cost > 0 {
 		usage += fmt.Sprintf(" (cost $%.3f)", out.Usage.Cost)
 		outputs["apprentice.cost_usd"] = fmt.Sprintf("%.3f", out.Usage.Cost)
 		spent = &out.Usage.Cost
+	}
+	for _, m := range out.Usage.Models {
+		usage += "; " + m.note()
 	}
 	if b, err := os.ReadFile(transcript); err == nil {
 		if d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/x-ndjson", Body: b,
@@ -545,12 +543,46 @@ func rebaseRound(vars map[string]string) string {
 		vars["default_branch"], vars["conflict.rounds"], compose.MaxConflictRounds)
 }
 
-// shortCount gives a token count in a short form for a note: 999, 57k,
-// 11.3M. A count that rounds to 1000k is 1.0M.
+// modelUsage is the usage of the apprentice: the totals of the round, or
+// of one model. Role is run for the model of the run, else review or
+// supervisor.
+type modelUsage struct {
+	Role             string  `json:"role"`
+	Model            string  `json:"model"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CachedTokens     int     `json:"cached_tokens"`
+	Cost             float64 `json:"cost"`
+}
+
+// note gives the usage of one model for the end note of a round:
+// "gemini-4-neon: 432k prompt (375k cached), 7.6k completion, $0.389" or
+// "review qwen3.6-35b-a3b: 118k prompt, 54k completion, $0".
+func (m modelUsage) note() string {
+	s := m.Model
+	if m.Role != "run" {
+		s = m.Role + " " + s
+	}
+	s += ": " + shortCount(m.PromptTokens) + " prompt"
+	if m.CachedTokens > 0 {
+		s += " (" + shortCount(m.CachedTokens) + " cached)"
+	}
+	s += ", " + shortCount(m.CompletionTokens) + " completion, "
+	if m.Cost > 0 {
+		return s + fmt.Sprintf("$%.3f", m.Cost)
+	}
+	return s + "$0"
+}
+
+// shortCount gives a token count in a short form for a note: 999, 7.6k,
+// 57k, 11.3M. A count that rounds to 10.0k is 10k, and a count that rounds
+// to 1000k is 1.0M.
 func shortCount(n int) string {
 	switch {
 	case n < 1000:
 		return strconv.Itoa(n)
+	case n < 9_950:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
 	case n < 999_500:
 		return fmt.Sprintf("%.0fk", float64(n)/1e3)
 	}
