@@ -38,6 +38,8 @@ obeys the record), `replaced` (a later record replaces it).
 | [0024](0024-agent-models.md) | A coding agent can answer text conversations | accepted |
 | [0025](0025-system-feed.md) | Magi tells about its own health in a system feed; the urgency follows the loss | accepted |
 | [0026](0026-hardening-decisions.md) | Security decisions of the owner for the hardening work | accepted |
+| [0027](0027-script-jobs.md) | Script jobs: Magi runs scripts with no model | accepted |
+| [0028](0028-event-stream.md) | Events: Magi consumes an organization event stream | accepted |
 
 ## Who decides
 
@@ -67,6 +69,8 @@ content. A person decides what cannot be undone.
 | Can a task environment connect to a new host? | Code for known software sources and for private names; the review model for a host that it knows with high confidence; a person for the rest | record 0014 |
 | What approves a change of an apprentice for the default branch? | The operator: the gate of the repository (the checks of the pull request, a review on the forge, or a review in Magi). A person can ask for a different gate for one task. Code refuses a call of a persona that takes the review away when the person did not say so | record 0018 |
 | Which task of a project is next, and does the queue go on after a failure? | Code: the order of the project, one task at a time, and a stop at a change that fails. The model writes the instructions of one task, or says that it is no change to a known repository. A person decides after a failure | record 0019 |
+| Does a script job pass or fail? | Code: the exit code, then the success checks of the job definition. A model can write a summary of the log; it does not decide. A person approves a new version of a bundle before it runs with secrets | record 0027 |
+| Does an event of the organization stream start an action? | Code: the subject filter and the field conditions of a rule. A model judgment is an optional step after the match. The subject, not a field in the message, proves the source | record 0028 |
 | Does a step that lost its worker fail the task? | Code: no. The step is offered again and keeps its attempts; a limit stops a step that ends its worker each time | record 0020 |
 | Does a notice interrupt the person now, or does it wait? | Code: the urgency that the sender gave it, and the quiet mode and hours of the person. The operator gives a watch its urgency | record 0017 |
 | Which urgency has a notice of Magi about its own health? | Code: the loss class of the part when Magi cannot repair it (`page` or `high`), after a wait of at most 5 minutes for a repair that Magi runs, and `low` for a thing that happened | record 0025, `lossClasses` in `magi/compose/loss.go` |
