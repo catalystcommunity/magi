@@ -186,58 +186,6 @@ func (c *IdentityClient) ForgetGrant(ctx context.Context, req ForgetGrantRequest
 	return DecodeEmptyResponse(csilResp)
 }
 
-func (c *IdentityClient) PutCredential(ctx context.Context, req PutCredentialRequest) (Credential, error) {
-	var csilZero Credential
-	csilReq, csilErr := EncodePutCredentialRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "put-credential", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeCredential(csilResp)
-}
-
-func (c *IdentityClient) GetCredential(ctx context.Context, req CredentialRef) (Credential, error) {
-	var csilZero Credential
-	csilReq, csilErr := EncodeCredentialRef(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "get-credential", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeCredential(csilResp)
-}
-
-func (c *IdentityClient) ListCredentials(ctx context.Context, req ListCredentialsRequest) (ListCredentialsResponse, error) {
-	var csilZero ListCredentialsResponse
-	csilReq, csilErr := EncodeListCredentialsRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "list-credentials", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeListCredentialsResponse(csilResp)
-}
-
-func (c *IdentityClient) ForgetCredential(ctx context.Context, req CredentialRef) (EmptyResponse, error) {
-	var csilZero EmptyResponse
-	csilReq, csilErr := EncodeCredentialRef(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "forget-credential", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeEmptyResponse(csilResp)
-}
-
 func (c *IdentityClient) ListRoles(ctx context.Context, req ListRolesRequest) (ListRolesResponse, error) {
 	var csilZero ListRolesResponse
 	csilReq, csilErr := EncodeListRolesRequest(req)

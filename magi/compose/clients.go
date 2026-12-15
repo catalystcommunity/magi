@@ -16,6 +16,7 @@ import (
 
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	credentialsapi "github.com/catalystcommunity/magi/primitives/credentials/api"
 	egressapi "github.com/catalystcommunity/magi/primitives/egress/goapi"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
@@ -55,11 +56,13 @@ var serviceScopes = []string{
 	// The egress proxy setup adds the two egress scopes (deploy/README.md,
 	// "Egress proxy"). The token of the installation has them.
 	"egress:review",
-	"egress:read",      // list-flows: the dependency check of the egress proxy (CheckDeps)
-	"identity:act-as",  // begin-grant and the credentials for a person (calendar, Longhouse)
-	"identity:present", // presents the grants of a person
-	"identity:roles",   // list-users: the names of the people in the knowledge admin
-	"models:measure",   // records the GPU memory of the models (placement)
+	"egress:read",        // list-flows: the dependency check of the egress proxy (CheckDeps)
+	"identity:act-as",    // begin-grant and forget-grant for a person (calendar)
+	"identity:present",   // presents the grants of a person
+	"identity:roles",     // list-users: the names of the people in the knowledge admin
+	"credentials:act-as", // stores and forgets the credentials of a person (Longhouse)
+	"credentials:read",   // reads the credential values of a person (Longhouse)
+	"models:measure",     // records the GPU memory of the models (placement)
 }
 
 // Config selects the primitive endpoints and the service credential.
@@ -106,10 +109,13 @@ type Config struct {
 	// TimeZone is the time zone of the household (MAGI_TIME_ZONE): the
 	// time in the persona prompt and the times of to-dos.
 	TimeZone *time.Location
-	// Identity is the identity service (act-as grants, credentials);
-	// CatalystcalURL and LonghouseURL turn on the calendar and Longhouse
-	// tools (MAGI_IDENTITY_URL, MAGI_CATALYSTCAL_URL, MAGI_LONGHOUSE_URL).
-	Identity, CatalystcalURL, LonghouseURL string
+	// Identity is the identity service (act-as grants) and Credentials
+	// the credentials service (the Longhouse sessions of people).
+	// CatalystcalURL turns on the calendar tools (with Identity), and
+	// LonghouseURL the Longhouse tools (with Credentials)
+	// (MAGI_IDENTITY_URL, MAGI_CREDENTIALS_URL, MAGI_CATALYSTCAL_URL,
+	// MAGI_LONGHOUSE_URL).
+	Identity, Credentials, CatalystcalURL, LonghouseURL string
 	// PublicURL is the address that people open (MAGI_PUBLIC_URL), for
 	// links to pages.
 	PublicURL string
@@ -221,6 +227,7 @@ func ConfigFromEnv() (Config, error) {
 	c.Release = os.Getenv("MAGI_RELEASE_URL")
 	c.Models = os.Getenv("MAGI_MODELS_URL")
 	c.Identity = os.Getenv("MAGI_IDENTITY_URL")
+	c.Credentials = os.Getenv("MAGI_CREDENTIALS_URL")
 	c.PublicURL = strings.TrimRight(os.Getenv("MAGI_PUBLIC_URL"), "/")
 	c.CatalystcalURL = os.Getenv("MAGI_CATALYSTCAL_URL")
 	c.LonghouseURL = os.Getenv("MAGI_LONGHOUSE_URL")
@@ -360,6 +367,9 @@ type System struct {
 	// (inferencehosts.go); nil: the admin view has no hosts.
 	InferenceHosts *InferenceHosts
 	Identity       *identityapi.IdentityClient
+	// Credentials keeps the credentials of people; nil when
+	// Cfg.Credentials is "".
+	Credentials *credentialsapi.CredentialsClient
 	// Calendar and Longhouse act for people in those applications
 	// (connect.go); nil turns their tools off.
 	Calendar  *Calendar
@@ -439,6 +449,9 @@ func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 		if cfg.CatalystcalURL != "" {
 			sys.Calendar = &Calendar{URL: strings.TrimRight(cfg.CatalystcalURL, "/"), s: sys}
 		}
+	}
+	if cfg.Credentials != "" {
+		sys.Credentials = credentialsapi.NewCredentialsClient(c(cfg.Credentials))
 		if cfg.LonghouseURL != "" {
 			sys.Longhouse = &Longhouse{URL: strings.TrimRight(cfg.LonghouseURL, "/"), s: sys}
 		}

@@ -41,9 +41,7 @@ func adminEnv(t *testing.T, cfg Config, services map[string]map[string]func(cont
 		return h.URL
 	}
 	// The scopes of the service token of magi (deploy/README.md).
-	svcTok := tok("service:magi", authn.KindService,
-		"conversation:act-as", "conversation:admin", "knowledge:act-as", "knowledge:read-all", "knowledge:undo", "knowledge:promote", "artifacts:act-as", "workflow:act-as", "workflow:worker",
-		"execution:act-as", "source:act-as", "release:operate", "release:read", "speech:lexicon")
+	svcTok := tok("service:magi", authn.KindService, serviceScopes...)
 	// Each service name maps to the Config URL field of that service. The
 	// harness sets a field only when it is empty, so a test can point one
 	// service at its own server.
@@ -59,6 +57,7 @@ func adminEnv(t *testing.T, cfg Config, services map[string]map[string]func(cont
 		"ReleaseService":      &cfg.Release,
 		"EgressService":       &cfg.Egress,
 		"IdentityService":     &cfg.Identity,
+		"CredentialsService":  &cfg.Credentials,
 	}
 	for name, ops := range services {
 		field, ok := urls[name]
@@ -95,7 +94,7 @@ func TestAdminEnv(t *testing.T) {
 	preset := "http://preset.example.local"
 	sys, _, as := adminEnv(t, Config{Conversation: preset}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
 		"ConversationService": ops, "ModelService": models, "ReleaseService": ops,
-		"EgressService": ops, "IdentityService": ops,
+		"EgressService": ops, "IdentityService": ops, "CredentialsService": ops,
 	})
 	if sys.Cfg.Conversation != preset {
 		t.Fatalf("the harness replaced the URL of the conversation service: %s", sys.Cfg.Conversation)
@@ -103,14 +102,15 @@ func TestAdminEnv(t *testing.T) {
 	for _, c := range []struct{ name, url string }{
 		{"release", sys.Cfg.Release},
 		{"identity", sys.Cfg.Identity},
+		{"credentials", sys.Cfg.Credentials},
 		{"egress", sys.Cfg.Egress},
 	} {
 		if c.url == "" {
 			t.Fatalf("the harness did not serve the %s service", c.name)
 		}
 	}
-	if sys.Release == nil || sys.Identity == nil {
-		t.Fatal("the harness did not turn on the release and identity clients")
+	if sys.Release == nil || sys.Identity == nil || sys.Credentials == nil {
+		t.Fatal("the harness did not turn on the release, identity, and credentials clients")
 	}
 	r, err := sys.Models.ListModels(as("user:a@example.local"), modelsapi.ListModelsRequest{})
 	if err != nil || len(r.Models) != 1 || r.Models[0].Name != "m1" {

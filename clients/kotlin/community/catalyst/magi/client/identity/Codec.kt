@@ -978,125 +978,6 @@ fun emptyResponseFromCborValue(cbor: CborValue): EmptyResponse {
 /** Decode CSIL CBOR bytes into a EmptyResponse. */
 fun emptyResponseFromCbor(bytes: ByteArray): EmptyResponse = emptyResponseFromCborValue(CsilCbor.decode(bytes))
 
-/** The CBOR value tree for a CredentialRef (deep, canonical key order). */
-fun CredentialRef.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("owner") to CborValue.CText(this.owner))
-    csilEntries.add(CborValue.CText("system") to CborValue.CText(this.system))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a CredentialRef to canonical CSIL CBOR bytes. */
-fun CredentialRef.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a CredentialRef from a decoded CBOR value tree. */
-fun credentialRefFromCborValue(cbor: CborValue): CredentialRef {
-    val owner = CsilCbor.asText(CsilCbor.require(cbor, "owner"))
-    val system = CsilCbor.asText(CsilCbor.require(cbor, "system"))
-    return CredentialRef(owner = owner, system = system)
-}
-
-/** Decode CSIL CBOR bytes into a CredentialRef. */
-fun credentialRefFromCbor(bytes: ByteArray): CredentialRef = credentialRefFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a PutCredentialRequest (deep, canonical key order). */
-fun PutCredentialRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.label?.let { csilV -> csilEntries.add(CborValue.CText("label") to CborValue.CText(csilV)) }
-    csilEntries.add(CborValue.CText("owner") to CborValue.CText(this.owner))
-    csilEntries.add(CborValue.CText("value") to CborValue.CText(this.value))
-    csilEntries.add(CborValue.CText("system") to CborValue.CText(this.system))
-    this.expiresMs?.let { csilV -> csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(csilV)) }
-    this.expectedRevision?.let { csilV -> csilEntries.add(CborValue.CText("expected_revision") to CborValue.CUint(csilV)) }
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a PutCredentialRequest to canonical CSIL CBOR bytes. */
-fun PutCredentialRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a PutCredentialRequest from a decoded CBOR value tree. */
-fun putCredentialRequestFromCborValue(cbor: CborValue): PutCredentialRequest {
-    val owner = CsilCbor.asText(CsilCbor.require(cbor, "owner"))
-    val system = CsilCbor.asText(CsilCbor.require(cbor, "system"))
-    val value = CsilCbor.asText(CsilCbor.require(cbor, "value"))
-    val label = CsilCbor.mapGet(cbor, "label")?.let { csilV -> CsilCbor.asText(csilV) }
-    val expiresMs = CsilCbor.mapGet(cbor, "expires_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
-    val expectedRevision = CsilCbor.mapGet(cbor, "expected_revision")?.let { csilV -> CsilCbor.asULong(csilV) }
-    return PutCredentialRequest(owner = owner, system = system, value = value, label = label, expiresMs = expiresMs, expectedRevision = expectedRevision)
-}
-
-/** Decode CSIL CBOR bytes into a PutCredentialRequest. */
-fun putCredentialRequestFromCbor(bytes: ByteArray): PutCredentialRequest = putCredentialRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a Credential (deep, canonical key order). */
-fun Credential.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("label") to CborValue.CText(this.label))
-    csilEntries.add(CborValue.CText("owner") to CborValue.CText(this.owner))
-    this.value?.let { csilV -> csilEntries.add(CborValue.CText("value") to CborValue.CText(csilV)) }
-    csilEntries.add(CborValue.CText("system") to CborValue.CText(this.system))
-    csilEntries.add(CborValue.CText("revision") to CborValue.CUint(this.revision))
-    csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(this.expiresMs))
-    csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a Credential to canonical CSIL CBOR bytes. */
-fun Credential.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a Credential from a decoded CBOR value tree. */
-fun credentialFromCborValue(cbor: CborValue): Credential {
-    val owner = CsilCbor.asText(CsilCbor.require(cbor, "owner"))
-    val system = CsilCbor.asText(CsilCbor.require(cbor, "system"))
-    val label = CsilCbor.asText(CsilCbor.require(cbor, "label"))
-    val revision = CsilCbor.asULong(CsilCbor.require(cbor, "revision"))
-    val expiresMs = CsilCbor.asULong(CsilCbor.require(cbor, "expires_ms"))
-    val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
-    val value = CsilCbor.mapGet(cbor, "value")?.let { csilV -> CsilCbor.asText(csilV) }
-    return Credential(owner = owner, system = system, label = label, revision = revision, expiresMs = expiresMs, updatedMs = updatedMs, value = value)
-}
-
-/** Decode CSIL CBOR bytes into a Credential. */
-fun credentialFromCbor(bytes: ByteArray): Credential = credentialFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a ListCredentialsRequest (deep, canonical key order). */
-fun ListCredentialsRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.owner?.let { csilV -> csilEntries.add(CborValue.CText("owner") to CborValue.CText(csilV)) }
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a ListCredentialsRequest to canonical CSIL CBOR bytes. */
-fun ListCredentialsRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a ListCredentialsRequest from a decoded CBOR value tree. */
-fun listCredentialsRequestFromCborValue(cbor: CborValue): ListCredentialsRequest {
-    val owner = CsilCbor.mapGet(cbor, "owner")?.let { csilV -> CsilCbor.asText(csilV) }
-    return ListCredentialsRequest(owner = owner)
-}
-
-/** Decode CSIL CBOR bytes into a ListCredentialsRequest. */
-fun listCredentialsRequestFromCbor(bytes: ByteArray): ListCredentialsRequest = listCredentialsRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a ListCredentialsResponse (deep, canonical key order). */
-fun ListCredentialsResponse.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("credentials") to CborValue.CArray((this.credentials).map { csilE -> csilE.toCborValue() }))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a ListCredentialsResponse to canonical CSIL CBOR bytes. */
-fun ListCredentialsResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a ListCredentialsResponse from a decoded CBOR value tree. */
-fun listCredentialsResponseFromCborValue(cbor: CborValue): ListCredentialsResponse {
-    val credentials = CsilCbor.asArray(CsilCbor.require(cbor, "credentials")).map { csilE -> credentialFromCborValue(csilE) }
-    return ListCredentialsResponse(credentials = credentials)
-}
-
-/** Decode CSIL CBOR bytes into a ListCredentialsResponse. */
-fun listCredentialsResponseFromCbor(bytes: ByteArray): ListCredentialsResponse = listCredentialsResponseFromCborValue(CsilCbor.decode(bytes))
-
 /** The CBOR value tree for a RoleAssignment (deep, canonical key order). */
 fun RoleAssignment.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -1291,11 +1172,6 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is PresentGrantResponse -> value.toCborValue()
     is ForgetGrantRequest -> value.toCborValue()
     is EmptyResponse -> value.toCborValue()
-    is CredentialRef -> value.toCborValue()
-    is PutCredentialRequest -> value.toCborValue()
-    is Credential -> value.toCborValue()
-    is ListCredentialsRequest -> value.toCborValue()
-    is ListCredentialsResponse -> value.toCborValue()
     is RoleAssignment -> value.toCborValue()
     is ListRolesRequest -> value.toCborValue()
     is ListRolesResponse -> value.toCborValue()
@@ -1333,11 +1209,6 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     PresentGrantResponse::class -> presentGrantResponseFromCborValue(cbor)
     ForgetGrantRequest::class -> forgetGrantRequestFromCborValue(cbor)
     EmptyResponse::class -> emptyResponseFromCborValue(cbor)
-    CredentialRef::class -> credentialRefFromCborValue(cbor)
-    PutCredentialRequest::class -> putCredentialRequestFromCborValue(cbor)
-    Credential::class -> credentialFromCborValue(cbor)
-    ListCredentialsRequest::class -> listCredentialsRequestFromCborValue(cbor)
-    ListCredentialsResponse::class -> listCredentialsResponseFromCborValue(cbor)
     RoleAssignment::class -> roleAssignmentFromCborValue(cbor)
     ListRolesRequest::class -> listRolesRequestFromCborValue(cbor)
     ListRolesResponse::class -> listRolesResponseFromCborValue(cbor)

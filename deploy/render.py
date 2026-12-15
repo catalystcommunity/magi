@@ -332,7 +332,8 @@ def render(img, v):
     if egress:
         out += egress_proxy(img, v)
     # GRANTS=true: Magi is a LinkKeys application that holds act-as grants
-    # (Secret magi-grants: app-keys.json, credential-key.txt).
+    # (Secret magi-grants: app-keys.json), and it keeps the Longhouse
+    # sessions of people (Secret magi-credentials: credential-key.txt).
     grants = v.get("GRANTS") == "true"
     out += service(v, "identity", img["IMAGE_IDENTITY"], db_env("identity") + [
         {"name": "MAGI_ISSUER_KEY", "value": "/etc/magi/issuer/issuer.json"},
@@ -340,10 +341,15 @@ def render(img, v):
         {"name": "MAGI_ALLOWED_DOMAINS", "value": v["ALLOWED_DOMAINS"]},
         {"name": "MAGI_LINKKEYS_RUNTIME", "value": "/etc/magi/linkkeys/runtime.json"},
         *([{"name": "MAGI_SESSION_IDLE", "value": v["SESSION_IDLE"]}] if v.get("SESSION_IDLE") else []),
-        *([{"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"},
-           {"name": "MAGI_CREDENTIAL_KEY", "value": "/etc/magi/grants/credential-key.txt"}] if grants else [])],
+        *([{"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"}] if grants else [])],
         secrets=[("magi-issuer", "/etc/magi/issuer"), ("magi-linkkeys", "/etc/magi/linkkeys"),
                  *([("magi-grants", "/etc/magi/grants")] if grants else [])])
+    # The credentials primitive uses the database of identity: its copy
+    # migration reads identity_credentials there (primitives/credentials/README.md).
+    # Only it mounts the credential key.
+    out += service(v, "credentials", img["IMAGE_CREDENTIALS"], db_env("identity") + [
+        *([{"name": "MAGI_CREDENTIAL_KEY", "value": "/etc/magi/credentials/credential-key.txt"}] if grants else [])],
+        secrets=[*([("magi-credentials", "/etc/magi/credentials")] if grants else [])])
     # The release controller changes the magi Deployment; magi releases itself.
     # Before the change, the new image runs "magi-server preflight": it calls
     # each service that Magi uses. During the stabilization window, each new
@@ -357,7 +363,7 @@ def render(img, v):
     # to autoServices in magi/compose/release.go.
     # A service with a Dockerfile is not here: a person deploys it, and the
     # release step sends a health event about it.
-    for name in ("artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"):
+    for name in ("artifacts", "conversation", "credentials", "identity", "knowledge", "models", "speech", "workflow"):
         targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,
                                    "health_path": "/healthz", "health_port": 8080})
     # The egress proxy (egressService in magi/compose/release.go): a release
@@ -474,6 +480,7 @@ def render(img, v):
         # GRANTS=true with CATALYSTCAL_URL and LONGHOUSE_URL: the calendar
         # and Longhouse tools (calls go through the egress proxy).
         *([{"name": "MAGI_IDENTITY_URL", "value": f"http://identity.{ns}.svc:8080"},
+           {"name": "MAGI_CREDENTIALS_URL", "value": f"http://credentials.{ns}.svc:8080"},
            {"name": "MAGI_CATALYSTCAL_URL", "value": v.get("CATALYSTCAL_URL", "")},
            {"name": "MAGI_LONGHOUSE_URL", "value": v.get("LONGHOUSE_URL", "")}] if grants else []),
         {"name": "MAGI_PUBLIC_URL", "value": f"https://{v['PUBLIC_HOST']}"},
@@ -514,12 +521,14 @@ def render(img, v):
     c.pop("readinessProbe")
     c["ports"] = []
     out.append(apprentice)
-    # Public routes: only identity login, the Magi API, and the web client.
+    # Public routes: only identity login, the credentials of the owner, the
+    # Magi API, and the web client.
     # Long polls wait up to 30 s; the gateway default timeout is shorter.
     timeouts = {"request": "120s", "backendRequest": "120s"}
     route_rules = [
         {"matches": [{"path": {"type": "PathPrefix", "value": "/login/"}}], "backendRefs": [{"name": "identity", "port": 8080}], "timeouts": timeouts},
         {"matches": [{"path": {"type": "PathPrefix", "value": "/rpc/IdentityService/"}}], "backendRefs": [{"name": "identity", "port": 8080}], "timeouts": timeouts},
+        {"matches": [{"path": {"type": "PathPrefix", "value": "/rpc/CredentialsService/"}}], "backendRefs": [{"name": "credentials", "port": 8080}], "timeouts": timeouts},
         {"matches": [{"path": {"type": "PathPrefix", "value": "/"}}], "backendRefs": [{"name": "magi", "port": 8080}], "timeouts": timeouts},
     ]
     if egress:

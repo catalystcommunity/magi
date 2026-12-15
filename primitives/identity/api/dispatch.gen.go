@@ -128,50 +128,6 @@ func IdentityServiceOps(impl IdentityService) map[string]func(context.Context, [
 			}
 			return EncodeEmptyResponse(resp)
 		},
-		"put-credential": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodePutCredentialRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.PutCredential(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeCredential(resp)
-		},
-		"get-credential": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeCredentialRef(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.GetCredential(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeCredential(resp)
-		},
-		"list-credentials": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeListCredentialsRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.ListCredentials(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeListCredentialsResponse(resp)
-		},
-		"forget-credential": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeCredentialRef(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.ForgetCredential(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeEmptyResponse(resp)
-		},
 		"list-roles": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeListRolesRequest(b)
 			if err != nil {

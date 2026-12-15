@@ -7,6 +7,7 @@ replace (
 	github.com/catalystcommunity/magi/lib/rpc => ../lib/rpc
 	github.com/catalystcommunity/magi/primitives/artifacts => ../primitives/artifacts
 	github.com/catalystcommunity/magi/primitives/conversation => ../primitives/conversation
+	github.com/catalystcommunity/magi/primitives/credentials => ../primitives/credentials
 	github.com/catalystcommunity/magi/primitives/execution => ../primitives/execution
 	github.com/catalystcommunity/magi/primitives/identity => ../primitives/identity
 	github.com/catalystcommunity/magi/primitives/inference => ../primitives/inference
@@ -22,6 +23,7 @@ require (
 	github.com/catalystcommunity/magi/lib/rpc v0.0.0
 	github.com/catalystcommunity/magi/primitives/artifacts v0.0.0
 	github.com/catalystcommunity/magi/primitives/conversation v0.0.0
+	github.com/catalystcommunity/magi/primitives/credentials v0.0.0
 	github.com/catalystcommunity/magi/primitives/execution v0.0.0
 	github.com/catalystcommunity/magi/primitives/identity v0.0.0
 	github.com/catalystcommunity/magi/primitives/inference v0.0.0

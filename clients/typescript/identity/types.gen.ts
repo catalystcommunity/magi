@@ -186,45 +186,6 @@ export interface EmptyResponse {
 }
 
 /**
- * A credential that the owner gave Magi for a system without act-as
- * grants, such as the refresh token of a command-line session. Magi
- * encrypts the value at rest. A put with expected_revision fails with a
- * conflict when another put came first (a rotated refresh token).
- * Put needs the owner or "identity:act-as"; get needs "identity:present".
- */
-export interface CredentialRef {
-  owner: string;
-  system: string;
-}
-
-export interface PutCredentialRequest {
-  owner: string;
-  system: string;
-  value: string;
-  label?: string;
-  expiresMs?: number;
-  expectedRevision?: number;
-}
-
-export interface Credential {
-  owner: string;
-  system: string;
-  label: string;
-  revision: number;
-  expiresMs: number;
-  updatedMs: number;
-  value?: string;
-}
-
-export interface ListCredentialsRequest {
-  owner?: string;
-}
-
-export interface ListCredentialsResponse {
-  credentials: Credential[];
-}
-
-/**
  * The primitive does not know the meaning of a role: Magi defines which
  * role names exist and what they permit. It only keeps the assignments.
  */

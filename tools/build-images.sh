@@ -21,6 +21,7 @@ declare -A images=(
   [artifacts]="go primitives/artifacts artifacts"
   [models]="go primitives/models models"
   [conversation]="go primitives/conversation conversation"
+  [credentials]="go primitives/credentials credentials"
   [knowledge]="go primitives/knowledge knowledge"
   [workflow]="go primitives/workflow workflow"
   [execution]="file primitives/execution/Dockerfile"

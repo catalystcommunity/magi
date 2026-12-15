@@ -1,7 +1,8 @@
 // Command magi-world puts the synthetic world of evals/world into catalystcal
 // and Longhouse, through Magi's connections (the act-as grants and the
 // Longhouse session of each person). It is a test tool for a development
-// installation: it needs Magi's service token (identity:present).
+// installation: it needs Magi's service token (identity:present,
+// credentials:read, credentials:act-as).
 //
 //	magi-world -world evals/world/world-v1 -identity https://magi.example.local \
 //	  -token-file token-magi -me user:<uuid>@example.local -alex user:<uuid>@example.local \
@@ -65,7 +66,8 @@ var loc *time.Location
 func main() {
 	world := flag.String("world", "", "world directory (calendar.json, longhouse.json)")
 	identity := flag.String("identity", "", "Magi base URL (identity service)")
-	tokenFile := flag.String("token-file", "", "Magi service token file (identity:present)")
+	credentials := flag.String("credentials", "", "Magi base URL (credentials service); default: the identity URL")
+	tokenFile := flag.String("token-file", "", "Magi service token file (identity:present, credentials:read, credentials:act-as)")
 	me := flag.String("me", "", "subject of the person")
 	alex := flag.String("alex", "", "subject of the partner")
 	calURL := flag.String("calendar", "", "catalystcal URL")
@@ -86,8 +88,11 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	if *credentials == "" {
+		*credentials = *identity
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	sys := compose.New(compose.Config{Identity: *identity, CatalystcalURL: *calURL, LonghouseURL: *lhURL, ServiceToken: strings.TrimSpace(string(tok))}, nil, log)
+	sys := compose.New(compose.Config{Identity: *identity, Credentials: *credentials, CatalystcalURL: *calURL, LonghouseURL: *lhURL, ServiceToken: strings.TrimSpace(string(tok))}, nil, log)
 	ctx := context.Background()
 	if *plantFile != "" || *unplantFile != "" {
 		f := *plantFile

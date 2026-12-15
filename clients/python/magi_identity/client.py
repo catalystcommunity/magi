@@ -75,22 +75,6 @@ class IdentityClient:
         """forget-grant"""
         return EmptyResponse.from_cbor(self._transport.call("IdentityService", "forget-grant", req.to_cbor()))
 
-    def put_credential(self, req: PutCredentialRequest) -> Credential:
-        """put-credential"""
-        return Credential.from_cbor(self._transport.call("IdentityService", "put-credential", req.to_cbor()))
-
-    def get_credential(self, req: CredentialRef) -> Credential:
-        """get-credential"""
-        return Credential.from_cbor(self._transport.call("IdentityService", "get-credential", req.to_cbor()))
-
-    def list_credentials(self, req: ListCredentialsRequest) -> ListCredentialsResponse:
-        """list-credentials"""
-        return ListCredentialsResponse.from_cbor(self._transport.call("IdentityService", "list-credentials", req.to_cbor()))
-
-    def forget_credential(self, req: CredentialRef) -> EmptyResponse:
-        """forget-credential"""
-        return EmptyResponse.from_cbor(self._transport.call("IdentityService", "forget-credential", req.to_cbor()))
-
     def list_roles(self, req: ListRolesRequest) -> ListRolesResponse:
         """list-roles"""
         return ListRolesResponse.from_cbor(self._transport.call("IdentityService", "list-roles", req.to_cbor()))

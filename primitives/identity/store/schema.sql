@@ -79,19 +79,9 @@ CREATE TABLE IF NOT EXISTS identity_grants (
 );
 CREATE INDEX IF NOT EXISTS identity_grants_owner ON identity_grants (owner, audience, created_ms DESC);
 
--- Credentials that people gave Magi for systems without act-as grants.
--- value_enc is AES-256-GCM (nonce || ciphertext); the additional data is
--- "<owner>\n<system>".
-CREATE TABLE IF NOT EXISTS identity_credentials (
-  owner      text   NOT NULL,
-  system     text   NOT NULL,
-  label      text   NOT NULL DEFAULT '',
-  value_enc  bytea  NOT NULL,
-  revision   bigint NOT NULL,
-  expires_ms bigint NOT NULL DEFAULT 0,
-  updated_ms bigint NOT NULL,
-  PRIMARY KEY (owner, system)
-);
+-- identity_credentials (the credentials of people) moved to the primitive
+-- credentials. Its copy migration reads this table, so it stays in an
+-- existing database. A later change drops it.
 
 -- Role assignments. The primitive does not know the meaning of a role:
 -- Magi defines which role names exist and what they permit.

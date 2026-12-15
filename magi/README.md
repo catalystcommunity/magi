@@ -172,8 +172,8 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   failed version. The step can resume after Magi itself restarts.
 - With a runner, `release` also releases each Go service that the change
   touches (`primitives/<name>`, `contracts/<name>.csil`, all of them for
-  `lib/`): artifacts, conversation, identity, knowledge, models, speech,
-  workflow. The services go first in the release, then Magi. When one of
+  `lib/`): artifacts, conversation, credentials, identity, knowledge,
+  models, speech, workflow. The services go first in the release, then Magi. When one of
   them has no build or no release target, nothing is released: a new Magi
   in front of an old service can fail. A touched service with a Dockerfile
   (execution, source) is named in a message: a person deploys it. When the

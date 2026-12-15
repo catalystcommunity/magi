@@ -234,7 +234,7 @@ func ChangedServices(vars map[string]string) []string {
 // Dockerfile: a person deploys them, and the release step sends a health
 // event about them (leftOutEvent).
 var (
-	autoServices = []string{"artifacts", "conversation", "identity", "knowledge", "models", "speech", "workflow"}
+	autoServices = []string{"artifacts", "conversation", "credentials", "identity", "knowledge", "models", "speech", "workflow"}
 	handServices = []string{"execution", "source"}
 )
 

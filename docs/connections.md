@@ -3,7 +3,8 @@
 This document tells how Magi acts for a person in other applications: the
 calendar (catalystcal) and the shared projects and tasks (Longhouse). The
 code is `magi/compose/connect.go` and `magi/compose/work.go`. The identity
-primitive keeps the grants and the credentials.
+primitive keeps the grants. The credentials primitive keeps the
+credentials (`primitives/credentials/README.md`).
 
 ## Calendar: act-as grant
 
@@ -46,7 +47,8 @@ session for the client "Magi":
 
 1. `magi connect longhouse` gives a link and a code.
 2. The person signs in to Longhouse and approves the code.
-3. Magi gets the session and stores it in identity, encrypted.
+3. Magi gets the session and stores it in the credentials primitive,
+   encrypted.
 
 Anyone who has the code can approve it. Magi asks Longhouse for the account
 of the new session. When it is not the account of the person who started
