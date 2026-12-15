@@ -17,8 +17,19 @@ linkchain token that fails its verification is not tried as a magi1 token.
 
 The principal of a linkchain token has these values:
 
-- The subject as linkchain gives it: `user:...`, `service:...` or
-  `machine:...`. The part before the colon is the kind.
+- The subject as linkchain gives it. The part before the colon is the
+  subject kind of linkchain. The `Kind` of the principal comes from it:
+
+  | Subject | `Kind` |
+  | --- | --- |
+  | `user:...` | `user` |
+  | `service:...` | `service` |
+  | `runner:...` | `service` |
+  | `inference:...` | `service` |
+  | `bridge:...` | `service` |
+
+  A runner and an inference host get the same `Kind` as with a magi1
+  token.
 - The scopes from the `scope` claim.
 - The expiry of the token.
 - The session (`sid`) and the display name (`name`), when the token has
@@ -58,8 +69,9 @@ that module for the rules.
 - The JWKS URL must be `https`. Only a test can use `http` with a
   loopback host.
 
-`lib/authn` adds one check: the subject must have the kind `user`,
-`service` or `machine`. A token with a different subject is invalid.
+`lib/authn` adds one check: the subject must have one of the five kinds
+of the table above and a name after the colon. A token with a different
+subject is invalid.
 
 ## Revocation and sessions
 

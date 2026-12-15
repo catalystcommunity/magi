@@ -30,12 +30,23 @@ var (
 	ErrExpired = errors.New("token expired")
 )
 
-// Kinds of principal. Only linkchain gives machine principals.
+// Kinds of principal.
 const (
 	KindUser    = "user"
 	KindService = "service"
-	KindMachine = "machine"
 )
+
+// linkchainKinds gives the Kind of each subject kind of linkchain (design,
+// section 3.1). A runner or an inference host has KindService, as its
+// magi1 token has (identity mint). A bridge is a program that connects an
+// outside system, not a person, so it also has KindService.
+var linkchainKinds = map[string]string{
+	"user":      KindUser,
+	"service":   KindService,
+	"runner":    KindService,
+	"inference": KindService,
+	"bridge":    KindService,
+}
 
 // Environment variables of the linkchain verifier. Both empty: a Verifier
 // accepts only magi1 tokens.
@@ -233,8 +244,9 @@ func (v *Verifier) verifyLinkchain(token string) (Principal, error) {
 	}
 	// The services decide on the kind, so a subject of an unknown kind
 	// gets no access at all.
-	kind, _, _ := strings.Cut(p.Subject, ":")
-	if kind != KindUser && kind != KindService && kind != KindMachine {
+	subKind, name, _ := strings.Cut(p.Subject, ":")
+	kind, ok := linkchainKinds[subKind]
+	if !ok || name == "" {
 		return Principal{}, ErrInvalid
 	}
 	p.Kind, p.Token = kind, token

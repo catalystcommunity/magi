@@ -141,11 +141,18 @@ func TestLinkchainAccept(t *testing.T) {
 	if strings.Join(p.Scopes, " ") != "models:* workflow:decide" || !p.Has("models:admin") || !p.Has("workflow:decide") || p.Has("artifacts:read") {
 		t.Fatalf("scopes: %v", p.Scopes)
 	}
-	for _, sub := range []string{"service:magi", "machine:box"} {
-		p, err := v.Verify(f.token(lcClaims(sub, "", exp)))
-		if err != nil || p.Kind != sub[:strings.IndexByte(sub, ':')] || len(p.Scopes) != 0 {
+	// Each subject kind of linkchain has the Kind that a magi1 token of
+	// that subject has.
+	kinds := map[string]string{"service:magi": KindService, "runner:box": KindService,
+		"inference:gpu1": KindService, "bridge:mail": KindService}
+	for sub, kind := range kinds {
+		p, err := v.Verify(f.token(lcClaims(sub, "magi:runner", exp)))
+		if err != nil || p.Subject != sub || p.Kind != kind || !p.Has("magi:runner") {
 			t.Fatalf("subject %s: %+v %v", sub, p, err)
 		}
+	}
+	if len(kinds) != 4 {
+		t.Fatal("no subjects")
 	}
 }
 
@@ -187,6 +194,8 @@ func TestLinkchainRefuse(t *testing.T) {
 		"magi1 signature":         {signJWS(t, head, valid(), func(b []byte) []byte { return ed25519.Sign(magi1.Key, b) }), ErrInvalid, verify.ErrSignature},
 		"subject without kind":    {f.token(with("sub", "alice")), ErrInvalid, nil},
 		"subject of unknown kind": {f.token(with("sub", "robot:x")), ErrInvalid, nil},
+		"subject machine:box":     {f.token(with("sub", "machine:box")), ErrInvalid, nil},
+		"subject without name":    {f.token(with("sub", "runner:")), ErrInvalid, nil},
 		"changed claims": {strings.Join([]string{strings.Split(f.token(valid()), ".")[0],
 			strings.Split(f.token(with("scope", "*")), ".")[1], strings.Split(f.token(valid()), ".")[2]}, "."), ErrInvalid, verify.ErrSignature},
 		"magi1 token unchanged": {magi1Tok, nil, nil},
@@ -298,11 +307,11 @@ func TestLoadVerifierLinkchainEnv(t *testing.T) {
 	if err != nil || v.Linkchain == nil {
 		t.Fatalf("both set: %+v %v", v, err)
 	}
-	p, err := v.Verify(f.token(lcClaims("machine:box", "speech:read", time.Now().Add(time.Minute))))
-	if err != nil || p.Subject != "machine:box" || p.Kind != KindMachine || !p.Has("speech:read") {
+	p, err := v.Verify(f.token(lcClaims("runner:box", "speech:read", time.Now().Add(time.Minute))))
+	if err != nil || p.Subject != "runner:box" || p.Kind != KindService || !p.Has("speech:read") {
 		t.Fatalf("token: %+v %v", p, err)
 	}
-	c := lcClaims("machine:box", "", time.Now().Add(time.Minute))
+	c := lcClaims("runner:box", "", time.Now().Add(time.Minute))
 	c["aud"] = "linkchain"
 	if _, err := v.Verify(f.token(c)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("other audience: %v", err)
