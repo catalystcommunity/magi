@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
+import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -928,7 +928,7 @@ export function fromSelfRequestCbor(bytes: Uint8Array): SelfRequest {
   return fromSelfRequestCborValue(decode(bytes));
 }
 
-export function toAssertRequestCborValue(v: AssertRequest): CborValue {
+export function toAssertClaimRequestCborValue(v: AssertClaimRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.value !== undefined) csilMap.set("value", v.value);
   if (v.object !== undefined) csilMap.set("object", v.object);
@@ -948,7 +948,7 @@ export function toAssertRequestCborValue(v: AssertRequest): CborValue {
   return csilMap;
 }
 
-export function fromAssertRequestCborValue(value: CborValue): AssertRequest {
+export function fromAssertClaimRequestCborValue(value: CborValue): AssertClaimRequest {
   return {
     subject: asString(requireKey(value, "subject")),
     relation: asString(requireKey(value, "relation")),
@@ -968,12 +968,12 @@ export function fromAssertRequestCborValue(value: CborValue): AssertRequest {
   };
 }
 
-export function toAssertRequestCbor(v: AssertRequest): Uint8Array {
-  return encodeValue(toAssertRequestCborValue(v));
+export function toAssertClaimRequestCbor(v: AssertClaimRequest): Uint8Array {
+  return encodeValue(toAssertClaimRequestCborValue(v));
 }
 
-export function fromAssertRequestCbor(bytes: Uint8Array): AssertRequest {
-  return fromAssertRequestCborValue(decode(bytes));
+export function fromAssertClaimRequestCbor(bytes: Uint8Array): AssertClaimRequest {
+  return fromAssertClaimRequestCborValue(decode(bytes));
 }
 
 export function toChangeRequestCborValue(v: ChangeRequest): CborValue {

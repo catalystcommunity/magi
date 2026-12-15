@@ -37,7 +37,7 @@ func untrustedEntity(t *testing.T, s *System, label, summary string) knowledgeap
 // untrustedFact writes an untrusted fact of the person on subject.
 func untrustedFact(t *testing.T, s *System, subject, relation, value string) knowledgeapi.Claim {
 	t.Helper()
-	c, err := s.Knowledge.Assert(s.AsService(context.Background()), knowledgeapi.AssertRequest{Subject: subject, Relation: relation, Value: &value,
+	c, err := s.Knowledge.AssertClaim(s.AsService(context.Background()), knowledgeapi.AssertClaimRequest{Subject: subject, Relation: relation, Value: &value,
 		ActFor: ptr(graphOwner), Origin: untrustedOrigin})
 	if err != nil || c.Trust != knowledgestore.TrustUntrusted {
 		t.Fatalf("the untrusted fact: %+v, %v", c, err)

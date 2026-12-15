@@ -167,18 +167,18 @@ func TestMemory(t *testing.T) {
 	if x := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Maple St Dental", External: &api.ExternalRef{System: "zocdoc", Locator: "maple-street"}})); x.Id != office.Id {
 		t.Fatal("external reference did not match")
 	}
-	dentist := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "Dentist", Object: &rivera.Id, Utterance: ptr("utt_1")}))
+	dentist := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "Dentist", Object: &rivera.Id, Utterance: ptr("utt_1")}))
 	if dentist.Relation != "dentist" || !dentist.Supported || dentist.Status != "current" {
 		t.Fatalf("claim: %+v", dentist)
 	}
-	if again := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "dentist", Object: &rivera.Id, Utterance: ptr("utt_2")})); again.Id != dentist.Id {
-		t.Fatal("assert made a duplicate")
+	if again := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "dentist", Object: &rivera.Id, Utterance: ptr("utt_2")})); again.Id != dentist.Id {
+		t.Fatal("assert-claim made a duplicate")
 	}
-	must(e.alice.Assert(ctx, api.AssertRequest{Subject: rivera.Id, Relation: "works-at", Object: &office.Id}))
-	must(e.alice.Assert(ctx, api.AssertRequest{Subject: office.Id, Relation: "books-through", Value: ptr("Zocdoc")}))
-	_, err := e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "x", Object: &me.Id})
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: rivera.Id, Relation: "works-at", Object: &office.Id}))
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: office.Id, Relation: "books-through", Value: ptr("Zocdoc")}))
+	_, err := e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "x", Object: &me.Id})
 	code(t, err, 400)
-	_, err = e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "x"})
+	_, err = e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "x"})
 	code(t, err, 400)
 
 	// Search: a question in words finds the claim, and the response names
@@ -251,7 +251,7 @@ func TestSearchDescribedThing(t *testing.T) {
 	thing := func(label, summary string, isa ...string) api.Entity {
 		x := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label, Summary: ptr(summary), Readers: []string{carol}}))
 		for _, v := range isa {
-			must(e.alice.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "is-a", Value: ptr(v)}))
+			must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: x.Id, Relation: "is-a", Value: ptr(v)}))
 		}
 		return x
 	}
@@ -274,7 +274,7 @@ func TestSearchDescribedThing(t *testing.T) {
 		thing(l, "")
 	}
 	corndogs := thing("Corndogs", "task-state service", "task-state service")
-	must(e.alice.Assert(ctx, api.AssertRequest{Subject: corndogs.Id, Relation: "written-in", Value: ptr("Go")}))
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: corndogs.Id, Relation: "written-in", Value: ptr("Go")}))
 	// One describing word of a naming question does not win over the name.
 	thing("Gleam", "functional language", "functional language")
 
@@ -304,7 +304,7 @@ func TestSearchDescribedThing(t *testing.T) {
 
 	// An is-a fact that the person cannot read does not describe the thing
 	// for that person. Carol reads Lantern and has an own is-a fact of it.
-	must(e.carol.Assert(ctx, api.AssertRequest{Subject: lantern.Id, Relation: "is-a", Value: ptr("chat bridge")}))
+	must(e.carol.AssertClaim(ctx, api.AssertClaimRequest{Subject: lantern.Id, Relation: "is-a", Value: ptr("chat bridge")}))
 	found := func(c *api.KnowledgeClient) bool {
 		r := must(c.Search(ctx, api.SearchRequest{Text: ptr("Which chat bridge do we run?"), Types: []string{"entity"}}))
 		return slices.ContainsFunc(r.Hits, func(h api.Hit) bool { return h.Id == lantern.Id })
@@ -358,7 +358,7 @@ func TestSearchLinkedThing(t *testing.T) {
 		for range links {
 			parts++
 			to := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("part %d", parts)}))
-			must(e.alice.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "uses", Object: &to.Id}))
+			must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: x.Id, Relation: "uses", Object: &to.Id}))
 		}
 		return x
 	}
@@ -389,7 +389,7 @@ func TestSearchSlashWord(t *testing.T) {
 		for range links {
 			parts++
 			to := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("part %d", parts)}))
-			must(e.alice.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "uses", Object: &to.Id}))
+			must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: x.Id, Relation: "uses", Object: &to.Id}))
 		}
 		return x
 	}
@@ -416,9 +416,9 @@ func TestChanges(t *testing.T) {
 	e := newEnv(t)
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), Utterance: ptr("utt_1")}))
-	party := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "party-guests", Value: ptr("32")}))
-	stew := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "stew-batches", Value: ptr("3"), DerivedFrom: []string{party.Id}}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), Utterance: ptr("utt_1")}))
+	party := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "party-guests", Value: ptr("32")}))
+	stew := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "stew-batches", Value: ptr("3"), DerivedFrom: []string{party.Id}}))
 
 	// fix: in place, no record to follow, the old value in the history.
 	r := must(e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"value": "Phoenix"}, Reason: ptr("misspoke"), Utterance: ptr("utt_2")}))
@@ -438,15 +438,15 @@ func TestChanges(t *testing.T) {
 	closet := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "basement closet"}))
 	garage := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "garage"}))
 	router := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "device", Label: "router"}))
-	at := must(e.alice.Assert(ctx, api.AssertRequest{Subject: router.Id, Relation: "located-in", Object: &closet.Id}))
+	at := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: router.Id, Relation: "located-in", Object: &closet.Id}))
 	home := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Elm house"}))
 	sam := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Sam"}))
-	must(e.alice.Assert(ctx, api.AssertRequest{Subject: sam.Id, Relation: "owns", Object: &home.Id}))
-	visits := must(e.alice.Assert(ctx, api.AssertRequest{Subject: router.Id, Relation: "shipped-to", Object: &home.Id}))
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: sam.Id, Relation: "owns", Object: &home.Id}))
+	visits := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: router.Id, Relation: "shipped-to", Object: &home.Id}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: at.Id, Operation: "fix", Set: map[string]string{"object": garage.Id}}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: visits.Id, Operation: "fix", Set: map[string]string{"object": garage.Id}}))
 	// A value fixed to an object (and back): one of the two at all times.
-	coach := must(e.alice.Assert(ctx, api.AssertRequest{Subject: sam.Id, Relation: "coach", Value: ptr("Jen Park")}))
+	coach := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: sam.Id, Relation: "coach", Value: ptr("Jen Park")}))
 	parks := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Jen Parks"}))
 	if c := must(e.alice.Change(ctx, api.ChangeRequest{Id: coach.Id, Operation: "fix", Set: map[string]string{"object": parks.Id}})); c.Claim == nil || c.Claim.Object == nil || *c.Claim.Object != parks.Id || c.Claim.Value != nil {
 		t.Fatalf("value to object: %+v", c.Claim)
@@ -466,8 +466,8 @@ func TestChanges(t *testing.T) {
 
 	// A retracted claim takes an object that only it named with it.
 	gym := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "organization", Label: "Arcadia Climbing Gym"}))
-	member := must(e.alice.Assert(ctx, api.AssertRequest{Subject: sam.Id, Relation: "member-of", Object: &gym.Id}))
-	owner := must(e.alice.Assert(ctx, api.AssertRequest{Subject: router.Id, Relation: "bought-by", Object: &sam.Id}))
+	member := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: sam.Id, Relation: "member-of", Object: &gym.Id}))
+	owner := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: router.Id, Relation: "bought-by", Object: &sam.Id}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: member.Id, Operation: "retract"}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: owner.Id, Operation: "retract"}))
 	if s := must(e.alice.Search(ctx, api.SearchRequest{Text: ptr("Arcadia")})); len(s.Entities) != 0 {
@@ -537,7 +537,7 @@ func TestChanges(t *testing.T) {
 	code(t, err, 404)
 
 	// erase: no content in the history.
-	ugly := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
+	ugly := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: ugly.Id, Operation: "fix", Set: map[string]string{"value": "hunter3"}}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: ugly.Id, Operation: "retract", Erase: ptr(true)}))
 	for _, c := range must(e.alice.History(ctx, api.HistoryRequest{Id: ugly.Id})).Changes {
@@ -552,7 +552,7 @@ func TestChanges(t *testing.T) {
 	}
 
 	// evidence: when the last support goes, the claim is unsupported.
-	job := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "works-at", Value: ptr("Brightline"), Utterance: ptr("utt_9")}))
+	job := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "works-at", Value: ptr("Brightline"), Utterance: ptr("utt_9")}))
 	ev := must(e.alice.About(ctx, api.AboutRequest{Id: me.Id})).Evidence
 	i := slices.IndexFunc(ev, func(v api.Evidence) bool { return v.Subject == job.Id })
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: ev[i].Id, Operation: "retract"}))
@@ -565,7 +565,7 @@ func TestChanges(t *testing.T) {
 func TestAccess(t *testing.T) {
 	e := newEnv(t)
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
-	secret := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "gift-for-bob", Value: ptr("a bike")}))
+	secret := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "gift-for-bob", Value: ptr("a bike")}))
 	_, err := e.bob.Get(ctx, api.GetRequest{Id: secret.Id})
 	code(t, err, 404)
 	if r := must(e.bob.Search(ctx, api.SearchRequest{Text: ptr("bike")})); len(r.Hits) != 0 {
@@ -586,7 +586,7 @@ func TestAccess(t *testing.T) {
 	_, err = e.carol.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "House", Owners: []string{"group:house"}})
 	code(t, err, 403)
 	router := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "device", Label: "Router", Owners: []string{"group:house"}}))
-	where := must(e.alice.Assert(ctx, api.AssertRequest{Subject: router.Id, Relation: "located-in", Value: ptr("basement"), Owners: []string{"group:house"}}))
+	where := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: router.Id, Relation: "located-in", Value: ptr("basement"), Owners: []string{"group:house"}}))
 	fixed := must(e.bob.Change(ctx, api.ChangeRequest{Id: where.Id, Operation: "fix", Set: map[string]string{"value": "garage"}}))
 	if *fixed.Claim.Value != "garage" {
 		t.Fatal("co-owner fix")
@@ -597,7 +597,7 @@ func TestAccess(t *testing.T) {
 
 	// A reader can read and dispute, not change. An own claim is allowed.
 	garden := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Garden", Readers: []string{carol}}))
-	shared := must(e.alice.Assert(ctx, api.AssertRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("green"), Readers: []string{carol}}))
+	shared := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("green"), Readers: []string{carol}}))
 	if c := must(e.carol.Get(ctx, api.GetRequest{Id: shared.Id})); c.Claim == nil {
 		t.Fatal("reader cannot read")
 	}
@@ -620,9 +620,9 @@ func TestAccess(t *testing.T) {
 	if r := must(e.alice.ResolveDispute(ctx, api.ResolveDisputeRequest{Id: d.Id, Accept: false, Resolution: ptr("it is green")})); r.State != "rejected" {
 		t.Fatal("resolve")
 	}
-	_, err = e.carol.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "x", Value: ptr("y")})
+	_, err = e.carol.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "x", Value: ptr("y")})
 	code(t, err, 404)
-	carolSees := must(e.carol.Assert(ctx, api.AssertRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("blue")}))
+	carolSees := must(e.carol.AssertClaim(ctx, api.AssertClaimRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("blue")}))
 	if !slices.Equal(carolSees.Owners, []string{carol}) {
 		t.Fatal("own claim owners")
 	}
@@ -649,7 +649,7 @@ func TestReadAll(t *testing.T) {
 	e := newEnv(t)
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
 	bike := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: "Bike"}))
-	gift := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "gift-for-bob", Object: ptr(bike.Id)}))
+	gift := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "gift-for-bob", Object: ptr(bike.Id)}))
 
 	r := must(e.operator.Search(ctx, api.SearchRequest{Text: ptr("bike"), Types: []string{"entity"}, All: ptr(true)}))
 	if len(r.Entities) != 1 || r.Entities[0].Id != bike.Id || !slices.Equal(r.Entities[0].Owners, []string{alice}) {
@@ -684,8 +684,8 @@ func TestMerge(t *testing.T) {
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
 	a := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dr. Rivera", Summary: ptr("Dentist")}))
 	b := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Doctor Rivera", Properties: map[string]string{"phone": "555"}}))
-	c1 := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "dentist", Object: &b.Id}))
-	must(e.alice.Assert(ctx, api.AssertRequest{Subject: b.Id, Relation: "works-at", Value: ptr("Maple Street Dental")}))
+	c1 := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "dentist", Object: &b.Id}))
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: b.Id, Relation: "works-at", Value: ptr("Maple Street Dental")}))
 	other := must(e.bob.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Rivera"}))
 	_, err := e.alice.Merge(ctx, api.MergeRequest{Keep: a.Id, Merge: other.Id})
 	code(t, err, 404)
@@ -851,7 +851,7 @@ func TestAuditRows(t *testing.T) {
 	code(t, err, 404)
 
 	// Evidence: create, edit, and nothing for the same link.
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	ref := api.Ref{Kind: "url", Ref: "https://example.local/dana"}
 	v := must(e.alice.LinkEvidence(ctx, api.LinkEvidenceRequest{Subject: lives.Id, Ref: ref}))
 	if c, n := lastChange(t, e.alice, v.Id); n != 1 || c.Operation != "create" || c.Record != v.Id {
@@ -886,7 +886,7 @@ func TestAuditRows(t *testing.T) {
 	}
 
 	// An update keeps the old end of the claim in before.
-	visit := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "visits", Value: ptr("May"), ValidToMs: ptr(uint64(4102444800000))}))
+	visit := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "visits", Value: ptr("May"), ValidToMs: ptr(uint64(4102444800000))}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: visit.Id, Operation: "update", Set: map[string]string{"value": "June"}}))
 	c, _ = lastChange(t, e.alice, visit.Id)
 	if b := jsonOf(t, c.Before); c.Operation != "update" || b["valid_to_ms"] != float64(4102444800000) {
@@ -907,7 +907,7 @@ func TestAuditRows(t *testing.T) {
 	}
 	// An erase keeps no statuses.
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
-	pw := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
+	pw := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: pw.Id, Operation: "retract", Erase: ptr(true)}))
 	if c, _ := lastChange(t, e.alice, pw.Id); c.Before != nil {
 		t.Fatalf("an erase kept the statuses: %s", *c.Before)
@@ -946,7 +946,7 @@ func TestAuditOrigin(t *testing.T) {
 		t.Fatalf("2049 bytes: %v", err)
 	}
 	for _, bad := range []string{`["persona"]`, `"magi"`, `null`, `{"a":1} x`, `{"a":"\u0000"}`} {
-		_, err = e.magi.Assert(ctx, api.AssertRequest{Subject: x.Id, Relation: "near", Value: ptr("Mesa"), ActFor: ptr(alice), Origin: ptr(bad)})
+		_, err = e.magi.AssertClaim(ctx, api.AssertClaimRequest{Subject: x.Id, Relation: "near", Value: ptr("Mesa"), ActFor: ptr(alice), Origin: ptr(bad)})
 		code(t, err, 400)
 		if !strings.Contains(err.Error(), "origin must be a JSON object") {
 			t.Fatalf("origin %s: %v", bad, err)
@@ -974,7 +974,7 @@ func TestAuditLog(t *testing.T) {
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
 	must(e.bob.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Bob's friend"}))
 	time.Sleep(2 * time.Millisecond)
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	time.Sleep(2 * time.Millisecond)
 	since := uint64(time.Now().UnixMilli())
 	time.Sleep(2 * time.Millisecond)

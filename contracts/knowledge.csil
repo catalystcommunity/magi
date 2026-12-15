@@ -82,8 +82,8 @@ Claim = {
   owners: [* text],
   readers: [* text],
   trust: text,
-  ;;; Set in the answer of assert when the claim was there and the request
-  ;;; added nothing (no claim and no evidence).
+  ;;; Set in the answer of assert-claim when the claim was there and the
+  ;;; request added nothing (no claim and no evidence).
   ? unchanged: bool,
   created_ms: uint,
   updated_ms: uint,
@@ -218,7 +218,7 @@ SelfRequest = { ? label: text, ? act_for: text, ? origin: text }
 ;;; relation, and object or value, owners, and trust (and adds the
 ;;; evidence). Give object or value. A trusted claim needs a trusted subject
 ;;; and object.
-AssertRequest = {
+AssertClaimRequest = {
   subject: text,
   relation: text,
   ? object: text,
@@ -391,7 +391,7 @@ GetResponse = { ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedur
 service KnowledgeService {
   put-entity: PutEntityRequest -> Entity,
   self: SelfRequest -> Entity,
-  assert: AssertRequest -> Claim,
+  assert-claim: AssertClaimRequest -> Claim,
   change: ChangeRequest -> ChangeResponse,
   merge: MergeRequest -> Change,
   unmerge: UnmergeRequest -> Change,

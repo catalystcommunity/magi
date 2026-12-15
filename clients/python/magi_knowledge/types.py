@@ -631,7 +631,7 @@ class SelfRequest:
 
 
 @dataclass
-class AssertRequest:
+class AssertClaimRequest:
     subject: str
     relation: str
     object: Optional[str] = None
@@ -683,7 +683,7 @@ class AssertRequest:
         return result
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> 'AssertRequest':
+    def from_dict(cls, data: Dict[str, Any]) -> 'AssertClaimRequest':
         """Create instance from dictionary."""
         return cls(subject=data.get('subject'), relation=data.get('relation'), object=data.get('object'), value=data.get('value'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), confidence=data.get('confidence'), authored_by=data.get('authored_by'), derived_from=data.get('derived_from'), evidence=(None if data.get('evidence') is None else [Ref.from_dict(item0) for item0 in data['evidence']]), owners=data.get('owners'), readers=data.get('readers'), act_for=data.get('act_for'), origin=data.get('origin'), utterance=data.get('utterance'))
 
@@ -692,7 +692,7 @@ class AssertRequest:
         return json.dumps(self.to_dict())
 
     @classmethod
-    def from_json(cls, json_str: str) -> 'AssertRequest':
+    def from_json(cls, json_str: str) -> 'AssertClaimRequest':
         """Create instance from JSON string."""
         return cls.from_dict(json.loads(json_str))
 

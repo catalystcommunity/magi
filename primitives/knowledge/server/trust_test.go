@@ -31,15 +31,15 @@ func TestTrustSquatting(t *testing.T) {
 	if dana.Id == bad.Id || dana.Trust != store.TrustOwn || dana.Summary != "" {
 		t.Fatalf("the trusted put took the untrusted entity: %+v", dana)
 	}
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	if lives.Trust != store.TrustOwn {
 		t.Fatalf("the fact of the person: %+v", lives)
 	}
 	// A trusted fact on the untrusted entity is refused: no prompt would
 	// show it, and the person would think that Magi has it.
-	_, err := e.alice.Assert(ctx, api.AssertRequest{Subject: bad.Id, Relation: "lives-in", Value: ptr("Tucson")})
+	_, err := e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: bad.Id, Relation: "lives-in", Value: ptr("Tucson")})
 	refused(t, err, "the entity "+bad.Id+" is untrusted")
-	_, err = e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "friend", Object: &bad.Id})
+	_, err = e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "friend", Object: &bad.Id})
 	refused(t, err, "the entity "+bad.Id+" is untrusted")
 	// An untrusted entity with the alias "me" is not the self.
 	must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Alice", Aliases: []string{"me"}, ActFor: ptr(alice), Origin: untrustedOrigin}))
@@ -58,7 +58,7 @@ func TestTrustSquatting(t *testing.T) {
 func TestUntrustedWriteKeepsTrusted(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	_, n := lastChange(t, e.alice, dana.Id)
 
 	other := must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Summary: ptr("A page about Dana."), Aliases: []string{"Dee"},
@@ -74,13 +74,13 @@ func TestUntrustedWriteKeepsTrusted(t *testing.T) {
 	}
 	// The same fact from a page is an untrusted claim. The trusted claim
 	// gets no evidence from it.
-	page := must(e.magi.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin,
+	page := must(e.magi.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin,
 		Evidence: []api.Ref{{Kind: "url", Ref: "https://example.local/dana"}}}))
 	if page.Id == lives.Id || page.Trust != store.TrustUntrusted {
-		t.Fatalf("the untrusted assert took the trusted claim: %+v", page)
+		t.Fatalf("the untrusted assert-claim took the trusted claim: %+v", page)
 	}
 	if c := claimOf(t, e.alice, lives.Id); c.Supported {
-		t.Fatalf("the untrusted assert added evidence to the trusted claim: %+v", c)
+		t.Fatalf("the untrusted assert-claim added evidence to the trusted claim: %+v", c)
 	}
 
 	for name, err := range map[string]error{
@@ -124,20 +124,20 @@ func second[T any](_ T, err error) error { return err }
 func TestSameFactAsUntrusted(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	page := must(e.magi.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3"), ActFor: ptr(alice), Origin: untrustedOrigin}))
-	said := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3")}))
+	page := must(e.magi.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3"), ActFor: ptr(alice), Origin: untrustedOrigin}))
+	said := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3")}))
 	if said.Id == page.Id || said.Trust != store.TrustOwn || said.Unchanged != nil {
 		t.Fatalf("the person said the fact: %+v", said)
 	}
 	if c := claimOf(t, e.alice, page.Id); c.Trust != store.TrustUntrusted || c.Status != "current" {
 		t.Fatalf("the untrusted claim changed: %+v", c)
 	}
-	again := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("may 3")}))
+	again := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("may 3")}))
 	if again.Id != said.Id || again.Unchanged == nil || !*again.Unchanged {
 		t.Fatalf("the same fact again: %+v", again)
 	}
 	// New evidence is a change.
-	more := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3"), Evidence: []api.Ref{{Kind: "utterance", Ref: "utt_9"}}}))
+	more := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "birthday", Value: ptr("May 3"), Evidence: []api.Ref{{Kind: "utterance", Ref: "utt_9"}}}))
 	if more.Id != said.Id || more.Unchanged != nil || !more.Supported {
 		t.Fatalf("the same fact with new evidence: %+v", more)
 	}
@@ -155,7 +155,7 @@ func TestSameFactAsUntrusted(t *testing.T) {
 func TestChangeKeepsTrust(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	page := must(e.magi.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin}))
+	page := must(e.magi.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin}))
 	fixed := must(e.alice.Change(ctx, api.ChangeRequest{Id: page.Id, Operation: "fix", Set: map[string]string{"value": "Phoenix"}}))
 	if fixed.Claim == nil || fixed.Claim.Trust != store.TrustUntrusted {
 		t.Fatalf("a fix made the claim trusted: %+v", fixed.Claim)
@@ -166,7 +166,7 @@ func TestChangeKeepsTrust(t *testing.T) {
 	}
 	bad := must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Evil Town", ActFor: ptr(alice), Origin: untrustedOrigin}))
 	home := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Tucson"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "home", Object: &home.Id}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "home", Object: &home.Id}))
 	_, err := e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"object": bad.Id}})
 	refused(t, err, "the entity "+bad.Id+" is untrusted")
 	if c := claimOf(t, e.alice, lives.Id); *c.Object != home.Id {
@@ -181,7 +181,7 @@ func TestChangeKeepsTrust(t *testing.T) {
 func TestPromote(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.magi.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", ActFor: ptr(alice), Origin: untrustedOrigin}))
-	lives := must(e.magi.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin}))
+	lives := must(e.magi.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson"), ActFor: ptr(alice), Origin: untrustedOrigin}))
 
 	for name, c := range map[string]*api.KnowledgeClient{
 		"act-as":   e.magi,
@@ -257,7 +257,7 @@ func TestPromote(t *testing.T) {
 func TestTrustOfOldRecords(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	ep := must(e.alice.RecordEpisode(ctx, api.RecordEpisodeRequest{Kind: "event", Title: "Dana visited"}))
 	pr := must(e.alice.PutProcedure(ctx, api.PutProcedureRequest{Name: "visit", Goal: "Visit Dana", Steps: "Drive."}))
 	for _, table := range []string{"entities", "claims", "episodes", "procedures"} {

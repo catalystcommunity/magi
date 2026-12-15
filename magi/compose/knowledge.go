@@ -187,7 +187,7 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 		s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: subj.Kind, Label: subj.Label, Summary: &f.summary, Owners: subj.Owners, ActFor: &owner,
 			Origin: knowledgeOrigin(ctx)})
 	}
-	req := knowledgeapi.AssertRequest{Subject: subj.Id, Relation: f.relation, ActFor: &owner, Utterance: utt, Confidence: ptr(0.8),
+	req := knowledgeapi.AssertClaimRequest{Subject: subj.Id, Relation: f.relation, ActFor: &owner, Utterance: utt, Confidence: ptr(0.8),
 		Origin: knowledgeOrigin(ctx)}
 	if t, ok := historyTime(ctx); ok {
 		req.ValidFromMs = ptr(uint64(t.UnixMilli()))
@@ -222,7 +222,7 @@ func (s *System) remember(ctx context.Context, owner, ownerName string, f fact, 
 			}
 		}
 	}
-	c, err := s.Knowledge.Assert(ctx, req)
+	c, err := s.Knowledge.AssertClaim(ctx, req)
 	if err != nil {
 		return c, "", err
 	}

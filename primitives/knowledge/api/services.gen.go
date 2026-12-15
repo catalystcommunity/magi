@@ -11,7 +11,7 @@ import (
 type KnowledgeService interface {
 	PutEntity(ctx context.Context, req PutEntityRequest) (Entity, error)
 	Self(ctx context.Context, req SelfRequest) (Entity, error)
-	Assert(ctx context.Context, req AssertRequest) (Claim, error)
+	AssertClaim(ctx context.Context, req AssertClaimRequest) (Claim, error)
 	Change(ctx context.Context, req ChangeRequest) (ChangeResponse, error)
 	Merge(ctx context.Context, req MergeRequest) (Change, error)
 	Unmerge(ctx context.Context, req UnmergeRequest) (Change, error)

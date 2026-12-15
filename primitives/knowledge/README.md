@@ -25,7 +25,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | --- | --- |
 | `put-entity` | Returns the entity with the same owners and external reference, or with the same owners, kind, and label or alias (case is ignored). It adds the new aliases and the absent fields. Otherwise it makes an entity. An entity of kind `thing` takes the new kind. |
 | `self` | Returns the entity of the caller (kind `person`, alias `me`). It makes the entity when there is none. |
-| `assert` | Returns the current claim with the same owners, subject, relation, and object or value, and adds the evidence. Otherwise it makes a claim. |
+| `assert-claim` | Returns the current claim with the same owners, subject, relation, and object or value, and adds the evidence. Otherwise it makes a claim. |
 | `change` | `fix`, `update`, or `retract` of a record (see "Changes"). |
 | `merge`, `unmerge` | Moves the claims, episodes, procedures, and evidence of one entity to another. The label becomes an alias. `unmerge` reverts it. |
 | `undo` | Reverts one `create`, `fix`, `update`, `retract`, or `merge`: the record gets its state from before the change (`docs/knowledge.md`, "Audit and undo"). |

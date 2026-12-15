@@ -29,12 +29,12 @@ func KnowledgeServiceOps(impl KnowledgeService) map[string]func(context.Context,
 			}
 			return EncodeEntity(resp)
 		},
-		"assert": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeAssertRequest(b)
+		"assert-claim": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeAssertClaimRequest(b)
 			if err != nil {
 				return nil, &DecodeError{Err: err}
 			}
-			resp, err := impl.Assert(ctx, req)
+			resp, err := impl.AssertClaim(ctx, req)
 			if err != nil {
 				return nil, err
 			}

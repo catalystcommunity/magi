@@ -197,9 +197,9 @@ knowledge service applies these rules:
   trusted claim. The untrusted claim does not change.
 - A `fix` or an `update` keeps the trust of the record. A change never
   makes a record more trusted.
-- A `put-entity` or an `assert` that finds the same record and changes
-  nothing gives `unchanged`. The persona tool `remember` and the API
-  `remember` then say "Already recorded" (`recorded` is false).
+- A `put-entity` or an `assert-claim` that finds the same record and
+  changes nothing gives `unchanged`. The persona tool `remember` and the
+  API `remember` then say "Already recorded" (`recorded` is false).
 
 The prompt context of a persona turn and the lookups of a persona
 (`query_knowledge`) use only trusted records. `recall` shows the
