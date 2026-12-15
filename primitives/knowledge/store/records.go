@@ -357,8 +357,8 @@ func (s *Store) Self(ctx context.Context, w Who, subject, label string) (api.Ent
 	return s.Entity(ctx, s.DB, Who{All: true}, id)
 }
 
-// ClaimInput is a validated assert request. Subject and Object are visible
-// entities.
+// ClaimInput is a validated assert-claim request. Subject and Object are
+// visible entities.
 type ClaimInput struct {
 	Subject, Relation  string
 	Object, Value      *string

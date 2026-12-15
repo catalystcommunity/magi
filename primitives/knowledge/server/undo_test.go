@@ -34,7 +34,7 @@ func claimOf(t *testing.T, c *api.KnowledgeClient, id string) api.Claim {
 func TestUndoRestores(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana", Aliases: []string{"Dee"}}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 
 	// fix of a value.
 	fix := must(e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"value": "Phoenix"}})).Change
@@ -66,7 +66,7 @@ func TestUndoRestores(t *testing.T) {
 	// fix of an object: the old object, which the fix removed, comes back.
 	rivera := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dr. Rivera"}))
 	chen := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dr. Chen"}))
-	dentist := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "dentist", Object: &rivera.Id}))
+	dentist := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "dentist", Object: &rivera.Id}))
 	obj := must(e.alice.Change(ctx, api.ChangeRequest{Id: dentist.Id, Operation: "fix", Set: map[string]string{"object": chen.Id}})).Change
 	if _, err := e.alice.Get(ctx, api.GetRequest{Id: rivera.Id}); rpc.CodeOf(err) != 404 {
 		t.Fatalf("the fix kept the old object: %v", err)
@@ -81,7 +81,7 @@ func TestUndoRestores(t *testing.T) {
 
 	// update: the old claim is current again with its old end; the claim
 	// that replaced it is gone.
-	visit := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "visits", Value: ptr("May"), ValidToMs: ptr(uint64(4102444800000))}))
+	visit := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "visits", Value: ptr("May"), ValidToMs: ptr(uint64(4102444800000))}))
 	upd := must(e.alice.Change(ctx, api.ChangeRequest{Id: visit.Id, Operation: "update", Set: map[string]string{"value": "June"}}))
 	uu := must(e.alice.Undo(ctx, api.UndoRequest{Change: upd.Change.Id}))
 	// The undo names both claims: an earlier answer that used one of them
@@ -100,10 +100,10 @@ func TestUndoRestores(t *testing.T) {
 	// with their statuses. The stale marks that the retraction set go; a
 	// mark that was there before stays.
 	sam := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Sam"}))
-	job := must(e.alice.Assert(ctx, api.AssertRequest{Subject: sam.Id, Relation: "works-at", Value: ptr("Acme")}))
-	old := must(e.alice.Assert(ctx, api.AssertRequest{Subject: sam.Id, Relation: "lived-in", Value: ptr("Ohio"), ValidToMs: ptr(uint64(1000))}))
-	commute := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "carpools-with", Value: ptr("Sam"), DerivedFrom: []string{job.Id}}))
-	both := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "drives", Value: ptr("Sam to Acme"), DerivedFrom: []string{job.Id, lives.Id}}))
+	job := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: sam.Id, Relation: "works-at", Value: ptr("Acme")}))
+	old := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: sam.Id, Relation: "lived-in", Value: ptr("Ohio"), ValidToMs: ptr(uint64(1000))}))
+	commute := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "carpools-with", Value: ptr("Sam"), DerivedFrom: []string{job.Id}}))
+	both := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "drives", Value: ptr("Sam to Acme"), DerivedFrom: []string{job.Id, lives.Id}}))
 	must(e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"confidence": "0.9"}}))
 	if !claimOf(t, e.alice, both.Id).Stale {
 		t.Fatal("the fix did not mark the derived claim")
@@ -137,7 +137,7 @@ func TestUndoRestores(t *testing.T) {
 
 	// create of a claim and of an entity: the record goes.
 	pet := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "animal", Label: "Rex"}))
-	color := must(e.alice.Assert(ctx, api.AssertRequest{Subject: pet.Id, Relation: "color", Value: ptr("brown")}))
+	color := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: pet.Id, Relation: "color", Value: ptr("brown")}))
 	create, _ := lastChange(t, e.alice, color.Id)
 	must(e.alice.Undo(ctx, api.UndoRequest{Change: create.Id}))
 	if _, err := e.alice.Get(ctx, api.GetRequest{Id: color.Id}); rpc.CodeOf(err) != 404 {
@@ -153,7 +153,7 @@ func TestUndoRestores(t *testing.T) {
 	// an unmerge after it are refused.
 	a := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Kim"}))
 	b := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Kimberly"}))
-	bday := must(e.alice.Assert(ctx, api.AssertRequest{Subject: b.Id, Relation: "birthday", Value: ptr("May 1")}))
+	bday := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: b.Id, Relation: "birthday", Value: ptr("May 1")}))
 	m := must(e.alice.Merge(ctx, api.MergeRequest{Keep: a.Id, Merge: b.Id}))
 	um := must(e.alice.Undo(ctx, api.UndoRequest{Change: m.Id, Reason: ptr("two people")}))
 	if um.Operation != "unmerge" || um.Undoes == nil || *um.Undoes != m.Id {
@@ -184,7 +184,7 @@ func TestUndoRestores(t *testing.T) {
 func TestUndoRefusals(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 
 	// A later change that is not undone: the undo of the earlier fix waits
 	// for the undo of the later one.
@@ -220,7 +220,7 @@ func TestUndoRefusals(t *testing.T) {
 
 	// After an erase: the retraction and the earlier changes of the record.
 	me := must(e.alice.Self(ctx, api.SelfRequest{}))
-	pw := must(e.alice.Assert(ctx, api.AssertRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
+	pw := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: me.Id, Relation: "password", Value: ptr("hunter2")}))
 	pwFix := must(e.alice.Change(ctx, api.ChangeRequest{Id: pw.Id, Operation: "fix", Set: map[string]string{"value": "hunter3"}})).Change
 	erase := must(e.alice.Change(ctx, api.ChangeRequest{Id: pw.Id, Operation: "retract", Erase: ptr(true)})).Change
 	for _, id := range []string{erase.Id, pwFix.Id} {
@@ -239,7 +239,7 @@ func TestUndoRefusals(t *testing.T) {
 func TestUndoAccess(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	fix := func(v string) api.Change {
 		return must(e.alice.Change(ctx, api.ChangeRequest{Id: lives.Id, Operation: "fix", Set: map[string]string{"value": v}})).Change
 	}
@@ -325,7 +325,7 @@ func waiting(t *testing.T, e env, n int) {
 func TestUndoDuringFix(t *testing.T) {
 	e := newEnv(t)
 	dana := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "person", Label: "Dana"}))
-	lives := must(e.alice.Assert(ctx, api.AssertRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
+	lives := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: dana.Id, Relation: "lives-in", Value: ptr("Tucson")}))
 	type result struct {
 		c   api.Change
 		err error

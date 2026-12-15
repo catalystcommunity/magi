@@ -2313,8 +2313,8 @@ func DecodeSelfRequest(csilData []byte) (SelfRequest, error) {
 	return csilDecSelfRequest(csilRoot)
 }
 
-// csilEncAssertRequest builds the canonical CBOR value tree for a AssertRequest.
-func csilEncAssertRequest(csilV AssertRequest, csilDepth int) (cborValue, error) {
+// csilEncAssertClaimRequest builds the canonical CBOR value tree for a AssertClaimRequest.
+func csilEncAssertClaimRequest(csilV AssertClaimRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
@@ -2364,9 +2364,9 @@ func csilEncAssertRequest(csilV AssertRequest, csilDepth int) (cborValue, error)
 	return csilE.result(csilEntries)
 }
 
-// csilDecAssertRequest reconstructs a AssertRequest from a decoded CBOR value tree.
-func csilDecAssertRequest(csilRoot cborValue) (AssertRequest, error) {
-	var csilOut AssertRequest
+// csilDecAssertClaimRequest reconstructs a AssertClaimRequest from a decoded CBOR value tree.
+func csilDecAssertClaimRequest(csilRoot cborValue) (AssertClaimRequest, error) {
+	var csilOut AssertClaimRequest
 	{
 		csilField, csilErr := cborRequire(csilRoot, "subject")
 		if csilErr != nil {
@@ -2483,19 +2483,19 @@ func csilDecAssertRequest(csilRoot cborValue) (AssertRequest, error) {
 	return csilOut, nil
 }
 
-// EncodeAssertRequest encodes a AssertRequest to canonical CSIL CBOR bytes.
-func EncodeAssertRequest(csilV AssertRequest) ([]byte, error) {
-	return cborEncodeE(csilEncAssertRequest(csilV, 0))
+// EncodeAssertClaimRequest encodes a AssertClaimRequest to canonical CSIL CBOR bytes.
+func EncodeAssertClaimRequest(csilV AssertClaimRequest) ([]byte, error) {
+	return cborEncodeE(csilEncAssertClaimRequest(csilV, 0))
 }
 
-// DecodeAssertRequest decodes canonical CSIL CBOR bytes into a AssertRequest.
-func DecodeAssertRequest(csilData []byte) (AssertRequest, error) {
+// DecodeAssertClaimRequest decodes canonical CSIL CBOR bytes into a AssertClaimRequest.
+func DecodeAssertClaimRequest(csilData []byte) (AssertClaimRequest, error) {
 	csilRoot, csilErr := cborDecode(csilData)
 	if csilErr != nil {
-		var csilZero AssertRequest
+		var csilZero AssertClaimRequest
 		return csilZero, csilErr
 	}
-	return csilDecAssertRequest(csilRoot)
+	return csilDecAssertClaimRequest(csilRoot)
 }
 
 // csilEncChangeRequest builds the canonical CBOR value tree for a ChangeRequest.

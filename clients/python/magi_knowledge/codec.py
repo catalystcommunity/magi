@@ -1008,7 +1008,7 @@ def _self_request_from_cbor(data: bytes) -> "SelfRequest":
 SelfRequest.to_cbor = _self_request_to_cbor
 SelfRequest.from_cbor = staticmethod(_self_request_from_cbor)
 
-def _encode_assert_request_value(v: "AssertRequest") -> Dict[Any, Any]:
+def _encode_assert_claim_request_value(v: "AssertClaimRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_x = v.value
     if csil_x is not None:
@@ -1053,9 +1053,9 @@ def _encode_assert_request_value(v: "AssertRequest") -> Dict[Any, Any]:
         csil_m["valid_from_ms"] = csil_x
     return csil_m
 
-def _decode_assert_request_value(tree: Any) -> "AssertRequest":
+def _decode_assert_claim_request_value(tree: Any) -> "AssertClaimRequest":
     tree = _csil_expect_map(tree)
-    return AssertRequest(
+    return AssertClaimRequest(
         subject=_csil_expect_text(tree["subject"]),
         relation=_csil_expect_text(tree["relation"]),
         object=(None if tree.get("object") is None else _csil_expect_text(tree["object"])),
@@ -1074,16 +1074,16 @@ def _decode_assert_request_value(tree: Any) -> "AssertRequest":
     )
 
 
-def _assert_request_to_cbor(self) -> bytes:
-    return cbor_encode(_encode_assert_request_value(self))
+def _assert_claim_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_assert_claim_request_value(self))
 
 
-def _assert_request_from_cbor(data: bytes) -> "AssertRequest":
-    return _decode_assert_request_value(cbor_decode(data))
+def _assert_claim_request_from_cbor(data: bytes) -> "AssertClaimRequest":
+    return _decode_assert_claim_request_value(cbor_decode(data))
 
 
-AssertRequest.to_cbor = _assert_request_to_cbor
-AssertRequest.from_cbor = staticmethod(_assert_request_from_cbor)
+AssertClaimRequest.to_cbor = _assert_claim_request_to_cbor
+AssertClaimRequest.from_cbor = staticmethod(_assert_claim_request_from_cbor)
 
 def _encode_change_request_value(v: "ChangeRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}

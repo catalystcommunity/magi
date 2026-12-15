@@ -80,8 +80,8 @@ export interface Claim {
   readers: string[];
   trust: string;
   /**
-   * Set in the answer of assert when the claim was there and the request
-   * added nothing (no claim and no evidence).
+   * Set in the answer of assert-claim when the claim was there and the
+   * request added nothing (no claim and no evidence).
    */
   unchanged?: boolean;
   createdMs: number;
@@ -234,7 +234,7 @@ export interface SelfRequest {
  * evidence). Give object or value. A trusted claim needs a trusted subject
  * and object.
  */
-export interface AssertRequest {
+export interface AssertClaimRequest {
   subject: string;
   relation: string;
   object?: string;

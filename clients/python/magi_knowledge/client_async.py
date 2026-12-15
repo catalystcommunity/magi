@@ -39,9 +39,9 @@ class KnowledgeAsyncClient:
         """self"""
         return Entity.from_cbor(await self._transport.call("KnowledgeService", "self", req.to_cbor()))
 
-    async def assert(self, req: AssertRequest) -> Claim:
-        """assert"""
-        return Claim.from_cbor(await self._transport.call("KnowledgeService", "assert", req.to_cbor()))
+    async def assert_claim(self, req: AssertClaimRequest) -> Claim:
+        """assert-claim"""
+        return Claim.from_cbor(await self._transport.call("KnowledgeService", "assert-claim", req.to_cbor()))
 
     async def change(self, req: ChangeRequest) -> ChangeResponse:
         """change"""

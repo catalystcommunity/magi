@@ -311,7 +311,7 @@ func (s *Service) Self(ctx context.Context, req api.SelfRequest) (api.Entity, er
 	return e, mapErr(err, "entity")
 }
 
-func (s *Service) Assert(ctx context.Context, req api.AssertRequest) (api.Claim, error) {
+func (s *Service) AssertClaim(ctx context.Context, req api.AssertClaimRequest) (api.Claim, error) {
 	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {
 		return api.Claim{}, err

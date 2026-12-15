@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { AboutRequest, AboutResponse, AssertRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
-import { fromAboutResponseCbor, fromChangeCbor, fromChangeResponseCbor, fromClaimCbor, fromDisputeCbor, fromEntityCbor, fromEpisodeCbor, fromEvidenceCbor, fromGetResponseCbor, fromGroupCbor, fromHistoryResponseCbor, fromListDisputesResponseCbor, fromNeighborsResponseCbor, fromProcedureCbor, fromSearchResponseCbor, fromTimelineResponseCbor, toAboutRequestCbor, toAssertRequestCbor, toChangeRequestCbor, toDisputeRequestCbor, toGetRequestCbor, toHistoryRequestCbor, toLinkEvidenceRequestCbor, toListDisputesRequestCbor, toMergeRequestCbor, toNeighborsRequestCbor, toPromoteRequestCbor, toPutEntityRequestCbor, toPutGroupRequestCbor, toPutProcedureRequestCbor, toRecordEpisodeRequestCbor, toResolveDisputeRequestCbor, toSearchRequestCbor, toSelfRequestCbor, toTimelineRequestCbor, toUndoRequestCbor, toUnmergeRequestCbor } from "./codec.gen.ts";
+import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
+import { fromAboutResponseCbor, fromChangeCbor, fromChangeResponseCbor, fromClaimCbor, fromDisputeCbor, fromEntityCbor, fromEpisodeCbor, fromEvidenceCbor, fromGetResponseCbor, fromGroupCbor, fromHistoryResponseCbor, fromListDisputesResponseCbor, fromNeighborsResponseCbor, fromProcedureCbor, fromSearchResponseCbor, fromTimelineResponseCbor, toAboutRequestCbor, toAssertClaimRequestCbor, toChangeRequestCbor, toDisputeRequestCbor, toGetRequestCbor, toHistoryRequestCbor, toLinkEvidenceRequestCbor, toListDisputesRequestCbor, toMergeRequestCbor, toNeighborsRequestCbor, toPromoteRequestCbor, toPutEntityRequestCbor, toPutGroupRequestCbor, toPutProcedureRequestCbor, toRecordEpisodeRequestCbor, toResolveDisputeRequestCbor, toSearchRequestCbor, toSelfRequestCbor, toTimelineRequestCbor, toUndoRequestCbor, toUnmergeRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
@@ -38,8 +38,8 @@ export class KnowledgeClient {
    * @throws {ServiceError} when the API returns an error response
    * @throws transport errors (network, timeout) raised by the transport
    */
-  assert(req: AssertRequest): Claim {
-    const csilResp = this.t.call("KnowledgeService", "assert", toAssertRequestCbor(req));
+  assertClaim(req: AssertClaimRequest): Claim {
+    const csilResp = this.t.call("KnowledgeService", "assert-claim", toAssertClaimRequestCbor(req));
     return fromClaimCbor(csilResp);
   }
 

@@ -39,9 +39,9 @@ class KnowledgeClient:
         """self"""
         return Entity.from_cbor(self._transport.call("KnowledgeService", "self", req.to_cbor()))
 
-    def assert(self, req: AssertRequest) -> Claim:
-        """assert"""
-        return Claim.from_cbor(self._transport.call("KnowledgeService", "assert", req.to_cbor()))
+    def assert_claim(self, req: AssertClaimRequest) -> Claim:
+        """assert-claim"""
+        return Claim.from_cbor(self._transport.call("KnowledgeService", "assert-claim", req.to_cbor()))
 
     def change(self, req: ChangeRequest) -> ChangeResponse:
         """change"""

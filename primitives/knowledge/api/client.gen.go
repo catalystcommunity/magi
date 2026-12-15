@@ -69,13 +69,13 @@ func (c *KnowledgeClient) Self(ctx context.Context, req SelfRequest) (Entity, er
 	return DecodeEntity(csilResp)
 }
 
-func (c *KnowledgeClient) Assert(ctx context.Context, req AssertRequest) (Claim, error) {
+func (c *KnowledgeClient) AssertClaim(ctx context.Context, req AssertClaimRequest) (Claim, error) {
 	var csilZero Claim
-	csilReq, csilErr := EncodeAssertRequest(req)
+	csilReq, csilErr := EncodeAssertClaimRequest(req)
 	if csilErr != nil {
 		return csilZero, csilErr
 	}
-	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "assert", csilReq)
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "assert-claim", csilReq)
 	if csilErr != nil {
 		return csilZero, csilErr
 	}

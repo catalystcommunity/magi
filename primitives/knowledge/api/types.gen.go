@@ -171,8 +171,8 @@ type SelfRequest struct {
 	Origin *string `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
-// AssertRequest represents a structured data type
-type AssertRequest struct {
+// AssertClaimRequest represents a structured data type
+type AssertClaimRequest struct {
 	Subject     string   `json:"subject" yaml:"subject"`
 	Relation    string   `json:"relation" yaml:"relation"`
 	Object      *string  `json:"object,omitempty" yaml:"object,omitempty"`

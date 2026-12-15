@@ -388,7 +388,7 @@ func (k *countKnowledge) PutEntity(_ context.Context, r knowledgeapi.PutEntityRe
 		Owners: []string{turnOwner}, Readers: []string{}, Confidence: 1}, nil
 }
 
-func (k *countKnowledge) Assert(_ context.Context, r knowledgeapi.AssertRequest) (knowledgeapi.Claim, error) {
+func (k *countKnowledge) AssertClaim(_ context.Context, r knowledgeapi.AssertClaimRequest) (knowledgeapi.Claim, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.writes = append(k.writes, "claim "+r.Relation+" "+deref(r.Value))
@@ -652,8 +652,8 @@ func (f *originKnowledge) PutEntity(_ context.Context, r knowledgeapi.PutEntityR
 	return knowledgeapi.Entity{Id: "ent_" + strings.ToLower(r.Label), Kind: r.Kind, Label: r.Label, Owners: []string{deref(r.ActFor)}}, nil
 }
 
-func (f *originKnowledge) Assert(_ context.Context, r knowledgeapi.AssertRequest) (knowledgeapi.Claim, error) {
-	f.keep("assert", r.Origin)
+func (f *originKnowledge) AssertClaim(_ context.Context, r knowledgeapi.AssertClaimRequest) (knowledgeapi.Claim, error) {
+	f.keep("assert-claim", r.Origin)
 	return knowledgeapi.Claim{Id: "clm_1", Subject: r.Subject, Relation: r.Relation, Object: r.Object, Value: r.Value, Status: "current"}, nil
 }
 
@@ -700,14 +700,14 @@ func TestGateGivesKnowledgeOrigin(t *testing.T) {
 	}
 	w := f.writes(t)
 	want := map[string]string{"persona": "magi", "tool": "remember", "utterance": "utt_3", "run": "run_7"}
-	for _, op := range []string{"self", "put-entity", "assert"} {
+	for _, op := range []string{"self", "put-entity", "assert-claim"} {
 		if !maps.Equal(w[op], want) {
 			t.Errorf("%s: origin %v, want %v", op, w[op], want)
 		}
 	}
 	// The note taker uses the same gate, and the origin names it.
 	sys.toolGate(context.Background(), turn("note-taker"), "remember", args)
-	if got := f.writes(t)["assert"]; got["by"] != "note-taker" || got["persona"] != "magi" || got["tool"] != "remember" {
+	if got := f.writes(t)["assert-claim"]; got["by"] != "note-taker" || got["persona"] != "magi" || got["tool"] != "remember" {
 		t.Errorf("note taker: origin %v", got)
 	}
 	// An API method names the operation and the caller.
@@ -715,7 +715,7 @@ func TestGateGivesKnowledgeOrigin(t *testing.T) {
 	if _, err := (&Service{S: sys}).Remember(ctx, magiapi.RememberRequest{Subject: "me", Relation: "dentist", Object: ptr("Dr. Rivera")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := f.writes(t)["assert"], map[string]string{"tool": "remember", "by": owner}; !maps.Equal(got, want) {
+	if got, want := f.writes(t)["assert-claim"], map[string]string{"tool": "remember", "by": owner}; !maps.Equal(got, want) {
 		t.Errorf("API: origin %v, want %v", got, want)
 	}
 }
