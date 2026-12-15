@@ -2,7 +2,7 @@
 #   docker build -f primitives/execution/Dockerfile -t magi-execution .
 # The image holds the service and static envd builds for amd64 and arm64.
 # Environments download envd from GET /envd/linux-<arch>.
-FROM golang:1.26-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY lib/ lib/
 COPY primitives/execution/ primitives/execution/

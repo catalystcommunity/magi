@@ -41,7 +41,8 @@ Magi's own model; the speech host trains it from the code in
     registry, `deploy/README.md`).
 - A public host name with HTTPS in front of the Gateway (`PUBLIC_HOST`).
   Machines of the people connect out to it. Magi does not connect to them.
-- A build machine with Go, Docker (or BuildKit), Python 3, and `kubectl`.
+- A build machine with Go 1.27.0 or later, Docker (or BuildKit), Python 3,
+  and `kubectl`.
   `source "$HOME/.local/catalyst-tools/env.sh"` gives the other toolchains
   (Gradle and the JDK for Android).
 - An API key of the model provider.
@@ -97,7 +98,7 @@ details.
    `magi-inference-token`, and set `PERSONA_LOCAL_URL` and
    `PERSONA_LOCAL_MODEL`.
 9. **Runners** (for code changes). On each runner machine: install the
-   toolchains (Go, Rust, Python 3.11 or later, csilgen for
+   toolchains (Go 1.27.0 or later, Rust, Python 3.11 or later, csilgen for
    `tools/gen.sh`, and PostgreSQL for the database tests of
    `tools/test-db.sh`), mint a runner token, and install the runner as a
    service (`magi/README.md`, "Install a runner"). A runner configuration

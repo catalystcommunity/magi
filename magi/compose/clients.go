@@ -179,7 +179,7 @@ func ConfigFromEnv() (Config, error) {
 		Speech:       env("MAGI_SPEECH_URL", "http://speech:8080"),
 		Workflow:     env("MAGI_WORKFLOW_URL", "http://workflow:8080"),
 		Repo:         env("MAGI_REPO", "magi"),
-		EnvImage:     env("MAGI_ENV_IMAGE", "golang:1.26-bookworm"),
+		EnvImage:     env("MAGI_ENV_IMAGE", "golang:1.27-bookworm"),
 		Runner:       os.Getenv("MAGI_RUNNER"),
 		Publisher:    os.Getenv("MAGI_PUBLISHER"),
 		CheckCommand: env("MAGI_CHECK_COMMAND", "./tools/check.sh"),

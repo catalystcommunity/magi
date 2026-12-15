@@ -22,6 +22,7 @@ deploy/                      generic Kubernetes manifests (no private values)
 
 Each Go module lists `replace` lines for `lib/rpc` and `lib/authn`
 (`=> ../../lib/rpc`), so it builds with `GOWORK=off` in image builds.
+Each Go module and `go.work` set `go 1.27.0`. Change all of them together.
 
 Run `tools/gen.sh` after a contract change. It regenerates Go code,
 `dispatch.gen.go` server tables, and Python and TypeScript clients.

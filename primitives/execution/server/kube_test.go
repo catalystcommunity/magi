@@ -82,10 +82,10 @@ func TestKubernetes(t *testing.T) {
 	k, cs, ns, c, create := ke.k, ke.cs, ke.ns, ke.c, ke.create
 	ctx := context.Background()
 
-	env := create(api.EnvironmentSpec{Image: "golang:1.26-bookworm",
+	env := create(api.EnvironmentSpec{Image: "golang:1.27-bookworm",
 		Env: map[string]string{"MAGI_TEST_SECRET": "abc"}, Network: str("egress")})
 	r, err := c.Exec(ctx, api.ExecRequest{Environment: env.Id, Argv: []string{"sh", "-c", `go version; echo "$MAGI_TEST_SECRET"; pwd; uname -m`}})
-	if err != nil || r.ExitCode != 0 || !strings.Contains(string(r.Stdout), "go1.26") || !strings.Contains(string(r.Stdout), "abc\n/work\n") {
+	if err != nil || r.ExitCode != 0 || !strings.Contains(string(r.Stdout), "go1.27") || !strings.Contains(string(r.Stdout), "abc\n/work\n") {
 		t.Fatalf("exec: %+v %v stdout=%q stderr=%q", r, err, r.Stdout, r.Stderr)
 	}
 	t.Logf("exec: %q", r.Stdout)

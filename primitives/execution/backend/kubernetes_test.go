@@ -17,7 +17,7 @@ func TestObjects(t *testing.T) {
 	k := &Kubernetes{Namespace: "magi-envs", Delivery: DeliverFetch, PublicURL: "http://execution.magi.svc:8080",
 		FetchImage: "busybox:1.37", PullSecret: "pull", ControlNamespace: "magi", Envd: &Binaries{Dir: dir}}
 	none, disk, cpu := "none", uint64(4096), uint64(500)
-	spec := api.EnvironmentSpec{Image: "golang:1.26-bookworm", Network: &none, DiskMb: &disk, CpuMillis: &cpu,
+	spec := api.EnvironmentSpec{Image: "golang:1.27-bookworm", Network: &none, DiskMb: &disk, CpuMillis: &cpu,
 		Env: map[string]string{"GH_TOKEN": "s3cret"}}
 	sec, pod, np, err := k.Objects("env_abc", spec, "tok")
 	if err != nil {
@@ -79,7 +79,7 @@ func TestArch(t *testing.T) {
 func TestProxyNetwork(t *testing.T) {
 	k := &Kubernetes{Namespace: "magi-envs", Delivery: DeliverPush, ControlNamespace: "magi", Envd: &Binaries{Dir: t.TempDir()}}
 	proxy := "proxy"
-	spec := api.EnvironmentSpec{Image: "golang:1.26-bookworm", Network: &proxy}
+	spec := api.EnvironmentSpec{Image: "golang:1.27-bookworm", Network: &proxy}
 	if _, _, _, err := k.Objects("env_abc", spec, "tok"); err == nil {
 		t.Fatal("network proxy without the egress settings must fail")
 	}

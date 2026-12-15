@@ -1,6 +1,6 @@
 module github.com/catalystcommunity/magi/primitives/identity
 
-go 1.26.4
+go 1.27.0
 
 require (
 	github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125235542-0996efcfa718
