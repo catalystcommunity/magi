@@ -216,9 +216,11 @@ func linkchainFromEnv() (LinkchainVerifier, error) {
 		return nil, fmt.Errorf("linkchain tokens: set both %s and %s, or neither (%s=%q, %s=%q)",
 			EnvLinkchainIssuer, EnvLinkchainJWKS, EnvLinkchainIssuer, issuer, EnvLinkchainJWKS, jwks)
 	}
-	// Fail closed: this build has no verifier of linkchain tokens yet
-	// (github.com/catalystcommunity/linkchain/verify is not a dependency).
-	return nil, fmt.Errorf("linkchain tokens: %s and %s are set, but this build cannot verify linkchain tokens", EnvLinkchainIssuer, EnvLinkchainJWKS)
+	lc, err := NewLinkchain(issuer, "magi", "ML-DSA-44", jwks)
+	if err != nil {
+		return nil, fmt.Errorf("linkchain tokens (%s, %s): %w", EnvLinkchainIssuer, EnvLinkchainJWKS, err)
+	}
+	return lc, nil
 }
 
 type ctxKey struct{}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -298,45 +299,58 @@ func TestNeedsToken(t *testing.T) {
 	}
 }
 
-// fakeLinkchain stands in for the linkchain verifier. It accepts only
-// good and counts its calls.
-type fakeLinkchain struct {
-	good  string
-	calls int
-}
-
-func (f *fakeLinkchain) Verify(token string) (authn.Principal, error) {
-	f.calls++
-	if token != f.good {
-		return authn.Principal{}, errors.New("bad signature")
+// linkchainIssuer is a fake linkchain issuer: an ML-DSA-44 key and its
+// JWKS on an HTTP server. sign gives an at+jwt token for the audience magi.
+func linkchainIssuer(t *testing.T) (jwksURL string, sign func(key *mldsa.PrivateKey, sub, scope string) string) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return authn.Principal{Subject: "machine:box", Expires: time.Now().Add(time.Minute).Unix()}, nil
-}
-
-func linkchainToken(sub string) string {
 	enc := base64.RawURLEncoding.EncodeToString
-	return enc([]byte(`{"alg":"ML-DSA-44","typ":"at+jwt"}`)) + "." + enc([]byte(`{"aud":"magi","sub":"`+sub+`"}`)) + "." + enc([]byte("sig"))
+	jwks := `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","use":"sig","kid":"k1","pub":"` + enc(key.PublicKey().Bytes()) + `"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(jwks)) }))
+	t.Cleanup(srv.Close)
+	return srv.URL, func(k *mldsa.PrivateKey, sub, scope string) string {
+		if k == nil {
+			k = key
+		}
+		claims, _ := json.Marshal(map[string]any{"iss": "https://linkchain.example.local", "aud": "magi", "sub": sub,
+			"scope": scope, "exp": time.Now().Add(time.Minute).Unix()})
+		signed := enc([]byte(`{"alg":"ML-DSA-44","typ":"at+jwt","kid":"k1"}`)) + "." + enc(claims)
+		sig, err := k.Sign(nil, []byte(signed), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed + "." + enc(sig)
+	}
 }
 
 // A linkchain token authenticates a call through the real transport, and a
-// linkchain token that its verifier refuses gives 401.
+// linkchain token of another key gives 401.
 func TestLinkchainToken(t *testing.T) {
 	eng := fakeEngine(t)
 	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken)}
-	good := linkchainToken("machine:box")
-	lc := &fakeLinkchain{good: good}
+	jwksURL, sign := linkchainIssuer(t)
+	lc, err := authn.NewLinkchain("https://linkchain.example.local", "magi", "ML-DSA-44", jwksURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Linkchain: lc}}
 	Register(s, svc)
 	hs := httptest.NewServer(rpc.Mux(s, nil))
 	defer hs.Close()
 	ctx := context.Background()
-	v, err := api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(good))).ListVoices(ctx, api.ListVoicesRequest{})
-	if err != nil || len(v.Voices) != 2 || lc.calls != 1 {
-		t.Fatalf("linkchain token: %+v %v, calls %d", v, err, lc.calls)
+	v, err := api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(sign(nil, "machine:box", "speech:read")))).ListVoices(ctx, api.ListVoicesRequest{})
+	if err != nil || len(v.Voices) != 2 {
+		t.Fatalf("linkchain token: %+v %v", v, err)
 	}
-	_, err = api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(linkchainToken("machine:other")))).ListVoices(ctx, api.ListVoicesRequest{})
-	if rpc.CodeOf(err) != 401 || lc.calls != 2 {
-		t.Fatalf("refused linkchain token: %v, calls %d", err, lc.calls)
+	other, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(sign(other, "machine:box", "speech:read")))).ListVoices(ctx, api.ListVoicesRequest{})
+	if rpc.CodeOf(err) != 401 {
+		t.Fatalf("token of another key: %v", err)
 	}
 }
 
