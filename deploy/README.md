@@ -333,7 +333,9 @@ the items before it are applied: list a server before its clients.
 With `EGRESS=true`, the egress proxy is a server of Magi. The preflight
 and `/healthz/deps` also call `list-flows` of the egress API. The
 NetworkPolicy `egress` lets the preflight pod of Magi (label
-`magi.release/preflight=magi`) reach port 8080. A change that adds a
+`magi.release/preflight=magi`) reach port 8080. It also lets the release
+controller (label `app.kubernetes.io/name=release`) reach port 8080: the
+controller checks `GET /healthz` of a new egress pod. A change that adds a
 NetworkPolicy rule that the release needs must be applied with
 `render.py` before the release, because a release does not apply
 `render.py`.
