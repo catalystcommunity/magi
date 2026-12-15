@@ -114,32 +114,6 @@ PresentGrantResponse = {
 ForgetGrantRequest = { grant_id: text, ? owner: text }
 EmptyResponse = { ? ok: bool }
 
-;;; A credential that the owner gave Magi for a system without act-as
-;;; grants, such as the refresh token of a command-line session. Magi
-;;; encrypts the value at rest. A put with expected_revision fails with a
-;;; conflict when another put came first (a rotated refresh token).
-;;; Put needs the owner or "identity:act-as"; get needs "identity:present".
-CredentialRef = { owner: text, system: text }
-PutCredentialRequest = {
-  owner: text,
-  system: text,
-  value: text,
-  ? label: text,
-  ? expires_ms: uint,
-  ? expected_revision: uint,
-}
-Credential = {
-  owner: text,
-  system: text,
-  label: text,
-  revision: uint,
-  expires_ms: uint,
-  updated_ms: uint,
-  ? value: text,
-}
-ListCredentialsRequest = { ? owner: text }
-ListCredentialsResponse = { credentials: [* Credential] }
-
 ;;; The primitive does not know the meaning of a role: Magi defines which
 ;;; role names exist and what they permit. It only keeps the assignments.
 RoleAssignment = { subject: text, role: text, granted_by: text, granted_ms: uint }
@@ -168,10 +142,6 @@ service IdentityService {
   expiring-grants: ExpiringGrantsRequest -> ListGrantsResponse,
   present-grant: PresentGrantRequest -> PresentGrantResponse,
   forget-grant: ForgetGrantRequest -> EmptyResponse,
-  put-credential: PutCredentialRequest -> Credential,
-  get-credential: CredentialRef -> Credential,
-  list-credentials: ListCredentialsRequest -> ListCredentialsResponse,
-  forget-credential: CredentialRef -> EmptyResponse,
   list-roles: ListRolesRequest -> ListRolesResponse,
   set-subject-roles: SetSubjectRolesRequest -> ListRolesResponse,
   set-role-subjects: SetRoleSubjectsRequest -> ListRolesResponse,

@@ -110,8 +110,6 @@ type Service struct {
 	PollInterval time.Duration
 	// Grantee holds Magi's LinkKeys application keys (act-as grants).
 	Grantee *Grantee
-	// CredentialKey encrypts stored credentials (32 bytes).
-	CredentialKey []byte
 
 	mu     sync.Mutex
 	tokens float64

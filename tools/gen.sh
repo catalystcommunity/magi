@@ -21,6 +21,7 @@ declare -A godir=(
   [release]=primitives/release/goapi
   [egress]=primitives/egress/goapi
   [identity]=primitives/identity
+  [credentials]=primitives/credentials
   [magi]=magi
 )
 

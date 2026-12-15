@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, Credential, CredentialRef, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, IssueServiceTokenRequest, KnownUser, ListCredentialsRequest, ListCredentialsResponse, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, PutCredentialRequest, RefreshRequest, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
+import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, IssueServiceTokenRequest, KnownUser, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -968,130 +968,6 @@ export function toEmptyResponseCbor(v: EmptyResponse): Uint8Array {
 
 export function fromEmptyResponseCbor(bytes: Uint8Array): EmptyResponse {
   return fromEmptyResponseCborValue(decode(bytes));
-}
-
-export function toCredentialRefCborValue(v: CredentialRef): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("owner", v.owner);
-  csilMap.set("system", v.system);
-  return csilMap;
-}
-
-export function fromCredentialRefCborValue(value: CborValue): CredentialRef {
-  return {
-    owner: asString(requireKey(value, "owner")),
-    system: asString(requireKey(value, "system")),
-  };
-}
-
-export function toCredentialRefCbor(v: CredentialRef): Uint8Array {
-  return encodeValue(toCredentialRefCborValue(v));
-}
-
-export function fromCredentialRefCbor(bytes: Uint8Array): CredentialRef {
-  return fromCredentialRefCborValue(decode(bytes));
-}
-
-export function toPutCredentialRequestCborValue(v: PutCredentialRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.label !== undefined) csilMap.set("label", v.label);
-  csilMap.set("owner", v.owner);
-  csilMap.set("value", v.value);
-  csilMap.set("system", v.system);
-  if (v.expiresMs !== undefined) csilMap.set("expires_ms", v.expiresMs);
-  if (v.expectedRevision !== undefined) csilMap.set("expected_revision", v.expectedRevision);
-  return csilMap;
-}
-
-export function fromPutCredentialRequestCborValue(value: CborValue): PutCredentialRequest {
-  return {
-    owner: asString(requireKey(value, "owner")),
-    system: asString(requireKey(value, "system")),
-    value: asString(requireKey(value, "value")),
-    label: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "label")),
-    expiresMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "expires_ms")),
-    expectedRevision: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "expected_revision")),
-  };
-}
-
-export function toPutCredentialRequestCbor(v: PutCredentialRequest): Uint8Array {
-  return encodeValue(toPutCredentialRequestCborValue(v));
-}
-
-export function fromPutCredentialRequestCbor(bytes: Uint8Array): PutCredentialRequest {
-  return fromPutCredentialRequestCborValue(decode(bytes));
-}
-
-export function toCredentialCborValue(v: Credential): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("label", v.label);
-  csilMap.set("owner", v.owner);
-  if (v.value !== undefined) csilMap.set("value", v.value);
-  csilMap.set("system", v.system);
-  csilMap.set("revision", v.revision);
-  csilMap.set("expires_ms", v.expiresMs);
-  csilMap.set("updated_ms", v.updatedMs);
-  return csilMap;
-}
-
-export function fromCredentialCborValue(value: CborValue): Credential {
-  return {
-    owner: asString(requireKey(value, "owner")),
-    system: asString(requireKey(value, "system")),
-    label: asString(requireKey(value, "label")),
-    revision: asNumber(requireKey(value, "revision")),
-    expiresMs: asNumber(requireKey(value, "expires_ms")),
-    updatedMs: asNumber(requireKey(value, "updated_ms")),
-    value: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "value")),
-  };
-}
-
-export function toCredentialCbor(v: Credential): Uint8Array {
-  return encodeValue(toCredentialCborValue(v));
-}
-
-export function fromCredentialCbor(bytes: Uint8Array): Credential {
-  return fromCredentialCborValue(decode(bytes));
-}
-
-export function toListCredentialsRequestCborValue(v: ListCredentialsRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.owner !== undefined) csilMap.set("owner", v.owner);
-  return csilMap;
-}
-
-export function fromListCredentialsRequestCborValue(value: CborValue): ListCredentialsRequest {
-  return {
-    owner: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "owner")),
-  };
-}
-
-export function toListCredentialsRequestCbor(v: ListCredentialsRequest): Uint8Array {
-  return encodeValue(toListCredentialsRequestCborValue(v));
-}
-
-export function fromListCredentialsRequestCbor(bytes: Uint8Array): ListCredentialsRequest {
-  return fromListCredentialsRequestCborValue(decode(bytes));
-}
-
-export function toListCredentialsResponseCborValue(v: ListCredentialsResponse): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("credentials", v.credentials.map((csilE): CborValue => toCredentialCborValue(csilE)));
-  return csilMap;
-}
-
-export function fromListCredentialsResponseCborValue(value: CborValue): ListCredentialsResponse {
-  return {
-    credentials: asArray(requireKey(value, "credentials")).map((csilE) => fromCredentialCborValue(csilE)),
-  };
-}
-
-export function toListCredentialsResponseCbor(v: ListCredentialsResponse): Uint8Array {
-  return encodeValue(toListCredentialsResponseCborValue(v));
-}
-
-export function fromListCredentialsResponseCbor(bytes: Uint8Array): ListCredentialsResponse {
-  return fromListCredentialsResponseCborValue(decode(bytes));
 }
 
 export function toRoleAssignmentCborValue(v: RoleAssignment): CborValue {

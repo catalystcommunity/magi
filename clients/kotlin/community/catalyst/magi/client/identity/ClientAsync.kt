@@ -49,18 +49,6 @@ class IdentityAsyncClient(private val transport: AsyncTransport) {
     suspend fun forgetGrant(request: ForgetGrantRequest): EmptyResponse {
         return decode<EmptyResponse>(transport.call("IdentityService", "forget-grant", encode(request)))
     }
-    suspend fun putCredential(request: PutCredentialRequest): Credential {
-        return decode<Credential>(transport.call("IdentityService", "put-credential", encode(request)))
-    }
-    suspend fun getCredential(request: CredentialRef): Credential {
-        return decode<Credential>(transport.call("IdentityService", "get-credential", encode(request)))
-    }
-    suspend fun listCredentials(request: ListCredentialsRequest): ListCredentialsResponse {
-        return decode<ListCredentialsResponse>(transport.call("IdentityService", "list-credentials", encode(request)))
-    }
-    suspend fun forgetCredential(request: CredentialRef): EmptyResponse {
-        return decode<EmptyResponse>(transport.call("IdentityService", "forget-credential", encode(request)))
-    }
     suspend fun listRoles(request: ListRolesRequest): ListRolesResponse {
         return decode<ListRolesResponse>(transport.call("IdentityService", "list-roles", encode(request)))
     }

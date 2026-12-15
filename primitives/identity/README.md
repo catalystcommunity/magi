@@ -3,6 +3,8 @@
 The identity primitive signs people in with LinkKeys and issues Magi bearer
 tokens (`lib/authn`). It is a LinkKeys regular relying party (RP). It does
 not authorize records. Each primitive authorizes its own records.
+The credentials of people (for example a Longhouse session) are in the
+primitive `credentials` (`primitives/credentials/README.md`).
 
 ## API
 
@@ -20,9 +22,6 @@ Contract: `contracts/identity.csil`, service `IdentityService`.
 | `list-grants` | owner, or `identity:present` | The grants of the owner: audience, scopes, expiry, state (`active`, `expired`, `revoked`) |
 | `present-grant` | `identity:present` | Checks the grant at the home domain (through the RP), then signs a CBOR `ActAsCredential` for the `request_digest` of the audience. A revoked grant fails with 403 |
 | `forget-grant` | owner, or `identity:act-as` | Deletes Magi's copy of a grant. The person revokes it at the home domain on their account page |
-| `put-credential` | owner, or `identity:act-as` | Stores an encrypted credential (for example a Longhouse CLI session). `expected_revision` makes a compare-and-set: 0 = must not exist |
-| `get-credential` | `identity:present` | The value and its revision |
-| `list-credentials`, `forget-credential` | owner, or `identity:present`/`identity:act-as` | No values in the list |
 | `list-roles` | `identity:roles`, or own subject | The role assignments: by `subject`, or by `role`. Give exactly one of the two. A caller without the scope can list only its own subject |
 | `set-subject-roles` | `identity:roles` | Replaces the roles of one subject (the editor by user). Result: the new assignments of the subject |
 | `set-role-subjects` | `identity:roles` | Replaces the subjects of one role (the editor by role). Result: the new assignments of the role |
@@ -97,7 +96,6 @@ Flags have environment defaults.
 | `MAGI_DATABASE_URL` | required | PostgreSQL URL |
 | `MAGI_SESSION_IDLE` | `24h` | A login session ends after this time with no token issue or refresh. User tokens last this long |
 | `MAGI_APP_KEYS` | empty | Magi's LinkKeys application key file. Turns on act-as grants. The application account is on the RP domain; renewal of the key attestations runs at start and every 6 hours |
-| `MAGI_CREDENTIAL_KEY` | empty | 32-byte base64 key file that encrypts credentials (AES-256-GCM). Turns on credentials |
 
 The runtime file is private. Do not put it in an image or in the repository:
 
@@ -137,7 +135,6 @@ identity mint --key key.json --subject runner:NAME --scopes magi:runner --ttl 72
 identity app-keys generate --file app-keys.json --domain DOMAIN --user-id ACCOUNT_UUID --app-id magi --instance-id NAME
 identity app-keys enroll --file app-keys.json --linkkeys-runtime runtime.json [--tcp-addr HOST:4987]
 identity app-keys renew --file app-keys.json --linkkeys-runtime runtime.json
-identity credential-key --out credential-key.txt
 ```
 
 `mint` refuses a `--ttl` that is 0 or more than the cap of the token.

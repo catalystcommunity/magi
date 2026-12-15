@@ -7,8 +7,8 @@ package compose
 //     primitive keeps the grant and signs each presentation; this file
 //     exchanges a presentation for a short catalystcal bearer.
 //   - longhouse: Longhouse has no act-as grants. The person approves a
-//     Longhouse CLI session for "Magi". The identity primitive keeps the
-//     session (encrypted). Longhouse revokes a session when a used refresh
+//     Longhouse CLI session for "Magi". The credentials primitive keeps
+//     the session (encrypted). Longhouse revokes a session when a used refresh
 //     token comes back, so only one replica refreshes, under a lease.
 
 import (
@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
+	credentialsapi "github.com/catalystcommunity/magi/primitives/credentials/api"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
 
 	cal "github.com/catalystcommunity/catalystcal/clients/go"
@@ -244,7 +245,7 @@ func (l *Longhouse) await(ctx context.Context, owner, device string, every time.
 			v := lhSession{Refresh: r.Session.RefreshToken, Session: string(r.Session.SessionId), Token: r.Session.Token,
 				Expires: timeMs(r.Session.ExpiresAt), RefreshE: timeMs(r.Session.RefreshExpiresAt)}
 			b, _ := json.Marshal(v)
-			_, err := l.s.Identity.PutCredential(l.s.AsService(ctx), identityapi.PutCredentialRequest{Owner: owner, System: lhSystem,
+			_, err := l.s.Credentials.PutCredential(l.s.AsService(ctx), credentialsapi.PutCredentialRequest{Owner: owner, System: lhSystem,
 				Value: string(b), Label: ptr("Longhouse CLI session " + v.Session), ExpiresMs: ptr(uint64(v.RefreshE))})
 			if err != nil {
 				l.s.Log.Error("longhouse connect: store", "owner", owner, "err", err)
@@ -425,10 +426,10 @@ func (t *lhTokens) Token(ctx context.Context) (string, error) {
 	if t.token != "" && time.Until(t.exp) > 10*time.Minute {
 		return t.token, nil
 	}
-	ids := t.l.s.Identity
+	creds := t.l.s.Credentials
 	sctx := t.l.s.AsService(ctx)
 	for attempt := 0; attempt < 20; attempt++ {
-		c, err := ids.GetCredential(sctx, identityapi.CredentialRef{Owner: t.owner, System: lhSystem})
+		c, err := creds.GetCredential(sctx, credentialsapi.CredentialRef{Owner: t.owner, System: lhSystem})
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == 404 {
 			return "", errNotConnected{lhSystem}
@@ -453,7 +454,7 @@ func (t *lhTokens) Token(ctx context.Context) (string, error) {
 		// Take the lease: the revision check makes one winner.
 		v.Lease = now.Add(30 * time.Second).UnixMilli()
 		b, _ := json.Marshal(v)
-		leased, err := ids.PutCredential(sctx, identityapi.PutCredentialRequest{Owner: t.owner, System: lhSystem, Value: string(b), Label: &c.Label, ExpiresMs: ptr(c.ExpiresMs), ExpectedRevision: ptr(c.Revision)})
+		leased, err := creds.PutCredential(sctx, credentialsapi.PutCredentialRequest{Owner: t.owner, System: lhSystem, Value: string(b), Label: &c.Label, ExpiresMs: ptr(c.ExpiresMs), ExpectedRevision: ptr(c.Revision)})
 		if errors.As(err, &re) && re.Code == 409 {
 			continue
 		}
@@ -464,14 +465,14 @@ func (t *lhTokens) Token(ctx context.Context) (string, error) {
 		if err != nil {
 			if lhGone(err) {
 				// The session is gone (revoked, expired, or a reuse).
-				ids.ForgetCredential(sctx, identityapi.CredentialRef{Owner: t.owner, System: lhSystem})
+				creds.ForgetCredential(sctx, credentialsapi.CredentialRef{Owner: t.owner, System: lhSystem})
 				return "", errNotConnected{lhSystem}
 			}
 			return "", fmt.Errorf("longhouse refresh: %w", err)
 		}
 		v = lhSession{Refresh: r.RefreshToken, Session: string(r.SessionId), Token: r.Token, Expires: timeMs(r.ExpiresAt), RefreshE: timeMs(r.RefreshExpiresAt)}
 		b, _ = json.Marshal(v)
-		if _, err := ids.PutCredential(sctx, identityapi.PutCredentialRequest{Owner: t.owner, System: lhSystem, Value: string(b), Label: &c.Label, ExpiresMs: ptr(uint64(v.RefreshE)), ExpectedRevision: ptr(leased.Revision)}); err != nil {
+		if _, err := creds.PutCredential(sctx, credentialsapi.PutCredentialRequest{Owner: t.owner, System: lhSystem, Value: string(b), Label: &c.Label, ExpiresMs: ptr(uint64(v.RefreshE)), ExpectedRevision: ptr(leased.Revision)}); err != nil {
 			// The new refresh token is lost: the session must be connected again.
 			t.l.s.Log.Error("longhouse refresh: store", "owner", t.owner, "err", err)
 		}
@@ -575,7 +576,7 @@ func (s *System) connections(ctx context.Context, owner string) []magiapi.Connec
 	}
 	if s.Longhouse != nil {
 		c := magiapi.Connection{System: lhSystem, State: "none"}
-		if l, err := s.Identity.ListCredentials(sctx, identityapi.ListCredentialsRequest{Owner: &owner}); err == nil {
+		if l, err := s.Credentials.ListCredentials(sctx, credentialsapi.ListCredentialsRequest{Owner: &owner}); err == nil {
 			for _, cr := range l.Credentials {
 				if cr.System == lhSystem {
 					c.State, c.ExpiresMs, c.Detail = "connected", ptr(cr.ExpiresMs), ptr(cr.Label)
@@ -626,7 +627,7 @@ func (m *Service) Disconnect(ctx context.Context, req magiapi.DisconnectRequest)
 		}
 		// End the session at Longhouse too (best effort), then forget it.
 		detail := "Magi ended the Longhouse session and forgot it."
-		if c, err := s.Identity.GetCredential(sctx, identityapi.CredentialRef{Owner: p.Subject, System: lhSystem}); err == nil && c.Value != nil {
+		if c, err := s.Credentials.GetCredential(sctx, credentialsapi.CredentialRef{Owner: p.Subject, System: lhSystem}); err == nil && c.Value != nil {
 			var v lhSession
 			if json.Unmarshal([]byte(*c.Value), &v) == nil && v.Session != "" {
 				if _, err := lh.NewAuthClient(s.Longhouse.transport(p.Subject)).RevokeSession(ctx, lh.RevokeSessionRequest{SessionId: lh.CliSessionID(v.Session)}); err != nil {
@@ -635,7 +636,7 @@ func (m *Service) Disconnect(ctx context.Context, req magiapi.DisconnectRequest)
 				}
 			}
 		}
-		s.Identity.ForgetCredential(sctx, identityapi.CredentialRef{Owner: p.Subject, System: lhSystem})
+		s.Credentials.ForgetCredential(sctx, credentialsapi.CredentialRef{Owner: p.Subject, System: lhSystem})
 		s.Longhouse.mu.Lock()
 		delete(s.Longhouse.tokens, p.Subject)
 		s.Longhouse.mu.Unlock()

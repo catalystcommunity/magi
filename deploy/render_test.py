@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
-of the release controller, and the release target and the network policy of
-the egress proxy."""
+of the release controller, the release target and the network policy of
+the egress proxy, and the credentials service."""
 import contextlib
 import importlib.util
 import io
@@ -103,6 +103,40 @@ class EgressReleaseTest(unittest.TestCase):
         # The environments reach only the proxy port.
         envs = [r for r in pol["spec"]["ingress"] if any("namespaceSelector" in f for f in r["from"])]
         self.assertEqual([r["ports"] for r in envs], [[{"protocol": "TCP", "port": 3128}]])
+
+
+def secrets_of(objs, name):
+    for o in objs:
+        if o["kind"] == "Deployment" and o["metadata"]["name"] == name:
+            return {vol["secret"]["secretName"] for vol in o["spec"]["template"]["spec"]["volumes"] if "secret" in vol}
+    raise AssertionError(f"no Deployment {name}")
+
+
+class CredentialsTest(unittest.TestCase):
+    def test_grants(self):
+        objs, _ = run({**VALUES, "GRANTS": "true", "PUBLIC_ROUTE": "true"})
+        cred, ident, magi = env_of(objs, "credentials"), env_of(objs, "identity"), env_of(objs, "magi")
+        # The key moved from identity to credentials.
+        self.assertEqual(cred["MAGI_CREDENTIAL_KEY"], "/etc/magi/credentials/credential-key.txt")
+        self.assertNotIn("MAGI_CREDENTIAL_KEY", ident)
+        self.assertIn("magi-credentials", secrets_of(objs, "credentials"))
+        self.assertNotIn("magi-credentials", secrets_of(objs, "identity"))
+        self.assertNotIn("magi-grants", secrets_of(objs, "credentials"))
+        # The copy migration needs the database of identity.
+        self.assertEqual(cred["MAGI_DATABASE_URL"], ident["MAGI_DATABASE_URL"])
+        self.assertEqual(magi["MAGI_CREDENTIALS_URL"], "http://credentials.magi.svc:8080")
+        self.assertIn("credentials", targets_of(objs))
+        svc = [o for o in objs if o["kind"] == "Service" and o["metadata"]["name"] == "credentials"]
+        self.assertEqual(len(svc), 1)
+        route = next(o for o in objs if o["kind"] == "HTTPRoute")
+        backends = {r["matches"][0]["path"]["value"]: r["backendRefs"][0]["name"] for r in route["spec"]["rules"]}
+        self.assertEqual(backends["/rpc/CredentialsService/"], "credentials")
+
+    def test_no_grants(self):
+        objs, _ = run(VALUES)
+        self.assertNotIn("MAGI_CREDENTIAL_KEY", env_of(objs, "credentials"))
+        self.assertNotIn("magi-credentials", secrets_of(objs, "credentials"))
+        self.assertNotIn("MAGI_CREDENTIALS_URL", env_of(objs, "magi"))
 
 
 if __name__ == "__main__":

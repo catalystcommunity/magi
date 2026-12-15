@@ -8,6 +8,7 @@ use (
 	./magi
 	./primitives/artifacts
 	./primitives/conversation
+	./primitives/credentials
 	./primitives/egress/goapi
 	./primitives/execution
 	./primitives/identity

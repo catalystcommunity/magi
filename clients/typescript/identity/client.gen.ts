@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, Credential, CredentialRef, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, IssueServiceTokenRequest, ListCredentialsRequest, ListCredentialsResponse, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, PutCredentialRequest, RefreshRequest, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
-import { fromAppRefCbor, fromBeginGrantResponseCbor, fromBeginLoginResponseCbor, fromCredentialCbor, fromEmptyResponseCbor, fromListCredentialsResponseCbor, fromListGrantsResponseCbor, fromListRolesResponseCbor, fromListUsersResponseCbor, fromPollLoginResponseCbor, fromPresentGrantResponseCbor, fromTokenResponseCbor, fromWhoAmIResponseCbor, toApplicationRequestCbor, toBeginGrantRequestCbor, toBeginLoginRequestCbor, toCredentialRefCbor, toExpiringGrantsRequestCbor, toForgetGrantRequestCbor, toIssueServiceTokenRequestCbor, toListCredentialsRequestCbor, toListGrantsRequestCbor, toListRolesRequestCbor, toListUsersRequestCbor, toPollLoginRequestCbor, toPresentGrantRequestCbor, toPutCredentialRequestCbor, toRefreshRequestCbor, toSetRoleSubjectsRequestCbor, toSetSubjectRolesRequestCbor, toWhoAmIRequestCbor } from "./codec.gen.ts";
+import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, IssueServiceTokenRequest, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
+import { fromAppRefCbor, fromBeginGrantResponseCbor, fromBeginLoginResponseCbor, fromEmptyResponseCbor, fromListGrantsResponseCbor, fromListRolesResponseCbor, fromListUsersResponseCbor, fromPollLoginResponseCbor, fromPresentGrantResponseCbor, fromTokenResponseCbor, fromWhoAmIResponseCbor, toApplicationRequestCbor, toBeginGrantRequestCbor, toBeginLoginRequestCbor, toExpiringGrantsRequestCbor, toForgetGrantRequestCbor, toIssueServiceTokenRequestCbor, toListGrantsRequestCbor, toListRolesRequestCbor, toListUsersRequestCbor, toPollLoginRequestCbor, toPresentGrantRequestCbor, toRefreshRequestCbor, toSetRoleSubjectsRequestCbor, toSetSubjectRolesRequestCbor, toWhoAmIRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
@@ -112,42 +112,6 @@ export class IdentityClient {
    */
   forgetGrant(req: ForgetGrantRequest): EmptyResponse {
     const csilResp = this.t.call("IdentityService", "forget-grant", toForgetGrantRequestCbor(req));
-    return fromEmptyResponseCbor(csilResp);
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  putCredential(req: PutCredentialRequest): Credential {
-    const csilResp = this.t.call("IdentityService", "put-credential", toPutCredentialRequestCbor(req));
-    return fromCredentialCbor(csilResp);
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  getCredential(req: CredentialRef): Credential {
-    const csilResp = this.t.call("IdentityService", "get-credential", toCredentialRefCbor(req));
-    return fromCredentialCbor(csilResp);
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  listCredentials(req: ListCredentialsRequest): ListCredentialsResponse {
-    const csilResp = this.t.call("IdentityService", "list-credentials", toListCredentialsRequestCbor(req));
-    return fromListCredentialsResponseCbor(csilResp);
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  forgetCredential(req: CredentialRef): EmptyResponse {
-    const csilResp = this.t.call("IdentityService", "forget-credential", toCredentialRefCbor(req));
     return fromEmptyResponseCbor(csilResp);
   }
 

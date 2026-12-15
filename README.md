@@ -34,6 +34,7 @@ relative to the service's listen address (`MAGI_LISTEN`, default `:8080`).
 | `workflow` | `GET /healthz` | The process and the PostgreSQL database. |
 | `execution` | `GET /healthz` | The process and the PostgreSQL database. |
 | `identity` | `GET /healthz` | The process and the PostgreSQL database. |
+| `credentials` | `GET /healthz` | The process and the PostgreSQL database. |
 | `source` | `GET /healthz` | The process and the repository directory. |
 | `speech` | `GET /healthz` | The process and both speech engines. |
 | `release` | `GET /healthz` | The controller process. |

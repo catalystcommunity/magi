@@ -7,13 +7,10 @@
 //	identity app-keys generate --file keys.json --domain d --user-id u --app-id magi --instance-id i
 //	identity app-keys enroll --file keys.json --linkkeys-runtime rt.json   (uses the runtime API key)
 //	identity app-keys renew --file keys.json --linkkeys-runtime rt.json
-//	identity credential-key --out key.txt   make a credential encryption key
 package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -59,10 +56,8 @@ func main() {
 		err = stopMachine(args)
 	case "app-keys":
 		err = appKeys(args)
-	case "credential-key":
-		err = credentialKey(args)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, keygen, mint, stop-machine, app-keys, credential-key)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, keygen, mint, stop-machine, app-keys)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "identity:", err)
@@ -184,7 +179,6 @@ func serve(args []string) error {
 	dbURL := fs.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
 	sessionIdle := fs.Duration("session-idle", durEnv("MAGI_SESSION_IDLE", server.DefaultSessionIdle), "a login session ends after this time with no token issue or refresh")
 	appKeysFile := fs.String("app-keys", env("MAGI_APP_KEYS", ""), "optional LinkKeys application key file (act-as grants)")
-	credKeyFile := fs.String("credential-key", env("MAGI_CREDENTIAL_KEY", ""), "optional credential encryption key file")
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -277,11 +271,6 @@ func serve(args []string) error {
 				}
 			}
 		}()
-	}
-	if *credKeyFile != "" {
-		if svc.CredentialKey, err = server.LoadCredentialKey(*credKeyFile); err != nil {
-			return err
-		}
 	}
 	s := &rpc.Server{Verifier: v, Log: log, MaxBody: 64 << 10}
 	server.Register(s, svc)
@@ -396,23 +385,5 @@ func appKeys(args []string) error {
 	default:
 		return fmt.Errorf("unknown app-keys action %q", action)
 	}
-	return nil
-}
-
-func credentialKey(args []string) error {
-	fs := flag.NewFlagSet("credential-key", flag.ExitOnError)
-	out := fs.String("out", "", "key file to create (mode 600)")
-	fs.Parse(args)
-	if *out == "" {
-		return errors.New("--out is required")
-	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return err
-	}
-	if err := writePrivate(*out, []byte(base64.StdEncoding.EncodeToString(k)+"\n")); err != nil {
-		return err
-	}
-	fmt.Println("credential key written to", *out)
 	return nil
 }

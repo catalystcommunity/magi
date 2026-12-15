@@ -43,7 +43,7 @@ Make the issuer key and the service tokens with the identity command:
 ```sh
 identity keygen --issuer magi --out issuer.json --public issuer-public.json
 identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
-  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,knowledge:undo,knowledge:promote,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,models:measure
+  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,knowledge:undo,knowledge:promote,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,credentials:act-as,credentials:read,models:measure
 identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
   --scopes workflow:worker,execution:act-as,artifacts:act-as
 ```
@@ -195,13 +195,27 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
 ## Calendar and Longhouse
 
 `GRANTS=true` makes Magi a LinkKeys application that holds act-as grants
-(`docs/connections.md`). Make the Secret `magi-grants` with the keys
-`app-keys.json` (from `identity app-keys generate` and `enroll`) and
-`credential-key.txt` (from `identity credential-key`). Set
+(`docs/connections.md`). Make the Secret `magi-grants` with the key
+`app-keys.json` (from `identity app-keys generate` and `enroll`). Make the
+Secret `magi-credentials` with the key `credential-key.txt` (from
+`credentials keygen`). Only the credentials service mounts it. Set
 `CATALYSTCAL_URL` and `LONGHOUSE_URL` to the public URLs. The service token
-of Magi needs the scopes `identity:act-as` and `identity:present`. Magi also
-needs `identity:roles`, because it edits the role assignments of the
-identity primitive. With
+of Magi needs the scopes `identity:act-as` and `identity:present` (calendar
+grants), and `credentials:act-as` and `credentials:read` (Longhouse
+sessions). Magi also needs `identity:roles`, because it edits the role
+assignments of the identity primitive.
+
+The credentials service uses the database `identity`. At start it copies
+the rows of `identity_credentials` one time
+(`primitives/credentials/README.md`). An installation where identity kept
+the credentials before must use the same key:
+
+1. Make the Secret `magi-credentials` with the old `credential-key.txt` of
+   the Secret `magi-grants`.
+2. Mint the service token of Magi again with the new scopes ("Credentials").
+3. Deploy. Then remove `credential-key.txt` from `magi-grants`.
+
+With
 `EGRESS=true`, the calls go through the egress proxy as `svc_magi`: put
 both hosts in the policy destinations with `"environments": ["svc_magi"]`.
 
@@ -332,7 +346,7 @@ because Magi is their client. The release controller goes last:
 
 | Service | Image of the release |
 | --- | --- |
-| artifacts, conversation, identity, knowledge, models, speech, workflow | The Go binary on the static base |
+| artifacts, conversation, credentials, identity, knowledge, models, speech, workflow | The Go binary on the static base |
 | `release` (the release controller) | The static Rust binary on the static base; it rolls out last |
 | `egress` (with `EGRESS=true`) | The static proxy binary, and the plugins of the image that egress runs now |
 

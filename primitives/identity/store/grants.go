@@ -7,9 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrConflict means a newer revision exists.
-var ErrConflict = errors.New("conflict")
-
 // GrantRequest is a pending act-as grant request.
 type GrantRequest struct {
 	NonceHash, Owner, Domain, UserID, Audience, ReturnURL string
@@ -117,75 +114,6 @@ func (db *DB) ExpiringGrants(ctx context.Context, beforeMs, nowMs int64) ([]Gran
 // DeleteGrant removes a grant of owner.
 func (db *DB) DeleteGrant(ctx context.Context, grantID, owner string) error {
 	tag, err := db.pool.Exec(ctx, `DELETE FROM identity_grants WHERE grant_id = $1 AND owner = $2`, grantID, owner)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
-}
-
-// Credential is a stored credential. ValueEnc is encrypted.
-type Credential struct {
-	Owner, System, Label string
-	ValueEnc             []byte
-	Revision             int64
-	ExpiresMs, UpdatedMs int64
-}
-
-// PutCredential stores c. With expected >= 0 the stored revision must be
-// expected (0: no stored row), else ErrConflict. It returns the new revision.
-func (db *DB) PutCredential(ctx context.Context, c Credential, expected int64) (int64, error) {
-	var rev int64
-	var err error
-	if expected == 0 {
-		err = db.pool.QueryRow(ctx, `INSERT INTO identity_credentials (owner, system, label, value_enc, revision, expires_ms, updated_ms)
-		  VALUES ($1,$2,$3,$4,1,$5,$6) ON CONFLICT DO NOTHING RETURNING revision`,
-			c.Owner, c.System, c.Label, c.ValueEnc, c.ExpiresMs, c.UpdatedMs).Scan(&rev)
-	} else {
-		err = db.pool.QueryRow(ctx, `INSERT INTO identity_credentials (owner, system, label, value_enc, revision, expires_ms, updated_ms)
-		  VALUES ($1,$2,$3,$4,1,$5,$6)
-		  ON CONFLICT (owner, system) DO UPDATE SET label = $3, value_enc = $4, revision = identity_credentials.revision + 1,
-		    expires_ms = $5, updated_ms = $6 WHERE $7 < 0 OR identity_credentials.revision = $7
-		  RETURNING revision`, c.Owner, c.System, c.Label, c.ValueEnc, c.ExpiresMs, c.UpdatedMs, expected).Scan(&rev)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrConflict
-	}
-	return rev, err
-}
-
-// GetCredential returns one credential.
-func (db *DB) GetCredential(ctx context.Context, owner, system string) (Credential, error) {
-	c := Credential{Owner: owner, System: system}
-	err := db.pool.QueryRow(ctx, `SELECT label, value_enc, revision, expires_ms, updated_ms FROM identity_credentials
-	  WHERE owner = $1 AND system = $2`, owner, system).Scan(&c.Label, &c.ValueEnc, &c.Revision, &c.ExpiresMs, &c.UpdatedMs)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return c, ErrNotFound
-	}
-	return c, err
-}
-
-// Credentials lists credentials of owner (all when empty) without values.
-func (db *DB) Credentials(ctx context.Context, owner string) ([]Credential, error) {
-	rows, err := db.pool.Query(ctx, `SELECT owner, system, label, revision, expires_ms, updated_ms FROM identity_credentials
-	  WHERE $1 = '' OR owner = $1 ORDER BY owner, system LIMIT 500`, owner)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Credential
-	for rows.Next() {
-		var c Credential
-		if err := rows.Scan(&c.Owner, &c.System, &c.Label, &c.Revision, &c.ExpiresMs, &c.UpdatedMs); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
-// DeleteCredential removes one credential.
-func (db *DB) DeleteCredential(ctx context.Context, owner, system string) error {
-	tag, err := db.pool.Exec(ctx, `DELETE FROM identity_credentials WHERE owner = $1 AND system = $2`, owner, system)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}

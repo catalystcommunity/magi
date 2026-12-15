@@ -59,18 +59,6 @@ class IdentityClient(private val transport: Transport) {
     fun forgetGrant(request: ForgetGrantRequest): EmptyResponse {
         return decode<EmptyResponse>(transport.call("IdentityService", "forget-grant", encode(request)))
     }
-    fun putCredential(request: PutCredentialRequest): Credential {
-        return decode<Credential>(transport.call("IdentityService", "put-credential", encode(request)))
-    }
-    fun getCredential(request: CredentialRef): Credential {
-        return decode<Credential>(transport.call("IdentityService", "get-credential", encode(request)))
-    }
-    fun listCredentials(request: ListCredentialsRequest): ListCredentialsResponse {
-        return decode<ListCredentialsResponse>(transport.call("IdentityService", "list-credentials", encode(request)))
-    }
-    fun forgetCredential(request: CredentialRef): EmptyResponse {
-        return decode<EmptyResponse>(transport.call("IdentityService", "forget-credential", encode(request)))
-    }
     fun listRoles(request: ListRolesRequest): ListRolesResponse {
         return decode<ListRolesResponse>(transport.call("IdentityService", "list-roles", encode(request)))
     }

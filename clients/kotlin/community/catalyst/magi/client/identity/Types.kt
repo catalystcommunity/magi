@@ -226,47 +226,6 @@ data class EmptyResponse(
     val ok: Boolean? = null
 )
 
-/** CredentialRef record. */
-data class CredentialRef(
-    val owner: String,
-    val system: String
-)
-
-/** PutCredentialRequest record. */
-data class PutCredentialRequest(
-    val owner: String,
-    val system: String,
-    val value: String,
-    val label: String? = null,
-    // wire key: expires_ms
-    val expiresMs: ULong? = null,
-    // wire key: expected_revision
-    val expectedRevision: ULong? = null
-)
-
-/** Credential record. */
-data class Credential(
-    val owner: String,
-    val system: String,
-    val label: String,
-    val revision: ULong,
-    // wire key: expires_ms
-    val expiresMs: ULong,
-    // wire key: updated_ms
-    val updatedMs: ULong,
-    val value: String? = null
-)
-
-/** ListCredentialsRequest record. */
-data class ListCredentialsRequest(
-    val owner: String? = null
-)
-
-/** ListCredentialsResponse record. */
-data class ListCredentialsResponse(
-    val credentials: List<Credential>
-)
-
 /** RoleAssignment record. */
 data class RoleAssignment(
     val subject: String,

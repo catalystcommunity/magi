@@ -13,14 +13,9 @@ package server
 //     that it names the person and the audience, and stores it.
 //  4. present-grant checks the grant again at the home domain (a revoked
 //     grant fails) and signs a presentation for one audience request.
-//
-// Credentials are for systems that have no act-as grants: Magi keeps them
-// encrypted with AES-256-GCM.
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -44,8 +39,8 @@ import (
 
 // Scopes for services.
 const (
-	ScopeActAs   = "identity:act-as"  // name another owner in begin-grant and put-credential
-	ScopePresent = "identity:present" // present grants and read credential values
+	ScopeActAs   = "identity:act-as"  // name another owner in begin-grant and forget-grant
+	ScopePresent = "identity:present" // present grants
 )
 
 // GrantRequestTTL is the time a person has to approve a grant.
@@ -640,144 +635,6 @@ func (s *Service) ForgetGrant(ctx context.Context, req api.ForgetGrantRequest) (
 	}
 	if err := s.DB.DeleteGrant(ctx, req.GrantId, who); errors.Is(err, store.ErrNotFound) {
 		return api.EmptyResponse{}, rpc.NotFound("no such grant")
-	} else if err != nil {
-		return api.EmptyResponse{}, err
-	}
-	return api.EmptyResponse{}, nil
-}
-
-// Credentials.
-
-var systemRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
-func (s *Service) aead() (cipher.AEAD, error) {
-	if len(s.CredentialKey) != 32 {
-		return nil, rpc.Unavailable("credentials are not configured")
-	}
-	b, err := aes.NewCipher(s.CredentialKey)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(b)
-}
-
-// LoadCredentialKey reads a base64 32-byte key file.
-func LoadCredentialKey(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
-	if err != nil || len(k) != 32 {
-		return nil, errors.New("credential key: the file must hold 32 bytes in base64")
-	}
-	return k, nil
-}
-
-func (s *Service) PutCredential(ctx context.Context, req api.PutCredentialRequest) (api.Credential, error) {
-	p, err := rpc.Caller(ctx)
-	if err != nil {
-		return api.Credential{}, err
-	}
-	who, err := owner(p, &req.Owner, ScopeActAs, ScopeAdmin)
-	if err != nil {
-		return api.Credential{}, err
-	}
-	if !systemRE.MatchString(req.System) || req.Value == "" || len(req.Value) > 8192 {
-		return api.Credential{}, rpc.Invalid("system must be a short lower-case name, and value 1 to 8192 characters")
-	}
-	a, err := s.aead()
-	if err != nil {
-		return api.Credential{}, err
-	}
-	nonce := make([]byte, a.NonceSize())
-	rand.Read(nonce)
-	enc := a.Seal(nonce, nonce, []byte(req.Value), []byte(who+"\n"+req.System))
-	label := ""
-	if req.Label != nil {
-		label = *req.Label
-	}
-	var exp int64
-	if req.ExpiresMs != nil {
-		exp = int64(*req.ExpiresMs)
-	}
-	expected := int64(-1)
-	if req.ExpectedRevision != nil {
-		expected = int64(*req.ExpectedRevision)
-	}
-	now := s.now().UnixMilli()
-	rev, err := s.DB.PutCredential(ctx, store.Credential{Owner: who, System: req.System, Label: label, ValueEnc: enc, ExpiresMs: exp, UpdatedMs: now}, expected)
-	if errors.Is(err, store.ErrConflict) {
-		return api.Credential{}, rpc.Conflict("the credential changed; read it again")
-	}
-	if err != nil {
-		return api.Credential{}, err
-	}
-	return api.Credential{Owner: who, System: req.System, Label: label, Revision: uint64(rev), ExpiresMs: uint64(exp), UpdatedMs: uint64(now)}, nil
-}
-
-func (s *Service) GetCredential(ctx context.Context, req api.CredentialRef) (api.Credential, error) {
-	p, err := rpc.Caller(ctx)
-	if err != nil {
-		return api.Credential{}, err
-	}
-	if !p.Has(ScopePresent) {
-		return api.Credential{}, rpc.Denied("%s is required", ScopePresent)
-	}
-	c, err := s.DB.GetCredential(ctx, req.Owner, req.System)
-	if errors.Is(err, store.ErrNotFound) {
-		return api.Credential{}, rpc.NotFound("no %s credential for %s", req.System, req.Owner)
-	}
-	if err != nil {
-		return api.Credential{}, err
-	}
-	a, err := s.aead()
-	if err != nil {
-		return api.Credential{}, err
-	}
-	n := a.NonceSize()
-	if len(c.ValueEnc) < n {
-		return api.Credential{}, errors.New("credential is damaged")
-	}
-	v, err := a.Open(nil, c.ValueEnc[:n], c.ValueEnc[n:], []byte(c.Owner+"\n"+c.System))
-	if err != nil {
-		return api.Credential{}, errors.New("credential does not decrypt")
-	}
-	value := string(v)
-	return api.Credential{Owner: c.Owner, System: c.System, Label: c.Label, Revision: uint64(c.Revision), ExpiresMs: uint64(c.ExpiresMs), UpdatedMs: uint64(c.UpdatedMs), Value: &value}, nil
-}
-
-func (s *Service) ListCredentials(ctx context.Context, req api.ListCredentialsRequest) (api.ListCredentialsResponse, error) {
-	p, err := rpc.Caller(ctx)
-	if err != nil {
-		return api.ListCredentialsResponse{}, err
-	}
-	who, err := owner(p, req.Owner, ScopePresent, ScopeActAs, ScopeAdmin)
-	if err != nil {
-		return api.ListCredentialsResponse{}, err
-	}
-	rows, err := s.DB.Credentials(ctx, who)
-	if err != nil {
-		return api.ListCredentialsResponse{}, err
-	}
-	out := api.ListCredentialsResponse{Credentials: []api.Credential{}}
-	for _, c := range rows {
-		out.Credentials = append(out.Credentials, api.Credential{Owner: c.Owner, System: c.System, Label: c.Label, Revision: uint64(c.Revision), ExpiresMs: uint64(c.ExpiresMs), UpdatedMs: uint64(c.UpdatedMs)})
-	}
-	return out, nil
-}
-
-func (s *Service) ForgetCredential(ctx context.Context, req api.CredentialRef) (api.EmptyResponse, error) {
-	p, err := rpc.Caller(ctx)
-	if err != nil {
-		return api.EmptyResponse{}, err
-	}
-	who, err := owner(p, &req.Owner, ScopeActAs, ScopeAdmin)
-	if err != nil {
-		return api.EmptyResponse{}, err
-	}
-	if err := s.DB.DeleteCredential(ctx, who, req.System); errors.Is(err, store.ErrNotFound) {
-		return api.EmptyResponse{}, rpc.NotFound("no such credential")
 	} else if err != nil {
 		return api.EmptyResponse{}, err
 	}
