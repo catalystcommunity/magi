@@ -1,6 +1,6 @@
 module github.com/catalystcommunity/magi/primitives/workflow
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/CatalystCommunity/corndogs/clients/corndogs v0.0.0-20261125195707-5d2a74fa00e3

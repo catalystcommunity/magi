@@ -1,6 +1,6 @@
 module github.com/catalystcommunity/magi/magi
 
-go 1.26.4
+go 1.27.0
 
 replace (
 	github.com/catalystcommunity/magi/lib/authn => ../lib/authn

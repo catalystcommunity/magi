@@ -1,6 +1,6 @@
 # Build from the repository root:
 #   docker build -f primitives/source/Dockerfile -t magi-source .
-FROM golang:1.26-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY lib/ lib/
 COPY primitives/source/ primitives/source/

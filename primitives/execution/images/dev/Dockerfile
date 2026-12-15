@@ -2,7 +2,7 @@
 #   docker build -t magi-dev-env primitives/execution/images/dev
 # Login shells (bash -lc) read /etc/profile, which resets PATH; profile.d/go.sh
 # puts Go back. envd is not in this image. The execution service delivers it at start.
-FROM golang:1.26-bookworm
+FROM golang:1.27-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip ripgrep git curl make jq ca-certificates \

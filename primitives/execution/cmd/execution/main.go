@@ -75,7 +75,7 @@ func main() {
 	flag.StringVar(&c.connect, "connect", env("MAGI_EXEC_CONNECT", ""), "direct or port-forward (default: direct in a cluster, port-forward outside)")
 	flag.StringVar(&c.fetchImage, "fetch-image", env("MAGI_ENVD_FETCH_IMAGE", "busybox:1.37"), "init container image (needs sh, wget, sha256sum)")
 	flag.StringVar(&c.pullSecret, "pull-secret", env("MAGI_EXEC_PULL_SECRET", "magi-registry"), "image pull secret in the environment namespace (empty for none)")
-	flag.StringVar(&c.defaultImage, "default-image", env("MAGI_EXEC_DEFAULT_IMAGE", "golang:1.26-bookworm"), "image for specs without one")
+	flag.StringVar(&c.defaultImage, "default-image", env("MAGI_EXEC_DEFAULT_IMAGE", "golang:1.27-bookworm"), "image for specs without one")
 	flag.StringVar(&c.kubeconfig, "kubeconfig", env("KUBECONFIG", ""), "kubeconfig path (default: in-cluster, then ~/.kube/config)")
 	flag.StringVar(&c.kubeContext, "kube-context", env("MAGI_EXEC_KUBE_CONTEXT", ""), "kubeconfig context")
 	flag.DurationVar(&c.defaultTTL, "default-ttl", envDuration("MAGI_EXEC_DEFAULT_TTL", time.Hour), "TTL of a spec without one")

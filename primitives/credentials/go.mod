@@ -1,6 +1,6 @@
 module github.com/catalystcommunity/magi/primitives/credentials
 
-go 1.26.4
+go 1.27.0
 
 require (
 	github.com/catalystcommunity/magi/lib/authn v0.0.0

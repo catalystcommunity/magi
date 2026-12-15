@@ -207,7 +207,7 @@ without a token.
 | `MAGI_EXEC_ENVD_DIR` | `/usr/local/lib/magi/envd` | Holds `envd-linux-amd64`, `envd-linux-arm64` |
 | `MAGI_ENVD_FETCH_IMAGE` | `busybox:1.37` | Init container image. It needs `sh`, `wget`, `sha256sum` |
 | `MAGI_EXEC_PULL_SECRET` | `magi-registry` | Image pull secret in the environment namespace. Empty: none |
-| `MAGI_EXEC_DEFAULT_IMAGE` | `golang:1.26-bookworm` | Image for a spec without one |
+| `MAGI_EXEC_DEFAULT_IMAGE` | `golang:1.27-bookworm` | Image for a spec without one |
 | `MAGI_EXEC_DEFAULT_TTL`, `MAGI_EXEC_MAX_TTL` | `1h`, `168h` | TTL limits |
 | `MAGI_EXEC_REAP_INTERVAL` | `15s` | Reaper interval |
 | `MAGI_EXEC_LOCAL_ROOT` | `$TMPDIR/magi-envs` | Local backend directory |
@@ -224,7 +224,7 @@ approximately 50 MB, and it gives no build for other platforms.
   envd builds:
   `docker build -f primitives/execution/Dockerfile .`
 - `images/dev/Dockerfile` is the default development environment:
-  Go 1.26, Python 3 with venv and pip, ripgrep, git, curl, make, jq. User
+  Go 1.27, Python 3 with venv and pip, ripgrep, git, curl, make, jq. User
   `magi` (uid 1000), home `/home/magi`, work directory `/work`. Push it only
   to the private Magi registry, for example
   `127.0.0.1:55000/magi/dev-env:<tag>`. Nodes pull

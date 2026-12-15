@@ -63,7 +63,7 @@ func newHarness(t *testing.T, backends map[string]backend.Backend, def string) *
 	}
 	t.Cleanup(db.Close)
 	h := &harness{t: t, keys: testenv.NewKeys(t)}
-	h.svc = &server.Service{DB: db, Backends: backends, Default: def, DefaultImage: "golang:1.26-bookworm",
+	h.svc = &server.Service{DB: db, Backends: backends, Default: def, DefaultImage: "golang:1.27-bookworm",
 		Now: func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) }}
 	s := &rpc.Server{Verifier: h.keys.Verifier(t), MaxBody: server.MaxRequest}
 	server.Register(s, h.svc)
