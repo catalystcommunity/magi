@@ -921,14 +921,56 @@ func (r *Runner) changed(ctx context.Context, a magiapi.RunnerAssignment) bool {
 // test passed its check in this way. So a change of the web client (web)
 // on a runner with the browser of its tools (browser) gets
 // MAGI_REQUIRE_BROWSER=1, which makes a skip fail (magi/web/browser_test.go).
-func checkScript(command string, web bool, browser string) (script, note string) {
+// tree is the output of browserTreeScript in the work tree. Only a tree
+// with the harness of the runner browser ("runner") gets the browser: the
+// check of an other tree runs with no MAGI_TEST_BROWSER.
+func checkScript(command string, web bool, browser, tree string) (script, note string) {
 	switch {
-	case !web:
-		return command, ""
-	case browser == "":
+	case browser == "" && web:
 		return command, "The change touches magi/web/, but this runner has no browser in its tools: the browser tests can skip. Run tools/install-runner-tools.sh on the runner."
+	case browser == "":
+		return command, ""
+	case tree != "runner":
+		// A tree with no harness has no browser tests: there is nothing to tell.
+		if tree == "old" {
+			note = "browser tests: the tree is older than the runner browser; they skip. Its harness (magi/web/browser_test.go) starts the browser with flags that " +
+				browser + " does not start with in a task VM, so the check gets no MAGI_TEST_BROWSER."
+			if web {
+				note += " The change touches magi/web/, but a skip does not fail."
+			}
+		}
+		return "unset MAGI_TEST_BROWSER MAGI_REQUIRE_BROWSER\n" + command, note
+	case !web:
+		return command, "browser tests: runner browser (" + browser + ")."
 	}
-	return "export MAGI_REQUIRE_BROWSER=1\n" + command, "The change touches magi/web/: the browser tests must run (MAGI_REQUIRE_BROWSER=1). A skip fails."
+	return "export MAGI_REQUIRE_BROWSER=1\n" + command, "browser tests: runner browser (" + browser + "). The change touches magi/web/: the browser tests must run (MAGI_REQUIRE_BROWSER=1). A skip fails."
+}
+
+// browserTreeScript prints "runner" when the browser tests of the work tree
+// can use the runner browser (chrome-headless-shell of the runner tools),
+// "old" when the tree has an older harness, and nothing when the tree has no
+// harness. Commit 01326d9 made the harness start that browser in a task VM:
+// headlessFlag gives it its plain --headless, and the harness adds
+// --no-sandbox and --disable-dev-shm-usage. An older harness starts it with
+// --headless=new and none of these flags: the browser does not start, and
+// each browser test fails with no result in 30 s. It does not skip. The
+// cases of the coding eval start at such old base commits.
+const browserTreeScript = `f=magi/web/browser_test.go
+if [ ! -f "$f" ]; then exit 0; fi
+if grep -q '^func headlessFlag(' "$f" && grep -qF -- '"--no-sandbox"' "$f" && grep -qF -- '"--disable-dev-shm-usage"' "$f"; then
+  echo runner
+else
+  echo old
+fi`
+
+// browserTree runs browserTreeScript in the work tree. An error is "no
+// harness": the check then gets no browser.
+func (r *Runner) browserTree(ctx context.Context, env, workdir string) string {
+	res, err := r.exec(ctx, env, workdir, browserTreeScript, 60000)
+	if err != nil || res.ExitCode != 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(res.Stdout))
 }
 
 // touches reports whether the work tree of the task has a change under dir
@@ -1116,7 +1158,11 @@ func (r *Runner) check(ctx context.Context, a magiapi.RunnerAssignment, st magia
 		output = done.Output
 	} else {
 		r.note(ctx, st, "Running "+command)
-		script, note := checkScript(command, r.touches(ctx, env, workdir, a.Vars["base_commit"], "magi/web/"), r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"])
+		browser, tree := r.Cfg.Sandbox.Env["MAGI_TEST_BROWSER"], ""
+		if browser != "" {
+			tree = r.browserTree(ctx, env, workdir)
+		}
+		script, note := checkScript(command, r.touches(ctx, env, workdir, a.Vars["base_commit"], "magi/web/"), browser, tree)
 		if note != "" {
 			r.note(ctx, st, note)
 		}

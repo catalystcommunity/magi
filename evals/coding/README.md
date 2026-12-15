@@ -289,6 +289,14 @@ person grades the run and rejects it. A 401 answer stops the script: the
 token expired. An other error of one poll is logged and the poll repeats;
 five errors in a row stop that case.
 
+The runner needs no change for an eval. Keep `TOOLS/browser` in
+`sandbox.read_only`. The browser tests of a base before commit 01326d9
+cannot start the runner browser in a task VM. The check step finds the
+older harness in the tree of the case, and it runs the check with no
+`MAGI_TEST_BROWSER`. These browser tests then skip, and the task gets the
+note `browser tests: the tree is older than the runner browser; they
+skip.` (`magi/README.md`, "Browser of the browser tests").
+
 Each case writes `results/<label>/<id>/`: `result.json` (the run, the
 status, the step of the end, the check outcome with the attempts, the
 apprentice steps, tool calls, and cost, the minutes, and the files that

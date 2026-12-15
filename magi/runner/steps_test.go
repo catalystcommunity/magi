@@ -847,16 +847,95 @@ func TestCheckScriptRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {
 	}{
 		{true, "/tools/browser/chrome", "require=1", "the browser tests must run (MAGI_REQUIRE_BROWSER=1)"},
 		{true, "", "require=unset", "this runner has no browser in its tools: the browser tests can skip"},
-		{false, "/tools/browser/chrome", "require=unset", ""},
+		{false, "/tools/browser/chrome", "require=unset", "browser tests: runner browser (/tools/browser/chrome)."},
 		{false, "", "require=unset", ""},
 	} {
-		script, note := checkScript(command, c.web, c.browser)
+		script, note := checkScript(command, c.web, c.browser, "runner")
 		if got := strings.TrimSpace(bashOut(t, t.TempDir(), script+" 2>&1")); got != c.want {
 			t.Errorf("web %v, browser %q: output %q, want %q", c.web, c.browser, got, c.want)
 		}
 		if c.note == "" && note != "" || !strings.Contains(note, c.note) {
 			t.Errorf("web %v, browser %q: note %q, want %q", c.web, c.browser, note, c.note)
 		}
+	}
+}
+
+// The check command of a tree with no harness of the runner browser gets
+// no MAGI_TEST_BROWSER and no MAGI_REQUIRE_BROWSER, also for a change of
+// magi/web/. The note of an older harness tells why. A tree with no
+// harness gets no note.
+func TestCheckScriptGivesNoBrowserToAnOlderTree(t *testing.T) {
+	const command = `echo "browser=${MAGI_TEST_BROWSER:-unset} require=${MAGI_REQUIRE_BROWSER:-unset}"`
+	const older = "browser tests: the tree is older than the runner browser; they skip. Its harness (magi/web/browser_test.go) starts the browser with flags that /tools/browser/chrome does not start with in a task VM, so the check gets no MAGI_TEST_BROWSER."
+	for _, c := range []struct {
+		web        bool
+		tree, note string
+	}{
+		{false, "old", older},
+		{true, "old", older + " The change touches magi/web/, but a skip does not fail."},
+		{false, "", ""},
+		{true, "", ""},
+	} {
+		script, note := checkScript(command, c.web, "/tools/browser/chrome", c.tree)
+		// The sandbox of the task has the browser of the runner.
+		got := strings.TrimSpace(bashOut(t, t.TempDir(), "export MAGI_TEST_BROWSER=/tools/browser/chrome MAGI_REQUIRE_BROWSER=1\n"+script+" 2>&1"))
+		if got != "browser=unset require=unset" {
+			t.Errorf("web %v, tree %q: output %q", c.web, c.tree, got)
+		}
+		if note != c.note {
+			t.Errorf("web %v, tree %q: note %q, want %q", c.web, c.tree, note, c.note)
+		}
+	}
+}
+
+// runnerHarness has the three parts of the harness that the runner browser
+// needs; oldHarness is the harness before them (commit 01326d9).
+const (
+	runnerHarness = "package web\n\nfunc headlessFlag(b string) string { return \"--headless\" }\n\n" +
+		"var args = []string{headlessFlag(\"\"), \"--disable-gpu\", \"--disable-dev-shm-usage\", \"--no-sandbox\"}\n"
+	oldHarness = "package web\n\nvar args = []string{\"--headless=new\", \"--disable-gpu\"}\n"
+)
+
+// browserTreeScript finds the harness of the runner browser only when it
+// has all three parts. A tree with no magi/web/browser_test.go prints
+// nothing.
+func TestBrowserTreeScript(t *testing.T) {
+	tree := func(harness string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if harness != "" {
+			os.MkdirAll(filepath.Join(dir, "magi", "web"), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, "magi", "web", "browser_test.go"), []byte(harness), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return strings.TrimSpace(bashOut(t, dir, browserTreeScript))
+	}
+	if got := tree(runnerHarness); got != "runner" {
+		t.Fatalf("the harness of the runner browser: %q", got)
+	}
+	if got := tree(oldHarness); got != "old" {
+		t.Fatalf("the old harness: %q", got)
+	}
+	for _, part := range []string{"func headlessFlag(", `"--no-sandbox"`, `"--disable-dev-shm-usage"`} {
+		if !strings.Contains(runnerHarness, part) {
+			t.Fatalf("the test harness has no %s", part)
+		}
+		if got := tree(strings.ReplaceAll(runnerHarness, part, "x")); got != "old" {
+			t.Errorf("a harness with no %s: %q", part, got)
+		}
+	}
+	if got := tree(""); got != "" {
+		t.Fatalf("no harness: %q", got)
+	}
+}
+
+// The browser tests of this repository use the runner browser. A change of
+// the harness that removes one of its parts must change browserTreeScript
+// too, or each check of the web client runs with no browser.
+func TestThisTreeHasTheHarnessOfTheRunnerBrowser(t *testing.T) {
+	if got := strings.TrimSpace(bashOut(t, filepath.Join("..", ".."), browserTreeScript)); got != "runner" {
+		t.Fatalf("browserTreeScript in this repository: %q, want runner", got)
 	}
 }
 
@@ -939,10 +1018,84 @@ $1 == 1201 { print "    x_test.go:42: got 1, want 2"; next }
 	}
 }
 
+// harnessUpstream is an upstream whose main branch has greeting.txt and
+// harness as magi/web/browser_test.go.
+func harnessUpstream(t *testing.T, harness string) string {
+	t.Helper()
+	up, work := t.TempDir(), t.TempDir()
+	git(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
+	git(t, work, "clone", "-q", up, work)
+	os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hi\n"), 0o644)
+	os.MkdirAll(filepath.Join(work, "magi", "web"), 0o755)
+	os.WriteFile(filepath.Join(work, "magi", "web", "browser_test.go"), []byte(harness), 0o644)
+	git(t, work, "add", "-A")
+	git(t, work, "commit", "-q", "-m", "start")
+	git(t, work, "push", "-q", "origin", "HEAD:main")
+	return up
+}
+
+// The check step of a tree with an older harness gives the check command
+// no MAGI_TEST_BROWSER, though the sandbox of the task has it, and no
+// MAGI_REQUIRE_BROWSER for a change of magi/web/. The note tells why. A
+// tree with the harness of the runner browser keeps the browser.
+func TestCheckGivesTheBrowserOnlyToATreeWithItsHarness(t *testing.T) {
+	const browser = "/tools/browser/chrome"
+	check := func(harness string, edits ...string) (string, []string) {
+		t.Helper()
+		r, out, fake, err := prepareWith(t, harnessUpstream(t, harness), map[string]string{"repo": "r", "title": "Say hello"}, func(r *Runner, _ *fakeMagi) {
+			r.Cfg.Sandbox.AllowHostNetwork = true
+			r.Cfg.Sandbox.Env = map[string]string{"MAGI_TEST_BROWSER": browser}
+			r.Boxes.Cfg.Env = r.Cfg.Sandbox.Env
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range edits {
+			if res, err := r.exec(context.Background(), "run_1", out["workdir"], e, 60000); err != nil || res.ExitCode != 0 {
+				t.Fatalf("%s: %v %s%s", e, err, res.Stdout, res.Stderr)
+			}
+		}
+		vars := map[string]string{"repo": "r", "title": "Say hello", "check.attempts": "0",
+			"check_command": `echo "browser=${MAGI_TEST_BROWSER:-unset} require=${MAGI_REQUIRE_BROWSER:-unset}"; false`}
+		for k, v := range out {
+			if _, ok := vars[k]; !ok {
+				vars[k] = v
+			}
+		}
+		fake.notes = nil
+		res, err := r.check(context.Background(),
+			magiapi.RunnerAssignment{Run: "run_1", Step: "check", Claim: "c", Owner: "user:x@example.local", Vars: vars},
+			magiapi.RunnerStep{Run: "run_1", Step: "check", Claim: "c"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Outputs["check_output"], fake.notes
+	}
+	const older = "browser tests: the tree is older than the runner browser; they skip."
+	got, notes := check(oldHarness, "echo hello there > greeting.txt")
+	if !strings.Contains(got, "browser=unset require=unset") || !hasNote(notes, older) || hasNote(notes, "magi/web/, but") {
+		t.Fatalf("an older tree: output %q, notes %q", got, notes)
+	}
+	got, notes = check(oldHarness, "echo x > magi/web/app.ts")
+	if !strings.Contains(got, "browser=unset require=unset") || !hasNote(notes, older) ||
+		!hasNote(notes, "The change touches magi/web/, but a skip does not fail.") {
+		t.Fatalf("a change of magi/web/ on an older tree: output %q, notes %q", got, notes)
+	}
+	got, notes = check(runnerHarness, "echo hello there > greeting.txt")
+	if !strings.Contains(got, "browser="+browser+" require=unset") || !hasNote(notes, "browser tests: runner browser ("+browser+").") || hasNote(notes, older) {
+		t.Fatalf("a tree with the harness: output %q, notes %q", got, notes)
+	}
+	got, notes = check(runnerHarness, "echo x > magi/web/app.ts")
+	if !strings.Contains(got, "browser="+browser+" require=1") ||
+		!hasNote(notes, "browser tests: runner browser ("+browser+"). The change touches magi/web/: the browser tests must run (MAGI_REQUIRE_BROWSER=1). A skip fails.") {
+		t.Fatalf("a change of magi/web/ on a tree with the harness: output %q, notes %q", got, notes)
+	}
+}
+
 // The check step gives MAGI_REQUIRE_BROWSER=1 to the check command of a
 // change of magi/web/ when the runner has the browser of its tools.
 func TestCheckRequiresTheBrowserForAChangeOfTheWebClient(t *testing.T) {
-	up, _, _ := evalUpstream(t)
+	up := harnessUpstream(t, runnerHarness)
 	r, out, fake, err := prepareVars(t, up, map[string]string{"repo": "r", "title": "Say hello"})
 	if err != nil {
 		t.Fatal(err)
