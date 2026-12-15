@@ -79,8 +79,16 @@ func (h *harness) client(subject string, scopes ...string) *api.ExecutionClient 
 	return api.NewExecutionClient(rpc.NewClient(h.url, rpc.StaticToken(h.keys.Token(h.t, subject, scopes...))))
 }
 
+// localBackend stops its envd processes when the test ends: a test that
+// fails, or does not destroy its environments, must not leave them running.
 func localBackend(t *testing.T) *backend.Local {
-	return &backend.Local{Root: t.TempDir(), Envd: &backend.Binaries{Dir: envdDir}}
+	l := &backend.Local{Root: t.TempDir(), Envd: &backend.Binaries{Dir: envdDir}}
+	t.Cleanup(func() {
+		if err := l.Close(); err != nil {
+			t.Errorf("close the local backend: %v", err)
+		}
+	})
+	return l
 }
 
 func u64(v uint64) *uint64 { return &v }

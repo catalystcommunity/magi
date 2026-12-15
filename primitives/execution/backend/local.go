@@ -108,13 +108,19 @@ func (l *Local) Status(_ context.Context, id string) (Status, error) {
 }
 
 func (l *Local) Destroy(_ context.Context, id string) error {
-	if pid, err := l.pid(id); err == nil {
-		syscall.Kill(-pid, syscall.SIGKILL)
-	}
 	l.mu.Lock()
 	cmd := l.cmds[id]
 	delete(l.cmds, id)
 	l.mu.Unlock()
+	pid, err := l.pid(id)
+	if err != nil && cmd != nil {
+		// The directory can be gone while envd runs (a cleaner of the
+		// temporary directory removed it). Without this, envd runs on.
+		pid, err = cmd.Process.Pid, nil
+	}
+	if err == nil {
+		syscall.Kill(-pid, syscall.SIGKILL)
+	}
 	if cmd != nil {
 		for i := 0; i < 50 && l.alive(id); i++ {
 			time.Sleep(20 * time.Millisecond)
@@ -124,6 +130,26 @@ func (l *Local) Destroy(_ context.Context, id string) error {
 		return fmt.Errorf("remove environment directory: %w", err)
 	}
 	return nil
+}
+
+// Close destroys each environment that this Local started. The execution
+// command does not call it: environments live on when the service
+// restarts, and Local finds them again from their PID files. A test calls
+// it, because nothing destroys the environments of a test after it ends.
+func (l *Local) Close() error {
+	l.mu.Lock()
+	ids := make([]string, 0, len(l.cmds))
+	for id := range l.cmds {
+		ids = append(ids, id)
+	}
+	l.mu.Unlock()
+	var errs []error
+	for _, id := range ids {
+		if err := l.Destroy(context.Background(), id); err != nil {
+			errs = append(errs, fmt.Errorf("environment %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (l *Local) HTTP() *http.Client { return &http.Client{} }
