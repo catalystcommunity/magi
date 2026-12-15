@@ -41,9 +41,25 @@ types of token.
 `deploy/render.py` sets the two variables from the values
 `LINKCHAIN_ISSUER` and `LINKCHAIN_JWKS`.
 
-This build does not have the verifier of
-`github.com/catalystcommunity/linkchain/verify` yet. Thus, when the two
-variables are set, `LoadVerifier` fails and the service does not start.
+## Linkchain verification
+
+`NewLinkchain(issuer, "magi", "ML-DSA-44", jwksURL)` makes the verifier of
+linkchain tokens. It has the form of the verifier in
+`github.com/catalystcommunity/linkchain/verify`. The verifier does these
+checks:
+
+- The signature is ML-DSA-44, with a key of the JWKS. The header gives
+  the key ID (`kid`).
+- The `iss` claim is the issuer.
+- The `aud` claim is `magi`, or an array that contains `magi`.
+- The `exp` claim is in the future. A token without `exp` is invalid.
+- The `nbf` claim, when it is there, is not in the future.
+
+The JWKS keys have `kty` AKP, `alg` ML-DSA-44 and the public key in `pub`.
+The verifier reads the JWKS at the first linkchain token. It reads the
+JWKS again after 5 minutes, or for an unknown key ID. It reads the JWKS
+not more than one time in 10 seconds. When a read fails, the known keys
+stay in use.
 
 ## Revocation and sessions
 
