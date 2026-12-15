@@ -90,7 +90,10 @@ Run `tools/gen.sh` after a contract change. It regenerates Go code,
   tests"). The harness starts the browser with `--disable-gpu`,
   `--disable-dev-shm-usage`, and `--no-sandbox`: a task VM can have no
   user namespaces for the sandbox of Chromium. Use `--no-sandbox` only in
-  the test harness.
+  the test harness. The check step gives the browser to a tree only when
+  its harness has `headlessFlag`, `"--no-sandbox"`, and
+  `"--disable-dev-shm-usage"`. When you change these names, change
+  `browserTreeScript` of `magi/runner/steps.go` too.
 
 ## Images
 

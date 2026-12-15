@@ -816,11 +816,35 @@ stops at its start in the sandbox of a coding agent: the sandbox refuses
 the Unix socket of its process singleton. Then each browser test fails.
 An agent with its own `MAGI_TEST_BROWSER` in `env` keeps it.
 
-The check step of a change in `magi/web/` sets `MAGI_REQUIRE_BROWSER=1`
-when the runner has the browser. Then a browser test with no browser
-fails. It does not skip. On a runner with no browser, the step tells it in
-a note. `tools/check.sh` writes one line about the browser tests: run,
-run and required, or skipped.
+The check step gives the browser only to a tree whose browser tests can
+start it. Before commit 01326d9, the harness of `magi/web/browser_test.go`
+started the browser with `--headless=new`, and without `--no-sandbox` and
+`--disable-dev-shm-usage`. `chrome-headless-shell` does not start with
+these flags in a task VM, and each browser test then fails with "no result
+in 30 s". The cases of the coding eval start at such old base commits. The
+step examines `magi/web/browser_test.go` of the task tree
+(`browserTreeScript` in `magi/runner/steps.go`):
+
+- The harness has the function `headlessFlag`, `"--no-sandbox"`, and
+  `"--disable-dev-shm-usage"`: the check gets `MAGI_TEST_BROWSER`. The
+  note is `browser tests: runner browser (TOOLS/browser/chrome).`
+- The harness does not have all three: the check runs with no
+  `MAGI_TEST_BROWSER` and no `MAGI_REQUIRE_BROWSER`. The old browser
+  tests then find no browser that starts, and they skip, as before
+  01326d9. The note is `browser tests: the tree is older than the runner
+  browser; they skip.`, with the reason.
+- The tree has no `magi/web/browser_test.go`: the check runs with no
+  `MAGI_TEST_BROWSER`, and there is no note.
+
+The check step of a change in `magi/web/` on a tree with the harness sets
+`MAGI_REQUIRE_BROWSER=1` when the runner has the browser. Then a browser
+test with no browser fails. It does not skip. On a runner with no browser,
+the step tells it in a note. `tools/check.sh` writes one line about the
+browser tests: run, run and required, or skipped.
+
+Keep `TOOLS/browser` in `sandbox.read_only` also for an eval. Do not
+remove it for the cases on old base commits: the check step does this for
+each task.
 
 The work round of a task cannot install the browser: the sandbox of the
 task has no network to the downloads, and it cannot write TOOLS. After
