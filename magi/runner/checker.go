@@ -149,7 +149,7 @@ func (r *Runner) runChecker(ctx context.Context, a magiapi.RunnerAssignment, tre
 		return res, err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = work, env
+	cmd.Dir, cmd.Env = work, r.agentBrowser(ctx, a, env)
 	prompt := strings.NewReplacer("{diff}", filepath.Join(dir, "CHANGE.diff"), "{history}", history).Replace(checkerPrompt)
 	cmd.Stdin = strings.NewReader(prompt + "\n" + task + "\n")
 	var stdout, stderr bytes.Buffer

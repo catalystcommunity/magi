@@ -875,7 +875,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		}
 	}()
 	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = work, env
+	cmd.Dir, cmd.Env = work, r.agentBrowser(ctx, a, env)
 	task := workerTask(a, firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]))
 	if n := r.updateNote(a); n != "" {
 		task = strings.Replace(task, resumeNote, n+resumeNote, 1)

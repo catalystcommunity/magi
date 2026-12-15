@@ -431,7 +431,8 @@ func testBrowser(c *Config) {
 // it, their browser tests find the Chrome of /opt on the PATH. That Chrome
 // stops at its start in the sandbox of a coding agent (no Unix socket for
 // its process singleton), and each browser test fails with no result. An
-// agent with its own MAGI_TEST_BROWSER keeps it.
+// agent with its own MAGI_TEST_BROWSER keeps it. agentBrowser takes the
+// browser away again for a tree that cannot use it.
 func shareBrowser(c *Config) {
 	b := c.Sandbox.Env["MAGI_TEST_BROWSER"]
 	if b == "" {
@@ -519,6 +520,10 @@ type Runner struct {
 	// proxies are the proxy sockets of the environments (egress.go).
 	mu      sync.Mutex
 	proxies map[string]net.Listener
+	// browserTrees are the outputs of browserTreeScript in the work tree
+	// of the environments (browserTree). localExec gives the runner
+	// browser only to a tree whose harness can start it.
+	browserTrees map[string]string
 }
 
 // New returns a runner for the configuration file at cfgPath.
