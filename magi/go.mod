@@ -36,6 +36,7 @@ require (
 
 require (
 	github.com/CatalystCommunity/corndogs/clients/corndogs v0.0.0-20261125195707-5d2a74fa00e3 // indirect
+	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c // indirect
 	github.com/containerd/stargz-snapshotter/estargz v0.14.3 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/docker/cli v27.1.1+incompatible // indirect

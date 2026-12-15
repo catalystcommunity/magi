@@ -21,6 +21,8 @@ The principal of a linkchain token has these values:
   `machine:...`. The part before the colon is the kind.
 - The scopes from the `scope` claim.
 - The expiry of the token.
+- The session (`sid`) and the display name (`name`), when the token has
+  them.
 
 Scope checks, `MAGI_ADMINS` and the owner checks are the same for the two
 types of token.
@@ -43,23 +45,21 @@ types of token.
 
 ## Linkchain verification
 
-`NewLinkchain(issuer, "magi", "ML-DSA-44", jwksURL)` makes the verifier of
-linkchain tokens. It has the form of the verifier in
-`github.com/catalystcommunity/linkchain/verify`. The verifier does these
-checks:
+Magi has no JWT verifier of its own. `NewLinkchain(issuer, jwksURL)` gives
+the verifier of `github.com/catalystcommunity/linkchain/verify`:
+`verify.New(issuer, "magi", "ML-DSA-44", jwksURL)`. That module does all
+the checks of the token: the header, the ML-DSA-44 signature with a key
+of the JWKS, the issuer, the audience `magi` and the expiry. It also
+reads the JWKS again when the keys rotate. Refer to the documentation of
+that module for the rules.
 
-- The signature is ML-DSA-44, with a key of the JWKS. The header gives
-  the key ID (`kid`).
-- The `iss` claim is the issuer.
-- The `aud` claim is `magi`, or an array that contains `magi`.
-- The `exp` claim is in the future. A token without `exp` is invalid.
-- The `nbf` claim, when it is there, is not in the future.
+- `verify.New` reads the JWKS at the start. When the JWKS is not
+  available, `LoadVerifier` fails and the service does not start.
+- The JWKS URL must be `https`. Only a test can use `http` with a
+  loopback host.
 
-The JWKS keys have `kty` AKP, `alg` ML-DSA-44 and the public key in `pub`.
-The verifier reads the JWKS at the first linkchain token. It reads the
-JWKS again after 5 minutes, or for an unknown key ID. It reads the JWKS
-not more than one time in 10 seconds. When a read fails, the known keys
-stay in use.
+`lib/authn` adds one check: the subject must have the kind `user`,
+`service` or `machine`. A token with a different subject is invalid.
 
 ## Revocation and sessions
 

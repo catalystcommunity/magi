@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/mldsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -300,23 +301,27 @@ func TestNeedsToken(t *testing.T) {
 }
 
 // linkchainIssuer is a fake linkchain issuer: an ML-DSA-44 key and its
-// JWKS on an HTTP server. sign gives an at+jwt token for the audience magi.
+// JWKS on an HTTP server, in the form of linkchain (the kid is the RFC 7638
+// thumbprint). sign gives an at+jwt token for the audience magi.
 func linkchainIssuer(t *testing.T) (jwksURL string, sign func(key *mldsa.PrivateKey, sub, scope string) string) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		t.Fatal(err)
 	}
 	enc := base64.RawURLEncoding.EncodeToString
-	jwks := `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","use":"sig","kid":"k1","pub":"` + enc(key.PublicKey().Bytes()) + `"}]}`
+	pub := enc(key.PublicKey().Bytes())
+	sum := sha256.Sum256([]byte(`{"alg":"ML-DSA-44","kty":"AKP","pub":"` + pub + `"}`))
+	kid := enc(sum[:])
+	jwks := `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","use":"sig","kid":"` + kid + `","pub":"` + pub + `"}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(jwks)) }))
 	t.Cleanup(srv.Close)
-	return srv.URL, func(k *mldsa.PrivateKey, sub, scope string) string {
+	return srv.URL + "/jwks/magi.json", func(k *mldsa.PrivateKey, sub, scope string) string {
 		if k == nil {
 			k = key
 		}
 		claims, _ := json.Marshal(map[string]any{"iss": "https://linkchain.example.local", "aud": "magi", "sub": sub,
-			"scope": scope, "exp": time.Now().Add(time.Minute).Unix()})
-		signed := enc([]byte(`{"alg":"ML-DSA-44","typ":"at+jwt","kid":"k1"}`)) + "." + enc(claims)
+			"scope": scope, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix()})
+		signed := enc([]byte(`{"alg":"ML-DSA-44","kid":"`+kid+`","typ":"at+jwt"}`)) + "." + enc(claims)
 		sig, err := k.Sign(nil, []byte(signed), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -325,13 +330,14 @@ func linkchainIssuer(t *testing.T) (jwksURL string, sign func(key *mldsa.Private
 	}
 }
 
-// A linkchain token authenticates a call through the real transport, and a
-// linkchain token of another key gives 401.
+// A linkchain token authenticates a call through the real transport, its
+// scopes decide as the scopes of a magi1 token do, and a linkchain token of
+// another key gives 401.
 func TestLinkchainToken(t *testing.T) {
 	eng := fakeEngine(t)
 	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken)}
 	jwksURL, sign := linkchainIssuer(t)
-	lc, err := authn.NewLinkchain("https://linkchain.example.local", "magi", "ML-DSA-44", jwksURL)
+	lc, err := authn.NewLinkchain("https://linkchain.example.local", jwksURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,15 +346,27 @@ func TestLinkchainToken(t *testing.T) {
 	hs := httptest.NewServer(rpc.Mux(s, nil))
 	defer hs.Close()
 	ctx := context.Background()
-	v, err := api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(sign(nil, "machine:box", "speech:read")))).ListVoices(ctx, api.ListVoicesRequest{})
+	client := func(tok string) *api.SpeechClient {
+		return api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(tok)))
+	}
+	v, err := client(sign(nil, "machine:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
 	if err != nil || len(v.Voices) != 2 {
 		t.Fatalf("linkchain token: %+v %v", v, err)
+	}
+	// A lexicon change needs the scope speech:lexicon. With the scope, the
+	// call passes the scope check and stops at the missing database.
+	del := api.DeleteLexiconEntryRequest{Written: "Magi"}
+	if _, err := client(sign(nil, "user:alice@example.local", "speech:read")).DeleteLexiconEntry(ctx, del); rpc.CodeOf(err) != 403 {
+		t.Fatalf("lexicon change without the scope: %v", err)
+	}
+	if _, err := client(sign(nil, "user:alice@example.local", ScopeLexicon)).DeleteLexiconEntry(ctx, del); rpc.CodeOf(err) != 503 {
+		t.Fatalf("lexicon change with the scope: %v", err)
 	}
 	other, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(sign(other, "machine:box", "speech:read")))).ListVoices(ctx, api.ListVoicesRequest{})
+	_, err = client(sign(other, "machine:box", "speech:read")).ListVoices(ctx, api.ListVoicesRequest{})
 	if rpc.CodeOf(err) != 401 {
 		t.Fatalf("token of another key: %v", err)
 	}
