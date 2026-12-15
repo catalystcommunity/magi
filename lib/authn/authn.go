@@ -3,7 +3,8 @@
 // A token is "magi1.<payload>.<signature>". The payload is base64url JSON.
 // The signature is Ed25519 over "magi1.<payload>". A Verifier can also
 // accept linkchain access tokens: a JWT with the header alg ML-DSA-44 and
-// typ at+jwt. Authentication only establishes who the caller is. Each
+// typ at+jwt, verified by github.com/catalystcommunity/linkchain/verify.
+// Authentication only establishes who the caller is. Each
 // service decides what the caller can do.
 package authn
 
@@ -18,6 +19,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/catalystcommunity/linkchain/verify"
 )
 
 const prefix = "magi1."
@@ -52,6 +55,9 @@ type Principal struct {
 	KeyID    string   `json:"kid"`
 	IssuedAt int64    `json:"iat"`
 	Expires  int64    `json:"exp"`
+	// SID is the linkchain session of a person. Only a linkchain token
+	// has it, so it is not part of the magi1 payload.
+	SID string `json:"-"`
 	// Token is the raw token. It is not part of the signed payload.
 	Token string `json:"-"`
 }
@@ -99,10 +105,47 @@ func (i *Issuer) Issue(p Principal, ttl time.Duration) (string, error) {
 }
 
 // LinkchainVerifier verifies a linkchain access token for the audience
-// "magi". It returns the subject, the scopes, the expiry and the name of
-// the token.
+// "magi". It returns the subject, the scopes, the expiry, the session and
+// the name of the token. An expired token gives an error that wraps
+// ErrExpired.
 type LinkchainVerifier interface {
 	Verify(token string) (Principal, error)
+}
+
+// NewLinkchain returns the verifier of linkchain/verify for the tokens of
+// issuer for the audience magi, with the ML-DSA-44 keys of the JWKS at
+// jwksURL. Magi has no JWT code of its own: the claims, the JWKS and the
+// signature checks are the ones that linkchain tests. verify.New reads the
+// JWKS at once and fails when it cannot.
+func NewLinkchain(issuer, jwksURL string, opts ...verify.Option) (LinkchainVerifier, error) {
+	v, err := verify.New(issuer, "magi", verify.MLDSA44, jwksURL, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return linkchain{v: v, issuer: issuer}, nil
+}
+
+type linkchain struct {
+	v      *verify.Verifier
+	issuer string
+}
+
+func (l linkchain) Verify(token string) (Principal, error) {
+	p, err := l.v.Verify(token)
+	if errors.Is(err, verify.ErrExpired) {
+		return Principal{}, fmt.Errorf("%w: %w", ErrExpired, err)
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	return Principal{
+		Subject: p.Subject,
+		Name:    p.Name,
+		Scopes:  p.Scopes,
+		Issuer:  l.issuer,
+		Expires: p.Expires.Unix(),
+		SID:     p.SID,
+	}, nil
 }
 
 // Verifier checks tokens against known issuer keys.
@@ -188,18 +231,11 @@ func (v *Verifier) verifyLinkchain(token string) (Principal, error) {
 		}
 		return Principal{}, ErrInvalid
 	}
+	// The services decide on the kind, so a subject of an unknown kind
+	// gets no access at all.
 	kind, _, _ := strings.Cut(p.Subject, ":")
 	if kind != KindUser && kind != KindService && kind != KindMachine {
 		return Principal{}, ErrInvalid
-	}
-	now := time.Now
-	if v.Now != nil {
-		now = v.Now
-	}
-	// The services compare Expires with their own clock, so a token
-	// without an expiry is not valid here.
-	if now().Unix() >= p.Expires {
-		return Principal{}, ErrExpired
 	}
 	p.Kind, p.Token = kind, token
 	return p, nil
@@ -216,7 +252,7 @@ func linkchainFromEnv() (LinkchainVerifier, error) {
 		return nil, fmt.Errorf("linkchain tokens: set both %s and %s, or neither (%s=%q, %s=%q)",
 			EnvLinkchainIssuer, EnvLinkchainJWKS, EnvLinkchainIssuer, issuer, EnvLinkchainJWKS, jwks)
 	}
-	lc, err := NewLinkchain(issuer, "magi", "ML-DSA-44", jwks)
+	lc, err := NewLinkchain(issuer, jwks)
 	if err != nil {
 		return nil, fmt.Errorf("linkchain tokens (%s, %s): %w", EnvLinkchainIssuer, EnvLinkchainJWKS, err)
 	}

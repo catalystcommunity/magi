@@ -18,6 +18,7 @@ require (
 )
 
 require (
+	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/emicklei/go-restful/v3 v3.12.2 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
