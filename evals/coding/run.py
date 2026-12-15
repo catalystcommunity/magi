@@ -32,14 +32,16 @@ POLL_SECONDS = 60
 MAX_POLL_ERRORS = 5
 
 # The runner ends each work step with a note of this shape (magi/runner/steps.go):
-# "apprentice finished after 42 steps, 87 tool calls, 11.3M prompt tokens
-# (11.0M cached), 57k completion tokens (cost $2.647): ...".
-# A provider that reports no tokens leaves the token parts out, and a
-# provider that reports no cost leaves the "(cost ...)" part out. Notes of
-# an older runner have no token parts.
+# "apprentice finished after 14 steps, 24 tool calls (cost $0.389);
+# gemini-4-neon: 432k prompt (375k cached), 7.6k completion, $0.389;
+# review qwen3.6-35b-a3b: 118k prompt, 54k completion, $0: ...".
+# The cost is the cost of the round: the sum of the models. A provider that
+# reports no cost leaves the "(cost ...)" part out, and a result with no
+# usage leaves the models out. Notes of an older runner have the token
+# totals of the round before the cost, or no token parts.
 WORK_NOTE = re.compile(r"^apprentice (\S+) after (\d+) steps, (\d+) tool calls"
                        r"(?:, \S+ prompt tokens(?: \(\S+ cached\))?)?(?:, \S+ completion tokens)?"
-                       r"(?: \(cost \$([0-9.]+)\))?:")
+                       r"(?: \(cost \$([0-9.]+)\))?[:;]")
 
 
 class TokenExpired(Exception):

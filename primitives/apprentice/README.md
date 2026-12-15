@@ -510,8 +510,10 @@ runner also writes `apprentice.prompt_tokens`, `apprentice.completion_tokens`, a
 `apprentice.cached_tokens` when the value is more than 0. A local model with no cost also
 gets these outputs. The runner and the worker write `apprentice.cost_usd` only when the cost
 is more than 0, and the note of the round then shows it, for example "(cost $1.994)". The
-note of the work step shows the tokens in a short form, for example "11.3M prompt tokens
-(11.0M cached), 57k completion tokens". After
+token outputs are the totals of the round. The note of the work step shows each model
+alone, the model of the run first, with the tokens in a short form, for example
+"gemini-4-neon: 432k prompt (375k cached), 7.6k completion, $0.389; review
+qwen3.6-35b-a3b: 118k prompt, 54k completion, $0". After
 a blocked round, the next round gets `blocked.comment` (the comment of the person's
 decision) in place of `review.comment`.
 
@@ -568,7 +570,10 @@ result is the answer (see "Question mode").
 The command prints a JSON result. The exit code is 0 when the task finished
 and no check failed. The result has `usage` with the totals of the task:
 `prompt_tokens`, `completion_tokens`, `cached_tokens`, and `cost` in US
-dollars.
+dollars. `usage.models` has the same totals for each model of the task, the
+model of the run first. Each item has `role` (`run`, `review`, or
+`supervisor`) and `model`. The `result` record of the transcript has the
+same `usage`.
 
 ## Configuration
 

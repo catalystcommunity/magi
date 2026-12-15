@@ -126,7 +126,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     # runner sends cost_usd to Magi with a note of the check step.
     usage = dict(NO_USAGE)
     model = Metered(ChatModel(model_cfg), price_of(fetch_limits(model_cfg).get("cost")))
-    model.count = lambda reply, price: add_usage(usage, reply, price)
+    model.count = lambda *call: add_usage(usage, *call)
     try:
         out = pre_review(model, tools, task, args.base, args.lessons or "", samples=args.samples)
     except (ModelError, OSError) as e:

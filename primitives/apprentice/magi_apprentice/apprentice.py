@@ -215,16 +215,28 @@ def call_cost(reply: Reply, price: Price | None) -> float:
 NO_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "cost": 0.0}
 
 
-def add_usage(usage: dict, reply: Reply, price: Price | None = None) -> float:
+def add_usage(usage: dict, reply: Reply, price: Price | None = None, role: str = "", model: str = "") -> float:
     """Add the usage of one answer to the totals of a task, and return the
     cost of the answer. A provider can leave a field out, so each one counts
-    as 0."""
-    for k in ("prompt_tokens", "completion_tokens"):
-        usage[k] += int(reply.usage.get(k) or 0)
+    as 0. With a model name, the answer counts also in the total of the
+    model in usage["models"], one total for each role (run, review,
+    supervisor) and model: the totals of the task mix a paid model with a
+    free one, so a reader cannot check a cost against them."""
+    totals = [usage]
+    if model:
+        models = usage.setdefault("models", [])
+        mine = next((m for m in models if (m["role"], m["model"]) == (role, model)), None)
+        if mine is None:
+            mine = {"role": role, "model": model, **NO_USAGE}
+            models.append(mine)
+        totals.append(mine)
     details = reply.usage.get("prompt_tokens_details") or {}
-    usage["cached_tokens"] += int(details.get("cached_tokens") or 0)
     cost = call_cost(reply, price)
-    usage["cost"] += cost
+    for t in totals:
+        for k in ("prompt_tokens", "completion_tokens"):
+            t[k] += int(reply.usage.get(k) or 0)
+        t["cached_tokens"] += int(details.get("cached_tokens") or 0)
+        t["cost"] += cost
     return cost
 
 
@@ -640,8 +652,12 @@ class Apprentice:
                  clock: Callable[[], float] = time.monotonic,
                  reviewer: Callable[[Tools, Task], dict] | None = None,
                  price: Price | None = None,
-                 on_cost: Callable[[float], None] | None = None):
+                 on_cost: Callable[[float], None] | None = None,
+                 model_name: str = ""):
         self.model = model
+        # The name of the model in the usage of the run: with no name, the
+        # usage has only the totals.
+        self.model_name = model_name
         # The catalog cost of the model: it counts the dollars of each call
         # for limits.max_cost_usd.
         self.price = price
@@ -682,11 +698,12 @@ class Apprentice:
             return QUESTION_TEXTS[name]
         return {"continue": CONTINUE, "budget": BUDGET_NOTE, "last": LAST_CALL}[name]
 
-    def count(self, reply: Reply, price: Price | None) -> float:
-        """Count a model call outside the loop of the run (a call of the
-        review or of the tester) in the usage of the run, at price. The cost
-        limit of the run includes it. Returns the cost of the call."""
-        cost = add_usage(self._usage, reply, price)
+    def count(self, reply: Reply, price: Price | None, role: str = "", model: str = "") -> float:
+        """Count a model call in the usage of the run, at price, and in the
+        total of model (see add_usage). The calls outside the loop of the run
+        (the review, the tester, the supervisor) count here too, so the cost
+        limit of the run includes them. Returns the cost of the call."""
+        cost = add_usage(self._usage, reply, price, role, model)
         if cost and self.on_cost:
             self.on_cost(self._usage["cost"])
         return cost
@@ -717,9 +734,10 @@ class Apprentice:
         ctx = Context(build_prompt(task, lim), lim.context_tokens)
         start = self.clock()
         res = Result(status="error", summary="")
-        usage = self._usage = dict(NO_USAGE)
-        for k, v in (spent or {}).items():
-            usage[k] += v
+        spent = spent or {}
+        usage = self._usage = {k: v + spent.get(k, 0) for k, v in NO_USAGE.items()}
+        if spent.get("models"):
+            usage["models"] = [dict(m) for m in spent["models"]]
         recent: list[str] = []
         seen: list[str] = []  # each tool call with the start of its result, for the supervisor
         idle = 0
@@ -733,6 +751,9 @@ class Apprentice:
         def done(status: str, summary: str, error: str | None = None) -> Result:
             if self._snapshot and (status != "finished" or res.check_passed is False):
                 status, summary, error = self._restore_snapshot(status, summary, error)
+            # The model of the run first: the spec step can count a review
+            # model before it.
+            usage.get("models", []).sort(key=lambda m: m["role"] != "run")
             res.status, res.summary, res.error, res.usage = status, summary, error, usage
             tr.record("result", status=status, summary=summary, error=error, steps=res.steps,
                       tool_calls=res.tool_calls, check_passed=res.check_passed, usage=usage)
@@ -807,9 +828,7 @@ class Apprentice:
                 status = {"budget": "blocked_provider", "unavailable": "model_unavailable"}.get(e.kind, "error")
                 return done(status, "The model call failed.", str(e))
             sent = len(ctx.messages)
-            cost = add_usage(usage, reply, self.price)
-            if cost and self.on_cost:
-                self.on_cost(usage["cost"])
+            cost = self.count(reply, self.price, "run", self.model_name)
             tr.record("model_response", step=res.steps, duration_ms=int((time.monotonic() - t0) * 1000),
                       content=reply.content, finish_reason=reply.finish_reason,
                       tool_calls=[vars(c) for c in reply.tool_calls], usage=reply.usage, cost_usd=cost,
@@ -992,9 +1011,7 @@ class Apprentice:
         except ModelError as e:
             self.transcript.record("model_error", step=steps, error=str(e), last_call=True)
             return summary
-        cost = add_usage(usage, reply, self.price)
-        if cost and self.on_cost:
-            self.on_cost(usage["cost"])
+        cost = self.count(reply, self.price, "run", self.model_name)
         self.transcript.record("model_response", step=steps, content=reply.content,
                                finish_reason=reply.finish_reason, tool_calls=[], usage=reply.usage,
                                cost_usd=cost, last_call=True, **reasoning_fields(reply.reasoning))
