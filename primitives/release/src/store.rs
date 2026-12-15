@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{Release, ReleaseItem};
+use crate::config::TargetConfig;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ItemJson {
@@ -35,12 +36,26 @@ struct RecordJson {
     updated_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rollback_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    not_rendered: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifests: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    targets: Option<Vec<TargetConfig>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub release: Release,
     pub rollback_of: Option<String>,
+    /// The render of the released commit, until the release ends.
+    pub manifests: Option<String>,
+    /// The targets of the render. The release, its restore, and the new
+    /// process of a rollout of the controller use them, also after the
+    /// ConfigMap release-targets changed.
+    pub targets: Option<Vec<TargetConfig>>,
 }
 
 impl From<&Record> for RecordJson {
@@ -61,6 +76,10 @@ impl From<&Record> for RecordJson {
             created_ms: x.created_ms,
             updated_ms: x.updated_ms,
             rollback_of: r.rollback_of.clone(),
+            applied: x.applied.clone(),
+            not_rendered: x.not_rendered.clone(),
+            manifests: r.manifests.clone(),
+            targets: r.targets.clone(),
         }
     }
 }
@@ -82,8 +101,12 @@ impl From<RecordJson> for Record {
                 }).collect(),
                 created_ms: r.created_ms,
                 updated_ms: r.updated_ms,
+                applied: r.applied,
+                not_rendered: r.not_rendered,
             },
             rollback_of: r.rollback_of,
+            manifests: r.manifests,
+            targets: r.targets,
         }
     }
 }
@@ -201,9 +224,10 @@ mod tests {
             release: Release {
                 id: id.into(), owner: "user:a".into(), status: status.into(), reason: None,
                 items: vec![ReleaseItem { target: "t".into(), image: "i:2".into(), previous_image: "i:1".into(), status: status.into(), message: Some("m".into()) }],
-                created_ms: 1, updated_ms: 2,
+                created_ms: 1, updated_ms: 2, applied: None, not_rendered: None,
             },
             rollback_of: Some("rel_x".into()),
+            manifests: None, targets: None,
         }
     }
 

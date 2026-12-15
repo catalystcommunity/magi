@@ -41,6 +41,13 @@ export interface ReleaseItem {
   message?: string;
 }
 
+/**
+ * applied: the rendered objects that the release created or changed
+ * before the image rollout, for example "created Deployment/credentials"
+ * or "changed ConfigMap/release-targets". not_rendered: the objects that
+ * the installation has and the render no longer has. The release does
+ * not delete them.
+ */
 export interface Release {
   id: string;
   owner: string;
@@ -49,15 +56,23 @@ export interface Release {
   items: ReleaseItem[];
   createdMs: number;
   updatedMs: number;
+  applied?: string[];
+  notRendered?: string[];
 }
 
 /**
  * Starts a release. It applies all images, waits for each rollout and
  * health check, and rolls every item back if one item fails.
+ * manifests is the render of the released commit (deploy/render.py
+ * --release): a JSON List of objects. When an object differs from the
+ * live object in more than its images, the release applies the rendered
+ * objects with server-side apply before the image rollout. The targets of
+ * the release then come from the ConfigMap release-targets of the render.
  */
 export interface CreateReleaseRequest {
   images: TargetImage[];
   reason?: string;
+  manifests?: string;
 }
 
 export interface GetReleaseRequest {

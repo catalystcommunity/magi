@@ -37,12 +37,15 @@ pub struct Release {
     pub items: Vec<ReleaseItem>,
     pub created_ms: u64,
     pub updated_ms: u64,
+    pub applied: Option<Vec<String>>,
+    pub not_rendered: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateReleaseRequest {
     pub images: Vec<TargetImage>,
     pub reason: Option<String>,
+    pub manifests: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

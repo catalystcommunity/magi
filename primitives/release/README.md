@@ -2,7 +2,9 @@
 
 The release controller applies container images to Kubernetes Deployments.
 It waits for each rollout, checks the health of the new pods, and rolls back
-all items of a release if one item fails. It is written in Rust.
+all items of a release if one item fails. With the render of the released
+commit, it also applies the new and changed objects of the installation
+before the images (see [Render](#render)). It is written in Rust.
 
 ## API
 
@@ -20,7 +22,7 @@ gives the runtime only one thread for each CPU.
 
 | Operation | Scope | Result |
 | --- | --- | --- |
-| `create` | `release:operate` | Records the release with status `pending` and puts it in the queue. |
+| `create` | `release:operate` | Records the release with status `pending` and puts it in the queue. With `manifests` (the render of the released commit), the targets come from the ConfigMap `release-targets` of the render. |
 | `get` | `release:read`, or the owner | One release. |
 | `list` | `release:read` (all), else the caller's own releases | Newest first. Default limit 50, maximum 500. |
 | `rollback` | `release:operate` | Starts a new release that restores the previous images of a `succeeded` release. When it succeeds, the old release becomes `rolled-back`. |
@@ -39,9 +41,16 @@ issuer, the key ID, the Ed25519 signature, and the expiry.
 ### Release process
 
 1. Validate the targets and images. Reject an unknown or repeated target.
+   With `manifests`, also reject a render that is not valid.
 2. In the queue, run one release at a time.
-3. Read and record the current image of each item (`previous_image`).
-4. For each item, in the order of the list:
+3. With `manifests`: make the plan of the render. It changes nothing. A
+   missing Secret or a refusal of a guard stops the release here (see
+   [Render](#render) and [Guards](#guards)).
+4. Read and record the current image of each item (`previous_image`). A
+   Deployment that the render makes has no previous image.
+5. With `manifests`, when the plan has a new or changed object: apply the
+   rendered objects.
+6. For each item, in the order of the list:
    1. Preflight, when the target has `preflight_args`: make one pod with
       the pod spec of the Deployment, only the target container, the new
       image, and the preflight arguments. The pod has no probes, no
@@ -58,11 +67,11 @@ issuer, the key ID, the Ed25519 signature, and the expiry.
 
    Thus the preflight of an item runs against the items before it. List a
    server before its clients.
-5. During the stabilization window, check all pods of the new ReplicaSet of
+7. During the stabilization window, check all pods of the new ReplicaSet of
    each item every 2 seconds. Each pod must be ready and must not restart.
    If the target has `health_path`, each pod must answer `GET <health_path>`
    with 2xx.
-6. Set the status to `succeeded`.
+8. Set the status to `succeeded`.
 
 If one item fails, the controller sets `rolling-back`, restores the previous
 image of each item that it applied, and waits for each rollout. An item that
@@ -77,6 +86,118 @@ Status values: `pending`, `rolling`, `verifying`, `succeeded`,
 If the process stops during a release, the next start restores the previous
 images of that release. The exception is the release of the controller
 itself.
+
+A Deployment that the render of the release made has no previous image.
+A restore leaves it with the message `not restored: the release created
+this Deployment, and a release does not delete objects`. A rollback of the
+release leaves it out.
+
+### Render
+
+`deploy/render.py --release` renders the objects of the installation with
+the placeholder image `magi-release-image/<name>`. Magi gives this render
+of the released commit in `manifests` (`magi/README.md`). The render of
+run_2VIh had a new Deployment, a new Service, a new route rule, a new env
+of `magi`, and a new target: a person applied them by hand. Now the
+release applies them.
+
+1. The plan checks each Secret that a rendered Deployment needs: the
+   Secret volumes, the env values from a Secret, `envFrom`, and the pull
+   secrets. A reference with `optional: true` does not count. The
+   controller reads only the metadata of a Secret. When a Secret does not
+   exist, the release fails before any change. The message of each item
+   names the Secret, the object, and the fix: `not applied: the render
+   needs the Secret magi-credentials (for Deployment/credentials) in
+   namespace magi, which does not exist. Nothing was changed. Create the
+   Secret (deploy/README.md tells the keys of each Secret), then release
+   again`. A read of a Secret that fails is not a missing Secret: the
+   release fails before any change with the cause.
+2. The plan reads the live object of each rendered object. Each container
+   of an existing Deployment keeps its live image. A new Deployment or a
+   new container gets the image of the release item of its target. A new
+   container with no item fails the release before any change.
+3. An object is new when it does not exist. It is changed when one field
+   of the rendered object is not in the live object with the same value.
+   Defaults and the status of the live object do not count.
+4. The controller applies each new or changed object with server-side
+   apply, field manager `magi-release`, and `force`. It does not apply an
+   object that stays the same: a forced apply removes the fields that the
+   render dropped. The objects of a manual render belong to the field manager of
+   kubectl: the release takes over the fields of the render. The fields of
+   other managers stay.
+5. The Deployment of this controller is the exception: a new pod template
+   restarts this process. The controller applies it last: with its own
+   new image ("Release of the controller itself"), or after the release
+   succeeded, with the image that runs.
+6. `applied` in the release has each object that the release created or
+   changed, for example `created Deployment/credentials`, and each rule
+   that it added to an HTTPRoute, for example `HTTPRoute/magi: added the
+   rule /rpc/CredentialsService/ (Service credentials)`.
+   `not_rendered` has each live object of the kinds of `KINDS`, with the
+   label `app.kubernetes.io/part-of=magi`, in a namespace of the render,
+   that the render does not have. The field manager does not count: an
+   object that a person applied with kubectl is in the list too. A list
+   that fails is only a warning in the log. The release never deletes an
+   object.
+
+The release applies only Deployments, Services, ConfigMaps,
+PersistentVolumeClaims, NetworkPolicies, and HTTPRoutes (`KINDS` in
+`src/render.rs`, and the Role). A render with an other kind, or with no
+valid ConfigMap `release-targets`, is refused at `create`.
+
+#### Guards
+
+Before, a release changed only images. The apply lets a commit create or
+change a Deployment, a NetworkPolicy, or an HTTPRoute. The plan refuses a
+render that asks for more than the installation gives. Then the release
+fails before any change. The message of each item names each object and
+field, and ends with `apply it by hand (deploy/README.md)`, for example:
+`not applied: the render asks for more than the installation gives:
+Deployment/credentials: spec.template.spec.hostNetwork is true. Nothing was
+changed. A release does not change privileges, the network isolation, or
+the public routes; apply it by hand (deploy/README.md)`.
+
+The guards look at the objects that the release creates or changes. They
+also compare each NetworkPolicy and HTTPRoute of the render with its live
+object when the rendered fields are all in the live object: a forced apply
+removes a field that the render dropped.
+
+1. A Deployment: no `privileged`; `allowPrivilegeEscalation` is false in
+   each container (not set is true in Kubernetes); no added capability
+   other than `NET_BIND_SERVICE`; no `hostPath` volume; no `hostNetwork`,
+   `hostPID`, or `hostIPC`; no `hostPort`. The `serviceAccountName` is the
+   one of the live object, or `default` for a new Deployment. The pod
+   mounts the token of its service account (`automountServiceAccountToken`
+   true or not set) only when the live object mounts it. The Deployment of
+   this controller mounts it.
+2. A NetworkPolicy: the release creates a new one. It refuses a change of
+   an existing one. A field of the live object that the render does not
+   have is a change too, for example `ports` or `from` of an ingress rule,
+   or `policyTypes`: the rules are atomic lists, and the change opens the
+   isolation. The defaults of the API server do not count (the protocol
+   TCP of a port, and the `policyTypes` that Kubernetes gives). It also
+   refuses a render that does not have a
+   NetworkPolicy of the installation: each NetworkPolicy in a namespace of
+   the render with the label `app.kubernetes.io/part-of=magi`. A list that
+   fails stops the release too.
+3. An HTTPRoute: the release adds a rule when each backend of the rule
+   (also of its filters) is a Service of the render in the namespace of
+   the route. It refuses a new HTTPRoute, and each difference between the
+   rendered and the live `hostnames` and `parentRefs` in both directions.
+   A render without `hostnames` is a change: with no hostnames, the route
+   answers each hostname of the listener. It also refuses a change, a
+   removal, or a new order of a live rule, and each other field of the
+   live spec that the render drops or changes.
+   The rules compare with the defaults of the Gateway API: a path type
+   `PathPrefix`, a backend kind `Service` with weight 1.
+
+The release never applies a Namespace. `deploy/render.py --base` renders
+the Namespace with its pod security labels (`deploy/README.md`).
+
+The targets of a release with a render are the targets of its ConfigMap
+`release-targets`. The record keeps them. Thus a restore and the new
+process of a rollout of the controller find the target of each item, also
+before the mount of the ConfigMap shows the change.
 
 ### The image of the controller
 
@@ -245,7 +366,10 @@ targets:
     controller: false        # optional; true for the Deployment of this controller (one target only)
 ```
 
-The controller reads the file at start. Restart it after a change.
+The controller reads the file again at each use: at `create`,
+`list-targets`, and each release. A new ConfigMap needs no restart. When
+the file cannot be read or is not valid, the controller keeps the targets
+of the last good read and logs a warning.
 
 ## Install
 
@@ -290,7 +414,19 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   a fake cluster. It tests success, manual rollback, rollout failure, health
   failure, restore failure, queue order, item order with preflight,
   preflight failure of the first and of a later item, restart recovery,
-  validation, and authorization. It also tests the release of the
+  validation, and authorization. It tests a release with a render that
+  adds a service: the target comes from the render, the release applies
+  the new and changed objects with the live images before the rollout,
+  records them and the objects that the render no longer has, and a
+  second release of the same render applies nothing. It tests a missing
+  Secret and a Secret that cannot be read (both fail before any change),
+  a render that is not valid, and the late apply of the Deployment of the
+  controller. It tests the guards: a new route rule to a Service of the
+  render and a new NetworkPolicy are applied and recorded; each refusal of
+  a guard fails the release before any change with the object and the
+  field; a render that drops a field of a NetworkPolicy fails too, and
+  the same policy without its defaults is not applied; a failed list of the NetworkPolicies stops the release. It also
+  tests the release of the
   controller itself: the controller goes last and writes its record
   before the patch; the new process finishes the release; the old image
   that starts again records `failed`; a new process that is not healthy
@@ -322,7 +458,6 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   `deploy/rbac.yaml`.
 - The guard pod runs the previous image. Thus the first version that
   releases itself must be installed by hand.
-- The targets file is read only at start.
 - The live test covers `proxy` health checks only. `direct` checks need a
   network path from the controller pod to the target pods.
 - The image is built for amd64 only.

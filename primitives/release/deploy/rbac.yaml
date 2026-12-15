@@ -13,9 +13,26 @@ metadata:
   name: release
   namespace: magi
 rules:
+  # A release with a render (deploy/render.py --release) applies the
+  # rendered objects with server-side apply. A new object needs create.
+  # Keep the kinds equal to KINDS in src/render.rs.
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    verbs: ["get", "list", "watch", "patch"]
+    verbs: ["get", "list", "watch", "patch", "create"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "patch", "create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "patch", "create"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "patch", "create"]
+  # Before a release applies a render, it checks that each Secret of the
+  # render exists. It reads only the metadata. A person creates the Secrets.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["get", "list"]

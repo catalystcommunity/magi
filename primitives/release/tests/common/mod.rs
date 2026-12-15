@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 //! Shared test helpers: a server on a random port and a CBOR client.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,7 +43,7 @@ pub async fn start_with<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfi
 /// on a slow disk.
 pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
     let store = Arc::new(store);
-    let targets: Arc<HashMap<_, _>> = Arc::new(targets.into_iter().map(|t| (t.name.clone(), t)).collect());
+    let targets = Arc::new(magi_release::config::Targets::fixed(targets));
     let images = Arc::new(ClusterImages(cluster.clone()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let w = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: Duration::from_secs(timeout), stabilize: Duration::from_secs(stabilize) };
@@ -70,9 +69,15 @@ impl Running {
     }
 
     pub async fn create(&self, tok: &str, images: &[(&str, &str)]) -> Result<api::Release, (u16, serde_json::Value)> {
+        self.create_with(tok, images, None).await
+    }
+
+    /// `create` with the render of the released commit.
+    pub async fn create_with(&self, tok: &str, images: &[(&str, &str)], manifests: Option<String>) -> Result<api::Release, (u16, serde_json::Value)> {
         let req = api::CreateReleaseRequest {
             images: images.iter().map(|(t, i)| api::TargetImage { target: t.to_string(), image: i.to_string() }).collect(),
             reason: Some("test".into()),
+            manifests,
         };
         self.call(tok, "create", api::encode_create_release_request(&req).unwrap()).await.map(|b| api::decode_release(&b).unwrap())
     }

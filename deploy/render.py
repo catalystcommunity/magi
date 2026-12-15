@@ -2,7 +2,7 @@
 """Render the Kubernetes manifests of one Magi installation.
 
     deploy/render.py --images .build/images.env --values PRIVATE.env > out.json
-    deploy/render.py --base --values PRIVATE.env > base.yaml   (PostgreSQL, registry)
+    deploy/render.py --base --values PRIVATE.env > base.yaml   (Namespace, PostgreSQL, registry)
 
 The repository holds no private values. The values file supplies them:
   NAMESPACE, ENV_NAMESPACE, PUBLIC_HOST, MODEL_BASE_URL, MODEL_NAME,
@@ -37,6 +37,15 @@ Optional: LINKCHAIN_ISSUER and LINKCHAIN_JWKS (set both or neither) let
 the Go services and magi accept linkchain tokens (MAGI_LINKCHAIN_ISSUER,
 MAGI_LINKCHAIN_JWKS; see lib/authn/README.md).
 Secrets are created separately (see deploy/README.md).
+
+    deploy/render.py --release --values PRIVATE.env > out.json
+
+renders the objects with the placeholder magi-release-image/<name> as each
+image. The release step of Magi renders the released commit this way: the
+release controller applies the rendered objects, and the images come from
+the release (primitives/release/README.md, "Render"). The ConfigMap
+magi-render-values holds the values; Magi gives them to the runner that
+builds a release.
 """
 import argparse
 import collections
@@ -61,10 +70,23 @@ LABELS = {"app.kubernetes.io/part-of": "magi"}
 MODEL_PLACEHOLDER = "magi-secret-model"
 # The prefix of each key placeholder of the egress proxy.
 PLACEHOLDER_PREFIX = "magi-secret-"
+# The image of each container in a render for a release (--release). The
+# release controller keeps the image of an existing Deployment and gives a
+# new Deployment the image of its release item
+# (primitives/release/src/render.rs, IMAGE_PLACEHOLDER).
+IMAGE_PLACEHOLDER = "magi-release-image/"
+# The ConfigMap with the values of the installation, and where magi mounts
+# it (MAGI_RENDER_VALUES).
+VALUES_CONFIGMAP = "magi-render-values"
+VALUES_DIR = "/etc/magi/render"
 # The label of the preflight pods of the release controller
 # (primitives/release/src/cluster.rs, LABEL_PREFLIGHT); the value is the
 # Deployment.
 PREFLIGHT_LABEL = "magi.release/preflight"
+# The pod security levels of the Namespace of the installation (namespace()).
+POD_SECURITY = {"pod-security.kubernetes.io/enforce": "baseline",
+                "pod-security.kubernetes.io/warn": "restricted",
+                "pod-security.kubernetes.io/audit": "restricted"}
 
 
 def db_env(name):
@@ -241,12 +263,23 @@ def pvc(v, name, size):
                      **({"storageClassName": v["STORAGE_CLASS"]} if v.get("STORAGE_CLASS") else {})}}
 
 
+def namespace(v):
+    """The Namespace of the installation. Pod security refuses a privileged
+    pod, a host path, and a host namespace (baseline), and warns and audits
+    for each pod that is not restricted. The release controller never
+    applies a Namespace (primitives/release/src/render.rs, KINDS), so a
+    commit cannot change these labels: they are in --base."""
+    return {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": v["NAMESPACE"], "labels": dict(POD_SECURITY)}}
+
+
 def base(v):
-    """deploy/base/postgres.yaml and deploy/registry/registry.yaml with the
-    namespace and the storage class of the installation. A line with
-    ${STORAGE_CLASS} goes when STORAGE_CLASS is empty."""
+    """The Namespace, and deploy/base/postgres.yaml and
+    deploy/registry/registry.yaml with the namespace and the storage class
+    of the installation. A line with ${STORAGE_CLASS} goes when
+    STORAGE_CLASS is empty."""
     here = pathlib.Path(__file__).parent
-    out = []
+    # JSON is YAML: kubectl reads the Namespace as the first document.
+    out = [json.dumps(namespace(v), indent=1)]
     for f in [here / "base/postgres.yaml", here / "registry/registry.yaml"]:
         lines = []
         for line in f.read_text().splitlines():
@@ -399,6 +432,12 @@ def render(img, v):
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "release-targets", "namespace": ns, "labels": LABELS},
          "data": {"targets.json": json.dumps(targets)}},
         pvc(v, "release-data", "1Gi"),
+        # The values of this render. The release of a change renders the
+        # released commit with them (render.py --release), so that a new
+        # primitive needs no manual render. The values file holds no
+        # secrets: they are Secrets.
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": VALUES_CONFIGMAP, "namespace": ns, "labels": LABELS},
+         "data": {"values.env": values_text(v)}},
     ]
     rel = service(v, "release", img["IMAGE_RELEASE"], [
         {"name": "MAGI_RELEASE_TARGETS", "value": "/etc/magi/release/targets.json"},
@@ -502,10 +541,12 @@ def render(img, v):
            {"name": "MAGI_CATALYSTCAL_URL", "value": v.get("CATALYSTCAL_URL", "")},
            {"name": "MAGI_LONGHOUSE_URL", "value": v.get("LONGHOUSE_URL", "")}] if grants else []),
         {"name": "MAGI_PUBLIC_URL", "value": f"https://{v['PUBLIC_HOST']}"},
+        {"name": "MAGI_RENDER_VALUES", "value": f"{VALUES_DIR}/values.env"},
         {"name": "MAGI_IMAGE_REGISTRY", "value": f"registry.{ns}.svc:5000"},
         {"name": "MAGI_IMAGE_CREDENTIALS_FILE", "value": "/etc/magi/registry/registry.json"}],
         secrets=[*model_secret, ("magi-token-magi", "/etc/magi/token"), ("magi-registry-push", "/etc/magi/registry"), *persona_secrets, *detector_secrets,
                  *([("magi-egress-env-key", "/etc/magi/egress-key")] if egress else [])], mem="512Mi")
+    configmap(mg, VALUES_CONFIGMAP, VALUES_DIR)
     if egress:
         configmap(mg, "magi-egress-ca", "/etc/magi/egress-ca")
     if egress and v.get("EGRESS_RULES") == "true":
@@ -569,20 +610,39 @@ def render(img, v):
     return out
 
 
+def values_text(v):
+    """The values as a values file: one KEY=VALUE line each, sorted."""
+    return "".join(f"{k}={v[k]}\n" for k in sorted(v))
+
+
+class Placeholders(dict):
+    """The images of a render for a release: IMAGE_CREDENTIALS gives
+    magi-release-image/credentials."""
+
+    def __missing__(self, key):
+        return IMAGE_PLACEHOLDER + key.removeprefix("IMAGE_").lower().replace("_", "-")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--images")
     ap.add_argument("--values", required=True)
     ap.add_argument("--only", default="", help="comma-separated object names to keep")
-    ap.add_argument("--base", action="store_true", help="print the PostgreSQL cluster and the registry (YAML)")
+    ap.add_argument("--base", action="store_true", help="print the Namespace, the PostgreSQL cluster, and the registry (YAML)")
+    ap.add_argument("--release", action="store_true", help="placeholder images, for the release controller")
     a = ap.parse_args()
     if a.base:
         print(base(load_env(a.values)), end="")
         return
-    if not a.images:
+    if a.release:
+        if a.images:
+            ap.error("--release takes no --images: the images come from the release")
+        images = Placeholders()
+    elif not a.images:
         ap.error("--images is required")
-    # A missing image renders as MISSING so --only can deploy part of the set.
-    images = collections.defaultdict(lambda: "MISSING", load_env(a.images))
+    else:
+        # A missing image renders as MISSING so --only can deploy part of the set.
+        images = collections.defaultdict(lambda: "MISSING", load_env(a.images))
     objs = render(images, load_env(a.values))
     if a.only:
         keep = set(a.only.split(","))

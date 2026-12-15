@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"debug/elf"
+	"encoding/json"
 	"io"
 	"log"
 	"log/slog"
@@ -47,6 +48,9 @@ type servicesRelease struct {
 	// running are the images that the targets have now. As the real
 	// controller, list-targets gives one only for a request with a name.
 	running map[string]string
+	// applied and notRendered go into each release that Create makes, as
+	// the controller records them for a release with a render.
+	applied, notRendered []string
 }
 
 func (f *servicesRelease) ListTargets(_ context.Context, r releaseapi.ListTargetsRequest) (releaseapi.ListTargetsResponse, error) {
@@ -68,7 +72,8 @@ func (f *servicesRelease) Create(_ context.Context, r releaseapi.CreateReleaseRe
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.created = &r
-	rel := releaseapi.Release{Id: "rel_new", Status: "succeeded", Reason: r.Reason, Items: []releaseapi.ReleaseItem{}}
+	rel := releaseapi.Release{Id: "rel_new", Status: "succeeded", Reason: r.Reason, Items: []releaseapi.ReleaseItem{},
+		Applied: f.applied, NotRendered: f.notRendered}
 	for _, im := range r.Images {
 		rel.Items = append(rel.Items, releaseapi.ReleaseItem{Target: im.Target, Image: im.Image, Status: "succeeded"})
 	}
@@ -615,5 +620,201 @@ func TestEgressImageFollowsTheDockerfile(t *testing.T) {
 	}
 	if user != egressUser || !slices.Equal(env, egressEnv) || !slices.Equal(ports, egressPorts) {
 		t.Errorf("USER %q ENV %v EXPOSE %v", user, env, ports)
+	}
+}
+
+// newPrimitiveRender is the render (deploy/render.py --release) of a commit
+// that adds the primitive notary: a target for it in the ConfigMap
+// release-targets, its Deployment, and a new env of magi.
+func newPrimitiveRender(t *testing.T) string {
+	t.Helper()
+	targets, _ := json.Marshal(map[string]any{"targets": []map[string]any{
+		{"name": "magi", "namespace": "magi", "deployment": "magi", "container": "magi"},
+		{"name": "conversation", "namespace": "magi", "deployment": "conversation", "container": "conversation"},
+		{"name": "notary", "namespace": "magi", "deployment": "notary", "container": "notary"},
+		{"name": "release", "namespace": "magi", "deployment": "release", "container": "release", "controller": true},
+	}})
+	b, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{
+		map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "release-targets", "namespace": "magi"},
+			"data": map[string]string{"targets.json": string(targets)}},
+		map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "notary", "namespace": "magi"},
+			"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{
+				map[string]any{"name": "notary", "image": "magi-release-image/notary"}}}}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A change adds a primitive (run_2VIh: credentials). Its name is not in
+// autoServices of the running Magi, and the release controller has no
+// target for it yet. The image list comes from the render of the released
+// commit: the release builds and pushes the image of the new primitive,
+// puts it before Magi, and gives the render to the controller, which
+// applies the new objects. The step tells what the controller applied and
+// what the render no longer has.
+func TestReleaseOfANewPrimitiveTakesTheTargetsOfTheRender(t *testing.T) {
+	reg := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer reg.Close()
+	host := strings.TrimPrefix(reg.URL, "http://")
+	base, _ := random.Image(64, 1)
+	baseRef, _ := name.NewTag(host+"/base:1", name.Insecure)
+	if err := remote.Write(baseRef, base); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	fa := &fakeArtifacts{body: map[string][]byte{}}
+	// The live targets: no notary.
+	rel := &servicesRelease{targets: []string{"magi", "conversation", "release"},
+		applied: []string{"changed ConfigMap/release-targets", "created Deployment/notary", "changed Deployment/magi"}, notRendered: []string{"Deployment/old-tool"}}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
+	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
+	ctx := sys.AsService(context.Background())
+	put := func(body string, labels map[string]string) string {
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte(body), Labels: labels})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Digest
+	}
+	render := newPrimitiveRender(t)
+	vars := func(run string) workflowapi.Assignment {
+		return workflowapi.Assignment{Run: run, Step: "release", Vars: map[string]string{
+			"runner": "r", "gate": "task", "build.binary": put("magi-server", approvedBuild("r")),
+			"patch.files":    `[{"path":"primitives/notary/cmd/notary/main.go"},{"path":"deploy/render.py"},{"path":"magi/compose/x.go"}]`,
+			"build.services": "notary", "build.service.notary": put("notary-server", approvedBuild("r")),
+		}}
+	}
+
+	// Without a render (an older runner), the live targets decide: notary
+	// is left out, as before this change.
+	res, err := sys.release(ctx, vars("run_old"), func(string) {})
+	if err != nil || res.Outcome != "done" || res.Outputs["release.undeployed"] != "notary" {
+		t.Fatalf("a release with no render: %+v, %v", res, err)
+	}
+	if len(rel.created.Images) != 1 || rel.created.Manifests != nil {
+		t.Fatalf("a release with no render: %+v", rel.created)
+	}
+	// The fake gives each release the same id.
+	rel.releases = nil
+
+	// A render that no approved runner made is refused. (The artifacts are
+	// stored by their digest, so this render has other bytes.)
+	a := vars("run_bad")
+	a.Vars["build.render"] = put(render+"\n", map[string]string{"kind": "render"})
+	rel.created = nil
+	res, err = sys.release(ctx, a, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || !strings.Contains(res.Outputs["release.output"], "the render of the deploy manifests") || rel.created != nil {
+		t.Fatalf("a render of no approved runner: %+v, %v, %+v", res, err, rel.created)
+	}
+
+	a = vars("run_new")
+	a.Vars["build.render"] = put(render, approvedBuild("r"))
+	var notes []string
+	res, err = sys.release(ctx, a, func(n string) { notes = append(notes, n) })
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("release: %+v, %v", res, err)
+	}
+	got := rel.created
+	if got == nil || len(got.Images) != 2 || got.Images[0].Target != "notary" || got.Images[1].Target != "magi" {
+		t.Fatalf("the release: %+v", got)
+	}
+	if got.Manifests == nil || *got.Manifests != render {
+		t.Fatalf("the release has not the render of the commit: %v", got.Manifests)
+	}
+	img := got.Images[0].Image
+	if !strings.HasPrefix(img, "pull.example.local/magi/notary:run-new-") || !strings.Contains(img, "@sha256:") {
+		t.Fatalf("the image of the new primitive: %s", img)
+	}
+	tag, _ := name.NewTag(host+"/magi/notary:"+strings.SplitN(strings.SplitN(img, ":", 2)[1], "@", 2)[0], name.Insecure)
+	if _, err := remote.Head(tag); err != nil {
+		t.Fatalf("the image of the new primitive is not in the registry: %v", err)
+	}
+	if res.Outputs["release.undeployed"] != "" {
+		t.Fatalf("release.undeployed = %q", res.Outputs["release.undeployed"])
+	}
+	if res.Outputs["release.applied"] != "changed ConfigMap/release-targets, created Deployment/notary, changed Deployment/magi" ||
+		res.Outputs["release.not_rendered"] != "Deployment/old-tool" {
+		t.Fatalf("outputs: %v", res.Outputs)
+	}
+	if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "created Deployment/notary") }) {
+		t.Fatalf("notes: %q", notes)
+	}
+}
+
+// The release targets of a render come from its ConfigMap
+// release-targets. A render with no such ConfigMap is an error that says
+// so.
+func TestRenderTargets(t *testing.T) {
+	got, err := renderTargets([]byte(newPrimitiveRender(t)))
+	if err != nil || !got["notary"] || !got["magi"] || len(got) != 4 {
+		t.Fatalf("targets: %v, %v", got, err)
+	}
+	if _, err := renderTargets([]byte(`{"kind":"List","items":[]}`)); err == nil || !strings.Contains(err.Error(), "no ConfigMap release-targets") {
+		t.Fatalf("no ConfigMap: %v", err)
+	}
+	if _, err := renderTargets([]byte(`[`)); err == nil {
+		t.Fatal("a render that is not JSON passed")
+	}
+}
+
+// RenderScript renders the deploy manifests of the tree with the values
+// file and placeholder images, and removes the values file. A tree whose
+// render.py has no --release renders nothing.
+func TestRenderScript(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	repo, work := t.TempDir(), t.TempDir()
+	src, err := os.ReadFile("../../deploy/render.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(repo, "deploy"), 0o755)
+	os.WriteFile(filepath.Join(repo, "deploy/render.py"), src, 0o644)
+	values := "NAMESPACE=magi\nENV_NAMESPACE=magi-envs\nPUBLIC_HOST=magi.example.local\nMODEL_BASE_URL=http://model.example.local/v1\nMODEL_NAME=m\n" +
+		"SPEECH_STT_URL=http://speech.example.local:1\nSPEECH_TTS_URL=http://speech.example.local:2\nALLOWED_DOMAINS=example.local\n" +
+		"GATEWAY_NAME=gw\nGATEWAY_NAMESPACE=gw\nGATEWAY_SECTION=http\nENV_IMAGE=registry.example.local/dev-env:1\nGRANTS=true\n"
+	run := func() string {
+		t.Helper()
+		os.WriteFile(filepath.Join(work, "render-values.env"), []byte(values), 0o600)
+		c := exec.Command("sh", "-c", RenderScript(work))
+		c.Dir = repo
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("render: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(work, "render-values.env")); !os.IsNotExist(err) {
+			t.Fatalf("the values file stays: %v", err)
+		}
+		return string(out)
+	}
+	if out := run(); !strings.Contains(out, "RENDERED") {
+		t.Fatalf("output: %q", out)
+	}
+	b, err := os.ReadFile(filepath.Join(work, "out/render.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := renderTargets(b)
+	if err != nil || !targets["credentials"] {
+		t.Fatalf("targets of the render: %v, %v", targets, err)
+	}
+	if !strings.Contains(string(b), `"image": "magi-release-image/credentials"`) || strings.Contains(string(b), "MISSING") {
+		t.Fatalf("the render has no placeholder images:\n%.2000s", b)
+	}
+	// An older render.py has no --release.
+	os.WriteFile(filepath.Join(repo, "deploy/render.py"), []byte("print('old')\n"), 0o644)
+	os.Remove(filepath.Join(work, "out/render.json"))
+	if out := run(); strings.Contains(out, "RENDERED") {
+		t.Fatalf("an older render.py: %q", out)
 	}
 }

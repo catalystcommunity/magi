@@ -119,6 +119,11 @@ type Config struct {
 	// PublicURL is the address that people open (MAGI_PUBLIC_URL), for
 	// links to pages.
 	PublicURL string
+	// RenderValues is the values file of the installation
+	// (MAGI_RENDER_VALUES, the ConfigMap magi-render-values). A runner
+	// that builds a release renders the released commit with it
+	// (RenderScript), and the release applies the render.
+	RenderValues string
 	// PersonaWorkers is the number of persona turns that one replica runs
 	// at the same time (MAGI_PERSONA_WORKERS, default 4).
 	PersonaWorkers int
@@ -229,6 +234,7 @@ func ConfigFromEnv() (Config, error) {
 	c.Identity = os.Getenv("MAGI_IDENTITY_URL")
 	c.Credentials = os.Getenv("MAGI_CREDENTIALS_URL")
 	c.PublicURL = strings.TrimRight(os.Getenv("MAGI_PUBLIC_URL"), "/")
+	c.RenderValues = os.Getenv("MAGI_RENDER_VALUES")
 	c.CatalystcalURL = os.Getenv("MAGI_CATALYSTCAL_URL")
 	c.LonghouseURL = os.Getenv("MAGI_LONGHOUSE_URL")
 	c.Egress = os.Getenv("MAGI_EGRESS_URL")

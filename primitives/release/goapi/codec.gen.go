@@ -839,7 +839,7 @@ func csilEncRelease(csilV Release, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 9)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("items"), csilE.val(cborEncArray(csilV.Items, func(csilElem ReleaseItem) (cborValue, error) { return csilEncReleaseItem(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("owner"), cborText(csilV.Owner)})
@@ -847,8 +847,14 @@ func csilEncRelease(csilV Release, csilDepth int) (cborValue, error) {
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	if csilV.Applied != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("applied"), csilE.val(cborEncArray(csilV.Applied, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
 	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	if csilV.NotRendered != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("not_rendered"), csilE.val(cborEncArray(csilV.NotRendered, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
 	return csilE.result(csilEntries)
 }
 
@@ -928,6 +934,20 @@ func csilDecRelease(csilRoot cborValue) (Release, error) {
 		}
 		csilOut.UpdatedMs = csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "applied"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Applied = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "not_rendered"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.NotRendered = csilVal
+	}
 	return csilOut, nil
 }
 
@@ -952,10 +972,13 @@ func csilEncCreateReleaseRequest(csilV CreateReleaseRequest, csilDepth int) (cbo
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 2)
+	csilEntries := make(cborMap, 0, 3)
 	csilEntries = append(csilEntries, cborEntry{cborText("images"), csilE.val(cborEncArray(csilV.Images, func(csilElem TargetImage) (cborValue, error) { return csilEncTargetImage(csilElem, csilDepth+1) }))})
 	if csilV.Reason != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	if csilV.Manifests != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("manifests"), cborText((*csilV.Manifests))})
 	}
 	return csilE.result(csilEntries)
 }
@@ -980,6 +1003,13 @@ func csilDecCreateReleaseRequest(csilRoot cborValue) (CreateReleaseRequest, erro
 			return csilOut, csilErr
 		}
 		csilOut.Reason = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "manifests"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Manifests = &csilVal
 	}
 	return csilOut, nil
 }

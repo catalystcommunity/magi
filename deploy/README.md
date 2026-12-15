@@ -246,12 +246,34 @@ Magi registry.
 ```sh
 tools/build-web.sh                       # when the web client changed (builds tsgo with Go; no Node)
 tools/build-images.sh                    # builds and pushes; writes .build/images.env
-python3 deploy/render.py --base --values VALUES.env | kubectl apply -f -   # PostgreSQL and the registry
+python3 deploy/render.py --base --values VALUES.env | kubectl apply -f -   # the Namespace, PostgreSQL, and the registry
 kubectl apply -f primitives/execution/deploy/rbac.yaml
 kubectl apply -f primitives/release/deploy/rbac.yaml
 python3 deploy/render.py --images .build/images.env --values VALUES.env > out.json
 kubectl apply -f out.json
 ```
+
+After the first install, a merged change needs no manual render. The
+release step of Magi renders the released commit and applies the rendered
+objects before the image rollout ("Render of a release"). A change that
+adds a primitive thus deploys it: the image, the Deployment, the Service,
+the route rule, the env of `magi`, and the release target. A change that
+asks for more privileges, changes the network isolation, or adds a public
+host is the exception: the release refuses it, and a person applies it by
+hand ("Guards of a release").
+
+`--base` renders the Namespace with these pod security labels:
+
+| Label | Value |
+| --- | --- |
+| `pod-security.kubernetes.io/enforce` | `baseline` |
+| `pod-security.kubernetes.io/warn` | `restricted` |
+| `pod-security.kubernetes.io/audit` | `restricted` |
+
+Kubernetes thus refuses a privileged pod, a host path, and a host namespace
+in the namespace, also from a person. The release never applies a
+Namespace, so a commit cannot change these labels. Apply `--base` again to
+add the labels to an installation from before this change.
 
 Corndogs is an image from outside of this repository. `tools/build-images.sh`
 has its version and its digest, and writes them to `.build/images.env`. For a
@@ -335,10 +357,109 @@ and `/healthz/deps` also call `list-flows` of the egress API. The
 NetworkPolicy `egress` lets the preflight pod of Magi (label
 `magi.release/preflight=magi`) reach port 8080. It also lets the release
 controller (label `app.kubernetes.io/name=release`) reach port 8080: the
-controller checks `GET /healthz` of a new egress pod. A change that adds a
-NetworkPolicy rule that the release needs must be applied with
-`render.py` before the release, because a release does not apply
-`render.py`.
+controller checks `GET /healthz` of a new egress pod. With `GRANTS=true`,
+the preflight and `/healthz/deps` also call `list-credentials` of the
+credentials service for the owner `persona:magi`. The service refuses a
+list of a service with no owner, so the check names that owner. The
+service token needs `credentials:read`. A release applies a new NetworkPolicy of its commit
+before the preflight ("Render of a release"). A release does not change an
+existing NetworkPolicy ("Guards of a release"). Apply a new rule of an
+existing NetworkPolicy by hand before the release.
+
+## Render of a release
+
+A release of a merged change applies the deploy manifests of the released
+commit. No person runs `render.py` for a change, also not for a new
+primitive:
+
+1. `render.py` puts the values file into the ConfigMap
+   `magi-render-values`. `magi` mounts it (`MAGI_RENDER_VALUES`). The
+   values file has no secrets: the secrets are Secrets.
+2. The runner that builds the release (scope `magi:publish`) gets the
+   values from Magi. It runs `render.py --release` on the released commit.
+   Each image of that render is the placeholder `magi-release-image/<name>`.
+3. The image list of the release comes from the ConfigMap
+   `release-targets` of that render, not from the live targets. A new
+   primitive has a target there, so the release builds and pushes its
+   image.
+4. The release controller compares each rendered object with the live
+   object. When an object is new, or differs in more than its images (a
+   new env, a new route rule, a changed ConfigMap), the controller applies
+   each new or changed object before the image rollout. It uses server-side
+   apply with the field manager `magi-release`. An existing Deployment
+   keeps its image; the rollout then changes the image with its preflight
+   and its health checks. A new Deployment gets the image of its release
+   item.
+5. The release record lists the objects that the release created or
+   changed (`applied`). It also lists the objects of the installation that
+   the render no longer has (`not_rendered`): each object of a kind below
+   with the label `app.kubernetes.io/part-of=magi` in a namespace of the
+   render. The field manager does not count, thus the list also has the
+   objects that you applied with kubectl (for example the objects of
+   `render.py --base`). The release never deletes an object. Delete such an
+   object by hand when nothing uses it.
+
+The controller applies only Deployments, Services, ConfigMaps,
+PersistentVolumeClaims, NetworkPolicies, and HTTPRoutes. A render with an
+other kind fails the release; apply that object by hand.
+
+Secrets stay outside of the repository. Before the release changes
+anything, it checks that each Secret of the render exists. When a Secret
+is missing (for example `magi-credentials` with `GRANTS=true`), the
+release fails and changes nothing. Its message names the Secret. Create
+the Secret ("Credentials" and the other sections tell its keys), then
+release again.
+
+The first install and the installations before this render need these
+steps one time:
+
+1. Apply `primitives/release/deploy/rbac.yaml`. The Role lets the
+   controller apply the kinds above and see if a Secret exists. It reads
+   only the metadata of a Secret.
+2. Render and apply as in "Install or update". This adds the ConfigMap
+   `magi-render-values` and its mount in `magi`.
+
+The release controller reads `release-targets` again at each use. A new
+target needs no restart of the controller.
+
+### Guards of a release
+
+Before, a release changed only images. Now a commit can create or change
+objects. The guards keep a commit from getting more than the installation
+gives. When a guard refuses a render, the release fails before any change.
+The message names each object and field, and ends with "apply it by hand
+(deploy/README.md)". The release refuses these changes:
+
+| Kind | The release refuses |
+| --- | --- |
+| Deployment (new or changed) | `privileged: true`; `allowPrivilegeEscalation` true or not set; an added capability other than `NET_BIND_SERVICE`; a `hostPath` volume; `hostNetwork`, `hostPID`, or `hostIPC`; a `hostPort`; a `serviceAccountName` other than the one of the live object (`default` for a new Deployment); `automountServiceAccountToken` true or not set, when the live object does not mount the token (the release controller and execution mount it) |
+| NetworkPolicy | A change of an existing NetworkPolicy, also a field of the live object that the render does not have (for example `ports` or `from` of a rule, or `policyTypes`). A render that does not have a NetworkPolicy of the installation (label `app.kubernetes.io/part-of=magi`). A new NetworkPolicy is applied. |
+| HTTPRoute | A new HTTPRoute. Each difference between the rendered and the live `hostnames` and `parentRefs`, in both directions: a hostname or a `parentRef` that is new or that the render does not have. A render without `hostnames` is a change too: with no hostnames, the route answers each hostname of the listener. A change, a removal, or a new order of an existing rule. Each other field of the live spec that the render does not have or changes. The release adds a new rule only when each backend is a Service of the render. `applied` has each added rule with its path. |
+| Namespace | Each Namespace. The Namespace and its pod security labels are in `render.py --base`; a person applies them. |
+
+The release compares each NetworkPolicy and HTTPRoute of the render with
+its live object, also when the rendered fields are all in the live object.
+A forced server-side apply removes a field that the render dropped.
+
+`render.py` gives each container `allowPrivilegeEscalation: false`, and
+each pod `automountServiceAccountToken: false`, except the pods with a
+service account. Keep it so in a new service. `deploy/render_test.py`
+checks that the render passes each guard.
+
+To apply a refused change by hand:
+
+1. Read the message of the release. Make sure that the change is correct.
+2. Check out the merged commit. Run `tools/build-images.sh`.
+3. Render the objects of the message:
+   `python3 deploy/render.py --images .build/images.env --values VALUES.env --only NAME,NAME > out.json`.
+4. Apply them:
+   `kubectl apply --server-side --force-conflicts --field-manager=magi-release -f out.json`.
+   With the field manager of the release, the next release sees the
+   objects as its own.
+5. For a NetworkPolicy that the render no longer has, delete it when
+   nothing needs it: `kubectl -n magi delete networkpolicy NAME`.
+6. Release the change again. The objects are the same as the render now,
+   so the guards have nothing to refuse.
 
 ## Services that a release rolls out
 
@@ -353,8 +474,10 @@ because Magi is their client. The release controller goes last:
 | `egress` (with `EGRESS=true`) | The static proxy binary, and the plugins of the image that egress runs now |
 
 `render.py` gives each of them a release target in the ConfigMap
-`release-targets`. The Role of the release controller covers each
-Deployment of the namespace.
+`release-targets`. The release takes the targets from the render of the
+released commit, so a new Go primitive with a target in `render.py` is
+released with the change that adds it. The Role of the release controller
+covers each Deployment of the namespace.
 
 The release does not roll out these parts:
 
@@ -366,6 +489,8 @@ The release does not roll out these parts:
   runs an image from another registry.
 - The Role of the release controller (`primitives/release/deploy/rbac.yaml`).
   The step tells it in the task.
+- A missing Secret. The release fails before any change ("Render of a
+  release").
 
 For each service that a release leaves out, Magi sends a health event to
 the system feed of each admin. The urgency is `normal`. The title is

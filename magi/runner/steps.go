@@ -1608,10 +1608,11 @@ git rev-parse HEAD`, repo.DefaultBranch, shellQuote(head), candidate(a.Run), she
 }
 
 // buildRelease builds magi-server, the services that the change touches,
-// the runner packages, and the inference host packages when the change
-// touches the inference host (compose.InferenceChanged), from the
-// checkout at commit, and uploads them (build.binary, build.service.<name>,
-// build.services, the packages).
+// the render of the deploy manifests, the runner packages, and the
+// inference host packages when the change touches the inference host
+// (compose.InferenceChanged), from the checkout at commit, and uploads them
+// (build.binary, build.service.<name>, build.services, build.render, the
+// packages).
 // A failed build gives the result "build-failed"; nothing tells what was
 // not done.
 func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, commit, from, nothing string, st magiapi.RunnerStep, out map[string]string) (*Result, error) {
@@ -1643,6 +1644,9 @@ func (r *Runner) buildRelease(ctx context.Context, a magiapi.RunnerAssignment, e
 	out["build.binary"] = d.Digest
 	if err := r.buildServices(ctx, a, env, workdir, commit, st, out); err != nil {
 		return failed("The build of a service that the change touches failed.", err.Error()), nil
+	}
+	if err := r.buildRender(ctx, a, env, workdir, commit, st, out); err != nil {
+		return failed("The render of the deploy manifests failed.", err.Error()), nil
 	}
 	if err := r.buildPackages(ctx, RunnerProgram, env, workdir, commit, st, out); err != nil {
 		return failed("The runner package build failed.", err.Error()), nil
@@ -1757,6 +1761,46 @@ func (r *Runner) buildServices(ctx context.Context, a magiapi.RunnerAssignment, 
 		built = append(built, n)
 	}
 	out["build.services"] = strings.Join(built, ",")
+	return nil
+}
+
+// buildRender renders the deploy manifests of the checkout at commit with
+// the values of the installation (compose.RenderValuesVar), and uploads the
+// render (build.render). The release controller applies the rendered
+// objects before the image rollout, so a change that adds a primitive
+// needs no manual render. With no values (an installation with no
+// MAGI_RENDER_VALUES), the release rolls out images only.
+func (r *Runner) buildRender(ctx context.Context, a magiapi.RunnerAssignment, env, workdir, commit string, st magiapi.RunnerStep, out map[string]string) error {
+	values := a.Vars[compose.RenderValuesVar]
+	if values == "" {
+		r.note(ctx, st, "No render of the deploy manifests: Magi sent no values (MAGI_RENDER_VALUES). The release rolls out images only.")
+		return nil
+	}
+	w := r.Boxes.Work(env)
+	if err := r.writeFile(ctx, env, w+"/render-values.env", []byte(values)); err != nil {
+		return err
+	}
+	res, err := r.exec(ctx, env, workdir, compose.RenderScript(w), 120000)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("render: %s", tail(string(res.Stdout)+string(res.Stderr), 3000))
+	}
+	if !strings.Contains(string(res.Stdout), "RENDERED") {
+		r.note(ctx, st, "No render of the deploy manifests: this tree has no deploy/render.py --release. The release rolls out images only.")
+		return nil
+	}
+	body, err := r.readFile(ctx, env, w+"/out/render.json", 16<<20)
+	if err != nil {
+		return err
+	}
+	d, err := r.Magi.PutArtifact(ctx, magiapi.RunnerPutArtifactRequest{Step: st, MediaType: "application/json", Body: body,
+		Labels: map[string]string{"kind": "build", "part": "render", "commit": commit}})
+	if err != nil {
+		return fmt.Errorf("upload the render: %w", err)
+	}
+	out["build.render"] = d.Digest
 	return nil
 }
 

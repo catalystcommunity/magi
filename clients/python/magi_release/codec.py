@@ -546,8 +546,14 @@ def _encode_release_value(v: "Release") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["reason"] = csil_x
     csil_m["status"] = v.status
+    csil_x = v.applied
+    if csil_x is not None:
+        csil_m["applied"] = csil_x
     csil_m["created_ms"] = v.created_ms
     csil_m["updated_ms"] = v.updated_ms
+    csil_x = v.not_rendered
+    if csil_x is not None:
+        csil_m["not_rendered"] = csil_x
     return csil_m
 
 def _decode_release_value(tree: Any) -> "Release":
@@ -560,6 +566,8 @@ def _decode_release_value(tree: Any) -> "Release":
         items=[_decode_release_item_value(csil_e) for csil_e in _csil_expect_array(tree["items"])],
         created_ms=_csil_expect_uint(tree["created_ms"]),
         updated_ms=_csil_expect_uint(tree["updated_ms"]),
+        applied=(None if tree.get("applied") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["applied"])]),
+        not_rendered=(None if tree.get("not_rendered") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["not_rendered"])]),
     )
 
 
@@ -580,6 +588,9 @@ def _encode_create_release_request_value(v: "CreateReleaseRequest") -> Dict[Any,
     csil_x = v.reason
     if csil_x is not None:
         csil_m["reason"] = csil_x
+    csil_x = v.manifests
+    if csil_x is not None:
+        csil_m["manifests"] = csil_x
     return csil_m
 
 def _decode_create_release_request_value(tree: Any) -> "CreateReleaseRequest":
@@ -587,6 +598,7 @@ def _decode_create_release_request_value(tree: Any) -> "CreateReleaseRequest":
     return CreateReleaseRequest(
         images=[_decode_target_image_value(csil_e) for csil_e in _csil_expect_array(tree["images"])],
         reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+        manifests=(None if tree.get("manifests") is None else _csil_expect_text(tree["manifests"])),
     )
 
 

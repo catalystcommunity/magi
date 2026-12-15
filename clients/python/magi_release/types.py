@@ -123,6 +123,8 @@ class Release:
     created_ms: int
     updated_ms: int
     reason: Optional[str] = None
+    applied: Optional[List[str]] = None
+    not_rendered: Optional[List[str]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -140,12 +142,16 @@ class Release:
             result['created_ms'] = self.created_ms
         if hasattr(self, 'updated_ms') and self.updated_ms is not None:
             result['updated_ms'] = self.updated_ms
+        if hasattr(self, 'applied') and self.applied is not None:
+            result['applied'] = self.applied
+        if hasattr(self, 'not_rendered') and self.not_rendered is not None:
+            result['not_rendered'] = self.not_rendered
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'Release':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), owner=data.get('owner'), status=data.get('status'), reason=data.get('reason'), items=(None if data.get('items') is None else [ReleaseItem.from_dict(item0) for item0 in data['items']]), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'))
+        return cls(id=data.get('id'), owner=data.get('owner'), status=data.get('status'), reason=data.get('reason'), items=(None if data.get('items') is None else [ReleaseItem.from_dict(item0) for item0 in data['items']]), created_ms=data.get('created_ms'), updated_ms=data.get('updated_ms'), applied=data.get('applied'), not_rendered=data.get('not_rendered'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -161,6 +167,7 @@ class Release:
 class CreateReleaseRequest:
     images: List[TargetImage]
     reason: Optional[str] = None
+    manifests: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -168,12 +175,14 @@ class CreateReleaseRequest:
             result['images'] = [item0.to_dict() for item0 in self.images]
         if hasattr(self, 'reason') and self.reason is not None:
             result['reason'] = self.reason
+        if hasattr(self, 'manifests') and self.manifests is not None:
+            result['manifests'] = self.manifests
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'CreateReleaseRequest':
         """Create instance from dictionary."""
-        return cls(images=(None if data.get('images') is None else [TargetImage.from_dict(item0) for item0 in data['images']]), reason=data.get('reason'))
+        return cls(images=(None if data.get('images') is None else [TargetImage.from_dict(item0) for item0 in data['images']]), reason=data.get('reason'), manifests=data.get('manifests'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

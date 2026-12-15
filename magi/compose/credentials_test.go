@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	credentialsapi "github.com/catalystcommunity/magi/primitives/credentials/api"
@@ -68,8 +69,25 @@ func (f *fakeCredentials) GetCredential(ctx context.Context, req credentialsapi.
 	return c, nil
 }
 
+// owner is the owner rule of the credentials primitive
+// (primitives/credentials/server/server.go, owner): a caller that is not a
+// person must name an owner other than itself.
+func (f *fakeCredentials) owner(ctx context.Context, named *string) error {
+	p, err := rpc.Caller(ctx)
+	if err != nil {
+		return err
+	}
+	if (named == nil || *named == "" || *named == p.Subject) && p.Kind != authn.KindUser {
+		return rpc.Invalid("owner is required")
+	}
+	return nil
+}
+
 func (f *fakeCredentials) ListCredentials(ctx context.Context, req credentialsapi.ListCredentialsRequest) (credentialsapi.ListCredentialsResponse, error) {
 	if err := f.need(ctx, "list", "credentials:read", "credentials:act-as"); err != nil {
+		return credentialsapi.ListCredentialsResponse{}, err
+	}
+	if err := f.owner(ctx, req.Owner); err != nil {
 		return credentialsapi.ListCredentialsResponse{}, err
 	}
 	f.mu.Lock()

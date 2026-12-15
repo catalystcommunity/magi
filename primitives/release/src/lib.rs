@@ -6,6 +6,7 @@ pub mod auth;
 pub mod cluster;
 pub mod config;
 pub mod controller;
+pub mod render;
 pub mod server;
 pub mod store;
 pub mod watch;

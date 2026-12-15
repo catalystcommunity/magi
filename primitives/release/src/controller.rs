@@ -18,12 +18,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
+use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::api::{self, Release, ReleaseItem, ServiceError};
 use crate::auth::Principal;
-use crate::config::TargetConfig;
+use crate::config::{TargetConfig, TargetMap, Targets, target_map};
 use crate::now_ms;
+use crate::render::{self, Action, ObjRef, Plan};
 use crate::store::{Record, Store};
 
 pub const PENDING: &str = "pending";
@@ -61,6 +63,17 @@ pub trait Cluster: Send + Sync + 'static {
     fn start_guard(&self, t: &TargetConfig, image: &str, previous: &str, release: &str, guard: Guard) -> impl Future<Output = anyhow::Result<()>> + Send;
     /// Removes the guard pods of `t`.
     fn end_guard(&self, t: &TargetConfig) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// The live object, or `None` when the API server tells that it does
+    /// not exist. Each other failure is an error.
+    fn get_object(&self, r: &ObjRef) -> impl Future<Output = anyhow::Result<Option<Value>>> + Send;
+    /// Server-side apply of `obj` with the field manager magi-release.
+    fn apply_object(&self, obj: &Value) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// Whether the Secret exists. Only the metadata is read. A failed read
+    /// is an error, not a missing Secret.
+    fn secret_exists(&self, namespace: &str, name: &str) -> impl Future<Output = anyhow::Result<bool>> + Send;
+    /// The objects of a kind in a namespace with the label `selector`, with
+    /// their managedFields.
+    fn list_objects(&self, api_version: &str, kind: &str, namespace: &str, selector: &str) -> impl Future<Output = anyhow::Result<Vec<Value>>> + Send;
 }
 
 /// The time limits of a guard, in seconds.
@@ -89,7 +102,9 @@ pub fn valid_image(s: &str) -> bool {
 
 pub struct App {
     pub store: Arc<Store>,
-    pub targets: Arc<HashMap<String, TargetConfig>>,
+    /// The targets file; a release with a render uses the targets of the
+    /// render (`Record::targets`).
+    pub targets: Arc<Targets>,
     pub queue: UnboundedSender<String>,
     /// The records of the watch.
     pub incidents: Arc<crate::watch::Incidents>,
@@ -135,9 +150,11 @@ impl App {
         Ok(rec.release)
     }
 
-    fn new_release(&self, owner: &str, mut images: Vec<(String, String)>, reason: Option<String>, rollback_of: Option<String>) -> Record {
+    fn new_release(&self, owner: &str, mut images: Vec<(String, String)>, reason: Option<String>, rollback_of: Option<String>,
+        manifests: Option<String>, targets: Option<Vec<TargetConfig>>) -> Record {
+        let ts = targets.clone().map(target_map).unwrap_or_else(|| (*self.targets.get()).clone());
         // The controller goes last: its rollout replaces this process.
-        images.sort_by_key(|(t, _)| self.targets.get(t).is_some_and(|t| t.controller));
+        images.sort_by_key(|(t, _)| ts.get(t).is_some_and(|t| t.controller));
         let now = now_ms();
         Record {
             release: Release {
@@ -150,8 +167,12 @@ impl App {
                 }).collect(),
                 created_ms: now,
                 updated_ms: now,
+                applied: None,
+                not_rendered: None,
             },
             rollback_of,
+            manifests,
+            targets,
         }
     }
 
@@ -174,9 +195,20 @@ impl api::ReleaseService for App {
         if input.images.is_empty() {
             return Err(err(400, "images is empty"));
         }
+        // With a render, the targets of the release are the targets of the
+        // released commit: a new primitive has a target there before the
+        // ConfigMap release-targets has it.
+        let rendered = match &input.manifests {
+            Some(m) => {
+                let objs = render::parse(m).map_err(|e| err(400, format!("{e:#}")))?;
+                render::targets(&objs).transpose().map_err(|e| err(400, format!("{e:#}")))?
+            }
+            None => None,
+        };
+        let targets = rendered.clone().map(target_map).map(Arc::new).unwrap_or_else(|| self.targets.get());
         let mut seen = std::collections::HashSet::new();
         for ti in &input.images {
-            if !self.targets.contains_key(&ti.target) {
+            if !targets.contains_key(&ti.target) {
                 return Err(err(400, format!("unknown target {:?}", ti.target)));
             }
             if !seen.insert(ti.target.as_str()) {
@@ -190,7 +222,7 @@ impl api::ReleaseService for App {
             return Err(err(400, "reason is too long"));
         }
         let images = input.images.into_iter().map(|t| (t.target, t.image)).collect();
-        self.enqueue(self.new_release(&p.sub, images, input.reason, None))
+        self.enqueue(self.new_release(&p.sub, images, input.reason, None, input.manifests, rendered))
     }
 
     fn get(&self, p: &Principal, input: api::GetReleaseRequest) -> Result<Release, ServiceError> {
@@ -212,15 +244,21 @@ impl api::ReleaseService for App {
         if r.release.status != SUCCEEDED {
             return Err(err(409, format!("release {} is {}, not succeeded", input.id, r.release.status)));
         }
-        let images = r.release.items.iter().map(|i| (i.target.clone(), i.previous_image.clone())).collect();
-        self.enqueue(self.new_release(&p.sub, images, Some(format!("rollback of {}", input.id)), Some(input.id)))
+        // A Deployment that the release created has no previous image. The
+        // rollback leaves it: a release does not delete objects.
+        let images: Vec<_> = r.release.items.iter().filter(|i| !i.previous_image.is_empty())
+            .map(|i| (i.target.clone(), i.previous_image.clone())).collect();
+        if images.is_empty() {
+            return Err(err(409, format!("release {} has no previous image to restore", input.id)));
+        }
+        self.enqueue(self.new_release(&p.sub, images, Some(format!("rollback of {}", input.id)), Some(input.id), None, r.targets))
     }
 
     fn list_targets(&self, p: &Principal, input: api::ListTargetsRequest) -> Result<api::ListTargetsResponse, ServiceError> {
         if !can_read_all(p) {
             return Err(err(403, "scope release:read required"));
         }
-        let mut targets: Vec<_> = self.targets.values()
+        let mut targets: Vec<_> = self.targets.get().values()
             .filter(|t| input.name.as_ref().is_none_or(|n| *n == t.name))
             .map(TargetConfig::to_api).collect();
         targets.sort_by(|a, b| a.name.cmp(&b.name));
@@ -276,8 +314,9 @@ impl App {
         let named = input.name.is_some();
         let mut res = api::ReleaseService::list_targets(self, p, input)?;
         let (true, Some(images)) = (named, &self.images) else { return Ok(res) };
+        let targets = self.targets.get();
         for t in &mut res.targets {
-            let Some(cfg) = self.targets.get(&t.name) else { continue };
+            let Some(cfg) = targets.get(&t.name) else { continue };
             let image = images.current_image(cfg).await
                 .map_err(|e| err(502, format!("read the image of target {}: {e:#}", t.name)))?;
             t.image = Some(image);
@@ -299,7 +338,7 @@ impl App {
 
 pub struct Worker<C> {
     pub store: Arc<Store>,
-    pub targets: Arc<HashMap<String, TargetConfig>>,
+    pub targets: Arc<Targets>,
     pub cluster: C,
     pub timeout: Duration,
     pub stabilize: Duration,
@@ -336,6 +375,10 @@ impl<C: Cluster> Worker<C> {
     /// timed out during each release).
     async fn save(&self, rec: &mut Record) {
         rec.release.updated_ms = now_ms();
+        // The render is large, and a release at its end needs it no more.
+        if is_terminal(&rec.release.status) {
+            rec.manifests = None;
+        }
         let (store, snapshot) = (self.store.clone(), rec.clone());
         let res = tokio::task::spawn_blocking(move || store.put(snapshot)).await.map_err(anyhow::Error::from).and_then(|r| r);
         if let Err(e) = res {
@@ -343,8 +386,17 @@ impl<C: Cluster> Worker<C> {
         }
     }
 
-    fn target(&self, name: &str) -> anyhow::Result<&TargetConfig> {
-        self.targets.get(name).ok_or_else(|| anyhow::anyhow!("target {name} is no longer configured"))
+    /// The targets of a release: those of its render, else the targets
+    /// file.
+    fn targets_of(&self, rec: &Record) -> Arc<TargetMap> {
+        match &rec.targets {
+            Some(ts) => Arc::new(target_map(ts.clone())),
+            None => self.targets.get(),
+        }
+    }
+
+    fn target(&self, rec: &Record, name: &str) -> anyhow::Result<TargetConfig> {
+        self.targets_of(rec).get(name).cloned().ok_or_else(|| anyhow::anyhow!("target {name} is no longer configured"))
     }
 
     fn timeout_of(&self, t: &TargetConfig) -> Duration {
@@ -355,6 +407,93 @@ impl<C: Cluster> Worker<C> {
         Duration::from_secs(t.stabilize_seconds.unwrap_or(self.stabilize.as_secs()))
     }
 
+    /// Ends a release that changed no image: each item gets the message.
+    async fn fail_before_change(&self, rec: &mut Record, msg: String) {
+        tracing::warn!(id = %rec.release.id, error = %msg, "release failed before any image change");
+        for it in &mut rec.release.items {
+            it.status = FAILED.into();
+            it.message = Some(format!("not applied: {msg}"));
+        }
+        rec.release.status = FAILED.into();
+        self.save(rec).await;
+    }
+
+    /// The plan of the render of a release (`render::plan`).
+    async fn plan(&self, rec: &Record, text: &str) -> anyhow::Result<Plan> {
+        let objs = render::parse(text)?;
+        let targets = self.targets_of(rec);
+        let mut images = HashMap::new();
+        for it in &rec.release.items {
+            if let Some(t) = targets.get(&it.target) {
+                images.insert((t.deployment.clone(), t.container.clone()), it.image.clone());
+            }
+        }
+        render::plan(&self.cluster, &objs, &images).await
+    }
+
+    /// Applies the new and changed steps of a plan in their order and
+    /// records each one. The Deployment of this controller is not here
+    /// (`own_step`). A step that stays the same is not applied: it gets
+    /// nothing new, and a forced apply of it removes the fields that the
+    /// render dropped (an atomic list such as the rules of a
+    /// NetworkPolicy). The guards of a Deployment skip it.
+    async fn apply(&self, rec: &mut Record, steps: &[render::Step]) -> Result<(), String> {
+        for s in steps.iter().filter(|s| s.action != Action::Same) {
+            if let Err(e) = self.cluster.apply_object(&s.body).await {
+                let done = rec.release.applied.clone().unwrap_or_default();
+                let before = if done.is_empty() { String::new() } else { format!("; the release applied before: {}", done.join(", ")) };
+                return Err(format!("apply {}: {e:#}{before}", s.obj));
+            }
+            rec.release.applied.get_or_insert_with(Vec::new).extend(s.lines());
+            self.save(rec).await;
+        }
+        Ok(())
+    }
+
+    /// The Deployment of this controller, when the plan changes it. Its new
+    /// pod template restarts this process, so it is applied only after the
+    /// other items: with the rollout of the controller itself, or after the
+    /// release succeeded.
+    fn own_step(&self, rec: &Record, plan: &mut Plan) -> Option<render::Step> {
+        let targets = self.targets_of(rec);
+        let me = targets.values().find(|t| t.controller)?;
+        let i = plan.steps.iter().position(|s| s.action == Action::Change && s.obj.kind == "Deployment"
+            && s.obj.namespace == me.namespace && s.obj.name == me.deployment)?;
+        Some(plan.steps.remove(i))
+    }
+
+    /// Applies the deferred Deployment of this controller with `image` in
+    /// its container, and records it.
+    async fn apply_own(&self, rec: &mut Record, step: &render::Step, t: &TargetConfig, image: &str) -> anyhow::Result<()> {
+        let mut body = step.body.clone();
+        for c in body.pointer_mut("/spec/template/spec/containers").and_then(Value::as_array_mut).into_iter().flatten() {
+            if c.get("name").and_then(Value::as_str) == Some(t.container.as_str()) {
+                c["image"] = Value::String(image.to_string());
+            }
+        }
+        self.cluster.apply_object(&body).await?;
+        rec.release.applied.get_or_insert_with(Vec::new).extend(step.lines());
+        self.save(rec).await;
+        Ok(())
+    }
+
+    /// Applies the deferred Deployment of this controller after a release
+    /// that succeeded, with the image that it runs. The new pod template
+    /// restarts this process; the record is at its end.
+    async fn apply_own_after(&self, rec: &mut Record, step: &render::Step) {
+        let targets = self.targets_of(rec);
+        let Some(t) = targets.values().find(|t| t.controller) else { return };
+        let res = match self.cluster.current_image(t).await {
+            Ok(image) => self.apply_own(rec, step, t, &image).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = res {
+            tracing::warn!(id = %rec.release.id, error = %format!("{e:#}"), "apply the Deployment of this controller");
+            rec.release.applied.get_or_insert_with(Vec::new).push(format!("not applied: {}: {e:#}", step.obj));
+            self.save(rec).await;
+        }
+    }
+
     pub async fn process(&self, id: &str) {
         let Some(mut rec) = self.store.get(id) else { return };
         if rec.release.status != PENDING {
@@ -362,11 +501,26 @@ impl<C: Cluster> Worker<C> {
         }
         tracing::info!(id, "release start");
         rec.release.status = ROLLING.into();
-        // Record previous images before any change.
+        // The render first: its plan changes nothing, and a missing Secret
+        // stops the release here.
+        let mut plan = None;
+        if let Some(text) = rec.manifests.clone() {
+            match self.plan(&rec, &text).await {
+                Ok(p) => {
+                    rec.release.not_rendered = Some(p.not_rendered.clone()).filter(|n| !n.is_empty());
+                    plan = Some(p);
+                }
+                Err(e) => return self.fail_before_change(&mut rec, format!("{e:#}")).await,
+            }
+        }
+        let targets = self.targets_of(&rec);
+        // Record previous images before any change. A Deployment that the
+        // render makes has none.
         for i in 0..rec.release.items.len() {
-            let res = match self.target(&rec.release.items[i].target) {
-                Ok(t) => self.cluster.current_image(t).await,
-                Err(e) => Err(e),
+            let res = match targets.get(&rec.release.items[i].target) {
+                Some(t) if plan.as_ref().is_some_and(|p| p.created_deployment(&t.namespace, &t.deployment)) => Ok(String::new()),
+                Some(t) => self.cluster.current_image(t).await,
+                None => Err(anyhow::anyhow!("target {} is no longer configured", rec.release.items[i].target)),
             };
             match res {
                 Ok(img) => rec.release.items[i].previous_image = img,
@@ -383,12 +537,23 @@ impl<C: Cluster> Worker<C> {
         }
         self.save(&mut rec).await;
 
+        // The rendered objects go before the images: a new Deployment, a
+        // new env, a new route rule, a new target. The release never
+        // deletes an object.
+        let mut own = None;
+        if let Some(mut p) = plan.filter(Plan::changes) {
+            own = self.own_step(&rec, &mut p);
+            if let Err(msg) = self.apply(&mut rec, &p.steps).await {
+                return self.fail_before_change(&mut rec, msg).await;
+            }
+        }
+
         // In the order of the items: preflight, apply, and wait for the
         // rollout. An item thus runs its preflight against the items before
         // it (a server before its clients). A preflight failure of the
         // first item changes nothing.
         // The item of the controller itself goes after all others passed.
-        let me = rec.release.items.iter().position(|it| self.targets.get(&it.target).is_some_and(|t| t.controller));
+        let me = rec.release.items.iter().position(|it| targets.get(&it.target).is_some_and(|t| t.controller));
         let mut failure = None;
         let mut not_applied = None;
         for i in 0..rec.release.items.len() {
@@ -398,17 +563,17 @@ impl<C: Cluster> Worker<C> {
             let item = rec.release.items[i].clone();
             rec.release.items[i].status = ROLLING.into();
             self.save(&mut rec).await;
-            let t = match self.target(&item.target) { Ok(t) => t, Err(e) => { failure = Some((i, format!("{e:#}"))); break } };
-            if let Err(e) = self.cluster.preflight(t, &item.image, &rec.release.id).await {
+            let t = match self.target(&rec, &item.target) { Ok(t) => t, Err(e) => { failure = Some((i, format!("{e:#}"))); break } };
+            if let Err(e) = self.cluster.preflight(&t, &item.image, &rec.release.id).await {
                 failure = Some((i, format!("preflight: {e:#}")));
                 not_applied = Some(i);
                 break;
             }
-            if let Err(e) = self.cluster.set_image(t, &item.image, &rec.release.id, &item.previous_image).await {
+            if let Err(e) = self.cluster.set_image(&t, &item.image, &rec.release.id, &item.previous_image).await {
                 failure = Some((i, format!("apply image: {e:#}")));
                 break;
             }
-            if let Err(e) = self.cluster.wait_rollout(t, self.timeout_of(t)).await {
+            if let Err(e) = self.cluster.wait_rollout(&t, self.timeout_of(&t)).await {
                 failure = Some((i, format!("rollout: {e:#}")));
                 break;
             }
@@ -422,9 +587,10 @@ impl<C: Cluster> Worker<C> {
             self.save(&mut rec).await;
             let checks = others.iter().map(|&i| {
                 let item = &rec.release.items[i];
+                let rec = &rec;
                 async move {
-                    let t = self.target(&item.target)?;
-                    self.cluster.verify(t, self.stabilize_of(t)).await
+                    let t = self.target(rec, &item.target)?;
+                    self.cluster.verify(&t, self.stabilize_of(&t)).await
                 }
             });
             let results = futures::future::join_all(checks).await;
@@ -432,8 +598,13 @@ impl<C: Cluster> Worker<C> {
         }
         match failure {
             None => match me {
-                Some(i) => self.roll_self(&mut rec, i).await,
-                None => self.succeed(&mut rec).await,
+                Some(i) => self.roll_self(&mut rec, i, own).await,
+                None => {
+                    self.succeed(&mut rec).await;
+                    if let Some(step) = own {
+                        self.apply_own_after(&mut rec, &step).await;
+                    }
+                }
             },
             Some((i, msg)) => {
                 tracing::warn!(id, target = %rec.release.items[i].target, error = %msg, "release item failed");
@@ -469,7 +640,9 @@ impl<C: Cluster> Worker<C> {
     /// Rolls out item `i`, the controller itself, after all other items
     /// passed. The rollout replaces this process: the record tells the new
     /// process to finish the release (`finish_self`).
-    async fn roll_self(&self, rec: &mut Record, i: usize) {
+    /// `own` is the rendered Deployment of this controller, when the
+    /// render changes it: it goes with the new image.
+    async fn roll_self(&self, rec: &mut Record, i: usize, own: Option<render::Step>) {
         let item = rec.release.items[i].clone();
         for (j, it) in rec.release.items.iter_mut().enumerate() {
             if j != i {
@@ -479,13 +652,17 @@ impl<C: Cluster> Worker<C> {
         rec.release.status = ROLLING.into();
         rec.release.items[i].status = ROLLING.into();
         self.save(rec).await;
-        let t = match self.target(&item.target) {
-            Ok(t) => t.clone(),
+        let t = match self.target(rec, &item.target) {
+            Ok(t) => t,
             Err(e) => return self.fail_unapplied(rec, i, format!("{e:#}")).await,
         };
         if item.image == item.previous_image {
             // Nothing changes, and no new process comes.
-            return self.succeed(rec).await;
+            self.succeed(rec).await;
+            if let Some(step) = own {
+                self.apply_own_after(rec, &step).await;
+            }
+            return;
         }
         if let Err(e) = self.cluster.preflight(&t, &item.image, &rec.release.id).await {
             return self.fail_unapplied(rec, i, format!("preflight: {e:#}")).await;
@@ -501,7 +678,13 @@ impl<C: Cluster> Worker<C> {
         rec.release.items[i].status = ROLLING_ITSELF.into();
         rec.release.items[i].message = Some(ROLLING_ITSELF_NOTE.into());
         self.save(rec).await;
-        if let Err(e) = self.cluster.set_image(&t, &item.image, &rec.release.id, &item.previous_image).await {
+        // The new pod template and the new image make one revision. The
+        // guard restores only the image.
+        let applied = match &own {
+            Some(step) => self.apply_own(rec, step, &t, &item.image).await,
+            None => Ok(()),
+        };
+        if let Err(e) = applied.and(self.cluster.set_image(&t, &item.image, &rec.release.id, &item.previous_image).await) {
             if let Err(e) = self.cluster.end_guard(&t).await {
                 tracing::warn!(error = %e, "remove the guard");
             }
@@ -539,8 +722,8 @@ impl<C: Cluster> Worker<C> {
     /// not get ready: the release failed.
     pub async fn finish_self(&self, rec: &mut Record, i: usize) {
         let item = rec.release.items[i].clone();
-        let t = match self.target(&item.target) {
-            Ok(t) => t.clone(),
+        let t = match self.target(rec, &item.target) {
+            Ok(t) => t,
             Err(e) => return self.fail_self(rec, i, format!("{e:#}")).await,
         };
         // The API server can be away for some seconds: try again until the
@@ -636,6 +819,13 @@ impl<C: Cluster> Worker<C> {
         for i in 0..rec.release.items.len() {
             let item = rec.release.items[i].clone();
             if item.previous_image.is_empty() {
+                // The render of the release made this Deployment, with this
+                // image. A release does not delete objects: it stays.
+                if item.status != FAILED && skip != Some(i) {
+                    let it = &mut rec.release.items[i];
+                    it.status = ROLLED_BACK.into();
+                    it.message = Some(format!("not restored: the release created this Deployment, and a release does not delete objects; after: {cause}"));
+                }
                 continue;
             }
             // Items are applied in order: an item that the release did not
@@ -650,9 +840,9 @@ impl<C: Cluster> Worker<C> {
                 continue;
             }
             let res = async {
-                let t = self.target(&item.target)?;
-                self.cluster.set_image(t, &item.previous_image, &rec.release.id, &item.previous_image).await?;
-                self.cluster.wait_rollout(t, self.timeout_of(t)).await
+                let t = self.target(rec, &item.target)?;
+                self.cluster.set_image(&t, &item.previous_image, &rec.release.id, &item.previous_image).await?;
+                self.cluster.wait_rollout(&t, self.timeout_of(&t)).await
             }.await;
             let it = &mut rec.release.items[i];
             match res {

@@ -1,6 +1,8 @@
 //! Process settings and the targets file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -83,6 +85,55 @@ pub fn load_targets(path: &Path) -> anyhow::Result<Vec<TargetConfig>> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("targets file {}: {e}", path.display()))?;
     parse_targets(&text)
+}
+
+/// Targets by name.
+pub type TargetMap = HashMap<String, TargetConfig>;
+
+pub fn target_map(ts: Vec<TargetConfig>) -> TargetMap {
+    ts.into_iter().map(|t| (t.name.clone(), t)).collect()
+}
+
+/// The targets of the targets file. The file is a mount of the ConfigMap
+/// release-targets, and a release can change that ConfigMap. Each read
+/// reads the file again, so a new target needs no restart. A file that
+/// cannot be read or parsed keeps the targets of the last good read.
+pub struct Targets {
+    path: Option<PathBuf>,
+    state: RwLock<(String, Arc<TargetMap>)>,
+}
+
+impl Targets {
+    /// Targets that do not change (tests).
+    pub fn fixed(ts: Vec<TargetConfig>) -> Self {
+        Targets { path: None, state: RwLock::new((String::new(), Arc::new(target_map(ts)))) }
+    }
+
+    /// Reads the file; it must be good at start.
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("targets file {}: {e}", path.display()))?;
+        let map = target_map(parse_targets(&text)?);
+        Ok(Targets { path: Some(path.to_path_buf()), state: RwLock::new((text, Arc::new(map))) })
+    }
+
+    /// The targets now.
+    pub fn get(&self) -> Arc<TargetMap> {
+        if let Some(path) = &self.path {
+            match std::fs::read_to_string(path) {
+                Ok(text) if text != self.state.read().unwrap().0 => match parse_targets(&text) {
+                    Ok(ts) => {
+                        tracing::info!(file = %path.display(), targets = ts.len(), "targets file changed");
+                        *self.state.write().unwrap() = (text, Arc::new(target_map(ts)));
+                    }
+                    Err(e) => tracing::warn!(file = %path.display(), error = %format!("{e:#}"), "targets file changed and is not valid; the old targets stay"),
+                },
+                Ok(_) => {}
+                Err(e) => tracing::warn!(file = %path.display(), error = %e, "read the targets file; the old targets stay"),
+            }
+        }
+        self.state.read().unwrap().1.clone()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -202,6 +253,29 @@ mod tests {
         assert_eq!(parse_targets(both).unwrap_err().to_string(), "only one target can be the controller");
         let one = parse_targets(r#"[{"name":"release","namespace":"n","deployment":"release","container":"release","controller":true}]"#).unwrap();
         assert!(one[0].controller);
+    }
+
+    /// A change of the file (a new ConfigMap) is read at the next use, with
+    /// no restart. A broken file keeps the targets of the last good read.
+    #[test]
+    fn the_targets_file_is_read_again_when_it_changes() {
+        let dir = std::env::temp_dir().join(format!("magi-release-targets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("targets.json");
+        let one = r#"[{"name":"magi","namespace":"n","deployment":"magi","container":"magi"}]"#;
+        std::fs::write(&path, one).unwrap();
+        let t = Targets::load(&path).unwrap();
+        assert_eq!(t.get().keys().collect::<Vec<_>>(), ["magi"]);
+        let two = r#"[{"name":"magi","namespace":"n","deployment":"magi","container":"magi"},{"name":"credentials","namespace":"n","deployment":"credentials","container":"credentials"}]"#;
+        std::fs::write(&path, two).unwrap();
+        let mut names: Vec<_> = t.get().keys().cloned().collect();
+        names.sort();
+        assert_eq!(names, ["credentials", "magi"]);
+        std::fs::write(&path, "[{").unwrap();
+        assert_eq!(t.get().len(), 2);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(t.get().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
