@@ -497,6 +497,68 @@ func TestIdentityLoginWithoutTheSwitch(t *testing.T) {
 	}
 }
 
+// On a machine with a display and no SSH_CONNECTION, magi login opens the
+// URL in a browser. With --remote, before or after USER@DOMAIN, it opens
+// no browser and does the rest of the login: it prints the URL, waits, and
+// reads the code. This is so with both sign-ins of the server.
+func TestLoginRemoteOpensNoBrowser(t *testing.T) {
+	url := map[string]string{"linkchain": "https://linkchain.example.local/login/start?t=start-1", "": "https://magi.example.local/login/start?t=1"}
+	for _, tc := range []struct {
+		signIn string
+		args   []string
+		open   bool   // the login opens the URL in a browser
+		hint   string // the identity that the login got
+	}{
+		{"linkchain", nil, true, ""},
+		{"linkchain", []string{"--remote"}, false, ""},
+		{"linkchain", []string{"--remote", "ada@example.local"}, false, "ada@example.local"},
+		{"linkchain", []string{"ada@example.local", "--remote"}, false, "ada@example.local"},
+		{"", []string{"ada@example.local"}, true, "ada@example.local"},
+		{"", []string{"--remote", "ada@example.local"}, false, "ada@example.local"},
+		{"", []string{"ada@example.local", "--remote"}, false, "ada@example.local"},
+	} {
+		t.Run(tc.signIn+" "+strings.Join(tc.args, " "), func(t *testing.T) {
+			magiURL, _, lc, id, _ := loginServers(t, tc.signIn)
+			loginEnv(t, "code-1\n")
+			// Not headless: a desktop session.
+			t.Setenv("SSH_CONNECTION", "")
+			t.Setenv("DISPLAY", ":0")
+			if headless() {
+				t.Fatal("headless with a display and no SSH_CONNECTION")
+			}
+			var opened []string
+			saved := openBrowser
+			openBrowser = func(u string) error { opened = append(opened, u); return nil }
+			t.Cleanup(func() { openBrowser = saved })
+
+			c, err := newCLI(profile{Server: magiURL}, "login")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := capture(t, func() error { return c.run("login", tc.args) })
+			if !strings.Contains(out, "\n  "+url[tc.signIn]+"\n") || !strings.Contains(out, "Signed in as user:ada@example.local.") {
+				t.Fatalf("login output:\n%s", out)
+			}
+			if !tc.open && len(opened) != 0 {
+				t.Fatalf("the login opened a browser: %v", opened)
+			}
+			if tc.open && (len(opened) != 1 || opened[0] != url[tc.signIn]) {
+				t.Fatalf("browser opened %v, want %s", opened, url[tc.signIn])
+			}
+			if p, _ := readProfile(t); p.Token == "" {
+				t.Fatalf("profile %+v", p)
+			}
+			if tc.signIn == "linkchain" {
+				if len(lc.begins) != 1 || deref(lc.begins[0].IdentityHint) != tc.hint || len(id.begins) != 0 {
+					t.Fatalf("linkchain begins %+v, identity begins %d", lc.begins, len(id.begins))
+				}
+			} else if len(id.begins) != 1 || id.begins[0].Identity != tc.hint || len(lc.begins) != 0 {
+				t.Fatalf("identity begins %+v, linkchain begins %d", id.begins, len(lc.begins))
+			}
+		})
+	}
+}
+
 // The server went back to the identity sign-in after a linkchain sign-in
 // whose session ended. magi login forgets the credential, and the next run
 // uses the identity token with no exchange at linkchain.

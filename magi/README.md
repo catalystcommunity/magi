@@ -1879,6 +1879,15 @@ one-time code. Paste it into the terminal, and the client gets its token.
 The client does not listen on a local address, so the browser does not have
 to be on the same machine.
 
+The program does not open a browser when `SSH_CONNECTION` is set. On
+Linux, it also does not open a browser when `DISPLAY` and
+`WAYLAND_DISPLAY` are not set. On a remote machine with a display (for
+example tmux or a remote desktop), this check can find a display that you
+do not see. Then use `magi login --remote`. The flag can come before or
+after `USER@DOMAIN`. With `--remote`, the program does not open a browser.
+It prints the URL and waits for the code, as before. Open the URL on your
+own device.
+
 `login` reads the sign-in of the server from its page (see "Sign-in").
 With linkchain, `login` signs in at linkchain with the client `magi`. The
 identity argument is optional: linkchain asks for it. linkchain seals the

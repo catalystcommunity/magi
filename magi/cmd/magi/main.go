@@ -32,10 +32,12 @@ import (
 
 var usage = `usage: magi [--server URL] <command> [args]
 
-  login USER@DOMAIN          sign in with LinkKeys in a browser on any
+  login [--remote] [USER@DOMAIN]
+                             sign in with LinkKeys in a browser on any
                              device, then paste the code it shows (with
                              the linkchain sign-in of the server, USER@DOMAIN
                              is optional: linkchain asks for it)
+                             --remote: do not open a browser on this machine
   whoami                     show the signed-in identity
   chat [-persona P]          talk interactively (text). There are no chats:
                              each person has one stream with each persona
@@ -346,6 +348,22 @@ type cli struct {
 
 func ptr[T any](v T) *T { return &v }
 
+// parseAnywhere parses the flags of fs in args, before, between, and after
+// the arguments, and gives the arguments.
+func parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		rest = fs.Args()
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		pos, rest = append(pos, rest[0]), rest[1:]
+	}
+}
+
 // runnerHello is the interval that runners say hello. The CLI does not
 // import compose, so it repeats the value.
 const runnerHello = 15 * time.Second
@@ -375,17 +393,24 @@ func (c *cli) run(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	switch cmd {
 	case "login":
+		// --remote is for a machine whose display the person does not see
+		// (tmux, a remote desktop), where headless finds a display.
+		remote := fs.Bool("remote", false, "do not open a browser on this machine")
+		pos, err := parseAnywhere(fs, args)
+		if err != nil {
+			return err
+		}
 		kind, linkchainURL, err := c.serverSignIn()
 		if err != nil {
 			return err
 		}
-		if kind == "linkchain" && len(args) <= 1 {
-			return c.linkchainLogin(linkchainURL, strings.Join(args, ""))
+		if kind == "linkchain" && len(pos) <= 1 {
+			return c.linkchainLogin(linkchainURL, strings.Join(pos, ""), *remote)
 		}
-		if len(args) != 1 {
+		if len(pos) != 1 {
 			return errors.New("login USER@DOMAIN")
 		}
-		return c.login(args[0])
+		return c.login(pos[0], *remote)
 	case "whoami":
 		w, err := c.id.WhoAmI(c.ctx, identityapi.WhoAmIRequest{})
 		if err != nil {
@@ -1257,14 +1282,15 @@ func trunc(s string, n int) string {
 }
 
 // login signs in with a browser on any machine. The browser shows a code
-// after the sign in, and the person pastes it here.
-func (c *cli) login(identity string) error {
+// after the sign in, and the person pastes it here. remote (--remote) opens
+// no browser on this machine.
+func (c *cli) login(identity string, remote bool) error {
 	b, err := c.id.BeginLogin(c.ctx, identityapi.BeginLoginRequest{Identity: identity, Client: ptr("cli")})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Open this URL in a browser on any device and sign in:\n\n  %s\n\n", b.Url)
-	if !headless() {
+	if !remote && !headless() {
 		openBrowser(b.Url)
 	}
 	// Poll without the code to learn when the browser part ends or fails.
@@ -1311,7 +1337,7 @@ func (c *cli) login(identity string) error {
 // linkchainLogin is login through linkchain (MAGI_SIGNIN=linkchain on the
 // server): the same steps at linkchain, for the audience magi. The
 // profile keeps the credential, and each run exchanges it for a token.
-func (c *cli) linkchainLogin(linkchainURL, identity string) error {
+func (c *cli) linkchainLogin(linkchainURL, identity string, remote bool) error {
 	lc := linkchainapi.NewTokenClient(rpc.NewClient(linkchainURL, nil))
 	// linkchain seals the credential to a one-time key of this login, so a
 	// copy of the poll-login reply (a proxy, a log) does not give the
@@ -1331,7 +1357,7 @@ func (c *cli) linkchainLogin(linkchainURL, identity string) error {
 		return err
 	}
 	fmt.Printf("Open this URL in a browser on any device and sign in:\n\n  %s\n\n", b.Url)
-	if !headless() {
+	if !remote && !headless() {
 		openBrowser(b.Url)
 	}
 	// Poll without the code to learn when the browser part ends or fails.
@@ -1412,7 +1438,9 @@ func headless() bool {
 	return runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
-func openBrowser(u string) error {
+// openBrowser is a variable so that the tests can see the calls and open
+// no browser.
+var openBrowser = func(u string) error {
 	switch runtime.GOOS {
 	case "darwin":
 		return exec.Command("open", u).Start()

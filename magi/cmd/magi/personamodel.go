@@ -25,16 +25,9 @@ func (c *cli) personaModel(args []string) error {
 	thinking := fs.String("thinking", "", "low, medium, or high; absent: the default of the model")
 	all := fs.Bool("all", false, "the choice for all users of the persona (an admin)")
 	remove := fs.Bool("clear", false, "remove the choice")
-	var pos []string
-	for rest := args; ; {
-		if err := fs.Parse(rest); err != nil {
-			return fmt.Errorf("%v\nusage: %s", err, personaModelUsage)
-		}
-		rest = fs.Args()
-		if len(rest) == 0 {
-			break
-		}
-		pos, rest = append(pos, rest[0]), rest[1:]
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
+		return fmt.Errorf("%v\nusage: %s", err, personaModelUsage)
 	}
 	if len(pos) < 1 || len(pos) > 2 {
 		return errors.New(personaModelUsage)
@@ -44,7 +37,6 @@ func (c *cli) personaModel(args []string) error {
 		persona = "persona:" + persona
 	}
 	var info magiapi.PersonaModelInfo
-	var err error
 	switch {
 	case *remove && len(pos) == 2:
 		return errors.New("-clear takes no MODEL")
