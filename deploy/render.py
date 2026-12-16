@@ -517,7 +517,9 @@ def render(img, v):
     if v.get("WATCHES") == "true":
         watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *model_keys, *svc_token, *persona, {"name": "MAGI_MODELS_URL", "value": urls["models"]}, *egress_env, *detector_env, *search_env, *watch_env,
+        *model, *model_keys, *svc_token, *persona, *egress_env, *detector_env, *search_env, *watch_env,
+        # MAGI_MODELS_URL is in this loop: a name that comes twice fails
+        # the server-side apply of the release.
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
         {"name": "MAGI_ENV_IMAGE", "value": v["ENV_IMAGE"]},
         # RUNNER: the default runner for code changes (RunnerService).

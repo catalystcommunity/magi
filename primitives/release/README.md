@@ -43,8 +43,9 @@ issuer, the key ID, the Ed25519 signature, and the expiry.
 1. Validate the targets and images. Reject an unknown or repeated target.
    With `manifests`, also reject a render that is not valid.
 2. In the queue, run one release at a time.
-3. With `manifests`: make the plan of the render. It changes nothing. A
-   missing Secret or a refusal of a guard stops the release here (see
+3. With `manifests`: make the plan of the render. It changes nothing. An
+   entry twice in a pod, a missing Secret, or a refusal of a guard stops
+   the release here (see
    [Render](#render) and [Guards](#guards)).
 4. Read and record the current image of each item (`previous_image`). A
    Deployment that the render makes has no previous image.
@@ -101,7 +102,17 @@ run_2VIh had a new Deployment, a new Service, a new route rule, a new env
 of `magi`, and a new target: a person applied them by hand. Now the
 release applies them.
 
-1. The plan checks each Secret that a rendered Deployment needs: the
+1. The plan first checks each rendered pod for an entry twice: a volume
+   name, and in each container and initContainer an env name, a
+   volumeMount `mountPath`, or a port name. Server-side apply refuses such
+   a list. kubectl client-side apply merged it silently, so a manual
+   render did not show it (rel_0I5z3TAr5Vog3TXZ). The release fails before
+   any change. The message names the object, the container, and the key:
+   `not applied: the render has an entry twice, and server-side apply
+   refuses it: Deployment/magi container magi: env MAGI_MODELS_URL comes
+   twice. Nothing was changed. Remove the duplicate from deploy/render.py,
+   then release again`.
+2. The plan checks each Secret that a rendered Deployment needs: the
    Secret volumes, the env values from a Secret, `envFrom`, and the pull
    secrets. A reference with `optional: true` does not count. The
    controller reads only the metadata of a Secret. When a Secret does not
@@ -112,24 +123,24 @@ release applies them.
    Secret (deploy/README.md tells the keys of each Secret), then release
    again`. A read of a Secret that fails is not a missing Secret: the
    release fails before any change with the cause.
-2. The plan reads the live object of each rendered object. Each container
+3. The plan reads the live object of each rendered object. Each container
    of an existing Deployment keeps its live image. A new Deployment or a
    new container gets the image of the release item of its target. A new
    container with no item fails the release before any change.
-3. An object is new when it does not exist. It is changed when one field
+4. An object is new when it does not exist. It is changed when one field
    of the rendered object is not in the live object with the same value.
    Defaults and the status of the live object do not count.
-4. The controller applies each new or changed object with server-side
+5. The controller applies each new or changed object with server-side
    apply, field manager `magi-release`, and `force`. It does not apply an
    object that stays the same: a forced apply removes the fields that the
    render dropped. The objects of a manual render belong to the field manager of
    kubectl: the release takes over the fields of the render. The fields of
    other managers stay.
-5. The Deployment of this controller is the exception: a new pod template
+6. The Deployment of this controller is the exception: a new pod template
    restarts this process. The controller applies it last: with its own
    new image ("Release of the controller itself"), or after the release
    succeeded, with the image that runs.
-6. `applied` in the release has each object that the release created or
+7. `applied` in the release has each object that the release created or
    changed, for example `created Deployment/credentials`, and each rule
    that it added to an HTTPRoute, for example `HTTPRoute/magi: added the
    rule /rpc/CredentialsService/ (Service credentials)`.
