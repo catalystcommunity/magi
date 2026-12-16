@@ -1810,6 +1810,13 @@ model.
 
 ## Command-line client
 
+To build the CLI, run `./tools.sh build-cli` in the repository root. The
+command writes the binary to `bin/magi` and prints its path. Git ignores
+`bin/`. To use the CLI from all directories, put a symlink to `bin/magi`
+in a directory on your PATH. For example, run
+`ln -s "$PWD/bin/magi" ~/.local/bin/magi`. After each new build, the
+symlink points to the new binary.
+
 ```sh
 go build -o magi ./cmd/magi
 magi --server https://magi.example.local login you@example.local
