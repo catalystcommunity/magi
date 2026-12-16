@@ -472,11 +472,12 @@ func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 	return sys
 }
 
-// AsService makes calls with Magi's own service credential. It asks the
-// Source for the token at each call, so a renewed token is used without a
-// restart.
+// AsService makes calls with Magi's own service credential. Each request
+// with the context asks the Source for the token, and not only the call of
+// AsService: a step keeps its context for up to an hour (heartbeats, the
+// check command, Complete), and a linkchain token can expire in that time.
 func (s *System) AsService(ctx context.Context) context.Context {
-	return rpc.WithToken(ctx, s.serviceToken(ctx))
+	return rpc.WithTokenFunc(ctx, s.serviceToken)
 }
 
 // serviceToken gives the current service token. A failure gives "" and a
