@@ -13,6 +13,7 @@ import (
 	"log"
 	"log/slog"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -177,6 +178,137 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 	}
 }
 
+// orderArtifacts records the reads of the builds and the image pushes of
+// the release step in one log, in order: "stat <service>", "get
+// <service>", and "push <repository>".
+type orderArtifacts struct {
+	*fakeArtifacts
+	lmu     sync.Mutex
+	service map[string]string // digest -> service
+	log     []string
+}
+
+func (f *orderArtifacts) record(e string) {
+	f.lmu.Lock()
+	defer f.lmu.Unlock()
+	f.log = append(f.log, e)
+}
+
+func (f *orderArtifacts) Stat(ctx context.Context, r artifactsapi.StatRequest) (artifactsapi.Artifact, error) {
+	f.record("stat " + f.service[r.Digest])
+	return f.fakeArtifacts.Stat(ctx, r)
+}
+
+func (f *orderArtifacts) Get(ctx context.Context, r artifactsapi.GetRequest) (artifactsapi.GetResponse, error) {
+	f.record("get " + f.service[r.Digest])
+	return f.fakeArtifacts.Get(ctx, r)
+}
+
+// The release of a change of lib/ (run_tr3Y) rolls out each Go service.
+// The step checks each build first and reads no body then: execution, the
+// only build with a check of its bytes, is pushed first and checked before
+// that push. Then it reads one build at a time and pushes its image before
+// it reads the next build, and it reads magi-server last. Each build is
+// read once. A change that also has a build of the release controller
+// against the C library of the host stops in the first pass: the step read
+// only that build, and it pushed nothing.
+func TestReleaseOfALibChangeReadsOneBuildAtATime(t *testing.T) {
+	fa := &orderArtifacts{fakeArtifacts: &fakeArtifacts{body: map[string][]byte{}}, service: map[string]string{}}
+	regH := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The record goes before the answer: the step reads the next build
+		// only after the answer.
+		if repo, _, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v2/"), "/manifests/"); ok && r.Method == http.MethodPut {
+			fa.record("push " + repo)
+		}
+		regH.ServeHTTP(w, r)
+	}))
+	defer reg.Close()
+	host := strings.TrimPrefix(reg.URL, "http://")
+	base, _ := random.Image(64, 1)
+	baseRef, _ := name.NewTag(host+"/base:1", name.Insecure)
+	if err := remote.Write(baseRef, base); err != nil {
+		t.Fatal(err)
+	}
+	pushTree(t, host+"/magi/source:1", map[string]string{sourceBinary: "old source"})
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	rel := &servicesRelease{targets: append([]string{"magi", controllerService}, autoServices...),
+		running: map[string]string{sourceService: "pull.example.local/magi/source:1"}}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
+	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	defer h.Close()
+	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
+	ctx := sys.AsService(context.Background())
+	put := func(n string, body []byte) string {
+		a, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: body, Labels: approvedBuild("r")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fa.service[a.Digest] = n
+		return a.Digest
+	}
+	vars := map[string]string{"runner": "r", "gate": "task", "build.binary": put("magi", []byte("magi-server")),
+		"build.services": "all services,release"}
+	for _, n := range autoServices {
+		body := []byte("build of " + n)
+		if n == executionService {
+			body = executionArchive(t, map[string]string{executionBinary: "new execution",
+				executionEnvd + "envd-linux-amd64": "envd for amd64", executionEnvd + "envd-linux-arm64": "envd for arm64"})
+		}
+		vars["build.service."+n] = put(n, body)
+	}
+
+	bad := maps.Clone(vars)
+	bad["patch.files"] = `[{"path":"lib/authn/verify.go"},{"path":"primitives/release/src/controller.rs"}]`
+	bad["build.service."+controllerService] = put(controllerService, tinyELF(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2", "libc.so.6"))
+	fa.log = nil
+	res, err := sys.release(ctx, workflowapi.Assignment{Run: "run_tr3Y", Step: "release", Vars: bad}, func(string) {})
+	if err != nil || res.Outcome != "build-failed" || rel.created != nil ||
+		!strings.Contains(res.Outputs["release.output"], "the build of the release controller is not a static linux/amd64 binary") {
+		t.Fatalf("a dynamic build of the release controller: %+v, %v, %+v", res, err, rel.created)
+	}
+	want := []string{"stat magi"}
+	for _, n := range []string{"artifacts", "conversation", "credentials", "execution", "identity", "knowledge", "models", controllerService} {
+		want = append(want, "stat "+n)
+	}
+	want = append(want, "get "+controllerService)
+	if !slices.Equal(fa.log, want) {
+		t.Fatalf("a refused release:\n got %q\nwant %q", fa.log, want)
+	}
+
+	vars["patch.files"] = `[{"path":"lib/authn/verify.go"}]`
+	fa.log = nil
+	res, err = sys.release(ctx, workflowapi.Assignment{Run: "run_tr3Y", Step: "release", Vars: vars}, func(string) {})
+	if err != nil || res.Outcome != "done" || res.Outputs["release.undeployed"] != "" {
+		t.Fatalf("release: %+v, %v", res, err)
+	}
+	want = []string{"stat magi"}
+	for _, n := range autoServices {
+		want = append(want, "stat "+n)
+	}
+	for _, n := range append([]string{executionService}, slices.DeleteFunc(slices.Clone(autoServices), func(n string) bool { return n == executionService })...) {
+		want = append(want, "get "+n, "push magi/"+n)
+	}
+	want = append(want, "get magi", "push magi/magi")
+	if !slices.Equal(fa.log, want) {
+		t.Fatalf("the reads and pushes:\n got %q\nwant %q", fa.log, want)
+	}
+	// The release lists the images in the order of the services, Magi last.
+	var targets []string
+	for _, im := range rel.created.Images {
+		targets = append(targets, im.Target)
+	}
+	if !slices.Equal(targets, append(slices.Clone(autoServices), "magi")) {
+		t.Fatalf("the targets of the release: %v", targets)
+	}
+}
+
 // A change of lib/ needs each Go service in the release, execution and
 // source too. After a release with all of them, nothing is left for the
 // person. The egress proxy does not use lib/: a change of lib/ does not
@@ -310,7 +442,15 @@ func TestServiceBuildScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := executionFiles(archive)
+	var files []layerFile
+	err = executionFiles(archive, func(p string, mode, size int64, body io.Reader) error {
+		b, err := io.ReadAll(body)
+		if err == nil && int64(len(b)) != size {
+			t.Errorf("%s: size %d, %d bytes", p, size, len(b))
+		}
+		files = append(files, layerFile{path: p, mode: mode, body: b})
+		return err
+	})
 	if err != nil {
 		t.Fatalf("the build of execution %v", err)
 	}
