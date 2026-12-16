@@ -3,6 +3,8 @@ package tokens_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -154,6 +156,94 @@ func TestServiceCredentialDoesNotRenew(t *testing.T) {
 	}
 	if lc.Renewals() != 0 || read(t, path) != cred {
 		t.Fatal("a service credential was renewed")
+	}
+}
+
+// claims decodes the claims part of a token.
+func claims(t *testing.T, tok string) map[string]any {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("token %q has %d parts, want 3", tok, len(parts))
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A machine moves to linkchain with a copy of its magi1 token file as the
+// credential file. The first Token renews the magi1 token at linkchain (the
+// legacy renewal), writes the new credential to the file, and gives a token
+// of the audience magi, although 2/3 of the magi1 life has not passed. The
+// token file stays as it was, for a rollback.
+func TestMagi1TokenConverts(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	c := &clock{t: t0}
+	lc := tokenstest.Start(t, "runner:r1", true)
+	lc.Now = c.Now
+	magi1 := lc.Magi1(t0.Add(-time.Hour), t0.Add(30*day-time.Hour))
+	dir := t.TempDir()
+	tokenFile, credFile := filepath.Join(dir, "token"), filepath.Join(dir, "credential")
+	for _, p := range []string{tokenFile, credFile} {
+		if err := os.WriteFile(p, []byte(magi1+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, err := tokens.Load(tokens.Config{LinkchainURL: lc.URL, CredentialFile: credFile, TokenFile: tokenFile,
+		Options: []tokensource.Option{tokensource.WithClock(c.Now)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, ok := src.(*tokens.Linkchain)
+	if !ok {
+		t.Fatalf("Load gave %T, want the linkchain form", src)
+	}
+	ctx := context.Background()
+	tok, err := src.Token(ctx)
+	if err != nil {
+		t.Fatalf("Token with a magi1 token in the credential file: %v", err)
+	}
+	if n, m := lc.LegacyRenewals(), lc.Renewals(); n != 1 || m != 0 {
+		t.Fatalf("%d legacy renewals and %d renewals, want 1 and 0", n, m)
+	}
+	if got := lc.Issued(); len(got) != 1 || got[0] != tok {
+		t.Fatalf("Token gave %q, linkchain issued %q", tok, got)
+	}
+	if cl := claims(t, tok); cl["aud"] != tokens.Audience || cl["sub"] != "runner:r1" {
+		t.Fatalf("token claims %v, want the audience magi and the subject runner:r1", cl)
+	}
+	cred := read(t, credFile)
+	if strings.HasPrefix(cred, "magi1.") {
+		t.Fatalf("the credential file has %q, want the new linkchain credential", cred)
+	}
+	cl := claims(t, cred)
+	if cl["aud"] != tokensource.Audience || cl["sub"] != "runner:r1" ||
+		cl["iat"] != float64(t0.Unix()) || cl["exp"] != float64(t0.Add(30*day).Unix()) {
+		t.Fatalf("credential claims %v, want a linkchain credential of runner:r1 from now for 30 days", cl)
+	}
+	if st, err := os.Stat(credFile); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("credential file mode: %v, %v; want 600", st.Mode().Perm(), err)
+	}
+	if got := read(t, tokenFile); got != magi1 {
+		t.Fatalf("the token file has %q, want the magi1 token", got)
+	}
+	// Then the normal rules apply: the new credential is not due, and the
+	// token of the audience magi is kept.
+	c.Set(t0.Add(time.Minute))
+	if got, err := l.Credential(ctx); err != nil || got != cred {
+		t.Fatalf("Credential after the legacy renewal: %v", err)
+	}
+	if got, err := src.Token(ctx); err != nil || got != tok {
+		t.Fatalf("Token after the legacy renewal: %q, %v; want the kept token", got, err)
+	}
+	if n, m := lc.LegacyRenewals(), lc.Renewals(); n != 1 || m != 0 {
+		t.Fatalf("%d legacy renewals and %d renewals, want still 1 and 0", n, m)
 	}
 }
 

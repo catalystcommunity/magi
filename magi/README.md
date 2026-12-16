@@ -459,6 +459,21 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     scope `magi:publish` there for release builds and publish steps.
   - With the two values, the runner does not read `token_file`. One of
     the two values alone is an error, and the runner does not start.
+  - To move a runner that has a magi1 token to linkchain, do these
+    steps:
+    1. Copy the token file of the runner to the credential file. Give
+       the copy mode 600:
+       `install -m 600 runner.token runner.credential`.
+    2. Add `linkchain_url` and `credential_file` to the runner
+       configuration. Keep `token_file` as it is.
+    3. Restart the runner. At the first start, the runner sends the
+       magi1 token to linkchain (the legacy renewal) and writes the
+       linkchain credential to the credential file. linkchain must know
+       `runner:<name>` from the import of Magi.
+    4. To roll back, remove `linkchain_url` and `credential_file`. The
+       runner then uses `token_file` again.
+    5. Remove `token_file` from the configuration only when the move is
+       done.
   - The apprentice still reads a token file. The runner writes its
     current token to `<state_dir>/magi-token` before each apprentice
     starts (`primitives/apprentice/README.md`, "Known follow-up").

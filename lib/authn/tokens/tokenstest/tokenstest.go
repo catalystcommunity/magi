@@ -2,7 +2,9 @@
 // get their tokens through lib/authn/tokens. It answers the operation
 // TokenService/exchange of linkchain with the generated codec of the
 // linkchain contract, as tokensource calls it. It does not sign the
-// tokens: tokensource does not check a signature, linkchain does.
+// tokens: tokensource does not check a signature, linkchain does. It also
+// answers the legacy renewal of a magi1 token of a machine (Magi1): an
+// exchange of the magi1 token for a credential.
 package tokenstest
 
 import (
@@ -43,14 +45,16 @@ type Linkchain struct {
 
 	mu       sync.Mutex
 	valid    map[string]bool // the credentials that linkchain accepts
+	magi1    map[string]bool // the magi1 tokens that the legacy renewal accepts
 	issued   []string        // the audience tokens, in their order
 	renewals int
+	legacy   int // the legacy renewals
 }
 
 // Start starts a fake linkchain for subject. It stops at the end of t.
 func Start(t testing.TB, subject string, renews bool) *Linkchain {
 	t.Helper()
-	l := &Linkchain{Subject: subject, Renews: renews, valid: map[string]bool{}}
+	l := &Linkchain{Subject: subject, Renews: renews, valid: map[string]bool{}, magi1: map[string]bool{}}
 	hs := httptest.NewServer(http.HandlerFunc(l.serve))
 	t.Cleanup(hs.Close)
 	l.URL = hs.URL
@@ -91,6 +95,21 @@ func (l *Linkchain) credential(iat, exp time.Time) string {
 	tok := token(map[string]any{"iss": l.URL, "sub": l.Subject, "aud": tokensource.Audience,
 		"iat": iat.Unix(), "exp": exp.Unix(), "jti": fmt.Sprint(len(l.valid) + 1)})
 	l.valid[tok] = true
+	return tok
+}
+
+// Magi1 gives a magi1 token of the subject, issued at iat and valid until
+// exp, that the legacy renewal of the fake accepts. The legacy renewal
+// needs Renews, as the renewal of a credential. The fake does not
+// check the signature: the real linkchain checks it with the issuer keys
+// of Magi.
+func (l *Linkchain) Magi1(iat, exp time.Time) string {
+	b, _ := json.Marshal(map[string]any{"sub": l.Subject, "kind": "service", "iss": "magi", "kid": "magi-test",
+		"iat": iat.Unix(), "exp": exp.Unix()})
+	tok := "magi1." + base64.RawURLEncoding.EncodeToString(b) + ".c2ln"
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.magi1[tok] = true
 	return tok
 }
 
@@ -138,6 +157,14 @@ func (l *Linkchain) Renewals() int {
 	return l.renewals
 }
 
+// LegacyRenewals gives the number of magi1 tokens that the legacy renewal
+// changed into a credential.
+func (l *Linkchain) LegacyRenewals() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.legacy
+}
+
 func (l *Linkchain) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.URL.Path != "/rpc/TokenService/exchange" {
 		fail(w, http.StatusNotFound, "not_found: "+r.Method+" "+r.URL.Path)
@@ -155,8 +182,13 @@ func (l *Linkchain) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if req.SubjectTokenType != tokensource.CredentialType || !l.valid[req.SubjectToken] {
+	legacy := l.magi1[req.SubjectToken]
+	if req.SubjectTokenType != tokensource.CredentialType || !(l.valid[req.SubjectToken] || legacy) {
 		fail(w, http.StatusUnauthorized, "invalid_token: the credential is not valid")
+		return
+	}
+	if legacy && req.Audience != tokensource.Audience {
+		fail(w, http.StatusUnauthorized, "invalid_token: a magi1 token gives only a credential")
 		return
 	}
 	now := l.now()
@@ -169,7 +201,11 @@ func (l *Linkchain) serve(w http.ResponseWriter, r *http.Request) {
 		exp := now.Add(l.life(l.CredentialLife, 30*24*time.Hour))
 		resp = api.ExchangeResponse{Token: l.credential(now, exp), Audience: req.Audience, Subject: l.Subject,
 			Scope: []string{}, ExpiresMs: uint64(exp.UnixMilli())}
-		l.renewals++
+		if legacy {
+			l.legacy++
+		} else {
+			l.renewals++
+		}
 	} else {
 		exp := now.Add(l.life(l.TokenLife, time.Hour))
 		tok := token(map[string]any{"iss": l.URL, "sub": l.Subject, "aud": req.Audience, "scope": l.Scope,
