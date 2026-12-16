@@ -22,7 +22,8 @@ import (
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 )
 
-// The note of a VM with the egress proxy tells that the network goes
+// The note of an environment with the egress proxy (a VM or bubblewrap)
+// tells that the network goes
 // through the proxy. A worker read "no network card" once and did not try
 // a download.
 func TestEnvNetworkNote(t *testing.T) {
@@ -37,7 +38,7 @@ func TestEnvNetworkNote(t *testing.T) {
 		{mac, false, "The environment is a macOS VM with no network (no egress proxy)."},
 		{linux, true, "The environment is a VM. Its network goes through the egress proxy: the hosts that the egress policy allows are reachable."},
 		{linux, false, "The environment is a VM with no network (no egress proxy)."},
-		{nil, true, "The environment has no network; its traffic goes through the egress proxy."},
+		{nil, true, "The environment has its network through the egress proxy: the hosts that the egress policy allows are reachable."},
 		{nil, false, "The environment uses the network of the runner machine (no egress proxy)."},
 	}
 	for _, c := range cases {
@@ -45,8 +46,8 @@ func TestEnvNetworkNote(t *testing.T) {
 		if got != c.want {
 			t.Errorf("note (vm %+v, proxy %v) = %q, want %q", c.vm, c.proxy, got, c.want)
 		}
-		if c.vm != nil && c.proxy && (strings.Contains(got, "no network") || !strings.Contains(got, "reachable")) {
-			t.Errorf("the note of a VM with the egress proxy reads as no network: %q", got)
+		if c.proxy && (strings.Contains(got, "no network") || !strings.Contains(got, "reachable")) {
+			t.Errorf("the note of an environment with the egress proxy reads as no network: %q", got)
 		}
 	}
 }
