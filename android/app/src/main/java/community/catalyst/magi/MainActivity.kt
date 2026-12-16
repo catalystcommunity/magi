@@ -82,18 +82,30 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /**
- * The Magi Android client. It uses only the public Magi API: IdentityService
- * to sign in, MagiService for the conversation, voice, reviews, and tasks.
+ * The Magi Android client. It uses only public APIs: IdentityService or
+ * linkchain to sign in, MagiService for the conversation, voice, reviews,
+ * and tasks.
  *
  * There are no chats: the person has one stream with each persona. The
  * librarian links messages to earlier ones; the view shows those links as
  * "about" lines. A long press on a message shows its links and who can
  * read it, for correction.
  *
- * Sign in: the browser goes to LinkKeys and then back to this app with
+ * Sign in: before a sign-in, the app reads the sign-in of the server from
+ * its page (Linkchain.serverSignIn). With "identity", the app asks for the
+ * server and the LinkKeys identity, and it starts the login at
+ * IdentityService. With "linkchain", the app asks only for the server, and
+ * it starts the login at linkchain. linkchain asks for the identity on its
+ * own page. The browser goes to LinkKeys and then back to this app with
  * RETURN_URL and a one-time code. The app polls with its login_id and the
  * code. The code is useless without the login_id, so an app that claims the
  * same scheme cannot use it.
+ *
+ * With linkchain, the poll gives a credential. The app keeps it in
+ * Settings and exchanges it at linkchain for each token of Magi (1 hour).
+ * Each carrier of Magi gets its token from Linkchain.token, also the
+ * background parts. A refusal of linkchain signs out. Sign out ends the
+ * session at linkchain.
  */
 class MainActivity : Activity() {
     companion object {
@@ -179,7 +191,7 @@ class MainActivity : Activity() {
             runCatching { Updater.check(applicationContext) }
             runOnUiThread { showUpdateReady() }
         }
-        if (settings.token != null) {
+        if (settings.signedIn) {
             // The microphone as the person left it.
             Talk.resume()
             background(null) { Attention.hello(this, client()) }
@@ -194,7 +206,7 @@ class MainActivity : Activity() {
         }
         // Talk goes on with no screen: the name of a persona still opens a conversation.
         if (Talk.view === talkView) Talk.view = null
-        if (settings.token != null) background(null) { Attention.hello(this, client()) }
+        if (settings.signedIn) background(null) { Attention.hello(this, client()) }
         super.onPause()
     }
 
@@ -247,7 +259,12 @@ class MainActivity : Activity() {
     private fun start() {
         val left = settings.tokenExpiresMs - System.currentTimeMillis()
         when {
-            settings.token == null -> showLogin("")
+            !settings.signedIn -> {
+                showLogin(if (settings.signInEnded) "Your sign in ended. Sign in again." else "")
+                settings.signInEnded = false
+            }
+            // The first call gets a token by exchange (Linkchain.token).
+            settings.credential != null -> showLast()
             left < 2 * 3600_000 -> {
                 showLogin("Refreshing the sign in...")
                 background(null) {
@@ -278,11 +295,16 @@ class MainActivity : Activity() {
 
     // --- Sign in ------------------------------------------------------------
 
+    /** Shows or hides the identity field of the login page: linkchain does not need it. */
+    private var showIdentity: (Boolean) -> Unit = {}
+
     private fun showLogin(message: String) {
         navBar = null
         back = null
         val server = ui.field("magi.example.com", settings.server, InputType.TYPE_TEXT_VARIATION_URI)
         val identity = ui.field("name@example.com", settings.identity, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val identityLabel = label("Your LinkKeys identity")
+        showIdentity = { on -> listOf(identityLabel, identity).forEach { it.visibility = if (on) View.VISIBLE else View.GONE } }
         val status = ui.text(message, 14f, ui.p.muted).apply { setPadding(0, ui.dp(14), 0, ui.dp(14)) }
         lateinit var go: TextView
         go = ui.button("Sign in", Kind.PRIMARY) {
@@ -292,7 +314,6 @@ class MainActivity : Activity() {
             val problem = when {
                 s.isEmpty() -> "Enter the Magi server, for example magi.example.com."
                 !s.startsWith("https://") -> "The server must use https."
-                !id.contains("@") -> "Enter your identity like name@example.com."
                 else -> null
             }
             if (problem != null) {
@@ -303,10 +324,27 @@ class MainActivity : Activity() {
             status.setTextColor(ui.p.muted)
             server.setText(s)
             settings.server = s
-            settings.identity = id
             status.text = "Opening the browser..."
             background(status) {
+                val signIn = Linkchain.serverSignIn(s)
+                runOnUiThread { showIdentity(signIn.kind != "linkchain") }
+                if (signIn.kind == "linkchain") {
+                    val b = Linkchain.beginLogin(signIn.linkchainUrl)
+                    settings.loginLinkchainUrl = signIn.linkchainUrl
+                    settings.pendingLogin = b.loginId to b.expiresMs.toLong()
+                    runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
+                    return@background
+                }
+                if (!id.contains("@")) {
+                    runOnUiThread {
+                        status.text = "Enter your identity like name@example.com."
+                        status.setTextColor(ui.p.danger)
+                    }
+                    return@background
+                }
+                settings.identity = id
                 val b = client().identity.beginLogin(BeginLoginRequest(identity = id, client = "android", returnUrl = RETURN_URL))
+                settings.loginLinkchainUrl = ""
                 settings.pendingLogin = b.loginId to b.expiresMs.toLong()
                 runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
             }
@@ -322,12 +360,17 @@ class MainActivity : Activity() {
             addView(ui.text("Magi", 28f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, ui.dp(20)) })
             addView(label("Magi server"))
             addView(server)
-            addView(label("Your LinkKeys identity"))
+            addView(identityLabel)
             addView(identity)
             addView(status)
             addView(go)
         }
         show(ScrollView(this).apply { isFillViewport = true; addView(col, LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+        // With linkchain, linkchain asks for the identity on its own page.
+        if (settings.server.isNotEmpty()) {
+            val known = settings.server
+            work.execute { runCatching { Linkchain.serverSignIn(known) }.onSuccess { runOnUiThread { showIdentity(it.kind != "linkchain") } } }
+        }
     }
 
     /** Finishes a sign in when the browser comes back with the code. */
@@ -336,6 +379,7 @@ class MainActivity : Activity() {
         if (data.scheme != "community.catalyst.magi") return false
         val code = data.getQueryParameter("code")
         val pending = settings.pendingLogin
+        val linkchainUrl = settings.loginLinkchainUrl
         showLogin("Finishing the sign in...")
         if (pending == null || pending.second < System.currentTimeMillis()) {
             showLogin("This sign in is not from this app or it expired. Sign in again.")
@@ -343,10 +387,16 @@ class MainActivity : Activity() {
         }
         work.execute {
             try {
-                val r = client().identity.pollLogin(PollLoginRequest(loginId = pending.first, waitMs = 25_000UL, code = code))
-                val token = r.token
-                if (r.status != "complete" || token == null) throw RpcException(0, r.message ?: "The sign in is ${r.status}.")
-                settings.saveToken(token, r.subject ?: "", r.expiresMs?.toLong() ?: 0)
+                if (linkchainUrl.isNotEmpty()) {
+                    Linkchain.finishLogin(settings, linkchainUrl, pending.first, code)
+                } else {
+                    val r = client().identity.pollLogin(PollLoginRequest(loginId = pending.first, waitMs = 25_000UL, code = code))
+                    val token = r.token
+                    if (r.status != "complete" || token == null) throw RpcException(0, r.message ?: "The sign in is ${r.status}.")
+                    // A credential of an earlier linkchain sign-in must not replace this token.
+                    settings.clearCredential()
+                    settings.saveToken(token, r.subject ?: "", r.expiresMs?.toLong() ?: 0)
+                }
                 runOnUiThread { showConversation() }
             } catch (e: Exception) {
                 runOnUiThread { showLogin("The sign in failed: ${e.message}") }
@@ -361,7 +411,16 @@ class MainActivity : Activity() {
         readGen++
         // The microphone stops; the choice of the person stays for the next sign in.
         Talk.stop(remember = false)
+        // With linkchain, the session ends there too: the credential then
+        // works nowhere. When linkchain cannot be reached, the session ends
+        // at its idle time.
+        val credential = settings.credential
+        if (credential != null) {
+            val url = settings.linkchainUrl
+            work.execute { runCatching { Linkchain.endSession(url, credential) } }
+        }
         settings.clearToken()
+        settings.signInEnded = false
         showLogin(message)
     }
 
@@ -1307,7 +1366,7 @@ class MainActivity : Activity() {
     private fun openAssist(intent: Intent?) {
         if (intent == null || (intent.action != Intent.ACTION_ASSIST && !intent.getBooleanExtra(AssistantService.EXTRA_ASSIST, false))) return
         intent.removeExtra(AssistantService.EXTRA_ASSIST)
-        if (settings.token == null) return
+        if (!settings.signedIn) return
         if (settings.lastTab != "Talk" || chatStatus == null) showConversation(Talk.persona)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
@@ -1322,7 +1381,7 @@ class MainActivity : Activity() {
         val p = intent.getStringExtra(Attention.EXTRA_PERSONA)
         val page = intent.getBooleanExtra(Attention.EXTRA_PAGE, false)
         intent.removeExtra(Attention.EXTRA_NOTICE)
-        if (settings.token == null) return
+        if (!settings.signedIn) return
         // Android opens the app for a page with no touch of the person (the
         // alarm on the screen), so that is no acknowledgement: the person
         // acknowledges a page with the button of the notice.

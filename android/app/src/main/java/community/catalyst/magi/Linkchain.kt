@@ -1,0 +1,138 @@
+package community.catalyst.magi
+
+import community.catalyst.magi.client.linkchain.BeginLoginRequest
+import community.catalyst.magi.client.linkchain.BeginLoginResponse
+import community.catalyst.magi.client.linkchain.EndSessionRequest
+import community.catalyst.magi.client.linkchain.ExchangeRequest
+import community.catalyst.magi.client.linkchain.PollLoginRequest
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** The sign-in of a Magi server: "identity", or "linkchain" with the public URL of linkchain. */
+data class SignIn(val kind: String, val linkchainUrl: String = "")
+
+/**
+ * Sign in through linkchain (magi/README.md, "Sign-in"). The app keeps a
+ * credential (a token of the audience linkchain that lives as long as the
+ * session) and exchanges it at linkchain for a token of the audience magi
+ * (1 hour). Each carrier of Magi gets its token here, also the background
+ * parts, so that only one exchange runs at a time.
+ */
+object Linkchain {
+    const val CREDENTIAL_TYPE = "urn:linkchain:token-type:credential"
+    /** As the web client: a call renews the credential at most every 10 minutes. */
+    const val RENEW_EVERY_MS = 10 * 60_000L
+
+    // The CLI finds the element with the same expression (serverSignIn in magi/cmd/magi).
+    private val element = Regex("""<script id="magi-signin" type="application/json">(.*?)</script>""")
+    private val kindRE = Regex(""""signin"\s*:\s*"([^"]*)"""")
+    private val urlRE = Regex(""""linkchain_url"\s*:\s*"([^"]*)"""")
+
+    /** The sign-in in the page of a server. A page without the element is the identity sign-in. */
+    fun parseSignIn(page: String): SignIn {
+        val json = element.find(page)?.groupValues?.get(1) ?: return SignIn("identity")
+        // Go escapes "&" in JSON; the app has no JSON library.
+        val url = urlRE.find(json)?.groupValues?.get(1)?.replace("\\u0026", "&")?.replace("\\/", "/")?.trimEnd('/')
+        return if (kindRE.find(json)?.groupValues?.get(1) == "linkchain" && !url.isNullOrEmpty()) SignIn("linkchain", url) else SignIn("identity")
+    }
+
+    /** Reads the sign-in of the server from its page. The page needs no token. Call it off the main thread. */
+    fun serverSignIn(server: String): SignIn {
+        val c = URL(server.trimEnd('/') + "/").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 30_000
+            c.setRequestProperty("User-Agent", "magi-android/1")
+            val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
+            val page = stream?.use { it.readBytes() } ?: ByteArray(0)
+            return parseSignIn(page.toString(Charsets.UTF_8))
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The time to get a new token: at 2/3 of its life, as the web client and the CLI do. */
+    fun nextExchange(nowMs: Long, expiresMs: Long): Long = nowMs + (expiresMs - nowMs) * 2 / 3
+
+    /** A call renews the credential when the last renewal is more than 10 minutes old. */
+    fun renewDue(nowMs: Long, renewedMs: Long): Boolean = nowMs - renewedMs > RENEW_EVERY_MS
+
+    /**
+     * linkchain refused the credential (expired, session ended, subject
+     * stopped): the app signs out. A network error keeps the sign-in and
+     * the old token for the next try.
+     */
+    fun signsOut(e: Exception): Boolean = e is RpcException && e.code in 400..499
+
+    private fun client(url: String, bearer: String? = null) = HttpCarrier(url) { bearer }.linkchain
+
+    fun beginLogin(url: String): BeginLoginResponse =
+        client(url).beginLogin(BeginLoginRequest(client = "magi", returnUrl = MainActivity.RETURN_URL))
+
+    /** Polls with the code of the return, keeps the credential, and gets the first token. */
+    fun finishLogin(s: Settings, url: String, loginId: String, code: String?) {
+        val r = client(url).pollLogin(PollLoginRequest(loginId = loginId, waitMs = 10_000UL, code = code))
+        val credential = r.credential
+        if (r.status != "complete" || credential == null) throw RpcException(0, "The sign in is ${r.status}.")
+        s.clearToken()
+        s.saveCredential(credential, url)
+        r.subject?.takeIf { it.isNotEmpty() }?.let { s.identity = it.removePrefix("user:") }
+        exchange(s)
+    }
+
+    /**
+     * The token for a call of Magi. With linkchain, it exchanges the
+     * credential when the token is due, and it renews the credential after
+     * 10 minutes. A failure keeps the old token: the call can still pass,
+     * and a 401 tries once more (HttpCarrier).
+     */
+    @Synchronized
+    fun token(s: Settings): String? {
+        val credential = s.credential ?: return s.token
+        val now = System.currentTimeMillis()
+        try {
+            if (s.token == null || now >= s.tokenDueMs) exchange(s)
+            if (renewDue(now, s.renewedMs)) renew(s, credential)
+        } catch (e: Exception) {
+            android.util.Log.w("MagiSignIn", "linkchain: $e")
+        }
+        return s.token
+    }
+
+    /** Gets a new token of the audience magi. A refusal of linkchain forgets the sign-in. */
+    @Synchronized
+    fun exchange(s: Settings) {
+        val credential = s.credential ?: throw RpcException(401, "Sign in again.")
+        val now = System.currentTimeMillis()
+        try {
+            val r = client(s.linkchainUrl).exchange(ExchangeRequest(subjectToken = credential, subjectTokenType = CREDENTIAL_TYPE, audience = "magi"))
+            val expires = r.expiresMs.toLong()
+            s.saveToken(r.token, r.subject, expires, nextExchange(now, expires))
+        } catch (e: Exception) {
+            if (signsOut(e)) forget(s)
+            throw e
+        }
+    }
+
+    // An exchange for the audience linkchain is a renewal: a new credential
+    // of the same session. It moves the end of the session.
+    private fun renew(s: Settings, credential: String) {
+        try {
+            val r = client(s.linkchainUrl).exchange(ExchangeRequest(subjectToken = credential, subjectTokenType = CREDENTIAL_TYPE, audience = "linkchain"))
+            s.saveCredential(r.token, s.linkchainUrl)
+        } catch (e: Exception) {
+            if (signsOut(e)) forget(s)
+            throw e
+        }
+    }
+
+    private fun forget(s: Settings) {
+        s.clearToken()
+        s.signInEnded = true
+    }
+
+    /** Ends the session at linkchain, so that the credential works nowhere after it. Call it off the main thread. */
+    fun endSession(url: String, credential: String) {
+        client(url, credential).endSession(EndSessionRequest())
+    }
+}

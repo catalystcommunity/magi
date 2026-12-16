@@ -1,6 +1,7 @@
 package community.catalyst.magi
 
 import community.catalyst.magi.client.identity.IdentityClient
+import community.catalyst.magi.client.linkchain.TokenClient
 import community.catalyst.magi.client.magi.MagiClient
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -12,12 +13,35 @@ class RpcException(val code: Int, message: String) : IOException(message)
 /**
  * Carrier for the generated clients. A call is POST {base}/rpc/{service}/{op}
  * with a CBOR body and the bearer token. An error is a non-2xx status with a
- * JSON body {"code": int, "message": str}.
+ * JSON body {"code": int, "message": str}. newToken gets a new token after a
+ * 401 (with linkchain), or throws.
  */
-class HttpCarrier(base: String, private val token: () -> String?) {
+class HttpCarrier(base: String, private val newToken: (() -> Unit)? = null, private val token: () -> String?) {
     private val base = base.trimEnd('/')
 
+    /** A carrier of Magi with the token of the sign-in: with linkchain, a token by exchange. */
+    constructor(settings: Settings) : this(settings.server, { Linkchain.exchange(settings) }, { Linkchain.token(settings) })
+
     fun call(service: String, op: String, body: ByteArray): ByteArray {
+        try {
+            return send(service, op, body)
+        } catch (e: RpcException) {
+            // Magi refused the token, for example after it expired in a sleep
+            // of the phone: one new token, and one more try.
+            val renew = newToken
+            if (e.code != 401 || renew == null || service == "IdentityService") throw e
+            try {
+                renew()
+            } catch (x: Exception) {
+                // linkchain refused the credential: the 401 signs out. A
+                // network error keeps the sign-in for the next call.
+                throw if (Linkchain.signsOut(x)) e else x
+            }
+            return send(service, op, body)
+        }
+    }
+
+    private fun send(service: String, op: String, body: ByteArray): ByteArray {
         val c = URL("$base/rpc/$service/$op").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -52,6 +76,10 @@ class HttpCarrier(base: String, private val token: () -> String?) {
     }
 
     val identity = IdentityClient(object : community.catalyst.magi.client.identity.Transport {
+        override fun call(service: String, op: String, request: ByteArray) = this@HttpCarrier.call(service, op, request)
+    })
+
+    val linkchain = TokenClient(object : community.catalyst.magi.client.linkchain.Transport {
         override fun call(service: String, op: String, request: ByteArray) = this@HttpCarrier.call(service, op, request)
     })
 

@@ -3,9 +3,11 @@ package community.catalyst.magi
 import android.content.Context
 
 /**
- * Settings and the session, in the private preferences of the app. The token
- * is a 12-hour user token; refresh gives a new one while the login session
- * is active (7 days).
+ * Settings and the session, in the private preferences of the app. With
+ * the identity sign-in, the token is a 12-hour user token; refresh gives a
+ * new one while the login session is active (7 days). With linkchain, the
+ * app keeps the credential and gets each 1-hour token by exchange
+ * (Linkchain.kt).
  */
 class Settings(context: Context) {
     private val p = context.getSharedPreferences("magi", Context.MODE_PRIVATE)
@@ -84,13 +86,48 @@ class Settings(context: Context) {
         get() = p.getString("subject", "") ?: ""
         private set(v) = p.edit().putString("subject", v).apply()
 
-    fun saveToken(token: String, subject: String, expiresMs: Long) {
-        p.edit().putString("token", token).putString("subject", subject).putLong("token_expires", expiresMs).apply()
+    /** With linkchain: the time to get the next token by exchange. */
+    val tokenDueMs: Long get() = p.getLong("token_due", 0)
+
+    fun saveToken(token: String, subject: String, expiresMs: Long, dueMs: Long = expiresMs) {
+        p.edit().putString("token", token).putString("subject", subject).putLong("token_expires", expiresMs).putLong("token_due", dueMs).apply()
     }
 
+    /** Forgets the sign-in: the token, and the credential of linkchain. */
     fun clearToken() {
-        p.edit().remove("token").remove("subject").remove("token_expires").remove("operator").apply()
+        p.edit().remove("token").remove("subject").remove("token_expires").remove("token_due").remove("operator").apply()
+        clearCredential()
     }
+
+    /** A token, or a credential that gets one. */
+    val signedIn: Boolean get() = token != null || credential != null
+
+    /**
+     * The sign-in through linkchain: the credential (keep it secret), the
+     * URL of linkchain, and the time of the last renewal of the credential.
+     */
+    val credential: String? get() = p.getString("credential", null)
+    val linkchainUrl: String get() = p.getString("linkchain_url", "") ?: ""
+    val renewedMs: Long get() = p.getLong("credential_renewed", 0)
+
+    fun saveCredential(credential: String, linkchainUrl: String) {
+        p.edit().putString("credential", credential).putString("linkchain_url", linkchainUrl)
+            .putLong("credential_renewed", System.currentTimeMillis()).apply()
+    }
+
+    /** linkchain refused the credential, maybe with no screen open: the login page says that the sign in ended. */
+    var signInEnded: Boolean
+        get() = p.getBoolean("signin_ended", false)
+        set(v) = p.edit().putBoolean("signin_ended", v).apply()
+
+    fun clearCredential() {
+        p.edit().remove("credential").remove("linkchain_url").remove("credential_renewed").apply()
+    }
+
+    /** The URL of linkchain for the login that waits to finish; "" for the identity sign-in. */
+    var loginLinkchainUrl: String
+        get() = p.getString("login_linkchain", "") ?: ""
+        set(v) = p.edit().putString("login_linkchain", v).apply()
 
     /** The login that this app started and waits to finish. Keep login_id secret. */
     var pendingLogin: Pair<String, Long>?

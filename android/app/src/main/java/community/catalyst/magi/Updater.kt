@@ -80,9 +80,9 @@ object Updater {
     @Synchronized
     fun check(context: Context): String {
         val settings = Settings(context)
-        if (settings.server.isEmpty() || settings.token == null) return "not signed in"
-        val rpc = HttpCarrier(settings.server) { settings.token }
-        if (settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
+        if (settings.server.isEmpty() || !settings.signedIn) return "not signed in"
+        val rpc = HttpCarrier(settings)
+        if (settings.credential == null && settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
             runCatching { rpc.identity.refresh(RefreshRequest()) }
                 .onSuccess { settings.saveToken(it.token, it.subject, it.expiresMs.toLong()) }
         }
