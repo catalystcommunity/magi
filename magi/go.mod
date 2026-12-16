@@ -19,24 +19,37 @@ replace (
 )
 
 require (
+	github.com/catalystcommunity/catalystcal/clients/go v0.3.0
+	github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74
+	github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678
+	github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216081203-617cced56f21
+	github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461
 	github.com/catalystcommunity/magi/lib/authn v0.0.0
+	github.com/catalystcommunity/magi/lib/revconn v0.0.0
 	github.com/catalystcommunity/magi/lib/rpc v0.0.0
+	github.com/catalystcommunity/magi/lib/selfupdate v0.0.0
 	github.com/catalystcommunity/magi/primitives/artifacts v0.0.0
 	github.com/catalystcommunity/magi/primitives/conversation v0.0.0
 	github.com/catalystcommunity/magi/primitives/credentials v0.0.0
+	github.com/catalystcommunity/magi/primitives/egress/goapi v0.0.0
 	github.com/catalystcommunity/magi/primitives/execution v0.0.0
 	github.com/catalystcommunity/magi/primitives/identity v0.0.0
 	github.com/catalystcommunity/magi/primitives/inference v0.0.0
 	github.com/catalystcommunity/magi/primitives/knowledge v0.0.0
 	github.com/catalystcommunity/magi/primitives/models v0.0.0
+	github.com/catalystcommunity/magi/primitives/release/goapi v0.0.0
 	github.com/catalystcommunity/magi/primitives/source v0.0.0
 	github.com/catalystcommunity/magi/primitives/speech v0.0.0
 	github.com/catalystcommunity/magi/primitives/workflow v0.0.0
+	github.com/catalystcommunity/vcsstar/clients/go v0.2.11
+	github.com/google/go-containerregistry v0.20.2
+	github.com/jackc/pgx/v5 v5.11.0
+	golang.org/x/net v0.62.0
+	golang.org/x/term v0.47.0
 )
 
 require (
 	github.com/CatalystCommunity/corndogs/clients/corndogs v0.0.0-20261125195707-5d2a74fa00e3 // indirect
-	github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678
 	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 // indirect
 	github.com/containerd/stargz-snapshotter/estargz v0.14.3 // indirect
 	github.com/creack/pty v1.1.24 // indirect
@@ -63,22 +76,6 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
-)
-
-require (
-	github.com/catalystcommunity/catalystcal/clients/go v0.3.0
-	github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74
-	github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487
-	github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461
-	github.com/catalystcommunity/magi/lib/revconn v0.0.0
-	github.com/catalystcommunity/magi/lib/selfupdate v0.0.0
-	github.com/catalystcommunity/magi/primitives/egress/goapi v0.0.0
-	github.com/catalystcommunity/magi/primitives/release/goapi v0.0.0
-	github.com/catalystcommunity/vcsstar/clients/go v0.2.11
-	github.com/google/go-containerregistry v0.20.2
-	github.com/jackc/pgx/v5 v5.11.0
-	golang.org/x/net v0.62.0
-	golang.org/x/term v0.47.0
 )
 
 replace github.com/catalystcommunity/magi/primitives/release/goapi => ../primitives/release/goapi

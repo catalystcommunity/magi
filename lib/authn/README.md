@@ -124,7 +124,29 @@ The configuration of each program:
 
 The package `lib/authn/tokens/tokenstest` is a fake linkchain for tests.
 It answers `TokenService/exchange` with the generated codec of the
-linkchain contract.
+linkchain contract. It also answers the legacy renewal of a magi1 token.
 
 The egress proxy (Rust) and the apprentice (Python) keep their token
 files. Their READMEs tell the follow-up.
+
+### Move a machine to linkchain
+
+A machine (`runner:<name>`, `inference:<name>`) with a magi1 token file
+moves to linkchain with `linkchain_url` and `credential_file`:
+
+1. Copy the magi1 token file to the credential file. Give the copy mode
+   600.
+2. Set `linkchain_url` and `credential_file`. Keep `token_file` as it is
+   until the move is done. A rollback is then the old configuration.
+3. Start the program. `tokensource` always renews a magi1 token in the
+   credential file at the first call (the legacy renewal of linkchain).
+   It writes the new linkchain credential to the file (mode 600, atomic).
+   After that, the normal rules apply to the new credential.
+
+- linkchain must know the machine from its import of Magi.
+- While the legacy renewal fails, the program gets no token. The message
+  tells the error of the renewal. `tokensource` tries again after one
+  hour (refused) or one minute (other failure). It never sends the magi1
+  token to Magi.
+- A version of `tokensource` before commit `617cced` renews the magi1
+  token only at 2/3 of its life. Until then, the machine has no token.

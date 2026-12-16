@@ -8,7 +8,10 @@
 //     audience "magi" from linkchain through
 //     github.com/catalystcommunity/linkchain/tokensource (linkchain
 //     docs/design.md sections 5.4 and 7.4). tokensource renews the token
-//     before it expires, and renews a machine credential in its file.
+//     before it expires, and renews a machine credential in its file. A
+//     magi1 token in the credential file renews at the first call (the
+//     legacy renewal of linkchain), so that a machine moves to linkchain
+//     with a copy of its token file.
 //
 // The linkchain form needs the URL of linkchain and the credential file
 // together. With them, the linkchain form wins over the token file.

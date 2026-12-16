@@ -1,7 +1,7 @@
 github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678 h1:7KYlxc59nLmolgvNV7RxZpbuN+l54gqqbNe5gbE5DZk=
 github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678/go.mod h1:35cnH6x1VNVZYHEegLEGaZyvpHiLXgpiXDuh6FKWDDQ=
-github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487 h1:hDpkHlKDEMeAELNizGIRQuTW9v4xuAu0+9PmprHBacM=
-github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487/go.mod h1:O0lL9qrvKTc+IzgFk51n6iHkiMBRXiFvTSONoALg+4I=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216081203-617cced56f21 h1:J3r6vsx5TmVST+RAcDlN1s+SYhsanGU029hDL4XO2IQ=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216081203-617cced56f21/go.mod h1:O0lL9qrvKTc+IzgFk51n6iHkiMBRXiFvTSONoALg+4I=
 github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 h1:8BYZt4zeNMxD/LVVKlII2nIJuDe7x2U7SA/59dN3Xj4=
 github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=

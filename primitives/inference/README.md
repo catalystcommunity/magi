@@ -566,6 +566,18 @@ the machine needs no open port.
   - Set `linkchain_url` and `credential_file` together. With them, the
     host does not read `token_file`. One of the two values alone is an
     error, and the host does not start.
+  - To move a host that has a magi1 token to linkchain, do these steps:
+    1. Copy the token file of the host to the credential file. Give the
+       copy mode 600: `install -m 600 host-token credential`.
+    2. Add `linkchain_url` and `credential_file` to `connect`. Keep
+       `token_file` as it is.
+    3. Restart the host. At the first start, the host sends the magi1
+       token to linkchain (the legacy renewal) and writes the linkchain
+       credential to the credential file. linkchain must know
+       `inference:<name>` from the import of Magi.
+    4. To roll back, remove `linkchain_url` and `credential_file`. The
+       host then uses `token_file` again.
+    5. Remove `token_file` from `connect` only when the move is done.
 - The host keeps `idle` (2) idle connections. Each connection carries one
   request. Magi closes an idle connection after 4 minutes, and the host
   opens a new one. When Magi is not available, the host tries again after
