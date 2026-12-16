@@ -1,0 +1,290 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	linkchainapi "github.com/catalystcommunity/linkchain/api"
+	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/web"
+	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
+)
+
+// loginFakeLinkchain is the TokenService of linkchain for the login tests.
+// Its tokens of the audience magi come from the issuer of the Magi test
+// server, so Magi takes them.
+type loginFakeLinkchain struct {
+	mu        sync.Mutex
+	iss       *authn.Issuer
+	begins    []linkchainapi.BeginLoginRequest
+	exchanges []linkchainapi.ExchangeRequest
+	issued    []string
+}
+
+func (f *loginFakeLinkchain) BeginLogin(_ context.Context, r linkchainapi.BeginLoginRequest) (linkchainapi.BeginLoginResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.begins = append(f.begins, r)
+	return linkchainapi.BeginLoginResponse{LoginId: "login-1", Url: "https://linkchain.example.local/login/start?t=start-1",
+		ExpiresMs: uint64(time.Now().Add(10 * time.Minute).UnixMilli())}, nil
+}
+
+func (f *loginFakeLinkchain) PollLogin(_ context.Context, r linkchainapi.PollLoginRequest) (linkchainapi.PollLoginResponse, error) {
+	switch {
+	case r.LoginId != "login-1":
+		return linkchainapi.PollLoginResponse{}, rpc.NotFound("unknown login")
+	case r.Code == nil:
+		return linkchainapi.PollLoginResponse{Status: "needs_code"}, nil
+	case *r.Code != "code-1":
+		return linkchainapi.PollLoginResponse{Status: "failed"}, nil
+	}
+	return linkchainapi.PollLoginResponse{Status: "complete", Credential: ptr("cred-1"), Subject: ptr("user:ada@example.local")}, nil
+}
+
+func (f *loginFakeLinkchain) Exchange(_ context.Context, r linkchainapi.ExchangeRequest) (linkchainapi.ExchangeResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.exchanges = append(f.exchanges, r)
+	if r.SubjectToken != "cred-1" || r.SubjectTokenType != credentialType {
+		return linkchainapi.ExchangeResponse{}, rpc.Errorf(401, "credential_invalid: the session ended")
+	}
+	if r.Audience != "magi" {
+		return linkchainapi.ExchangeResponse{}, rpc.Errorf(404, "unknown_audience")
+	}
+	// A magi1 token has no jti: two tokens of one person in one second are
+	// the same. Another display name makes each token new.
+	tok, err := f.iss.Issue(authn.Principal{Subject: "user:ada@example.local", Kind: authn.KindUser, Name: strings.Repeat("a", len(f.issued)+1)}, time.Hour)
+	if err != nil {
+		return linkchainapi.ExchangeResponse{}, err
+	}
+	f.issued = append(f.issued, tok)
+	return linkchainapi.ExchangeResponse{Token: tok, Audience: "magi", Subject: "user:ada@example.local", Scope: []string{},
+		ExpiresMs: uint64(time.Now().Add(time.Hour).UnixMilli())}, nil
+}
+
+func (f *loginFakeLinkchain) WhoAmI(context.Context, linkchainapi.WhoAmIRequest) (linkchainapi.WhoAmIResponse, error) {
+	return linkchainapi.WhoAmIResponse{}, rpc.Errorf(401, "not in this test")
+}
+
+func (f *loginFakeLinkchain) EndSession(context.Context, linkchainapi.EndSessionRequest) (linkchainapi.EndSessionResponse, error) {
+	return linkchainapi.EndSessionResponse{}, rpc.Errorf(401, "not in this test")
+}
+
+// loginFakeIdentity is the identity service of Magi for the login with the
+// switch off.
+type loginFakeIdentity struct {
+	identityapi.IdentityService
+	begins []identityapi.BeginLoginRequest
+	token  string
+}
+
+func (f *loginFakeIdentity) BeginLogin(_ context.Context, r identityapi.BeginLoginRequest) (identityapi.BeginLoginResponse, error) {
+	f.begins = append(f.begins, r)
+	return identityapi.BeginLoginResponse{LoginId: "login-1", Url: "https://magi.example.local/login/start?t=1", ExpiresMs: uint64(time.Now().Add(10 * time.Minute).UnixMilli())}, nil
+}
+
+func (f *loginFakeIdentity) PollLogin(_ context.Context, r identityapi.PollLoginRequest) (identityapi.PollLoginResponse, error) {
+	if r.Code == nil {
+		return identityapi.PollLoginResponse{Status: "needs_code"}, nil
+	}
+	return identityapi.PollLoginResponse{Status: "complete", Token: &f.token, Subject: ptr("user:ada@example.local")}, nil
+}
+
+// loginServers starts a linkchain and a Magi with the page of signIn
+// ("identity" or "linkchain") and the identity service, as a deploy
+// routes them. The calls go through the real HTTP transport.
+func loginServers(t *testing.T, signIn string) (magiURL, linkchainURL string, lc *loginFakeLinkchain, id *loginFakeIdentity, pages *fakePages) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	lc = &loginFakeLinkchain{iss: iss}
+	lsrv := &rpc.Server{Log: quiet, Anonymous: map[string]bool{"TokenService/begin-login": true, "TokenService/poll-login": true, "TokenService/exchange": true}}
+	lsrv.Register("TokenService", linkchainapi.TokenServiceOps(lc))
+	lh := httptest.NewServer(rpc.Mux(lsrv, nil))
+	t.Cleanup(lh.Close)
+
+	tok, err := iss.Issue(authn.Principal{Subject: "user:ada@example.local", Kind: authn.KindUser}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, pages = &loginFakeIdentity{token: tok}, &fakePages{pages: []magiapi.Page{{Id: "sha256:1", Title: "Trip plan", Persona: "magi", CreatedMs: 1770000000000}}}
+	msrv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: quiet,
+		Anonymous: map[string]bool{"IdentityService/begin-login": true, "IdentityService/poll-login": true}}
+	msrv.Register("MagiService", magiapi.MagiServiceOps(pages))
+	msrv.Register("IdentityService", identityapi.IdentityServiceOps(id))
+	s, err := web.ParseSignIn(signIn, lh.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := rpc.Mux(msrv, nil)
+	mux.Handle("/", web.Handler(s))
+	mh := httptest.NewServer(mux)
+	t.Cleanup(mh.Close)
+	return mh.URL, lh.URL, lc, id, pages
+}
+
+// loginEnv puts the profile in a new directory, keeps the browser closed,
+// and gives the line on stdin (the code that the person pastes).
+func loginEnv(t *testing.T, stdin string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SSH_CONNECTION", "test")
+	t.Setenv("MAGI_TOKEN_FILE", "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(stdin)
+	w.Close()
+	saved := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = saved; r.Close() })
+}
+
+func readProfile(t *testing.T) (profile, os.FileMode) {
+	t.Helper()
+	st, err := os.Stat(profilePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p profile
+	b, _ := os.ReadFile(profilePath())
+	if err := json.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p, st.Mode().Perm()
+}
+
+// With the linkchain sign-in of the server, magi login signs in at
+// linkchain for the audience magi; the profile keeps the credential, and
+// each run exchanges it for a token at 2/3 of the life of the token.
+func TestLinkchainLoginAndExchange(t *testing.T) {
+	magiURL, linkchainURL, lc, id, _ := loginServers(t, "linkchain")
+	loginEnv(t, "code-1\n")
+	c, err := newCLI(profile{Server: magiURL}, "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	out := capture(t, func() error { return c.run("login", nil) })
+	if !strings.Contains(out, "\n  https://linkchain.example.local/login/start?t=start-1\n") || !strings.Contains(out, "Signed in as user:ada@example.local.") {
+		t.Fatalf("login output:\n%s", out)
+	}
+	if len(lc.begins) != 1 || lc.begins[0].Client != "magi" || lc.begins[0].IdentityHint != nil || lc.begins[0].ReturnUrl != nil {
+		t.Fatalf("begin-login requests: %+v", lc.begins)
+	}
+	if len(id.begins) != 0 {
+		t.Fatalf("the identity service got a login: %+v", id.begins)
+	}
+	p, mode := readProfile(t)
+	if mode != 0o600 {
+		t.Fatalf("profile mode %o", mode)
+	}
+	if p.Server != magiURL || p.Credential != "cred-1" || p.LinkchainURL != linkchainURL || p.Subject != "user:ada@example.local" || len(lc.issued) != 1 || p.Token != lc.issued[0] {
+		t.Fatalf("profile %+v, issued %d", p, len(lc.issued))
+	}
+	// The token lives 1 hour: the next exchange is after 40 minutes.
+	if due := time.UnixMilli(p.TokenDueMs); due.Before(before.Add(39*time.Minute)) || due.After(time.Now().Add(41*time.Minute)) {
+		t.Fatalf("token due at %s, %s after the login", due, due.Sub(before))
+	}
+	if x := lc.exchanges[0]; x.Audience != "magi" || x.SubjectTokenType != credentialType || x.SubjectToken != "cred-1" || x.Scope != nil || x.ActorToken != nil {
+		t.Fatalf("exchange request %+v", x)
+	}
+
+	// The next run uses the kept token with no exchange, and Magi takes it.
+	c, err = newCLI(loadProfile(), "pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := capture(t, func() error { return c.run("pages", nil) }); !strings.Contains(out, "Trip plan") || len(lc.exchanges) != 1 {
+		t.Fatalf("pages with the kept token (%d exchanges):\n%s", len(lc.exchanges), out)
+	}
+
+	// At 2/3 of its life the token is new, and only the token changes in
+	// the profile: a --server of the run does not go there.
+	c.p.Server = "https://other.example.local"
+	if err := c.freshToken(time.Now().Add(41 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	p, mode = readProfile(t)
+	if len(lc.issued) != 2 || p.Token != lc.issued[1] || p.Token == lc.issued[0] || p.Server != magiURL || p.Credential != "cred-1" || mode != 0o600 {
+		t.Fatalf("after 41 minutes: profile %+v (mode %o), %d tokens", p, mode, len(lc.issued))
+	}
+}
+
+// linkchain refuses the credential (401 credential_invalid): the run stops
+// and tells the person to sign in again.
+func TestLinkchainRefusedCredential(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	_, err := newCLI(profile{Server: magiURL, Credential: "cred-ended", LinkchainURL: linkchainURL}, "pages")
+	if err == nil || !strings.Contains(err.Error(), "linkchain refused the sign-in (credential_invalid: the session ended)") || !strings.Contains(err.Error(), "magi login") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(lc.exchanges) != 1 {
+		t.Fatalf("%d exchanges", len(lc.exchanges))
+	}
+}
+
+// MAGI_TOKEN_FILE gives the token as before: no exchange, also with a
+// credential in the profile.
+func TestTokenFileWinsOverTheCredential(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	if err := saveProfile(profile{Server: magiURL, Credential: "cred-1", LinkchainURL: linkchainURL}); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte("file-token\n"), 0o600)
+	t.Setenv("MAGI_TOKEN_FILE", f)
+	c, err := newCLI(loadProfile(), "pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.p.Token != "file-token" || len(lc.exchanges) != 0 {
+		t.Fatalf("token %q, %d exchanges", c.p.Token, len(lc.exchanges))
+	}
+}
+
+// Without the switch, magi login is the login of the identity service, as
+// before.
+func TestIdentityLoginWithoutTheSwitch(t *testing.T) {
+	magiURL, _, lc, id, _ := loginServers(t, "")
+	loginEnv(t, "code-1\n")
+	c, err := newCLI(profile{Server: magiURL}, "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run("login", nil); err == nil || err.Error() != "login USER@DOMAIN" {
+		t.Fatalf("login with no identity: %v", err)
+	}
+	out := capture(t, func() error { return c.run("login", []string{"ada@example.local"}) })
+	if !strings.Contains(out, "https://magi.example.local/login/start?t=1") || !strings.Contains(out, "Signed in as user:ada@example.local.") {
+		t.Fatalf("login output:\n%s", out)
+	}
+	if len(id.begins) != 1 || id.begins[0].Identity != "ada@example.local" || deref(id.begins[0].Client) != "cli" || len(lc.begins) != 0 {
+		t.Fatalf("identity begins %+v, linkchain begins %d", id.begins, len(lc.begins))
+	}
+	p, mode := readProfile(t)
+	if p.Token != id.token || p.Credential != "" || p.LinkchainURL != "" || mode != 0o600 {
+		t.Fatalf("profile %+v (mode %o)", p, mode)
+	}
+}

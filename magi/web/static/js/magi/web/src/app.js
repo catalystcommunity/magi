@@ -3,7 +3,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "solid-js/h/jsx-runtime";
 import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.js";
 import { render } from "solid-js/web";
-import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator } from "./api.js";
+import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator, viaLinkchain, linkchain, hasCredential, setCredential, exchangeToken } from "./api.js";
 import { Conversation, PersonaList, PersonaOrb, SystemFeed, startConversation } from "./conversation.js";
 import { Questions, Network, Injections } from "./review.js";
 import { Tasks, TaskView } from "./tasks.js";
@@ -18,7 +18,9 @@ import { PageBanner, NoticeTray } from "./notices.js";
 // The sign in is a redirect flow in one tab. The page posts the start token
 // to the identity service, LinkKeys sends the browser back to this page,
 // and the page then takes the token with the login_id that it kept in
-// sessionStorage. The login_id never leaves this origin.
+// sessionStorage. The login_id never leaves this origin. With linkchain
+// (viaLinkchain), the page opens the URL of linkchain, and takes a
+// credential with the login_id; it exchanges the credential for a token.
 const PENDING_KEY = "magi.login";
 const pending = {
     get() { try {
@@ -37,6 +39,13 @@ const [signInStatus, setSignInStatus] = createSignal("");
 async function beginLogin(id) {
     setSignInStatus("Opening your identity provider.");
     try {
+        if (viaLinkchain) {
+            const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname });
+            pending.set({ loginId: b.loginId, expiresMs: b.expiresMs, hash: location.hash || undefined });
+            // linkchain asks for the identity on its own page.
+            location.assign(b.url);
+            return;
+        }
         const b = await identity.beginLogin({ identity: id, client: "web", returnUrl: location.origin + location.pathname });
         // The return URL cannot have a hash; keep the view (a page or a
         // terminal link) to open it after the sign in.
@@ -58,8 +67,9 @@ async function beginLogin(id) {
         setSignInStatus(errText(e));
     }
 }
-// finishLogin takes the token of a login that this tab started. The
-// identity service adds ?code= to the return URL; the token needs it.
+// finishLogin takes the token (with linkchain: the credential) of a login
+// that this tab started. The identity service and linkchain add ?code= to
+// the return URL; the token needs it.
 async function finishLogin(p) {
     setPhase("signin");
     setSignInStatus("Finishing the sign in.");
@@ -71,20 +81,34 @@ async function finishLogin(p) {
     }
     try {
         while (Date.now() < p.expiresMs) {
-            let r;
+            let status, message, keep;
             try {
-                r = await identity.pollLogin({ loginId: p.loginId, waitMs: 5000, code });
+                if (viaLinkchain) {
+                    const r = await linkchain.pollLogin({ loginId: p.loginId, waitMs: 5000, code });
+                    const c = r.credential;
+                    status = r.status;
+                    // start() exchanges it for the first token.
+                    if (c)
+                        keep = () => setCredential(c);
+                }
+                else {
+                    const r = await identity.pollLogin({ loginId: p.loginId, waitMs: 5000, code });
+                    const t = r.token;
+                    status = r.status, message = r.message;
+                    if (t)
+                        keep = () => setToken(t);
+                }
             }
             catch {
                 await new Promise((ok) => setTimeout(ok, 2000));
                 continue;
             }
-            if (r.status === "pending")
+            if (status === "pending")
                 continue;
             pending.set(null);
-            if (r.status !== "complete" || !r.token)
-                throw new Error(r.message ?? `The sign in is ${r.status}.`);
-            setToken(r.token);
+            if (status !== "complete" || !keep)
+                throw new Error(message ?? `The sign in is ${status}.`);
+            keep();
             setSignInStatus("");
             if (p.hash && !location.hash)
                 location.hash = p.hash;
@@ -99,7 +123,11 @@ async function finishLogin(p) {
 }
 async function start() {
     try {
-        const w = await identity.whoAmI({});
+        // With linkchain, the exchange checks the session: a refused credential
+        // shows the sign-in.
+        if (viaLinkchain)
+            await exchangeToken();
+        const w = await (viaLinkchain ? linkchain : identity).whoAmI({});
         setMe({ subject: w.subject, name: w.name ?? w.subject.replace(/^user:/, "") });
     }
     catch {
@@ -119,7 +147,9 @@ async function start() {
 }
 function SignIn() {
     let input;
-    return _jsxs("main", { class: "signin", children: [_jsx("div", { class: "signin-sky", "aria-hidden": "true", children: _jsx("span", { class: "orb huge" }) }), _jsxs("section", { class: "signin-card", children: [_jsx("h1", { class: "wordmark", children: "Magi" }), _jsx("p", { class: "signin-lede", children: "A household of personas that remember what you said, do work for you, and ask before they share." }), _jsxs("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(input.value.trim()); }, children: [_jsx("label", { for: "identity", children: "Your LinkKeys identity" }), _jsx("input", { id: "identity", ref: (el) => (input = el), placeholder: "name@example.com", autocomplete: "username", required: true }), _jsx("button", { class: "primary", children: "Sign in" })] }), _jsx(Show, { when: signInStatus, children: _jsx("p", { class: "signin-status", role: "status", children: signInStatus }) })] })] });
+    return _jsxs("main", { class: "signin", children: [_jsx("div", { class: "signin-sky", "aria-hidden": "true", children: _jsx("span", { class: "orb huge" }) }), _jsxs("section", { class: "signin-card", children: [_jsx("h1", { class: "wordmark", children: "Magi" }), _jsx("p", { class: "signin-lede", children: "A household of personas that remember what you said, do work for you, and ask before they share." }), viaLinkchain
+                        ? _jsx("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(""); }, children: _jsx("button", { class: "primary", children: "Sign in with LinkKeys" }) })
+                        : _jsxs("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(input.value.trim()); }, children: [_jsx("label", { for: "identity", children: "Your LinkKeys identity" }), _jsx("input", { id: "identity", ref: (el) => (input = el), placeholder: "name@example.com", autocomplete: "username", required: true }), _jsx("button", { class: "primary", children: "Sign in" })] }), _jsx(Show, { when: signInStatus, children: _jsx("p", { class: "signin-status", role: "status", children: signInStatus }) })] })] });
 }
 const tabs = [
     { view: "talk", label: "Talk" },
@@ -151,7 +181,7 @@ render(App, document.getElementById("root"));
 const p = pending.get();
 if (p)
     finishLogin(p);
-else if (hasToken())
+else if (hasToken() || hasCredential())
     start();
 else
     setPhase("signin");

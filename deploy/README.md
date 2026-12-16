@@ -120,6 +120,36 @@ in their configuration files (`magi/README.md`, "Runners", and
 `primitives/inference/README.md`). The egress proxy and the apprentice
 keep their token files for now.
 
+## Sign-in through linkchain
+
+People sign in with the identity service of Magi by default. The value
+`SIGNIN=linkchain` makes the web client and the CLI sign in through
+linkchain (`magi/README.md`, "Sign-in"). The Android app does not use it
+yet.
+
+1. Set `LINKCHAIN_URL` to the public URL of linkchain. `render.py` sets
+   `MAGI_LINKCHAIN_PUBLIC_URL` for magi. The page of Magi gives this URL
+   to the clients. `LINKCHAIN_URL` also needs the Secret
+   `magi-linkchain-magi` (see "Linkchain credential of magi").
+2. In linkchain, make sure that the audience `magi` has these
+   `redirect_uris`:
+   - the origin of Magi, for example `https://magi.example.local`. The
+     web client returns there after the sign-in. The web client calls
+     linkchain directly, and linkchain sends CORS headers only for these
+     origins.
+   - `community.catalyst.magi:`, for the Android app.
+
+   The dev installation has them. Use `get-audience` to read them, and
+   `put-audience` to change them.
+3. Make sure that each person who uses Magi has a role in the audience
+   `magi` (linkchain `docs/design.md`, section 6.2).
+4. Set `SIGNIN=linkchain` in the values file. Render and apply.
+
+`render.py` sets `MAGI_SIGNIN=linkchain` for magi. It stops with an error
+when `SIGNIN=linkchain` has no `LINKCHAIN_URL`. To go back, remove
+`SIGNIN` or set `SIGNIN=identity`. Then render and apply. The people sign
+in again.
+
 ## Values file
 
 ```sh
@@ -158,7 +188,8 @@ GEMINI_KEY=                   # optional: the key of the catalog models with key
 DETECTOR_URL=                 # optional: the prompt injection detector engine (speech engine host, port 8094; Secret magi-speech-engine)
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
-LINKCHAIN_URL=                # optional: the public URL of linkchain; magi gets its own tokens from linkchain (Secret magi-linkchain-magi, see "Linkchain credential of magi")
+LINKCHAIN_URL=                # optional: the public URL of linkchain; magi gets its own tokens from linkchain (Secret magi-linkchain-magi, see "Linkchain credential of magi"), and the page of magi gives it to the web client and the CLI
+SIGNIN=                       # optional: identity (default: the identity service of Magi) or linkchain (needs LINKCHAIN_URL; see "Sign-in through linkchain")
 ```
 
 The PostgreSQL cluster has two instances. When the primary fails, the

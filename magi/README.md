@@ -1348,6 +1348,59 @@ and a question that no runner takes for 15 minutes is stopped. Magi
 cancels a stalled question at once: the person gets "there is no
 answer".
 
+## Sign-in
+
+People sign in to the web client and to the CLI in one of two ways. The
+value `MAGI_SIGNIN` selects the way:
+
+- Empty or `identity` (the default): the identity service of Magi
+  (`primitives/identity`).
+- `linkchain`: linkchain, the token service of catalystcommunity. Set
+  `MAGI_LINKCHAIN_PUBLIC_URL` to the public URL of linkchain. Magi does
+  not start without it.
+
+The page of the web client (`/`) has the selected way and the URL of
+linkchain in the element `magi-signin` (JSON). The page needs no token.
+The web client and the CLI read it before a sign-in. Thus the cutover is
+one value change. A client has no linkchain host in its code.
+
+With linkchain, the sign-in has these steps (linkchain `docs/design.md`,
+sections 5, 7.2, and 8):
+
+1. The client calls `begin-login` of linkchain with the client `magi`. The
+   web client also sends `return_url`: the origin and the path of the page.
+   The client keeps `login_id` secret. The web client keeps it in the
+   `sessionStorage` of the tab. It never goes into a URL.
+2. The person opens `url` and signs in with LinkKeys. linkchain sends the
+   browser back to `return_url` with `?code=`. The CLI shows the code in
+   the browser, and the person pastes it.
+3. The client calls `poll-login` with `login_id` and the code. It gets the
+   credential: a token of the audience `linkchain`. The credential lives
+   as long as the session: 24 hours with no use, 30 days at most.
+4. The client calls `exchange` with the credential. It gets a token of the
+   audience `magi` that lives 1 hour. All Magi calls use that token. The
+   Magi services accept it (`lib/authn`).
+
+The web client:
+
+- It keeps the credential in `localStorage`, where it keeps the token
+  (`magi.credential`).
+- It gets a new token by exchange at 2/3 of the life of the token, when
+  the page shows again, and one time after a 401 from Magi.
+- At most every 10 minutes of use, it renews the credential (an exchange
+  for the audience `linkchain`). This moves the end of the session.
+- When linkchain refuses the credential, the web client forgets the
+  sign-in and shows the sign-in page.
+- "Sign out" calls `end-session` of linkchain and forgets the credential
+  and the token.
+
+The CLI keeps the credential in its profile `~/.config/magi/cli.json`
+(mode 600). See "Command-line client".
+
+The audience `magi` of linkchain must have these `redirect_uris`: the
+origin of Magi (for the web client) and `community.catalyst.magi:` (for
+the Android app). See `deploy/README.md`, "Sign-in through linkchain".
+
 ## Authorization
 
 Operator calls (`put-runner-package`, `set-runner-release`,
@@ -1747,6 +1800,16 @@ one-time code. Paste it into the terminal, and the client gets its token.
 The client does not listen on a local address, so the browser does not have
 to be on the same machine.
 
+`login` reads the sign-in of the server from its page (see "Sign-in").
+With linkchain, `login` signs in at linkchain with the client `magi`. The
+identity argument is optional: linkchain asks for it. The profile
+`~/.config/magi/cli.json` (mode 600) keeps the credential of linkchain.
+Each run exchanges the credential for a token of the audience `magi`. The
+profile keeps that token until 2/3 of its life. When linkchain refuses the
+credential, the command stops. Then run `magi login` again.
+`MAGI_TOKEN_FILE` selects a token file, as before: then the CLI makes no
+exchange.
+
 For a script, use `-json`. Do not parse the text: the text can change.
 
 - `say -json` prints each message as one line of JSON: the message that it
@@ -1915,6 +1978,7 @@ claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
 
 ## Configuration
 
+`MAGI_SIGNIN` and `MAGI_LINKCHAIN_PUBLIC_URL` (see Sign-in),
 `MAGI_LISTEN`, `MAGI_AUTH_KEYS`, `MAGI_SERVICE_TOKEN_FILE`, the `MAGI_*_URL`
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,

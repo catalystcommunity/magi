@@ -2,7 +2,8 @@
 import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
-import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator, type View } from "./api.ts";
+import { identity, magi, me, setMe, hasToken, setToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator, type View,
+  viaLinkchain, linkchain, hasCredential, setCredential, exchangeToken } from "./api.ts";
 import { Conversation, PersonaList, PersonaOrb, SystemFeed, startConversation } from "./conversation.tsx";
 import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
@@ -18,7 +19,9 @@ import { PageBanner, NoticeTray } from "./notices.tsx";
 // The sign in is a redirect flow in one tab. The page posts the start token
 // to the identity service, LinkKeys sends the browser back to this page,
 // and the page then takes the token with the login_id that it kept in
-// sessionStorage. The login_id never leaves this origin.
+// sessionStorage. The login_id never leaves this origin. With linkchain
+// (viaLinkchain), the page opens the URL of linkchain, and takes a
+// credential with the login_id; it exchanges the credential for a token.
 const PENDING_KEY = "magi.login";
 type Pending = { loginId: string; expiresMs: number; hash?: string };
 const pending = {
@@ -32,6 +35,13 @@ const [signInStatus, setSignInStatus] = createSignal("");
 async function beginLogin(id: string) {
   setSignInStatus("Opening your identity provider.");
   try {
+    if (viaLinkchain) {
+      const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname });
+      pending.set({ loginId: b.loginId, expiresMs: b.expiresMs, hash: location.hash || undefined });
+      // linkchain asks for the identity on its own page.
+      location.assign(b.url);
+      return;
+    }
     const b = await identity.beginLogin({ identity: id, client: "web", returnUrl: location.origin + location.pathname });
     // The return URL cannot have a hash; keep the view (a page or a
     // terminal link) to open it after the sign in.
@@ -49,8 +59,9 @@ async function beginLogin(id: string) {
   } catch (e) { setSignInStatus(errText(e)); }
 }
 
-// finishLogin takes the token of a login that this tab started. The
-// identity service adds ?code= to the return URL; the token needs it.
+// finishLogin takes the token (with linkchain: the credential) of a login
+// that this tab started. The identity service and linkchain add ?code= to
+// the return URL; the token needs it.
 async function finishLogin(p: Pending) {
   setPhase("signin");
   setSignInStatus("Finishing the sign in.");
@@ -62,13 +73,25 @@ async function finishLogin(p: Pending) {
   }
   try {
     while (Date.now() < p.expiresMs) {
-      let r;
-      try { r = await identity.pollLogin({ loginId: p.loginId, waitMs: 5000, code }); }
-      catch { await new Promise((ok) => setTimeout(ok, 2000)); continue; }
-      if (r.status === "pending") continue;
+      let status: string, message: string | undefined, keep: (() => void) | undefined;
+      try {
+        if (viaLinkchain) {
+          const r = await linkchain.pollLogin({ loginId: p.loginId, waitMs: 5000, code });
+          const c = r.credential;
+          status = r.status;
+          // start() exchanges it for the first token.
+          if (c) keep = () => setCredential(c);
+        } else {
+          const r = await identity.pollLogin({ loginId: p.loginId, waitMs: 5000, code });
+          const t = r.token;
+          status = r.status, message = r.message;
+          if (t) keep = () => setToken(t);
+        }
+      } catch { await new Promise((ok) => setTimeout(ok, 2000)); continue; }
+      if (status === "pending") continue;
       pending.set(null);
-      if (r.status !== "complete" || !r.token) throw new Error(r.message ?? `The sign in is ${r.status}.`);
-      setToken(r.token);
+      if (status !== "complete" || !keep) throw new Error(message ?? `The sign in is ${status}.`);
+      keep();
       setSignInStatus("");
       if (p.hash && !location.hash) location.hash = p.hash;
       return start();
@@ -80,7 +103,10 @@ async function finishLogin(p: Pending) {
 
 async function start() {
   try {
-    const w = await identity.whoAmI({});
+    // With linkchain, the exchange checks the session: a refused credential
+    // shows the sign-in.
+    if (viaLinkchain) await exchangeToken();
+    const w = await (viaLinkchain ? linkchain : identity).whoAmI({});
     setMe({ subject: w.subject, name: w.name ?? w.subject.replace(/^user:/, "") });
   } catch { setMe(null); return setPhase("signin"); }
   try { setOperator((await magi.getAccess({})).operator); } catch { setOperator(false); }
@@ -97,11 +123,13 @@ function SignIn() {
     <section class="signin-card">
       <h1 class="wordmark">Magi</h1>
       <p class="signin-lede">A household of personas that remember what you said, do work for you, and ask before they share.</p>
-      <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(input!.value.trim()); }}>
-        <label for="identity">Your LinkKeys identity</label>
-        <input id="identity" ref={(el: HTMLInputElement) => (input = el)} placeholder="name@example.com" autocomplete="username" required />
-        <button class="primary">Sign in</button>
-      </form>
+      {viaLinkchain
+        ? <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(""); }}><button class="primary">Sign in with LinkKeys</button></form>
+        : <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(input!.value.trim()); }}>
+          <label for="identity">Your LinkKeys identity</label>
+          <input id="identity" ref={(el: HTMLInputElement) => (input = el)} placeholder="name@example.com" autocomplete="username" required />
+          <button class="primary">Sign in</button>
+        </form>}
       <Show when={signInStatus}><p class="signin-status" role="status">{signInStatus}</p></Show>
     </section>
   </main>;
@@ -195,5 +223,5 @@ function App() {
 render(App, document.getElementById("root")!);
 const p = pending.get();
 if (p) finishLogin(p);
-else if (hasToken()) start();
+else if (hasToken() || hasCredential()) start();
 else setPhase("signin");

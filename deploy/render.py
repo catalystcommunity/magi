@@ -41,7 +41,11 @@ Optional: LINKCHAIN_URL (the public URL of linkchain) lets magi get its
 own tokens from linkchain (MAGI_LINKCHAIN_URL,
 MAGI_LINKCHAIN_CREDENTIAL_FILE; see lib/authn/README.md). It needs the
 Secret magi-linkchain-magi with the service credential (deploy/README.md,
-"Linkchain credential of magi").
+"Linkchain credential of magi"). Magi also gives LINKCHAIN_URL to the web
+client and the CLI (MAGI_LINKCHAIN_PUBLIC_URL).
+Optional: SIGNIN is the sign-in of people: "identity" (default, the
+identity service of Magi) or "linkchain" (MAGI_SIGNIN; it needs
+LINKCHAIN_URL).
 Secrets are created separately (see deploy/README.md).
 
     deploy/render.py --release --values PRIVATE.env > out.json
@@ -134,6 +138,21 @@ def linkchain_credential(v):
     return ([{"name": "MAGI_LINKCHAIN_URL", "value": v["LINKCHAIN_URL"]},
              {"name": "MAGI_LINKCHAIN_CREDENTIAL_FILE", "value": f"{LINKCHAIN_DIR}/credential"}],
             [(LINKCHAIN_SECRET, LINKCHAIN_DIR)])
+
+
+def signin_env(v):
+    """MAGI_SIGNIN and MAGI_LINKCHAIN_PUBLIC_URL of magi: the page gives them
+    to the web client and the CLI (magi/web, web.SignIn). Without SIGNIN,
+    people sign in with the identity service."""
+    kind = v.get("SIGNIN", "")
+    if kind not in ("", "identity", "linkchain"):
+        sys.exit(f"SIGNIN is {kind!r}: use identity or linkchain")
+    if kind == "linkchain" and not v.get("LINKCHAIN_URL"):
+        sys.exit("SIGNIN=linkchain needs LINKCHAIN_URL, the public URL of linkchain")
+    env = [{"name": "MAGI_SIGNIN", "value": kind}] if kind else []
+    if v.get("LINKCHAIN_URL"):
+        env.append({"name": "MAGI_LINKCHAIN_PUBLIC_URL", "value": v["LINKCHAIN_URL"]})
+    return env
 
 
 def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=()):
@@ -544,7 +563,7 @@ def render(img, v):
         watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
     lc_env, lc_secrets = linkchain_credential(v)
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *model_keys, *svc_token, *lc_env, *persona, *egress_env, *detector_env, *search_env, *watch_env,
+        *model, *model_keys, *svc_token, *lc_env, *signin_env(v), *persona, *egress_env, *detector_env, *search_env, *watch_env,
         # MAGI_MODELS_URL is in this loop: a name that comes twice fails
         # the server-side apply of the release.
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],

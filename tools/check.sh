@@ -19,9 +19,10 @@ python3 tools/install_runner_tools_test.py -q || fail "tools/install_runner_tool
 step "python: tools/models.py"
 python3 tools/models_test.py -q || fail "tools/models_test.py"
 
-step "python: contract names and generated Python clients"
+step "python: contract names, generated Python clients, and the linkchain contract copy"
 python3 tools/contract_names_test.py -q || fail "tools/contract_names_test.py"
 python3 tools/python_clients_test.py -q || fail "tools/python_clients_test.py"
+python3 tools/pinned_contract_test.py -q || fail "tools/pinned_contract_test.py (the copy of the linkchain contract)"
 
 step "python: deploy/render.py"
 python3 deploy/render_test.py -q || fail "deploy/render_test.py"

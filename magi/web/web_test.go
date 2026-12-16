@@ -8,7 +8,7 @@ import (
 )
 
 func TestVersionedFiles(t *testing.T) {
-	h := Handler()
+	h := Handler(SignIn{Kind: "identity"})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	page := rec.Body.String()
@@ -50,7 +50,7 @@ func TestVersionedFiles(t *testing.T) {
 }
 
 func TestInjectionPage(t *testing.T) {
-	h := Handler()
+	h := Handler(SignIn{Kind: "identity"})
 	// Get the index page to find the versioned paths.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
@@ -123,7 +123,7 @@ func TestInjectionPage(t *testing.T) {
 // The built client has the page of the inference hosts: the route, the
 // call, the facts of each host, and the hosts of each model.
 func TestInferenceHostsPage(t *testing.T) {
-	h := Handler()
+	h := Handler(SignIn{Kind: "identity"})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	m := regexp.MustCompile(`src="(/s/[0-9a-f]{16}/js/magi/web/src/)app\.js"`).FindStringSubmatch(rec.Body.String())
@@ -150,5 +150,40 @@ func TestInferenceHostsPage(t *testing.T) {
 	}
 	if !strings.Contains(api, `"admin-hosts"`) {
 		t.Error("api.js does not know the view admin-hosts")
+	}
+}
+
+// The page has the sign-in of the installation as JSON: the web client and
+// the CLI read it there before a sign-in, with no token.
+func TestPageHasTheSignIn(t *testing.T) {
+	for _, c := range []struct {
+		kind, url string
+		want      string
+	}{
+		{"", "", `{"signin":"identity"}`},
+		{"identity", "https://linkchain.example.local", `{"signin":"identity"}`},
+		{"linkchain", "https://linkchain.example.local/", `{"signin":"linkchain","linkchain_url":"https://linkchain.example.local"}`},
+	} {
+		s, err := ParseSignIn(c.kind, c.url)
+		if err != nil {
+			t.Fatalf("%q %q: %v", c.kind, c.url, err)
+		}
+		rec := httptest.NewRecorder()
+		Handler(s).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		want := `<script id="magi-signin" type="application/json">` + c.want + `</script>`
+		if page := rec.Body.String(); rec.Code != 200 || !strings.Contains(page, want) || strings.Index(page, want) > strings.Index(page, "</head>") {
+			t.Fatalf("%q %q: the page has no %s in its head:\n%s", c.kind, c.url, want, page)
+		}
+	}
+	for _, c := range [][2]string{{"linkchain", ""}, {"linkchain", "linkchain.example.local"}, {"linkchain", "ftp://linkchain.example.local"}, {"magi", ""}} {
+		if _, err := ParseSignIn(c[0], c[1]); err == nil {
+			t.Errorf("MAGI_SIGNIN=%q MAGI_LINKCHAIN_PUBLIC_URL=%q: no error", c[0], c[1])
+		}
+	}
+	// A value cannot end the element.
+	rec := httptest.NewRecorder()
+	Handler(SignIn{Kind: "linkchain", LinkchainURL: "https://example.local/</script><script>x()"}).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if strings.Contains(rec.Body.String(), "<script>x()") {
+		t.Fatal("the sign-in value ends its element")
 	}
 }
