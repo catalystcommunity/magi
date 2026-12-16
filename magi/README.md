@@ -653,8 +653,17 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
   the change of the other. So the step `merge-turn` comes before `merge`:
   - The task that gets the turn holds the repository (var `turn.held`)
     until its change is on the default branch (`rollout` and
-    `pr-release` clear the var) or until the task ends. A task at
-    `pr-wait` still holds it: its change runs in Magi.
+    `pr-release` clear the var) or until the task ends.
+  - A task at `pr-wait` waits for a person or the CI of the forge. It
+    keeps the hold only when its release step released its change into
+    the running Magi (`release.status` is `succeeded`). Then its change
+    runs in Magi, and a merge without it would take it out. A task whose
+    release step released nothing ends the hold when it goes to
+    `pr-wait`. Examples are a repository that Magi does not build or
+    deploy, and a release that Magi kept (`release.kept`). Nothing of
+    its change runs, so the other tasks of the repository can merge. One
+    of them can fix the cause of the wait, for example a flaky test of
+    the default branch that fails the CI of the forge.
   - The workflow service gives the turn: it takes the result `go` of
     `merge-turn` only when no other active task has `turn.held` for the
     repository (`complete` with `exclusive`). It checks one such result
