@@ -394,7 +394,7 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 		t.Fatal(err)
 	}
 	defer r.removeBox("run_2")
-	note := "The environment has no network; its traffic goes through the egress proxy."
+	note := "The environment has its network through the egress proxy: the hosts that the egress policy allows are reachable."
 	if vm != nil {
 		note = "The environment is a VM. Its network goes through the egress proxy: the hosts that the egress policy allows are reachable."
 	}

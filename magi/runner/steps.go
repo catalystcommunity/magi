@@ -161,8 +161,8 @@ func (r *Runner) startEnv(ctx context.Context, st magiapi.RunnerStep, env string
 
 // envNetworkNote tells how an environment reaches the network. A worker
 // that read "no network card" once decided that downloads could not work
-// and did not try them, so a VM with the egress proxy does not read as
-// "no network".
+// and did not try them, so an environment with the egress proxy does not
+// read as "no network".
 func envNetworkNote(vm *sandbox.VM, proxy bool) string {
 	switch {
 	case vm != nil && vm.Template != "" && proxy:
@@ -174,7 +174,7 @@ func envNetworkNote(vm *sandbox.VM, proxy bool) string {
 	case vm != nil:
 		return "The environment is a VM with no network (no egress proxy)."
 	case proxy:
-		return "The environment has no network; its traffic goes through the egress proxy."
+		return "The environment has its network through the egress proxy: the hosts that the egress policy allows are reachable."
 	default:
 		return "The environment uses the network of the runner machine (no egress proxy)."
 	}
