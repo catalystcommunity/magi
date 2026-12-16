@@ -10,6 +10,9 @@ FROM rust:1.98-bookworm AS build
 RUN rustup target add wasm32-wasip2
 WORKDIR /src/primitives/egress
 COPY contracts/egress.wit /src/contracts/egress.wit
+# The crate lib/authn-rs is a path dependency (../../lib/authn-rs).
+COPY lib/authn-rs/Cargo.toml lib/authn-rs/Cargo.lock /src/lib/authn-rs/
+COPY lib/authn-rs/src /src/lib/authn-rs/src
 COPY primitives/egress/Cargo.toml primitives/egress/Cargo.lock ./
 COPY primitives/egress/plugins/Cargo.toml primitives/egress/plugins/Cargo.lock ./plugins/
 # Cache dependencies in a separate layer.

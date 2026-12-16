@@ -1,5 +1,8 @@
 *
 !contracts/egress.wit
+!lib/authn-rs/Cargo.toml
+!lib/authn-rs/Cargo.lock
+!lib/authn-rs/src/**
 !primitives/egress/Cargo.toml
 !primitives/egress/Cargo.lock
 !primitives/egress/src/**

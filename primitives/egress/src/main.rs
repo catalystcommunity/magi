@@ -3,7 +3,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use magi_egress::auth::Verifier;
+use magi_egress::auth::{HttpFetch, Verifier};
 use magi_egress::ca::{self, Ca};
 use magi_egress::config::{Settings, flag};
 use magi_egress::flow::Proxy;
@@ -84,11 +84,15 @@ fn read_key(p: &Path) -> anyhow::Result<Vec<u8>> {
 
 async fn serve(cfg: Settings) -> anyhow::Result<()> {
     let policy = Policy::load(&cfg.policy)?;
-    let verifier = if cfg.auth_keys.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS is empty; every API call is rejected");
+    // Half a linkchain configuration, or a JWKS that cannot be read at
+    // start, stops the proxy (lib/authn LoadVerifier).
+    let jwks = Arc::new(HttpFetch(net::client(net::roots(None)?)?));
+    let verifier = Verifier::load_env(&cfg.auth_keys, jwks, (magi_egress::now_ms() / 1000) as i64).await?;
+    let verifier = if verifier.is_empty() {
+        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every API call is rejected");
         None
     } else {
-        Some(Verifier::load(&cfg.auth_keys)?)
+        Some(verifier)
     };
     let upstream = net::client(net::roots(cfg.upstream_ca.as_deref())?)?;
     let magi = match (&cfg.magi_url, &cfg.magi_token) {

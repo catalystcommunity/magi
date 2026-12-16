@@ -193,6 +193,20 @@ func TestUndeployedAfterALibChange(t *testing.T) {
 	}
 }
 
+// A change of lib/authn-rs, the token verifier of the Rust services, needs
+// the release controller and the egress proxy in the release, and no Go
+// service.
+func TestAuthnRsChangeNeedsTheRustServices(t *testing.T) {
+	vars := map[string]string{"patch.files": `[{"path":"lib/authn-rs/src/linkchain.rs"}]`}
+	if got := requiredServices(vars); !slices.Equal(got, []string{egressService, controllerService}) {
+		t.Fatalf("required = %v", got)
+	}
+	items := []releaseapi.ReleaseItem{{Target: "magi"}, {Target: egressService}}
+	if got := undeployedNames(vars, items); got != controllerService {
+		t.Fatalf("undeployed = %q", got)
+	}
+}
+
 // A release that is kept because a newer one runs names the services of
 // the change: the next release of Magi does not build them.
 func TestKeptReleaseNamesTheServices(t *testing.T) {

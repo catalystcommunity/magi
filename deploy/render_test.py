@@ -218,18 +218,19 @@ def deployments(objs):
 class LinkchainTest(unittest.TestCase):
     ISSUER, JWKS = "https://linkchain.example.local", "https://linkchain.example.local/jwks.json"
 
-    def test_go_services_and_magi(self):
+    def test_token_services(self):
         objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true", "LINKCHAIN_ISSUER": self.ISSUER, "LINKCHAIN_JWKS": self.JWKS})
         names = deployments(objs)
-        # Each Go service is in the manifest, so the loop checks each one.
-        self.assertTrue(render.GO_SERVICES <= set(names), render.GO_SERVICES - set(names))
-        for name in render.GO_SERVICES:
+        # Each service that verifies tokens is in the manifest, so the loop
+        # checks each one. The Rust services verify with lib/authn-rs.
+        self.assertTrue({"egress", "release"} <= render.TOKEN_SERVICES)
+        self.assertTrue(render.TOKEN_SERVICES <= set(names), render.TOKEN_SERVICES - set(names))
+        for name in render.TOKEN_SERVICES:
             env = env_of(objs, name)
             self.assertEqual((env.get("MAGI_LINKCHAIN_ISSUER"), env.get("MAGI_LINKCHAIN_JWKS")), (self.ISSUER, self.JWKS), name)
-        # The Rust services are a separate task; the apprentice verifies no tokens.
-        for name in ("egress", "release", "apprentice"):
-            self.assertIn(name, names)
-            self.assertFalse([k for k in env_of(objs, name) if k.startswith("MAGI_LINKCHAIN_")], name)
+        # The apprentice verifies no tokens.
+        self.assertIn("apprentice", names)
+        self.assertFalse([k for k in env_of(objs, "apprentice") if k.startswith("MAGI_LINKCHAIN_")])
 
     def test_absent(self):
         objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true"})

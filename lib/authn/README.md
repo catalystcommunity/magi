@@ -73,6 +73,12 @@ that module for the rules.
 of the table above and a name after the colon. A token with a different
 subject is invalid.
 
+## Rust services
+
+The Rust services (`primitives/release`, `primitives/egress`) verify the
+two types of token with the crate `lib/authn-rs`. That crate has the same
+rules and the same configuration. Change the two together.
+
 ## Revocation and sessions
 
 Revocation and the session checks of the identity primitive do not apply

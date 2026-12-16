@@ -42,13 +42,15 @@ type ReleaseConfig struct {
 
 // controllerService is the release controller (primitives/release). A
 // change of it builds its image like a Go service, and the release rolls
-// it out last: the controller rolls out itself.
+// it out last: the controller rolls out itself. Of lib/ it uses only
+// lib/authn-rs, so "all services" does not name it.
 const controllerService = "release"
 
 // egressService is the egress proxy (primitives/egress), a Rust program
 // and a server of Magi. A change of it builds its proxy binary like the
 // release controller, and the release rolls it out before Magi
-// (egressImage). It does not use lib/, so "all services" does not name it.
+// (egressImage). Of lib/ it uses only lib/authn-rs, so "all services" does
+// not name it.
 // An installation with no egress proxy has no release target for it: then
 // the release leaves it out.
 const egressService = "egress"
@@ -239,8 +241,9 @@ cd magi && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -
 }
 
 // ChangedServices gives the services that the change of a run touches
-// (the run variable patch.files): the names of primitives/<name>, and "all
-// services" for a change of lib/. Magi itself is not in the list.
+// (the run variable patch.files): the names of primitives/<name>, "all
+// services" for a change of lib/, and release and egress for a change of
+// lib/authn-rs. Magi itself is not in the list.
 func ChangedServices(vars map[string]string) []string {
 	return undeployedServices(patchPaths(vars))
 }
@@ -352,7 +355,8 @@ func renderTargets(b []byte) (map[string]bool, error) {
 
 // requiredServices are the services of the change that the release must
 // roll out with Magi. The release controller and the egress proxy are two
-// of them: they do not use lib/, so "all services" does not name them. A
+// of them: of lib/ they use only lib/authn-rs, so "all services" does not
+// name them. A
 // change of the plugins of the egress proxy leaves egress to a person
 // (egressPluginInputs).
 func requiredServices(vars map[string]string) []string {
@@ -1068,6 +1072,11 @@ func undeployedServices(patchFiles []string) []string {
 		// its plugins use contracts/egress.wit.
 		case len(parts) == 2 && strings.HasSuffix(parts[1], ".wit"):
 			set[strings.TrimSuffix(parts[1], ".wit")] = true
+		// lib/authn-rs is the token verifier of the Rust services. The Go
+		// services do not use it, so it touches only these two.
+		case len(parts) >= 3 && parts[0] == "lib" && parts[1] == "authn-rs":
+			set[controllerService] = true
+			set[egressService] = true
 		// lib/ touches all services.
 		case len(parts) >= 2 && parts[0] == "lib":
 			set["all services"] = true

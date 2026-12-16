@@ -1,7 +1,7 @@
-// Command gen writes testdata/authn-vector.json: tokens issued by lib/authn
-// with a fixed test key. The Rust tests verify them.
+// Command gen writes lib/authn-rs/testdata/authn-vector.json: tokens issued
+// by lib/authn with a fixed test key. The Rust tests verify them.
 //
-//	cd primitives/release/testdata/gen && GOWORK=off go run . > ../authn-vector.json
+//	cd primitives/release/testdata/gen && GOWORK=off go run . > ../../../../lib/authn-rs/testdata/authn-vector.json
 package main
 
 import (
