@@ -31,7 +31,7 @@ class AssistantService : VoiceInteractionService() {
         super.onReady()
         Talk.init(this)
         // The microphone as the person left it.
-        if (Settings(this).token != null) Attention.start(this, mic = false, resume = true)
+        if (Settings(this).signedIn) Attention.start(this, mic = false, resume = true)
     }
 
     companion object {

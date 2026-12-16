@@ -100,7 +100,7 @@ object Talk {
         val c = rpc
         if (c != null && rpcServer == settings.server) return c
         rpcServer = settings.server
-        return HttpCarrier(settings.server) { settings.token }.also { rpc = it }
+        return HttpCarrier(settings).also { rpc = it }
     }
 
     private fun background(block: () -> Unit) {
@@ -180,7 +180,7 @@ object Talk {
      * the app turns it on.
      */
     fun resume() {
-        if (settings.micOn && !on && settings.token != null) start(remember = false)
+        if (settings.micOn && !on && settings.signedIn) start(remember = false)
     }
 
     /** The service could not get the microphone type (Attention.kt). Any thread. */
@@ -212,7 +212,7 @@ object Talk {
 
     /** Reads the names of the personas: they are the wake names. Worker thread. */
     private fun refreshNames() {
-        if (settings.token == null) return
+        if (!settings.signedIn) return
         runCatching {
             val list = client().magi.listPersonas(ListPersonasRequest()).personas
             setPersonas(list.associate { it.id to it.name })
@@ -230,7 +230,7 @@ object Talk {
 
     /** Gets the prints of the person from Magi when the phone has none (a new phone). Worker thread. */
     private fun fetchProfile() {
-        if (prints.enrolled || settings.token == null) return
+        if (prints.enrolled || !settings.signedIn) return
         runCatching {
             val p = client().magi.getVoiceProfile(GetVoiceProfileRequest(model = VoicePrints.MODEL))
             if (p.prints.isNotEmpty()) prints.setPrints(p.prints.map { VoicePrints.Print(VoicePrints.decode(it.vector), it.source ?: VoicePrints.ENROLL, it.createdMs.toLong()) })

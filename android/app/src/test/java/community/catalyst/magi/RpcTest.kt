@@ -1,18 +1,25 @@
 package community.catalyst.magi
 
+import community.catalyst.magi.client.linkchain.BeginLoginResponse
+import community.catalyst.magi.client.linkchain.EndSessionResponse
+import community.catalyst.magi.client.linkchain.beginLoginRequestFromCbor
+import community.catalyst.magi.client.linkchain.toCbor as linkchainCbor
 import community.catalyst.magi.client.magi.Message
 import community.catalyst.magi.client.magi.SayRequest
 import community.catalyst.magi.client.magi.SayResponse
 import community.catalyst.magi.client.magi.sayRequestFromCbor
 import community.catalyst.magi.client.magi.toCbor
 import java.io.BufferedInputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 /** A one-thread HTTP/1.1 server: enough for the carrier, without com.sun.net.httpserver. */
 private class FakeServer(val handle: (path: String, headers: Map<String, String>, body: ByteArray) -> Triple<Int, String, ByteArray>) {
@@ -106,5 +113,124 @@ class RpcTest {
     fun parseErrorFallsBackToTheBody() {
         assertEquals(502 to "error code: 1010", HttpCarrier.parseError(502, "error code: 1010\n"))
         assertEquals(400 to "bad", HttpCarrier.parseError(500, """{"code": 400, "message": "bad"}"""))
+    }
+
+    /** A server that takes only the token "new" for say. */
+    private fun newTokenServer() = FakeServer { path, headers, _ ->
+        if (path == "/rpc/MagiService/say" && headers["authorization"] == "Bearer new") {
+            val out = SayResponse(
+                message = Message(
+                    id = "m2", stream = "str_1", persona = "persona:magi", seq = 8UL, author = "user:x@example.local",
+                    authorKind = "human", modality = "text", text = "hello", refs = emptyList(), links = emptyList(),
+                    visibility = "private", visibilityBy = "", createdMs = 1UL,
+                ),
+            ).toCbor()
+            Triple(200, "application/cbor", out)
+        } else Triple(401, "application/json", """{"code":401,"message":"token expired"}""".toByteArray())
+    }
+
+    @Test
+    fun a401GetsOneNewTokenAndOneMoreTry() {
+        val s = newTokenServer()
+        try {
+            var token = "old"
+            var exchanges = 0
+            val c = HttpCarrier("http://127.0.0.1:${s.port}", newToken = { exchanges++; token = "new" }) { token }
+            assertEquals("m2", c.magi.say(SayRequest(text = "hello")).message.id)
+            assertEquals(1, exchanges)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun a401AfterTheNewTokenSignsOut() {
+        val s = newTokenServer()
+        try {
+            var exchanges = 0
+            val c = HttpCarrier("http://127.0.0.1:${s.port}", newToken = { exchanges++ }) { "old" }
+            val e = assertFailsWith<RpcException> { c.magi.say(SayRequest(text = "hello")) }
+            assertEquals(401, e.code)
+            assertEquals("token expired", e.message)
+            assertEquals(1, exchanges)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun aRefusedCredentialGivesThe401OfMagi() {
+        val s = newTokenServer()
+        try {
+            val c = HttpCarrier("http://127.0.0.1:${s.port}", newToken = { throw RpcException(400, "session ended") }) { "old" }
+            val e = assertFailsWith<RpcException> { c.magi.say(SayRequest(text = "hello")) }
+            assertEquals(401, e.code)
+            assertEquals("token expired", e.message)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun aNetworkErrorAtTheExchangeKeepsTheSignIn() {
+        val s = newTokenServer()
+        try {
+            val c = HttpCarrier("http://127.0.0.1:${s.port}", newToken = { throw IOException("linkchain unreachable") }) { "old" }
+            val e = assertFailsWith<IOException> { c.magi.say(SayRequest(text = "hello")) }
+            assertFalse(e is RpcException)
+            assertEquals("linkchain unreachable", e.message)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun identityServiceCallsGetNoNewToken() {
+        var exchanges = 0
+        val c = HttpCarrier(base(), newToken = { exchanges++ }) { "old" }
+        val e = assertFailsWith<RpcException> { c.identity.refresh(community.catalyst.magi.client.identity.RefreshRequest()) }
+        assertEquals(401, e.code)
+        assertEquals(0, exchanges)
+    }
+
+    @Test
+    fun beginLoginGoesToLinkchainWithTheReturnUrl() {
+        var seenPath: String? = null
+        var seen: community.catalyst.magi.client.linkchain.BeginLoginRequest? = null
+        val s = FakeServer { path, _, body ->
+            seenPath = path
+            seen = beginLoginRequestFromCbor(body)
+            Triple(200, "application/cbor", BeginLoginResponse(loginId = "lg_1", url = "https://linkchain.example.local/login/lg_1", expiresMs = 99UL).linkchainCbor())
+        }
+        try {
+            val b = Linkchain.beginLogin("http://127.0.0.1:${s.port}/")
+            assertEquals("lg_1", b.loginId)
+            assertEquals("https://linkchain.example.local/login/lg_1", b.url)
+            assertEquals(99UL, b.expiresMs)
+            assertEquals("/rpc/TokenService/begin-login", seenPath)
+            assertEquals("magi", seen?.client)
+            assertEquals("community.catalyst.magi:/signed-in", seen?.returnUrl)
+            assertNull(seen?.identityHint)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun endSessionSendsTheCredential() {
+        var seenPath: String? = null
+        var seenBearer: String? = null
+        val s = FakeServer { path, headers, _ ->
+            seenPath = path
+            seenBearer = headers["authorization"]
+            Triple(200, "application/cbor", EndSessionResponse().linkchainCbor())
+        }
+        try {
+            Linkchain.endSession("http://127.0.0.1:${s.port}", "cred_1")
+            assertEquals("/rpc/TokenService/end-session", seenPath)
+            assertEquals("Bearer cred_1", seenBearer)
+        } finally {
+            s.close()
+        }
     }
 }

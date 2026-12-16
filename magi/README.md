@@ -194,7 +194,7 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
     each release. If source does not run an image of the registry of
     Magi, nothing is released.
 
-  On 2026-12-16 a person rebuilt execution and source by hand: they had
+  On 2026-12-15 a person rebuilt execution and source by hand: they had
   run images of 2026-11-23, without the linkchain token support of
   `lib/`.
 - A runner with `magi:publish` also renders the deploy manifests of the
@@ -1350,8 +1350,8 @@ answer".
 
 ## Sign-in
 
-People sign in to the web client and to the CLI in one of two ways. The
-value `MAGI_SIGNIN` selects the way:
+People sign in to the web client, to the CLI, and to the Android app in
+one of two ways. The value `MAGI_SIGNIN` selects the way:
 
 - Empty or `identity` (the default): the identity service of Magi
   (`primitives/identity`).
@@ -1361,8 +1361,8 @@ value `MAGI_SIGNIN` selects the way:
 
 The page of the web client (`/`) has the selected way and the URL of
 linkchain in the element `magi-signin` (JSON). The page needs no token.
-The web client and the CLI read it before a sign-in. Thus the cutover is
-one value change. A client has no linkchain host in its code.
+The web client, the CLI, and the Android app read it before a sign-in.
+Thus the cutover is one value change. A client has no linkchain host in its code.
 
 With linkchain, the sign-in has these steps (linkchain `docs/design.md`,
 sections 5, 7.2, and 8):
@@ -1397,6 +1397,12 @@ The web client:
 The CLI keeps the credential in its profile `~/.config/magi/cli.json`
 (mode 600). It also renews the credential at most every 10 minutes of
 use. See "Command-line client".
+
+The Android app keeps the credential in its private preferences, where it
+keeps the token. It gets a new token at 2/3 of the life of the token and
+one time after a 401 from Magi. It renews the credential at most every
+10 minutes of use. When linkchain refuses the credential, the app signs
+out. See `android/README.md`, "Sign in".
 
 The audience `magi` of linkchain must have these `redirect_uris`: the
 origin of Magi (for the web client) and `community.catalyst.magi:` (for

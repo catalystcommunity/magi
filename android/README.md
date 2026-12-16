@@ -1,15 +1,17 @@
 # Android client
 
-A small Android app for the Magi API. It uses only `IdentityService` (sign
-in) and `MagiService` (conversation, voice, reviews, tasks). It is one replaceable client,
-like the web and command-line clients.
+A small Android app for the Magi API. It uses only `IdentityService` or
+linkchain `TokenService` (sign in) and `MagiService` (conversation, voice,
+reviews, tasks). It is one replaceable client, like the web and
+command-line clients.
 
 - Kotlin, Android framework views. No AndroidX and no Google Play services.
   The only runtime library other than the Kotlin standard library is
   sherpa-onnx with ONNX Runtime, for the voice models on the phone
   ("Voice models").
-- The API client is generated from `contracts/identity.csil` and
-  `contracts/magi.csil` into `clients/kotlin/` (`tools/gen.sh`).
+- The API client is generated from `contracts/identity.csil`,
+  `contracts/linkchain.csil`, and `contracts/magi.csil` into
+  `clients/kotlin/` (`tools/gen.sh`).
 - `minSdk` 29 (Android 10).
 - Hands-free talk belongs to the app process, not to the screen
   (`Talk.kt`). It works with the app in the background. See "Voice".
@@ -27,7 +29,7 @@ like the web and command-line clients.
 
 | Screen | Use |
 | --- | --- |
-| Sign in | Server URL and LinkKeys identity. The browser opens for LinkKeys and then comes back to the app. |
+| Sign in | Server URL and LinkKeys identity. With linkchain, only the server URL: linkchain asks for the identity on its own page. The browser opens for LinkKeys and then comes back to the app. |
 | Talk | One conversation with each persona (Magi, Engineering manager, and others); no chats. Text messages, and the microphone button for hands-free talk: the microphone stays on, also with the app in the background. The name of a persona ("Hey, Archimedes") opens a conversation; then you talk with no name, and you can talk over a persona to stop it (a short "mm-hm" does not stop it). "Goodbye" or "End of line" ends the conversation. A reply to a voice message is spoken. "Speak replies" also speaks replies to text. A message that relates to an earlier one shows an "about" line; tap it to go to that message. Long-press a message to copy it, to see its links and who can read it, and to correct them. |
 | Magi system | The system feed: Magi tells about its own health here (docs/decisions/0025-system-feed.md). It is the last entry of the row of personas, and it is not a persona. It shows the notices, the newest first, each with its urgency, time, title, and text. It is read-only: it has no text box and no microphone, and nobody answers in it. Talk stays with the persona of the last conversation. A tap on a notification of the feed opens the feed. |
 | Notices | Notices of the personas and of tasks (docs/attention.md). While the app is open, a notice shows at the top (the two newest; a line opens the others), and Magi says it after a tone: at once when it is urgent, else at the next pause. While the app is closed, a background service shows it as a system notification; tap opens the conversation, swipe dismisses it on all devices. A page sounds an alarm of the app, at 70 % of the alarm volume of the phone or more, vibrates, and comes over the lock screen until you touch "Acknowledge". |
@@ -131,6 +133,11 @@ checks the SHA-256 digest of each file (`android/voice-pins.txt`).
 
 ## Sign in
 
+Before a sign-in, the app reads the sign-in of the server from its page
+(`GET <server>/`, with no token), as the CLI does. The element
+`magi-signin` has the sign-in (magi/README.md, "Sign-in"). With
+`identity` or with no element, the app signs in at `IdentityService`:
+
 1. The app calls `begin-login` with `return_url`
    `community.catalyst.magi:/signed-in` (an RFC 8252 private-use scheme). It
    keeps `login_id` in its private preferences.
@@ -144,6 +151,40 @@ checks the SHA-256 digest of each file (`android/voice-pins.txt`).
 
 The code is useless without `login_id`. Thus another app that claims the
 same scheme cannot sign in as the person.
+
+With `linkchain`, the login page asks only for the server:
+
+1. The app calls `begin-login` of linkchain with the client `magi` and
+   the same `return_url`. The audience `magi` of linkchain permits this
+   scheme.
+2. The person signs in with LinkKeys on the page of linkchain. The browser
+   opens `community.catalyst.magi:/signed-in?code=...`.
+3. The app calls `poll-login` of linkchain with `login_id` and the code.
+   It gets the credential.
+4. The app keeps the credential, the URL of linkchain, and the time of
+   the last renewal in its private preferences.
+
+After this sign-in:
+
+- The app gets each token of Magi by `exchange` at linkchain, with the
+  audience `magi`. The token lasts 1 hour. Before a call, the app gets a
+  new token at 2/3 of the life of the token.
+- All Magi calls use this token, also the calls of the notice service,
+  the assistant, and the self-update. They get the token from one place
+  (`Linkchain.token`). Only one exchange runs at a time.
+- When the last renewal is more than 10 minutes old, a call also renews
+  the credential (an exchange for the audience `linkchain`). Thus the
+  sign-in lasts while you use the app, up to the maximum session time of
+  linkchain.
+- When linkchain refuses the credential (a 4xx status), the app signs
+  out. The login page shows "Your sign in ended. Sign in again." A
+  network error does not sign out: the app keeps the old token and tries
+  again at the next call.
+- When Magi refuses the token (401), the app gets one new token and tries
+  one more time. A second 401 signs out.
+- "Sign out" calls `end-session` of linkchain with the credential. Then
+  the app forgets the credential and the token.
+- An identity sign-in after a linkchain sign-in forgets the credential.
 
 ## Look
 
@@ -226,7 +267,10 @@ The debug build has the application ID `community.catalyst.magi.dev`.
 
 `RpcTest` runs on the JVM. It sends calls through the HTTP carrier and the
 generated codec to a fake server, and checks the token, the user agent, and
-the error codes. `UnigramTest` compares the pieces of names with
+the error codes. It also checks the new token and the one more try after
+a 401, and the calls to linkchain. `LinkchainTest` has the parse of the
+sign-in of the server, the time of the next exchange, the renewal rule,
+and the rule that a refusal of linkchain signs out. `UnigramTest` compares the pieces of names with
 SentencePiece. `VoicePrintsTest` has the decision of the voice print.
 `VadTest` has the turn detector.
 

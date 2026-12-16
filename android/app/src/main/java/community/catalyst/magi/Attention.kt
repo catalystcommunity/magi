@@ -285,15 +285,14 @@ class NoticeService : Service() {
         // The build that this loop asked for: one download for each build.
         var triedBuild = 0L
         while (running) {
-            val token = settings.token
-            if (token == null) {
+            if (!settings.signedIn) {
                 // Signed out, or the session ended: stop until the app starts again.
                 stopSelf()
                 return
             }
-            val client = HttpCarrier(settings.server) { settings.token }
+            val client = HttpCarrier(settings)
             try {
-                if (settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
+                if (settings.credential == null && settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
                     val t = client.identity.refresh(RefreshRequest())
                     settings.saveToken(t.token, t.subject, t.expiresMs.toLong())
                 }
@@ -346,7 +345,7 @@ class NoticeAckReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val s = Settings(context)
-                if (s.token != null) Attention.ack(context, HttpCarrier(s.server) { s.token }, id)
+                if (s.signedIn) Attention.ack(context, HttpCarrier(s), id)
             } finally {
                 pending.finish()
             }
@@ -357,7 +356,7 @@ class NoticeAckReceiver : BroadcastReceiver() {
 /** Starts the notice service after the phone starts. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED && Settings(context).token != null) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED && Settings(context).signedIn) {
             Talk.init(context)
             Attention.start(context, mic = false, resume = true)
         }
