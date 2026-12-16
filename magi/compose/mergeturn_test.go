@@ -2,10 +2,18 @@ package compose
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"io"
+	"log/slog"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -145,6 +153,104 @@ func TestStepsAfterTheDefaultBranchEndTheHold(t *testing.T) {
 	res, _ := h(context.Background(), workflowapi.Assignment{Step: "rollout", Vars: map[string]string{}}, func(string) {})
 	if _, ok := res.Outputs[turnHeld]; ok {
 		t.Errorf("a run with no hold: outputs %v", res.Outputs)
+	}
+}
+
+// prWaitWorkflow completes a step as the workflow service does: the
+// outputs go into the vars of the run, and the run goes to the next step
+// of the code-change workflow.
+type prWaitWorkflow struct{ *eventWorkflow }
+
+func (f prWaitWorkflow) Complete(_ context.Context, r workflowapi.CompleteRequest) (workflowapi.Run, error) {
+	f.w.mu.Lock()
+	defer f.w.mu.Unlock()
+	run, ok := f.byID[r.Run]
+	if !ok || run.CurrentStep != r.Step {
+		return workflowapi.Run{}, rpc.Conflict("run %s is not at %s", r.Run, r.Step)
+	}
+	for k, v := range r.Outputs {
+		run.Vars[k] = v
+	}
+	for _, st := range codeChangeDefinition(true).Steps {
+		if st.Id == r.Step {
+			run.CurrentStep = st.Next[r.Outcome]
+		}
+	}
+	return *run, nil
+}
+
+// A run that goes to pr-wait ends its hold when its release step released
+// nothing of its change (linkchain: the runner does not build it, so the
+// release step skips). Else a flaky forge CI of the default branch held
+// the turn, and the change that fixed the test waited for it (2026-12-16).
+// A run of magi whose change was released before the default branch keeps
+// the hold at pr-wait. The runner ends the step through the HTTP transport
+// with the generated runner client.
+func TestPRWaitEndsTheHoldOfAChangeThatDoesNotRunInMagi(t *testing.T) {
+	w := &turnWorld{keys: map[string]string{}, runs: map[string]workflowapi.Run{}}
+	wf := &eventWorkflow{turnWorkflow: turnWorkflow{w: w}, byID: map[string]*workflowapi.Run{}}
+	sys, _, _ := adminEnv(t, Config{Runner: "pi"}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": safeOps(conversationapi.ConversationServiceOps(w)),
+		"WorkflowService":     safeOps(workflowapi.WorkflowServiceOps(prWaitWorkflow{wf})),
+	})
+	sys.Cfg.Repo = "magi"
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	tok, err := iss.Issue(authn.Principal{Subject: "runner:pi", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := magiapi.NewRunnerClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))
+	ctx := sys.AsService(context.Background())
+	turn := func(r *workflowapi.Run) Result {
+		t.Helper()
+		res, err := sys.mergeTurn(ctx, workflowapi.Assignment{Run: r.Id, Step: "merge-turn", Owner: r.Owner, Vars: r.Vars}, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	// The forge CI of the pull request failed: pr-merge goes to pr-wait.
+	toPRWait := func(r *workflowapi.Run) {
+		t.Helper()
+		if _, err := runner.Complete(context.Background(), magiapi.RunnerCompleteRequest{Step: magiapi.RunnerStep{Run: r.Id, Step: "pr-merge", Claim: "claim_" + r.Id},
+			Outcome: "checks-failed", Outputs: map[string]string{"pr.ci": "failed"}}); err != nil {
+			t.Fatal(err)
+		}
+		if r.CurrentStep != "pr-wait" || r.Vars["pr.ci"] != "failed" {
+			t.Fatalf("run %s: step %s, vars %v", r.Id, r.CurrentStep, r.Vars)
+		}
+	}
+
+	// linkchain: the release step skipped, and nothing of the change runs.
+	a := stepRun(sys, wf, "run_a", "running", "pr-merge", map[string]string{"repo": "linkchain", "gate": "task", turnHeld: "linkchain"})
+	b := stepRun(sys, wf, "run_b", "running", "merge-turn", map[string]string{"repo": "linkchain", "gate": "task"})
+	// Before pr-wait, A holds the repository.
+	if res := turn(b); res.Outcome != "wait" || res.Outputs["merge.after"] != "run_a" {
+		t.Fatalf("linkchain before pr-wait: %+v", res)
+	}
+	toPRWait(a)
+	if v, ok := a.Vars[turnHeld]; !ok || v != "" {
+		t.Fatalf("linkchain at pr-wait: turn.held %q (set %v)", v, ok)
+	}
+	if res := turn(b); res.Outcome != "go" || res.Outputs[turnHeld] != "linkchain" || res.Exclusive != "turn.held=linkchain" {
+		t.Fatalf("linkchain after pr-wait: %+v", res)
+	}
+
+	// magi: release rel_1 rolled out the change before the default branch.
+	m := stepRun(sys, wf, "run_m", "running", "pr-merge", map[string]string{"repo": "magi", "gate": "task", turnHeld: "magi",
+		"release.id": "rel_1", "release.status": "succeeded"})
+	n := stepRun(sys, wf, "run_n", "running", "merge-turn", map[string]string{"repo": "magi", "gate": "task"})
+	toPRWait(m)
+	if m.Vars[turnHeld] != "magi" {
+		t.Fatalf("magi at pr-wait: turn.held %q", m.Vars[turnHeld])
+	}
+	if res := turn(n); res.Outcome != "wait" || res.Outputs["merge.after"] != "run_m" || res.Exclusive != "" {
+		t.Fatalf("magi after pr-wait: %+v", res)
 	}
 }
 

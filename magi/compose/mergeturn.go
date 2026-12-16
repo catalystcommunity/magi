@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -25,10 +26,21 @@ import (
 // ends. The workflow service gives the turn: it takes the
 // result "go" only when no other active run has turn.held for the
 // repository, and it checks one such result at a time (exclusive), also
-// when two processes of Magi run at once in a rollout. A run that waits
-// for a person on the forge (pr-wait) still holds: its change runs in
-// Magi, and a merge without it would take it out. The task that waits
-// says which task holds the repository, and the person can stop either.
+// when two processes of Magi run at once in a rollout. The task that
+// waits says which task holds the repository, and the person can stop
+// either.
+//
+// A run that goes to pr-wait (it waits for a person or the CI of the
+// forge) keeps the hold only when its release step released its change
+// into the running system (release.status "succeeded"): then its change
+// runs in Magi, and a merge without it would take it out. A run whose
+// release step released nothing ends the hold there (prWaitTurn): nothing
+// of its change runs, so a merge of a different change takes nothing out.
+// Its hold would only stop the other changes of the repository, also a
+// change that removes the cause of the wait. On 2026-12-16 run A of
+// linkchain waited in pr-wait for a forge CI that failed on a flaky test
+// of the default branch. Run B of linkchain fixed that test and waited in
+// merge-wait for the turn of A, and a person had to cancel A.
 
 // turnHeld is the var of a run that holds its repository.
 const turnHeld = "turn.held"
@@ -121,4 +133,33 @@ func clearsTurn(h Handler) Handler {
 		}
 		return res, err
 	}
+}
+
+// prWaitTurn gives the outputs of a step of a runner that ends with the
+// outcome, with turn.held "" when the step goes to pr-wait and the release
+// step of the run released nothing. The release step gives release.status
+// "succeeded" only after a release of the change rolled out (waitRelease).
+// It skips with no release: for a repository that the runner does not
+// build (no build.binary), with no release configuration, and when a newer
+// release of Magi stays (release.kept). The steps that go to pr-wait
+// (publish, pr-merge, pr-check) are steps of a runner.
+func (s *System) prWaitTurn(ctx context.Context, run, step, outcome string, outputs map[string]string) (map[string]string, error) {
+	if !slices.ContainsFunc(codeChangeDefinition(true).Steps, func(st workflowapi.Step) bool {
+		return st.Id == step && st.Kind == "task" && st.Next[outcome] == "pr-wait"
+	}) {
+		return outputs, nil
+	}
+	r, err := s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: run})
+	if err != nil {
+		return nil, fmt.Errorf("get run %s: %w", run, err)
+	}
+	if r.Definition != CodeChange || r.Vars[turnHeld] == "" || r.Vars["release.status"] == "succeeded" {
+		return outputs, nil
+	}
+	out := maps.Clone(outputs)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[turnHeld] = ""
+	return out, nil
 }

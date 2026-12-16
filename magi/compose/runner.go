@@ -348,8 +348,12 @@ func (r *Runners) Complete(ctx context.Context, req magiapi.RunnerCompleteReques
 			}
 		}
 	}
+	outputs, err := r.S.prWaitTurn(r.S.AsService(ctx), req.Step.Run, req.Step.Step, req.Outcome, req.Outputs)
+	if err != nil {
+		return magiapi.RunnerAck{}, err
+	}
 	_, err = r.S.Workflow.Complete(r.S.AsService(ctx), workflowapi.CompleteRequest{
-		Run: req.Step.Run, Step: req.Step.Step, Claim: req.Step.Claim, Outcome: req.Outcome, Outputs: req.Outputs, Error: req.Error,
+		Run: req.Step.Run, Step: req.Step.Step, Claim: req.Step.Claim, Outcome: req.Outcome, Outputs: outputs, Error: req.Error,
 	})
 	return magiapi.RunnerAck{Ok: err == nil}, err
 }
