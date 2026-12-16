@@ -232,6 +232,23 @@ func workerSetup(t *testing.T, body string, exit int, more map[string]string) (*
 	return r, vars, seen, fake
 }
 
+// networkParagraph is the paragraph of the worker prompt about the network.
+const networkParagraph = "The environment has network access through an egress proxy, for the hosts that the egress policy allows. " +
+	"Package registries and module proxies (for example proxy.golang.org, sum.golang.org, github.com) are usually allowed. " +
+	"Downloads (go get, go mod download, pip, cargo) work in the usual way. " +
+	"If a download fails, run it, and write the exact error in the summary. " +
+	"Do not decide that a download fails without a try.\n"
+
+// A worker once read "no network card", decided that go get could not
+// work, and did not try. The prompt tells that the network goes through
+// the egress proxy, between the paragraph of the copy and the steps.
+func TestWorkerPromptNetwork(t *testing.T) {
+	got := workerTask(magiapi.RunnerAssignment{Vars: map[string]string{"title": "Update a module"}}, "")
+	if !strings.Contains(got, "do not run git commands, and do not commit.\n\n"+networkParagraph+"\nSteps:\n") {
+		t.Fatalf("the worker prompt has no network paragraph before the steps:\n%s", got)
+	}
+}
+
 // The worker changes a copy of the tree. The runner puts its diff in the
 // work directory of the task: changed, new, and removed files.
 func TestOutsideWorkerRound(t *testing.T) {
@@ -252,7 +269,7 @@ func TestOutsideWorkerRound(t *testing.T) {
 		}
 	}
 	task, _ := os.ReadFile(seen + ".task")
-	for _, s := range []string{"You make one code change", "TASK:\n\nSay hello\n\nWrite the greeting.", "THE CHECK FAILED", "FAIL: TestGreeting", "The check of the repository is `true`"} {
+	for _, s := range []string{"You make one code change", networkParagraph, "TASK:\n\nSay hello\n\nWrite the greeting.", "THE CHECK FAILED", "FAIL: TestGreeting", "The check of the repository is `true`"} {
 		if !strings.Contains(string(task), s) {
 			t.Errorf("the task of the worker has no %q:\n%s", s, task)
 		}

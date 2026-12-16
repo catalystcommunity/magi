@@ -19,7 +19,37 @@ import (
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
+	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 )
+
+// The note of a VM with the egress proxy tells that the network goes
+// through the proxy. A worker read "no network card" once and did not try
+// a download.
+func TestEnvNetworkNote(t *testing.T) {
+	linux := &sandbox.VM{Kernel: "vmlinux"}
+	mac := &sandbox.VM{Template: "template"}
+	cases := []struct {
+		vm    *sandbox.VM
+		proxy bool
+		want  string
+	}{
+		{mac, true, "The environment is a macOS VM. Its network goes through the egress proxy at 127.0.0.1:3128: the hosts that the egress policy allows are reachable."},
+		{mac, false, "The environment is a macOS VM with no network (no egress proxy)."},
+		{linux, true, "The environment is a VM. Its network goes through the egress proxy: the hosts that the egress policy allows are reachable."},
+		{linux, false, "The environment is a VM with no network (no egress proxy)."},
+		{nil, true, "The environment has no network; its traffic goes through the egress proxy."},
+		{nil, false, "The environment uses the network of the runner machine (no egress proxy)."},
+	}
+	for _, c := range cases {
+		got := envNetworkNote(c.vm, c.proxy)
+		if got != c.want {
+			t.Errorf("note (vm %+v, proxy %v) = %q, want %q", c.vm, c.proxy, got, c.want)
+		}
+		if c.vm != nil && c.proxy && (strings.Contains(got, "no network") || !strings.Contains(got, "reachable")) {
+			t.Errorf("the note of a VM with the egress proxy reads as no network: %q", got)
+		}
+	}
+}
 
 func hasNote(notes []string, want string) bool {
 	for _, n := range notes {
