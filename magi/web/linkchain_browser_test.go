@@ -248,7 +248,9 @@ if (!code) {
   const s0 = await state();
   check(s0.begins.length === 1, "begins: " + JSON.stringify(s0.begins));
   const b = s0.begins[0] ?? {};
-  check(b.client === "magi" && b.return_url === location.origin + "/test" && b.identity_hint === undefined, "begin-login: " + JSON.stringify(b));
+  // The main button lets linkchain use the identity that it remembers.
+  check(b.client === "magi" && b.return_url === location.origin + "/test" && b.identity_hint === undefined && b.choose_identity === undefined && b.credential_key === undefined,
+    "begin-login: " + JSON.stringify(b));
   check(code === "code-1" && !location.href.includes("login-secret-1"), "return URL: " + location.href);
   check((sessionStorage.getItem("magi.login") ?? "").includes("login-secret-1"), "the tab has no login_id");
   await import("/s/@/js/magi/web/src/app.js");
@@ -270,6 +272,35 @@ if (!code) {
   check(s2.ended.length === 1 && s2.ended[0] === "cred-1", "end-session: " + JSON.stringify(s2.ended));
   check(localStorage.getItem("magi.credential") === null && localStorage.getItem("magi.token") === null, "sign out keeps the credential or the token");
   check([...root.querySelectorAll("button")].some((b) => b.textContent === "Sign in with LinkKeys"), "no sign-in after sign out: " + root.textContent);
+  check([...root.querySelectorAll("button")].some((b) => b.textContent === "Sign in as someone else"), "no sign-in as someone else after sign out: " + root.textContent);
+  done();
+}
+`
+
+// linkchainSomeoneElseCase: "Sign in as someone else" begins the login with
+// choose_identity, so that linkchain shows its page with an empty identity
+// field. The rest of the sign-in is the same.
+const linkchainSomeoneElseCase = linkchainPage + `
+const root = document.createElement("div");
+root.id = "root";
+document.documentElement.append(root);
+const code = new URL(location.href).searchParams.get("code");
+if (!code) {
+  await import("/s/@/js/magi/web/src/app.js");
+  let button;
+  await until(() => (button = [...root.querySelectorAll("button")].find((b) => b.textContent === "Sign in as someone else")));
+  if (!button) { check(false, "no sign-in as someone else: " + root.textContent); done(); }
+  else button.click();
+} else {
+  const s0 = await state();
+  check(s0.begins.length === 1, "begins: " + JSON.stringify(s0.begins));
+  const b = s0.begins[0] ?? {};
+  check(b.client === "magi" && b.choose_identity === true && b.identity_hint === undefined && b.return_url === location.origin + "/test", "begin-login: " + JSON.stringify(b));
+  await import("/s/@/js/magi/web/src/app.js");
+  const name = () => root.querySelector(".me-name")?.textContent;
+  await until(() => name() === "Ada");
+  check(name() === "Ada", "no app after the sign-in: " + root.textContent);
+  check(localStorage.getItem("magi.credential") === "cred-1", "credential: " + localStorage.getItem("magi.credential"));
   done();
 }
 `
@@ -334,6 +365,15 @@ func TestLinkchainSignInInBrowser(t *testing.T) {
 	f := newFakeLinkchain()
 	if got := runInBrowserWith(t, linkchainSignInCase, f.handlers(t)); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("linkchain sign-in: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestLinkchainSignInAsSomeoneElseInBrowser(t *testing.T) {
+	f := newFakeLinkchain()
+	if got := runInBrowserWith(t, linkchainSomeoneElseCase, f.handlers(t)); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("linkchain sign-in as someone else: %s", got)
 	} else {
 		t.Log(got)
 	}

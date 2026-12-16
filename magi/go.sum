@@ -7,10 +7,16 @@ github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74/go.mod h1:7CdM6CycSuRgLJ1Qt8A10qJZlIIlvSZG8PfkU8s0fCM=
 github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678 h1:7KYlxc59nLmolgvNV7RxZpbuN+l54gqqbNe5gbE5DZk=
 github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678/go.mod h1:35cnH6x1VNVZYHEegLEGaZyvpHiLXgpiXDuh6FKWDDQ=
+github.com/catalystcommunity/linkchain v0.0.0-20261216170844-ffcb0ad3addd h1:OxPiEGG7oYaI+nx47DX5RJBwuoLJNMHD8gxdcTs2d5E=
+github.com/catalystcommunity/linkchain v0.0.0-20261216170844-ffcb0ad3addd/go.mod h1:35cnH6x1VNVZYHEegLEGaZyvpHiLXgpiXDuh6FKWDDQ=
 github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216081203-617cced56f21 h1:J3r6vsx5TmVST+RAcDlN1s+SYhsanGU029hDL4XO2IQ=
 github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216081203-617cced56f21/go.mod h1:O0lL9qrvKTc+IzgFk51n6iHkiMBRXiFvTSONoALg+4I=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216170844-ffcb0ad3addd h1:fDxDL4i0s2Yt/tIbBBV3mEcx/iuM4+UH0eya1dDohrY=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216170844-ffcb0ad3addd/go.mod h1:O0lL9qrvKTc+IzgFk51n6iHkiMBRXiFvTSONoALg+4I=
 github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 h1:8BYZt4zeNMxD/LVVKlII2nIJuDe7x2U7SA/59dN3Xj4=
 github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261216170844-ffcb0ad3addd h1:kJ3eCCh9btsMtp0INg0UeN8ZieFfcyy0YsY6Vk6YcH4=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261216170844-ffcb0ad3addd/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461 h1:HDtgtTGwWCeJ6+tdYitQdpQlWNLL6oUSr9lNrnGEuGI=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461/go.mod h1:L0HiQYiWyNfLr30xNp1mU6nTJPWdAQTueqfagrnzFRA=
 github.com/catalystcommunity/vcsstar/clients/go v0.2.11 h1:LGOU770EfuIL2dGxZMoQGb1ur1j1xYu27IACderYhpE=

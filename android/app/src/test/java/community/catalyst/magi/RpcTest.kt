@@ -211,6 +211,27 @@ class RpcTest {
             assertEquals("magi", seen?.client)
             assertEquals("community.catalyst.magi:/signed-in", seen?.returnUrl)
             assertNull(seen?.identityHint)
+            // The main sign-in lets linkchain use the identity that it remembers.
+            assertNull(seen?.chooseIdentity)
+            assertNull(seen?.credentialKey)
+        } finally {
+            s.close()
+        }
+    }
+
+    @Test
+    fun signInAsSomeoneElseSendsChooseIdentity() {
+        var seen: community.catalyst.magi.client.linkchain.BeginLoginRequest? = null
+        val s = FakeServer { _, _, body ->
+            seen = beginLoginRequestFromCbor(body)
+            Triple(200, "application/cbor", BeginLoginResponse(loginId = "lg_2", url = "https://linkchain.example.local/login/lg_2", expiresMs = 99UL).linkchainCbor())
+        }
+        try {
+            assertEquals("lg_2", Linkchain.beginLogin("http://127.0.0.1:${s.port}", chooseIdentity = true).loginId)
+            assertEquals(true, seen?.chooseIdentity)
+            assertEquals("magi", seen?.client)
+            assertEquals("community.catalyst.magi:/signed-in", seen?.returnUrl)
+            assertNull(seen?.identityHint)
         } finally {
             s.close()
         }

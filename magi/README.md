@@ -1418,6 +1418,34 @@ sections 5, 7.2, and 8):
    audience `magi` that lives 1 hour. All Magi calls use that token. The
    Magi services accept it (`lib/authn`).
 
+The CLI seals the credential to a one-time key:
+
+- For each sign-in, the CLI makes a new ML-KEM-768 key pair in memory. It
+  sends the encapsulation key to `begin-login` as `credential_key`.
+- `poll-login` then gives `sealed_credential`, not `credential`. The CLI
+  opens it with the decapsulation key (`tokensource.OpenSealedCredential`
+  of linkchain).
+- The CLI does not write the decapsulation key to a file. The key ends
+  with the sign-in.
+- When the reply has a plain `credential`, the sign-in fails. A server
+  that gets a `credential_key` must seal the credential.
+
+The web client and the Android app do not seal the credential now. The
+browser has no ML-KEM without a JavaScript library. The credential comes
+to them over TLS.
+
+linkchain remembers the identity in the browser. Thus a sign-in in the
+web client or in the Android app can go straight to LinkKeys, with no
+page of linkchain. This also occurs after "Sign out". This is correct.
+To sign in with a different identity, use "Sign in as someone else":
+
+- The web client and the Android app show this action below the main
+  sign-in action, only with the linkchain sign-in.
+- The action calls `begin-login` with `choose_identity: true`. linkchain
+  then always shows its page, with an empty identity field.
+- linkchain refuses `choose_identity` together with `identity_hint`. Thus
+  the action sends no `identity_hint`.
+
 The web client:
 
 - It keeps the credential in `localStorage`, where it keeps the token
@@ -1853,7 +1881,8 @@ to be on the same machine.
 
 `login` reads the sign-in of the server from its page (see "Sign-in").
 With linkchain, `login` signs in at linkchain with the client `magi`. The
-identity argument is optional: linkchain asks for it. The profile
+identity argument is optional: linkchain asks for it. linkchain seals the
+credential to a one-time key of the login (see "Sign-in"). The profile
 `~/.config/magi/cli.json` (mode 600) keeps the credential of linkchain.
 Each run exchanges the credential for a token of the audience `magi`. The
 profile keeps that token until 2/3 of its life. When the last renewal of

@@ -96,6 +96,7 @@ details summary { cursor: pointer; color: var(--slate); font-size: 0.9rem; }
 .signin form { display: grid; gap: 0.6rem; }
 .signin label { font-weight: 600; }
 .signin button { justify-self: start; padding: 0.55rem 1.5rem; }
+.signin .text-button { padding: 0.2rem 0; }
 .signin-status { margin-top: 1rem; color: var(--slate); }
 
 /* --- Shell --- */

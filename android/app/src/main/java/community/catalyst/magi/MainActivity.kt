@@ -96,12 +96,15 @@ import java.util.concurrent.Executors
  * server and the LinkKeys identity, and it starts the login at
  * IdentityService. With "linkchain", the app asks only for the server, and
  * it starts the login at linkchain. linkchain asks for the identity on its
- * own page. The browser goes to LinkKeys and then back to this app with
- * RETURN_URL and a one-time code. The app polls with its login_id and the
- * code. The code is useless without the login_id, so an app that claims the
- * same scheme cannot use it.
+ * own page, or it goes straight to LinkKeys with the identity that it
+ * remembers in the browser. "Sign in as someone else" makes linkchain ask
+ * again (choose_identity). The browser goes to LinkKeys and then back to
+ * this app with RETURN_URL and a one-time code. The app polls with its
+ * login_id and the code. The code is useless without the login_id, so an
+ * app that claims the same scheme cannot use it.
  *
- * With linkchain, the poll gives a credential. The app keeps it in
+ * With linkchain, the poll gives a credential. The app does not seal it to
+ * a one-time key (credential_key) now: it comes over TLS. The app keeps it in
  * Settings and exchanges it at linkchain for each token of Magi (1 hour).
  * Each carrier of Magi gets its token from Linkchain.token, also the
  * background parts. A refusal of linkchain signs out. Sign out ends the
@@ -295,7 +298,10 @@ class MainActivity : Activity() {
 
     // --- Sign in ------------------------------------------------------------
 
-    /** Shows or hides the identity field of the login page: linkchain does not need it. */
+    /**
+     * Shows or hides the identity field of the login page: linkchain does
+     * not need it. Without the field, the page has "Sign in as someone else".
+     */
     private var showIdentity: (Boolean) -> Unit = {}
 
     private fun showLogin(message: String) {
@@ -304,10 +310,10 @@ class MainActivity : Activity() {
         val server = ui.field("magi.example.com", settings.server, InputType.TYPE_TEXT_VARIATION_URI)
         val identity = ui.field("name@example.com", settings.identity, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         val identityLabel = label("Your LinkKeys identity")
-        showIdentity = { on -> listOf(identityLabel, identity).forEach { it.visibility = if (on) View.VISIBLE else View.GONE } }
         val status = ui.text(message, 14f, ui.p.muted).apply { setPadding(0, ui.dp(14), 0, ui.dp(14)) }
-        lateinit var go: TextView
-        go = ui.button("Sign in", Kind.PRIMARY) {
+        // chooseIdentity: only with linkchain, which then asks for the
+        // identity again instead of the one that it remembers.
+        fun begin(chooseIdentity: Boolean) {
             var s = server.text.toString().trim().trimEnd('/')
             if (s.isNotEmpty() && !s.contains("://")) s = "https://$s"
             val id = identity.text.toString().trim()
@@ -319,7 +325,7 @@ class MainActivity : Activity() {
             if (problem != null) {
                 status.text = problem
                 status.setTextColor(ui.p.danger)
-                return@button
+                return
             }
             status.setTextColor(ui.p.muted)
             server.setText(s)
@@ -329,7 +335,7 @@ class MainActivity : Activity() {
                 val signIn = Linkchain.serverSignIn(s)
                 runOnUiThread { showIdentity(signIn.kind != "linkchain") }
                 if (signIn.kind == "linkchain") {
-                    val b = Linkchain.beginLogin(signIn.linkchainUrl)
+                    val b = Linkchain.beginLogin(signIn.linkchainUrl, chooseIdentity)
                     settings.loginLinkchainUrl = signIn.linkchainUrl
                     settings.pendingLogin = b.loginId to b.expiresMs.toLong()
                     runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
@@ -349,6 +355,12 @@ class MainActivity : Activity() {
                 runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
             }
         }
+        val go = ui.button("Sign in", Kind.PRIMARY) { begin(false) }
+        val someoneElse = ui.button("Sign in as someone else", Kind.LINK) { begin(true) }.apply { visibility = View.GONE }
+        showIdentity = { on ->
+            listOf(identityLabel, identity).forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
+            someoneElse.visibility = if (on) View.GONE else View.VISIBLE
+        }
         val logo = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher_monochrome)
             imageTintList = ColorStateList.valueOf(ui.p.text)
@@ -364,6 +376,7 @@ class MainActivity : Activity() {
             addView(identity)
             addView(status)
             addView(go)
+            addView(someoneElse)
         }
         show(ScrollView(this).apply { isFillViewport = true; addView(col, LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
         // With linkchain, linkchain asks for the identity on its own page.

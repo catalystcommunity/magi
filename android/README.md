@@ -185,6 +185,13 @@ After this sign-in:
 - "Sign out" calls `end-session` of linkchain with the credential. Then
   the app forgets the credential and the token.
 - An identity sign-in after a linkchain sign-in forgets the credential.
+- linkchain remembers the identity in the browser. Thus the next "Sign
+  in" can go straight to LinkKeys, also after "Sign out". To sign in with
+  a different identity, tap "Sign in as someone else". The app then calls
+  `begin-login` with `choose_identity: true`, and linkchain shows its page
+  with an empty identity field.
+- The app does not send `credential_key` now. Thus `poll-login` gives the
+  credential in plain text, over TLS.
 
 ## Look
 

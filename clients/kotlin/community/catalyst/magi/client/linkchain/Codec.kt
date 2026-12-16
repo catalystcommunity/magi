@@ -530,6 +530,8 @@ fun BeginLoginRequest.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("client") to CborValue.CText(this.client))
     this.returnUrl?.let { csilV -> csilEntries.add(CborValue.CText("return_url") to CborValue.CText(csilV)) }
     this.identityHint?.let { csilV -> csilEntries.add(CborValue.CText("identity_hint") to CborValue.CText(csilV)) }
+    this.credentialKey?.let { csilV -> csilEntries.add(CborValue.CText("credential_key") to CborValue.CText(csilV)) }
+    this.chooseIdentity?.let { csilV -> csilEntries.add(CborValue.CText("choose_identity") to CborValue.CBool(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -541,7 +543,9 @@ fun beginLoginRequestFromCborValue(cbor: CborValue): BeginLoginRequest {
     val client = CsilCbor.asText(CsilCbor.require(cbor, "client"))
     val identityHint = CsilCbor.mapGet(cbor, "identity_hint")?.let { csilV -> CsilCbor.asText(csilV) }
     val returnUrl = CsilCbor.mapGet(cbor, "return_url")?.let { csilV -> CsilCbor.asText(csilV) }
-    return BeginLoginRequest(client = client, identityHint = identityHint, returnUrl = returnUrl)
+    val credentialKey = CsilCbor.mapGet(cbor, "credential_key")?.let { csilV -> CsilCbor.asText(csilV) }
+    val chooseIdentity = CsilCbor.mapGet(cbor, "choose_identity")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return BeginLoginRequest(client = client, identityHint = identityHint, returnUrl = returnUrl, credentialKey = credentialKey, chooseIdentity = chooseIdentity)
 }
 
 /** Decode CSIL CBOR bytes into a BeginLoginRequest. */
@@ -600,6 +604,7 @@ fun PollLoginResponse.toCborValue(): CborValue {
     this.subject?.let { csilV -> csilEntries.add(CborValue.CText("subject") to CborValue.CText(csilV)) }
     this.credential?.let { csilV -> csilEntries.add(CborValue.CText("credential") to CborValue.CText(csilV)) }
     this.expiresMs?.let { csilV -> csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(csilV)) }
+    this.sealedCredential?.let { csilV -> csilEntries.add(CborValue.CText("sealed_credential") to CborValue.CText(csilV)) }
     return CborValue.CMap(csilEntries)
 }
 
@@ -610,9 +615,10 @@ fun PollLoginResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
 fun pollLoginResponseFromCborValue(cbor: CborValue): PollLoginResponse {
     val status = CsilCbor.asText(CsilCbor.require(cbor, "status"))
     val credential = CsilCbor.mapGet(cbor, "credential")?.let { csilV -> CsilCbor.asText(csilV) }
+    val sealedCredential = CsilCbor.mapGet(cbor, "sealed_credential")?.let { csilV -> CsilCbor.asText(csilV) }
     val subject = CsilCbor.mapGet(cbor, "subject")?.let { csilV -> CsilCbor.asText(csilV) }
     val expiresMs = CsilCbor.mapGet(cbor, "expires_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
-    return PollLoginResponse(status = status, credential = credential, subject = subject, expiresMs = expiresMs)
+    return PollLoginResponse(status = status, credential = credential, sealedCredential = sealedCredential, subject = subject, expiresMs = expiresMs)
 }
 
 /** Decode CSIL CBOR bytes into a PollLoginResponse. */

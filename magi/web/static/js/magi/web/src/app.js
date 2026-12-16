@@ -36,11 +36,15 @@ const pending = {
 };
 const [phase, setPhase] = createSignal("start");
 const [signInStatus, setSignInStatus] = createSignal("");
-async function beginLogin(id) {
+// chooseIdentity (linkchain only): linkchain remembers the identity in the
+// browser and goes straight to LinkKeys. With chooseIdentity, it shows its
+// page with an empty identity field, so a person can sign in as someone
+// else.
+async function beginLogin(id, chooseIdentity = false) {
     setSignInStatus("Opening your identity provider.");
     try {
         if (viaLinkchain) {
-            const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname });
+            const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname, chooseIdentity: chooseIdentity || undefined });
             pending.set({ loginId: b.loginId, expiresMs: b.expiresMs, hash: location.hash || undefined });
             // linkchain asks for the identity on its own page.
             location.assign(b.url);
@@ -148,7 +152,7 @@ async function start() {
 function SignIn() {
     let input;
     return _jsxs("main", { class: "signin", children: [_jsx("div", { class: "signin-sky", "aria-hidden": "true", children: _jsx("span", { class: "orb huge" }) }), _jsxs("section", { class: "signin-card", children: [_jsx("h1", { class: "wordmark", children: "Magi" }), _jsx("p", { class: "signin-lede", children: "A household of personas that remember what you said, do work for you, and ask before they share." }), viaLinkchain
-                        ? _jsx("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(""); }, children: _jsx("button", { class: "primary", children: "Sign in with LinkKeys" }) })
+                        ? _jsxs("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(""); }, children: [_jsx("button", { class: "primary", children: "Sign in with LinkKeys" }), _jsx("button", { type: "button", class: "text-button", onClick: () => beginLogin("", true), children: "Sign in as someone else" })] })
                         : _jsxs("form", { onSubmit: (e) => { e.preventDefault(); beginLogin(input.value.trim()); }, children: [_jsx("label", { for: "identity", children: "Your LinkKeys identity" }), _jsx("input", { id: "identity", ref: (el) => (input = el), placeholder: "name@example.com", autocomplete: "username", required: true }), _jsx("button", { class: "primary", children: "Sign in" })] }), _jsx(Show, { when: signInStatus, children: _jsx("p", { class: "signin-status", role: "status", children: signInStatus }) })] })] });
 }
 const tabs = [

@@ -66,8 +66,14 @@ object Linkchain {
 
     private fun client(url: String, bearer: String? = null) = HttpCarrier(url) { bearer }.linkchain
 
-    fun beginLogin(url: String): BeginLoginResponse =
-        client(url).beginLogin(BeginLoginRequest(client = "magi", returnUrl = MainActivity.RETURN_URL))
+    /**
+     * linkchain remembers the identity in the browser and goes straight to
+     * LinkKeys. chooseIdentity makes it show its page with an empty
+     * identity field, so that a person can sign in as someone else. The app
+     * sends no credential_key: the credential comes in plain text, over TLS.
+     */
+    fun beginLogin(url: String, chooseIdentity: Boolean = false): BeginLoginResponse =
+        client(url).beginLogin(BeginLoginRequest(client = "magi", returnUrl = MainActivity.RETURN_URL, chooseIdentity = if (chooseIdentity) true else null))
 
     /** Polls with the code of the return, keeps the credential, and gets the first token. */
     fun finishLogin(s: Settings, url: String, loginId: String, code: String?) {

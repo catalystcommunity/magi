@@ -17,7 +17,11 @@ data class BeginLoginRequest(
     // wire key: identity_hint
     val identityHint: String? = null,
     // wire key: return_url
-    val returnUrl: String? = null
+    val returnUrl: String? = null,
+    // wire key: credential_key
+    val credentialKey: String? = null,
+    // wire key: choose_identity
+    val chooseIdentity: Boolean? = null
 )
 
 /** BeginLoginResponse record. */
@@ -42,6 +46,8 @@ data class PollLoginRequest(
 data class PollLoginResponse(
     val status: String,
     val credential: String? = null,
+    // wire key: sealed_credential
+    val sealedCredential: String? = null,
     val subject: String? = null,
     // wire key: expires_ms
     val expiresMs: ULong? = null
