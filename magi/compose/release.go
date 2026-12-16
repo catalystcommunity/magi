@@ -3,12 +3,15 @@ package compose
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,9 +20,11 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -39,6 +44,11 @@ type ReleaseConfig struct {
 	BaseImage    string // the base of each image: static binaries only
 	Target       string // release target name of the magi Deployment
 }
+
+// defaultImageBase is the static base of the images that a release makes
+// (MAGI_IMAGE_BASE). It is also the base of the last stage of
+// primitives/execution/Dockerfile: the image of execution keeps its base.
+const defaultImageBase = "gcr.io/distroless/static-debian12:nonroot"
 
 // controllerService is the release controller (primitives/release). A
 // change of it builds its image like a Go service, and the release rolls
@@ -249,16 +259,12 @@ func ChangedServices(vars map[string]string) []string {
 }
 
 // autoServices are the services that a release of Magi rolls out when a
-// change touches them: Go services that are one static binary, each with a
-// release target (deploy/render.py). The release also rolls out the
-// release controller (controllerService) and the egress proxy
-// (egressService). handServices use lib/ too, but their images come from a
-// Dockerfile: a person deploys them, and the release step sends a health
-// event about them (leftOutEvent).
-var (
-	autoServices = []string{"artifacts", "conversation", "credentials", "identity", "knowledge", "models", "speech", "workflow"}
-	handServices = []string{"execution", "source"}
-)
+// change touches them: the Go services, each with a release target
+// (deploy/render.py). Most are one static binary on the static base.
+// execution and source have their own image layout (executionImage,
+// sourceImage). The release also rolls out the release controller
+// (controllerService) and the egress proxy (egressService).
+var autoServices = []string{"artifacts", "conversation", "credentials", "execution", "identity", "knowledge", "models", "source", "speech", "workflow"}
 
 // concreteServices replaces "all services" (a change of lib/) with the
 // names of the services that use lib/.
@@ -267,7 +273,6 @@ func concreteServices(names []string) []string {
 	for _, n := range names {
 		if n == "all services" {
 			out = append(out, autoServices...)
-			out = append(out, handServices...)
 		} else {
 			out = append(out, n)
 		}
@@ -451,7 +456,10 @@ rust_ok=true
 // against the C library of the host would not start on that base, or on a
 // base with an older C library. The egress build is only the proxy binary
 // magi-egress: its image keeps the plugins of the running proxy
-// (egressImage).
+// (egressImage). The build of execution is a gzip tar archive of the files
+// of its image (executionFiles): the service and envd for each of
+// executionArches. The artifact limit of 64 MiB is too small for the three
+// binaries without compression.
 func ServiceBuildScript(work string, names []string) string {
 	var list []string
 	for _, n := range names {
@@ -481,13 +489,26 @@ for n in $rust; do
   echo "BUILT $n"
 done
 case " $names " in *" ALL "*) names=$(cd primitives && for d in */; do echo "${d%%/}"; done) ;; esac
+gobuild() {
+  arch=$1; shift
+  GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -buildvcs=false -trimpath -ldflags="-s -w" "$@"
+}
 for n in $names; do
   case "$n" in apprentice|inference|ALL) continue ;; esac
   [ -f "primitives/$n/go.mod" ] && [ -d "primitives/$n/cmd/$n" ] || continue
-  [ -f "primitives/$n/Dockerfile" ] && continue
-  (cd "primitives/$n" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o "$work/out/svc-$n" ./cmd/$n)
+  if [ "$n" = execution ]; then
+    img="$work/out/img-execution"
+    rm -rf "$img" && mkdir -p "$img"%[5]s "$img"%[6]s
+    (cd primitives/execution && gobuild amd64 -o "$img"%[7]s ./cmd/execution \
+      && for a in %[8]s; do gobuild "$a" -o "$img"%[6]s"envd-linux-$a" ./cmd/envd || exit 1; done)
+    tar -C "$img" -czf "$work/out/svc-execution" .
+    rm -rf "$img"
+  else
+    (cd "primitives/$n" && gobuild amd64 -o "$work/out/svc-$n" ./cmd/$n)
+  fi
   echo "BUILT $n"
-done`, shellQuote(work), strings.Join(list, " "), muslTarget, RustTargetCheck(rustTarget(muslTarget)))
+done`, shellQuote(work), strings.Join(list, " "), muslTarget, RustTargetCheck(rustTarget(muslTarget)),
+		shellQuote(path.Dir(executionBinary)), shellQuote(executionEnvd), shellQuote(executionBinary), strings.Join(executionArches, " "))
 }
 
 // RenderScript renders the deploy manifests of the repository in the
@@ -549,7 +570,10 @@ func IsCommit(s string) bool {
 // plugins from, the release leaves it out, and the health event of the
 // release names it (leftOutEvent). The builds of cargo (the release
 // controller, the egress proxy) must be static binaries (staticBinary).
-// refused tells why the release must not start; nothing was pushed then.
+// The build of execution must have each file of its image
+// (executionFiles), and source must run an image of the registry of Magi
+// (sourceImage). refused tells why the release must not start; nothing was
+// pushed then.
 func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, rendered map[string]bool, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
 	names := requiredServices(a.Vars)
 	if rendered != nil {
@@ -574,7 +598,7 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		var why string
 		if !known[egressService] {
 			why = "the release controller has no target for it"
-		} else if egressFrom, why, err = s.egressRunning(ctx, rc); err != nil {
+		} else if egressFrom, why, err = s.runningImage(ctx, rc, egressService); err != nil {
 			return nil, "", err
 		}
 		if why != "" {
@@ -598,6 +622,16 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 		return nil, "it changes services that the release cannot roll out with Magi: " + strings.Join(lacks, ", ") +
 			". Magi alone would be a new client of an old service.", nil
 	}
+	var sourceFrom string
+	if slices.Contains(names, sourceService) {
+		var why string
+		if sourceFrom, why, err = s.runningImage(ctx, rc, sourceService); err != nil {
+			return nil, "", err
+		}
+		if why != "" {
+			return nil, "the image of source must have the base of the image that source runs now, but " + why + ".", nil
+		}
+	}
 	bodies := map[string][]byte{}
 	for _, n := range names {
 		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["build.service."+n]})
@@ -620,12 +654,28 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 			}
 		}
 	}
+	var execFiles []layerFile
+	if b, ok := bodies[executionService]; ok {
+		if execFiles, err = executionFiles(b); err != nil {
+			return nil, "the build of execution " + err.Error() + ".", nil
+		}
+	}
 	var out []releaseapi.TargetImage
 	for _, n := range names {
 		var digest string
-		if n == egressService {
+		switch n {
+		case egressService:
 			digest, err = egressImage(ctx, rc, egressFrom, tag, bodies[n])
-		} else {
+		case executionService:
+			// The static base of the Go services is the base of
+			// primitives/execution/Dockerfile.
+			digest, err = pushFiles(ctx, rc, rc.BaseImage, "magi/"+n, tag, execFiles, func(c *v1.Config) {
+				c.Entrypoint, c.Cmd = []string{executionBinary}, nil
+				setEnv(c, []string{executionEnv})
+			})
+		case sourceService:
+			digest, err = sourceImage(ctx, rc, sourceFrom, tag, bodies[n])
+		default:
 			digest, err = pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, bodies[n])
 		}
 		if err != nil {
@@ -637,24 +687,190 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 	return out, "", nil
 }
 
-// egressRunning gives the image that the egress proxy runs now, as a
+// runningImage gives the image that the release target runs now, as a
 // reference in the registry where Magi pushes (rc.Registry). why tells why
-// the release cannot take the plugins from it; then the release leaves
-// egress out.
-func (s *System) egressRunning(ctx context.Context, rc ReleaseConfig) (ref, why string, err error) {
-	ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{Name: ptr(egressService)})
+// the release cannot read that image: then the release leaves egress out,
+// and it does not start for source.
+func (s *System) runningImage(ctx context.Context, rc ReleaseConfig, target string) (ref, why string, err error) {
+	ts, err := s.Release.ListTargets(ctx, releaseapi.ListTargetsRequest{Name: ptr(target)})
 	if err != nil {
-		return "", "", fmt.Errorf("the image of egress: %w", err)
+		return "", "", fmt.Errorf("the image of %s: %w", target, err)
 	}
 	if len(ts.Targets) != 1 || deref(ts.Targets[0].Image) == "" {
-		return "", "the release controller does not tell the image that egress runs now", nil
+		return "", "the release controller does not tell the image that " + target + " runs now", nil
 	}
 	running := *ts.Targets[0].Image
 	rest, ok := strings.CutPrefix(running, rc.PullRegistry+"/")
 	if !ok {
-		return "", fmt.Sprintf("egress runs %s, which is not an image of the registry of Magi (%s)", running, rc.PullRegistry), nil
+		return "", fmt.Sprintf("%s runs %s, which is not an image of the registry of Magi (%s)", target, running, rc.PullRegistry), nil
 	}
 	return rc.Registry + "/" + rest, "", nil
+}
+
+// pullRunning reads the linux/amd64 image at ref (from runningImage) from
+// the registry of Magi.
+func pullRunning(ctx context.Context, rc ReleaseConfig, ref string) (v1.Image, error) {
+	r, err := name.ParseReference(ref, name.Insecure)
+	if err != nil {
+		return nil, err
+	}
+	return remote.Image(r, remote.WithContext(ctx), remote.WithAuth(&authn.Basic{Username: rc.Username, Password: rc.Password}),
+		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "amd64"}))
+}
+
+// The services with an image layout of their own, and that layout: the
+// last stage of primitives/execution/Dockerfile and of
+// primitives/source/Dockerfile. TestExecutionAndSourceImagesFollowTheDockerfiles
+// keeps them equal.
+const (
+	executionService = "execution"
+	executionBinary  = "/usr/local/bin/execution"
+	// executionEnvd has envd-linux-<arch> for each of executionArches.
+	// Environments download envd from execution (GET /envd/linux-<arch>).
+	executionEnvd = "/usr/local/lib/magi/envd/"
+	executionEnv  = "MAGI_EXEC_ENVD_DIR=/usr/local/lib/magi/envd"
+	sourceService = "source"
+	sourceBinary  = "/usr/local/bin/source"
+)
+
+var executionArches = []string{"amd64", "arm64"}
+
+// executionFiles gives the files of the image of execution from its build
+// (svc-execution of ServiceBuildScript): a gzip tar archive that has
+// executionBinary and envd for each of executionArches, and no other
+// file. An image with no envd for one architecture would start, and each
+// environment on that architecture would fail later.
+func executionFiles(archive []byte) ([]layerFile, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, fmt.Errorf("is not a gzip archive: %v", err)
+	}
+	want := map[string]bool{executionBinary: true}
+	for _, a := range executionArches {
+		want[executionEnvd+"envd-linux-"+a] = true
+	}
+	tr := tar.NewReader(zr)
+	var out []layerFile
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("is not a valid tar archive: %v", err)
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		p := "/" + strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/")
+		if h.Typeflag != tar.TypeReg || !want[p] {
+			return nil, fmt.Errorf("has %s, which is not a file of the image", p)
+		}
+		delete(want, p)
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, fmt.Errorf("is not a valid tar archive: %v", err)
+		}
+		out = append(out, layerFile{path: p, mode: 0o755, body: b})
+	}
+	if len(want) > 0 {
+		return nil, fmt.Errorf("has no %s", strings.Join(slices.Sorted(maps.Keys(want)), ", "))
+	}
+	return out, nil
+}
+
+// sourceImage pushes an image of source: the image at from (the image
+// that source runs now) with the new binary at sourceBinary. The static
+// base has no git, so the release keeps the base of the running image:
+// debian with git, the user 10001, and its environment
+// (primitives/source/Dockerfile). The last COPY of the Dockerfile and each
+// earlier release make a top layer with only the binary. The release
+// replaces that layer, so the image does not get one more layer with each
+// release.
+func sourceImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary []byte) (string, error) {
+	img, err := pullRunning(ctx, rc, from)
+	if err != nil {
+		return "", fmt.Errorf("the image that source runs: %w", err)
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		return "", err
+	}
+	if n := len(layers); n > 1 {
+		only, err := onlyFile(layers[n-1], sourceBinary)
+		if err != nil {
+			return "", fmt.Errorf("the top layer of %s: %w", from, err)
+		}
+		if only {
+			layers = layers[:n-1]
+		}
+	}
+	cf, err := img.ConfigFile()
+	if err != nil {
+		return "", err
+	}
+	mt, err := img.MediaType()
+	if err != nil {
+		return "", err
+	}
+	// The layers keep their media types: the manifest keeps its own too.
+	base := mutate.MediaType(empty.Image, mt)
+	if mt == types.OCIManifestSchema1 {
+		base = mutate.ConfigMediaType(base, types.OCIConfigJSON)
+	}
+	if base, err = mutate.AppendLayers(base, layers...); err != nil {
+		return "", err
+	}
+	bc, err := base.ConfigFile()
+	if err != nil {
+		return "", err
+	}
+	bc = bc.DeepCopy()
+	bc.Config, bc.OS, bc.Architecture, bc.Variant = cf.Config, cf.OS, cf.Architecture, cf.Variant
+	if base, err = mutate.ConfigFile(base, bc); err != nil {
+		return "", err
+	}
+	return pushOn(ctx, rc, base, "magi/"+sourceService, tag, []layerFile{{path: sourceBinary, mode: 0o755, body: binary}}, func(c *v1.Config) {
+		c.Entrypoint, c.Cmd = []string{sourceBinary}, nil
+	})
+}
+
+// onlyFile reports whether the file p is the only entry of the layer l
+// that is not a directory.
+func onlyFile(l v1.Layer, p string) (bool, error) {
+	rc, err := l.Uncompressed()
+	if err != nil {
+		return false, err
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	found := false
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return found, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		if h.Typeflag != tar.TypeReg || "/"+strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/") != p {
+			return false, nil
+		}
+		found = true
+	}
+}
+
+// setEnv sets each variable of env (NAME=value) in c, in place of an
+// earlier value of that variable.
+func setEnv(c *v1.Config, env []string) {
+	for _, e := range env {
+		k, _, _ := strings.Cut(e, "=")
+		c.Env = slices.DeleteFunc(c.Env, func(old string) bool { return strings.HasPrefix(old, k+"=") })
+		c.Env = append(c.Env, e)
+	}
 }
 
 // The layout of the image of the egress proxy: the last stage of
@@ -678,12 +894,7 @@ var (
 // their bytes: a new build of a plugin has another digest, and the proxy
 // would not start.
 func egressImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary []byte) (string, error) {
-	ref, err := name.ParseReference(from, name.Insecure)
-	if err != nil {
-		return "", err
-	}
-	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuth(&authn.Basic{Username: rc.Username, Password: rc.Password}),
-		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: "amd64"}))
+	img, err := pullRunning(ctx, rc, from)
 	if err != nil {
 		return "", fmt.Errorf("the image that egress runs: %w", err)
 	}
@@ -697,11 +908,7 @@ func egressImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 	files = append(files, layerFile{path: egressBinary, mode: 0o755, body: binary})
 	return pushFiles(ctx, rc, rc.BaseImage, "magi/"+egressService, tag, files, func(c *v1.Config) {
 		c.Entrypoint, c.Cmd, c.User = []string{egressBinary}, nil, egressUser
-		for _, e := range egressEnv {
-			k, _, _ := strings.Cut(e, "=")
-			c.Env = slices.DeleteFunc(c.Env, func(old string) bool { return strings.HasPrefix(old, k+"=") })
-			c.Env = append(c.Env, e)
-		}
+		setEnv(c, egressEnv)
 		if c.ExposedPorts == nil {
 			c.ExposedPorts = map[string]struct{}{}
 		}
@@ -961,6 +1168,12 @@ func pushFiles(ctx context.Context, rc ReleaseConfig, base, repo, tag string, fi
 	if err != nil {
 		return "", fmt.Errorf("base image: %w", err)
 	}
+	return pushOn(ctx, rc, baseImg, repo, tag, files, config)
+}
+
+// pushOn writes the image baseImg + one layer with files, with the
+// configuration that config changes.
+func pushOn(ctx context.Context, rc ReleaseConfig, baseImg v1.Image, repo, tag string, files []layerFile, config func(*v1.Config)) (string, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	dirs := map[string]bool{}

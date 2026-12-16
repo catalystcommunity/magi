@@ -287,7 +287,7 @@ func ConfigFromEnv() (Config, error) {
 	c.ReleaseCfg = ReleaseConfig{
 		Registry:     os.Getenv("MAGI_IMAGE_REGISTRY"),
 		PullRegistry: env("MAGI_IMAGE_PULL_REGISTRY", "localhost:30500"),
-		BaseImage:    env("MAGI_IMAGE_BASE", "gcr.io/distroless/static-debian12:nonroot"),
+		BaseImage:    env("MAGI_IMAGE_BASE", defaultImageBase),
 		Target:       env("MAGI_RELEASE_TARGET", "magi"),
 	}
 	if f := os.Getenv("MAGI_IMAGE_CREDENTIALS_FILE"); f != "" {

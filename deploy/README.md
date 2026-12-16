@@ -520,6 +520,8 @@ because Magi is their client. The release controller goes last:
 | Service | Image of the release |
 | --- | --- |
 | artifacts, conversation, credentials, identity, knowledge, models, speech, workflow | The Go binary on the static base |
+| `execution` | The service and envd for amd64 and arm64 on the static base, with the paths, the environment, and the entrypoint of `primitives/execution/Dockerfile` |
+| `source` | The new binary on the image that source runs now: the base with git and the user 10001 stays |
 | `release` (the release controller) | The static Rust binary on the static base; it rolls out last |
 | `egress` (with `EGRESS=true`) | The static proxy binary, and the plugins of the image that egress runs now |
 
@@ -529,9 +531,16 @@ released commit, so a new Go primitive with a target in `render.py` is
 released with the change that adds it. The Role of the release controller
 covers each Deployment of the namespace.
 
+`tools/build-images.sh` builds the first images of `execution` and
+`source` from their Dockerfiles. After that, a release rolls them out when
+a change touches `primitives/execution`, `primitives/source`,
+`contracts/execution.csil`, `contracts/source.csil`, or `lib/` (but not
+`lib/authn-rs`). A release does not change the base of the image of
+source. To change that base, build and deploy source by hand (the steps
+below).
+
 The release does not roll out these parts:
 
-- `execution` and `source`. Their images come from a Dockerfile.
 - `egress`, when the change touches its plugins
   (`primitives/egress/plugins/`, `contracts/egress.wit`). The policy grants
   each plugin by its digest, so a person must change the grants. The
@@ -549,14 +558,14 @@ service while an event that names it is open. Do these steps from a
 checkout of the default branch:
 
 1. Build and push the images, for example:
-   `tools/build-images.sh execution source`.
+   `tools/build-images.sh egress`.
 2. When the plugins of egress changed, get the new digests (step 4 of
    "Egress proxy"). Put them in the plugin grants of the ConfigMap
    `magi-egress-policy`, and apply it.
 3. Render and apply only these services:
 
    ```sh
-   python3 deploy/render.py --images .build/images.env --values VALUES.env --only execution,source > out.json
+   python3 deploy/render.py --images .build/images.env --values VALUES.env --only egress > out.json
    kubectl apply -f out.json
    ```
 
@@ -567,12 +576,12 @@ checkout of the default branch:
 - One replica of each service. The source service and the release controller
   must stay at one replica.
 - All primitives use one PostgreSQL owner role, in separate databases.
-- Magi releases its own `magi` Deployment, the Go services that are one
-  static binary, the release controller, and the egress proxy
-  (`magi/README.md`). A merged change to execution or source is not
-  released: Magi sends a health event, and you deploy it as in "Services
-  that a release rolls out". The release controller cannot apply its own
-  Role: apply `primitives/release/deploy/rbac.yaml` after a change of it.
+- Magi releases its own `magi` Deployment, the Go services (execution and
+  source too), the release controller, and the egress proxy
+  (`magi/README.md`). A release does not change the base of the image of
+  source: deploy source by hand for that, as in "Services that a release
+  rolls out". The release controller cannot apply its own Role: apply
+  `primitives/release/deploy/rbac.yaml` after a change of it.
 - Without a runner, the hosted `magi` repository does not follow GitHub.
   Update it with `tools/seed-repo.py --update` after you push, or a release
   rebuilds old code. With a runner (`RUNNER` in the values file, see

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
 of the release controller, the release target and the network policy of
-the egress proxy, the health port of each release target that the release
-controller must reach, the credentials service, the render of a
-release, and the entries that server-side apply refuses twice."""
+the egress proxy, the targets of execution and source, the health port of
+each release target that the release controller must reach, the
+credentials service, the render of a release, and the entries that
+server-side apply refuses twice."""
 import contextlib
 import importlib.util
 import io
@@ -97,6 +98,20 @@ class EgressReleaseTest(unittest.TestCase):
         objs, _ = run(VALUES)
         self.assertNotIn("egress", targets_of(objs))
         self.assertIn("workflow", targets_of(objs))
+
+
+class DockerfileServicesReleaseTest(unittest.TestCase):
+    """A release rolls out execution and source like the other Go
+    services: each has a release target with the health check /healthz on
+    port 8080 (autoServices in magi/compose/release.go)."""
+
+    def test_targets(self):
+        objs, _ = run(VALUES)
+        targets = targets_of(objs)
+        for name in ("execution", "source"):
+            t = targets[name]
+            self.assertEqual((t["deployment"], t["container"], t["health_path"], t["health_port"]), (name, name, "/healthz", 8080))
+            self.assertNotIn("preflight_args", t)
 
     def test_preflight_reaches_the_api(self):
         objs, _ = run({**VALUES, "EGRESS": "true"})

@@ -435,12 +435,12 @@ def render(img, v):
     targets = {"targets": [{"name": "magi", "namespace": ns, "deployment": "magi", "container": "magi",
                             "health_path": "/healthz/deps", "health_port": 8080,
                             "preflight_args": ["preflight"], "preflight_timeout_seconds": 90}]}
-    # The Go services that are one static binary: the release of a change
-    # that touches one of them rolls it out with Magi. Keep this list equal
-    # to autoServices in magi/compose/release.go.
-    # A service with a Dockerfile is not here: a person deploys it, and the
-    # release step sends a health event about it.
-    for name in ("artifacts", "conversation", "credentials", "identity", "knowledge", "models", "speech", "workflow"):
+    # The Go services: the release of a change that touches one of them
+    # rolls it out with Magi. Keep this list equal to autoServices in
+    # magi/compose/release.go (TestRenderTargetsAreTheAutoServices).
+    # execution and source have a Dockerfile for the first install
+    # (tools/build-images.sh). A release keeps the base of each image.
+    for name in ("artifacts", "conversation", "credentials", "execution", "identity", "knowledge", "models", "source", "speech", "workflow"):
         targets["targets"].append({"name": name, "namespace": ns, "deployment": name, "container": name,
                                    "health_path": "/healthz", "health_port": 8080})
     # The egress proxy (egressService in magi/compose/release.go): a release
