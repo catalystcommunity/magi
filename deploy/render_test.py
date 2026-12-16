@@ -2,8 +2,8 @@
 """Tests of deploy/render.py: the named model key GEMINI_KEY, the resources
 of the release controller, the release target and the network policy of
 the egress proxy, the health port of each release target that the release
-controller must reach, the credentials service, and the render of a
-release."""
+controller must reach, the credentials service, the render of a
+release, and the entries that server-side apply refuses twice."""
 import contextlib
 import importlib.util
 import io
@@ -289,6 +289,38 @@ class ReleaseRenderTest(unittest.TestCase):
         self.assertTrue(all(i.startswith("magi-release-image/") for i in images.values()), images)
         self.assertIn("credentials", targets_of(out["items"]))
 
+    def test_no_entry_is_there_twice(self):
+        # Server-side apply refuses a list with a key twice; kubectl
+        # client-side apply merged MAGI_MODELS_URL of magi silently
+        # (rel_0I5z3TAr5Vog3TXZ).
+        with tempfile.TemporaryDirectory() as d:
+            for v in VARIANTS:
+                path = os.path.join(d, "values.env")
+                with open(path, "w") as f:
+                    f.write(render.values_text(v))
+                items = self.main("--release", "--values", path)["items"]
+                with self.subTest(values=len(v)):
+                    self.assertIn("magi", [c["name"] for _, c in containers(items)])
+                    self.assertEqual(duplicates(items), [])
+
+    def test_a_duplicate_is_found(self):
+        objs, _ = run(VALUES)
+        magi = next(o for o in objs if o["kind"] == "Deployment" and o["metadata"]["name"] == "magi")
+        pod = magi["spec"]["template"]["spec"]
+        c = pod["containers"][0]
+        c["env"].append({"name": "MAGI_MODELS_URL", "value": "http://models.magi.svc:8080"})
+        c["volumeMounts"].append({"name": "other", "mountPath": "/etc/magi/token"})
+        c["ports"].append({"name": "http", "containerPort": 9090})
+        pod["volumes"].append({"name": "auth-public", "emptyDir": {}})
+        pod["initContainers"] = [{"name": "init", "env": [{"name": "A"}, {"name": "A"}]}]
+        self.assertEqual(duplicates(objs), [
+            "Deployment/magi: volume auth-public comes twice",
+            "Deployment/magi container init: env A comes twice",
+            "Deployment/magi container magi: env MAGI_MODELS_URL comes twice",
+            "Deployment/magi container magi: volumeMount /etc/magi/token comes twice",
+            "Deployment/magi container magi: port http comes twice",
+        ])
+
 
 # The kinds that the release controller applies (primitives/release/src/render.rs, KINDS).
 RELEASE_KINDS = {"Deployment", "Service", "ConfigMap", "PersistentVolumeClaim", "NetworkPolicy", "HTTPRoute"}
@@ -298,6 +330,48 @@ ACCOUNTS = {"execution": "execution", "release": "release"}
 FULL = {**VALUES, "EGRESS": "true", "EGRESS_SSH": "true", "EGRESS_RULES": "true", "MODEL_EGRESS": "true", "SEARCH": "true",
         "SEARCH_IMAGE": "registry.example.local/searxng:1", "GRANTS": "true", "PUBLIC_ROUTE": "true", "WATCHES": "true",
         "PERSONA_LOCAL_URL": "http://inference.example.local/v1", "DETECTOR_URL": "http://speech.example.local:8094"}
+# The values of the tests of this file, and the optional values that they
+# do not set.
+VARIANTS = [VALUES, WITH_POLICIES, FULL, {**VALUES, "EGRESS": "true", "GRANTS": "true"},
+            {**FULL, "GEMINI_KEY": "magi-secret-gemini", "LINKCHAIN_ISSUER": "https://linkchain.example.local",
+             "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "SPEECH_TURN_URL": "http://speech.example.local:8095",
+             "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "SESSION_IDLE": "12h", "PERSONA_PROVIDER_FIRST": "true",
+             "LIBRARIAN_PROVIDER": "true"}]
+# The kinds with a pod template, and the keyed lists of a container that
+# server-side apply merges by key: (field, key, label).
+POD_KINDS = {"Deployment", "StatefulSet", "Job"}
+CONTAINER_KEYS = [("env", "name", "env"), ("volumeMounts", "mountPath", "volumeMount"), ("ports", "name", "port")]
+
+
+def containers(items):
+    """(object, container) of each container and initContainer of a pod kind."""
+    for o in items:
+        if o["kind"] in POD_KINDS:
+            pod = o["spec"]["template"]["spec"]
+            for c in pod.get("initContainers", []) + pod["containers"]:
+                yield o, c
+
+
+def twice(entries, key):
+    """The values of `key` that come more than one time, in their order."""
+    counts = {}
+    for e in entries:
+        if key in e:
+            counts[e[key]] = counts.get(e[key], 0) + 1
+    return [k for k, n in counts.items() if n > 1]
+
+
+def duplicates(items):
+    """Each volume name, env name, volumeMount mountPath, and port name that
+    a pod or a container has twice, with the object and the container."""
+    out = []
+    for o in items:
+        if o["kind"] in POD_KINDS:
+            out += [f"{o['kind']}/{o['metadata']['name']}: volume {k} comes twice" for k in twice(o["spec"]["template"]["spec"].get("volumes", []), "name")]
+    for o, c in containers(items):
+        for field, key, label in CONTAINER_KEYS:
+            out += [f"{o['kind']}/{o['metadata']['name']} container {c['name']}: {label} {k} comes twice" for k in twice(c.get(field, []), key)]
+    return out
 
 
 class ReleaseGuardTest(unittest.TestCase):

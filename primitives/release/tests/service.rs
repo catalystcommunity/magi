@@ -816,6 +816,34 @@ async fn a_missing_secret_fails_the_release_before_any_change() {
     assert_eq!(r.applied, None);
 }
 
+/// A rendered pod with an env name twice: server-side apply refuses it
+/// (rel_0I5z3TAr5Vog3TXZ). The release fails before any change, also
+/// before the image rollout, and names the object, the container, and the
+/// key. Each Secret exists, so no other check stops the release.
+#[tokio::test]
+async fn an_env_twice_fails_the_release_before_any_change() {
+    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+    let op = token("operator");
+    let mut objs = credentials_objects();
+    pod(&mut objs, "magi")["containers"][0]["env"].as_array_mut().unwrap()
+        .push(json!({"name": "MAGI_CREDENTIALS_URL", "value": "http://credentials.magi.svc:8080"}));
+    let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(list_of(objs))).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "failed");
+    let want = "not applied: the render has an entry twice, and server-side apply refuses it: \
+        Deployment/magi container magi: env MAGI_CREDENTIALS_URL comes twice. Nothing was changed. \
+        Remove the duplicate from deploy/render.py, then release again";
+    assert_eq!(r.items.len(), 2);
+    for it in &r.items {
+        assert_eq!((it.status.as_str(), it.message.as_deref()), ("failed", Some(want)));
+    }
+    assert!(f.log.lock().unwrap().is_empty(), "{:?}", f.log.lock().unwrap());
+    assert_eq!(f.image("magi"), "magi:1");
+    assert!(!f.objects.lock().unwrap().contains_key("Deployment/magi/credentials"));
+    assert_eq!(r.applied, None);
+}
+
 /// A Secret that the API server does not tell about is not a missing
 /// Secret: the release fails before any change with the cause.
 #[tokio::test]

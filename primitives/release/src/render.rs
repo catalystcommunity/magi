@@ -219,6 +219,46 @@ fn name_of(v: &Value) -> &str {
     text(v, &["name"]).unwrap_or("?")
 }
 
+/// The keyed lists of a container that server-side apply merges by key:
+/// (field, key, the word in the message).
+const CONTAINER_KEYS: &[(&str, &str, &str)] = &[("env", "name", "env"), ("volumeMounts", "mountPath", "volumeMount"), ("ports", "name", "port")];
+
+/// Each value of `key` that comes more than one time in `items`, in its
+/// order, with the words of the message ("comes twice").
+fn repeated<'a>(items: impl Iterator<Item = &'a Value>, key: &str) -> Vec<String> {
+    let mut seen: Vec<(&str, usize)> = vec![];
+    for k in items.filter_map(|i| i.get(key)?.as_str()) {
+        match seen.iter_mut().find(|(s, _)| *s == k) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((k, 1)),
+        }
+    }
+    seen.into_iter().filter(|(_, n)| *n > 1)
+        .map(|(k, n)| if n == 2 { format!("{k} comes twice") } else { format!("{k} comes {n} times") })
+        .collect()
+}
+
+/// Each entry that a rendered pod has twice: a volume name, and in each
+/// container or initContainer an env name, a volumeMount mountPath, or a
+/// port name. Server-side apply refuses such a list ("duplicate entries for
+/// key"), also when kubectl client-side apply merged it silently before:
+/// rel_0I5z3TAr5Vog3TXZ failed in its apply of Deployment/magi. The plan
+/// checks it before the release changes anything.
+pub fn duplicates(objs: &[Value]) -> Vec<String> {
+    let mut out = vec![];
+    for o in objs {
+        let Some(spec) = pod_spec(o) else { continue };
+        let r = obj_ref(o);
+        out.extend(repeated(list(spec, "volumes"), "name").into_iter().map(|d| format!("{r}: volume {d}")));
+        for c in list(spec, "initContainers").chain(list(spec, "containers")) {
+            for (field, key, word) in CONTAINER_KEYS {
+                out.extend(repeated(list(c, field), key).into_iter().map(|d| format!("{r} container {}: {word} {d}", name_of(c))));
+            }
+        }
+    }
+    out
+}
+
 /// The checks of a Deployment that the release creates or changes. Each
 /// refusal names the object and the field. A privileged container, a
 /// host path, or a host namespace is root on a node; an other service
@@ -638,6 +678,8 @@ impl Plan {
 }
 
 /// Compares the render with the live objects. It changes nothing. It fails
+/// first when a rendered pod has an entry twice (`duplicates`): server-side
+/// apply refuses it. It fails
 /// when a rendered object needs a Secret that does not exist: the Secrets
 /// stay outside of the repository, and a person creates them. It also
 /// fails when a guard refuses a new or changed object (`check_pod`,
@@ -645,6 +687,11 @@ impl Plan {
 /// `release` has the image of each release item by Deployment and
 /// container.
 pub async fn plan<C: Cluster>(c: &C, objs: &[Value], release: &HashMap<(String, String), String>) -> anyhow::Result<Plan> {
+    let twice = duplicates(objs);
+    if !twice.is_empty() {
+        bail!("the render has an entry twice, and server-side apply refuses it: {}. Nothing was changed. \
+            Remove the duplicate from deploy/render.py, then release again", twice.join("; "));
+    }
     let mut missing = vec![];
     let mut checked: HashMap<(String, String), bool> = HashMap::new();
     for o in objs {
@@ -956,6 +1003,31 @@ mod tests {
         assert_eq!(out, [
             "Deployment/release: spec.template.spec.serviceAccountName is \"release\"; a new Deployment has only \"default\"",
             "Deployment/release: spec.template.spec.automountServiceAccountToken is true or not set (Kubernetes mounts the token); a new Deployment does not mount it",
+        ]);
+    }
+
+    /// Each keyed list that server-side apply refuses with a key twice, in
+    /// a container and an initContainer, names the object, the container,
+    /// and the key. A port without a name and the same name in two
+    /// containers are not duplicates.
+    #[test]
+    fn an_entry_twice_is_named() {
+        let mut d = dep("magi", "x", json!([{"name": "MAGI_MODELS_URL", "value": "a"}, {"name": "MAGI_LISTEN", "value": ":8080"}]));
+        assert_eq!(duplicates(std::slice::from_ref(&d)), Vec::<String>::new());
+        let spec = &mut d["spec"]["template"]["spec"];
+        spec["containers"][0]["env"].as_array_mut().unwrap().push(json!({"name": "MAGI_MODELS_URL", "value": "a"}));
+        spec["containers"][0]["volumeMounts"] = json!([{"name": "k", "mountPath": "/etc/magi/k"}, {"name": "o", "mountPath": "/etc/magi/k"}]);
+        spec["containers"][0]["ports"] = json!([{"containerPort": 1}, {"containerPort": 2}, {"name": "http", "containerPort": 8080},
+            {"name": "http", "containerPort": 8081}, {"name": "http", "containerPort": 8082}]);
+        spec["containers"].as_array_mut().unwrap().push(json!({"name": "probe", "env": [{"name": "MAGI_LISTEN", "value": ":8081"}]}));
+        spec["initContainers"] = json!([{"name": "init", "env": [{"name": "A"}, {"name": "A"}]}]);
+        spec["volumes"].as_array_mut().unwrap().push(json!({"name": "k", "emptyDir": {}}));
+        assert_eq!(duplicates(&[d, json!({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "magi"}})]), [
+            "Deployment/magi: volume k comes twice",
+            "Deployment/magi container init: env A comes twice",
+            "Deployment/magi container magi: env MAGI_MODELS_URL comes twice",
+            "Deployment/magi container magi: volumeMount /etc/magi/k comes twice",
+            "Deployment/magi container magi: port http comes 3 times",
         ]);
     }
 
