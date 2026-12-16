@@ -1395,7 +1395,8 @@ The web client:
   and the token.
 
 The CLI keeps the credential in its profile `~/.config/magi/cli.json`
-(mode 600). See "Command-line client".
+(mode 600). It also renews the credential at most every 10 minutes of
+use. See "Command-line client".
 
 The audience `magi` of linkchain must have these `redirect_uris`: the
 origin of Magi (for the web client) and `community.catalyst.magi:` (for
@@ -1805,8 +1806,14 @@ With linkchain, `login` signs in at linkchain with the client `magi`. The
 identity argument is optional: linkchain asks for it. The profile
 `~/.config/magi/cli.json` (mode 600) keeps the credential of linkchain.
 Each run exchanges the credential for a token of the audience `magi`. The
-profile keeps that token until 2/3 of its life. When linkchain refuses the
-credential, the command stops. Then run `magi login` again.
+profile keeps that token until 2/3 of its life. When the last renewal of
+the credential is more than 10 minutes ago, the run also renews the
+credential (an exchange for the audience `linkchain`). The profile keeps
+the new credential and the time of the renewal (`credential_renewed_ms`).
+Thus the sign-in lasts while you use the CLI, for 30 days at most. When
+linkchain cannot be reached, the old credential and the old token stay in
+use. When linkchain refuses the credential, the command stops. Then run
+`magi login` again.
 `MAGI_TOKEN_FILE` selects a token file, as before: then the CLI makes no
 exchange.
 

@@ -5,11 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +34,9 @@ type loginFakeLinkchain struct {
 	begins    []linkchainapi.BeginLoginRequest
 	exchanges []linkchainapi.ExchangeRequest
 	issued    []string
+	// renewed has the credentials of the exchanges for the audience
+	// linkchain (the renewals).
+	renewed []string
 }
 
 func (f *loginFakeLinkchain) BeginLogin(_ context.Context, r linkchainapi.BeginLoginRequest) (linkchainapi.BeginLoginResponse, error) {
@@ -58,8 +63,14 @@ func (f *loginFakeLinkchain) Exchange(_ context.Context, r linkchainapi.Exchange
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.exchanges = append(f.exchanges, r)
-	if r.SubjectToken != "cred-1" || r.SubjectTokenType != credentialType {
+	if (r.SubjectToken != "cred-1" && !slices.Contains(f.renewed, r.SubjectToken)) || r.SubjectTokenType != credentialType {
 		return linkchainapi.ExchangeResponse{}, rpc.Errorf(401, "credential_invalid: the session ended")
+	}
+	if r.Audience == "linkchain" {
+		cred := fmt.Sprintf("cred-%d", len(f.renewed)+2)
+		f.renewed = append(f.renewed, cred)
+		return linkchainapi.ExchangeResponse{Token: cred, Audience: "linkchain", Subject: "user:ada@example.local", Scope: []string{},
+			ExpiresMs: uint64(time.Now().Add(24 * time.Hour).UnixMilli())}, nil
 	}
 	if r.Audience != "magi" {
 		return linkchainapi.ExchangeResponse{}, rpc.Errorf(404, "unknown_audience")
@@ -218,15 +229,94 @@ func TestLinkchainLoginAndExchange(t *testing.T) {
 		t.Fatalf("pages with the kept token (%d exchanges):\n%s", len(lc.exchanges), out)
 	}
 
-	// At 2/3 of its life the token is new, and only the token changes in
-	// the profile: a --server of the run does not go there.
+	// At 2/3 of its life the token is new, and only the token and the
+	// credential (renewed: more than 10 minutes) change in the profile: a
+	// --server of the run does not go there.
 	c.p.Server = "https://other.example.local"
 	if err := c.freshToken(time.Now().Add(41 * time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	p, mode = readProfile(t)
-	if len(lc.issued) != 2 || p.Token != lc.issued[1] || p.Token == lc.issued[0] || p.Server != magiURL || p.Credential != "cred-1" || mode != 0o600 {
+	if len(lc.issued) != 2 || p.Token != lc.issued[1] || p.Token == lc.issued[0] || p.Server != magiURL || p.Credential != "cred-2" || mode != 0o600 {
 		t.Fatalf("after 41 minutes: profile %+v (mode %o), %d tokens", p, mode, len(lc.issued))
+	}
+	// The renewal comes first, and the token is for the new credential.
+	if len(lc.exchanges) != 3 || lc.exchanges[1].Audience != "linkchain" || lc.exchanges[2].Audience != "magi" || lc.exchanges[2].SubjectToken != "cred-2" {
+		t.Fatalf("exchanges after 41 minutes: %+v", lc.exchanges)
+	}
+}
+
+// A run renews the credential when its last renewal is more than 10
+// minutes ago, and keeps the new credential in the profile. A run within 10
+// minutes does not. A renewal that cannot reach linkchain keeps the old
+// credential, and the run goes on.
+func TestLinkchainCredentialRenewal(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "code-1\n")
+	c, err := newCLI(profile{Server: magiURL}, "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := capture(t, func() error { return c.run("login", nil) }); !strings.Contains(out, "Signed in as user:ada@example.local.") {
+		t.Fatalf("login output:\n%s", out)
+	}
+	if len(lc.exchanges) != 1 || len(lc.renewed) != 0 {
+		t.Fatalf("login: %d exchanges, %d renewals", len(lc.exchanges), len(lc.renewed))
+	}
+	signedIn, _ := readProfile(t)
+	if signedIn.CredentialRenewedMs == 0 {
+		t.Fatalf("login: no renewal time in the profile %+v", signedIn)
+	}
+	// runAfter is a run of pages when the last renewal was ago.
+	runAfter := func(ago time.Duration, linkchainURL string) profile {
+		t.Helper()
+		p, _ := readProfile(t)
+		p.CredentialRenewedMs, p.LinkchainURL = time.Now().Add(-ago).UnixMilli(), linkchainURL
+		if err := saveProfile(p); err != nil {
+			t.Fatal(err)
+		}
+		c, err := newCLI(loadProfile(), "pages")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := capture(t, func() error { return c.run("pages", nil) }); !strings.Contains(out, "Trip plan") {
+			t.Fatalf("pages:\n%s", out)
+		}
+		p, _ = readProfile(t)
+		return p
+	}
+
+	// Within 10 minutes: no exchange, the profile stays the same.
+	p := runAfter(9*time.Minute, linkchainURL)
+	if len(lc.exchanges) != 1 || p.Credential != "cred-1" || p.Token != signedIn.Token {
+		t.Fatalf("after 9 minutes: profile %+v, %d exchanges", p, len(lc.exchanges))
+	}
+
+	// After 10 minutes: one renewal, and the profile keeps the new
+	// credential. The token is not due, so it stays.
+	before := time.Now()
+	p = runAfter(11*time.Minute, linkchainURL)
+	if len(lc.exchanges) != 2 || len(lc.renewed) != 1 || p.Credential != "cred-2" || p.Token != signedIn.Token || p.TokenDueMs != signedIn.TokenDueMs {
+		t.Fatalf("after 11 minutes: profile %+v, %d exchanges, renewed %v", p, len(lc.exchanges), lc.renewed)
+	}
+	if x := lc.exchanges[1]; x.Audience != "linkchain" || x.SubjectTokenType != credentialType || x.SubjectToken != "cred-1" {
+		t.Fatalf("renewal request %+v", x)
+	}
+	if at := time.UnixMilli(p.CredentialRenewedMs); at.Before(before.Add(-time.Second)) || at.After(time.Now()) {
+		t.Fatalf("renewed at %s, the run was at %s", at, before)
+	}
+	if _, mode := readProfile(t); mode != 0o600 {
+		t.Fatalf("profile mode %o", mode)
+	}
+
+	// linkchain cannot be reached: the old credential and its renewal time
+	// stay, and the run goes on with the kept token.
+	down := httptest.NewServer(nil)
+	down.Close()
+	stale := time.Now().Add(-11 * time.Minute).UnixMilli()
+	p = runAfter(11*time.Minute, down.URL)
+	if p.Credential != "cred-2" || p.Token != signedIn.Token || p.CredentialRenewedMs > stale+1000 || len(lc.exchanges) != 2 {
+		t.Fatalf("with linkchain down: profile %+v, %d exchanges", p, len(lc.exchanges))
 	}
 }
 
@@ -295,7 +385,7 @@ func TestIdentityLoginWithoutTheSwitch(t *testing.T) {
 func TestIdentityLoginForgetsTheLinkchainSignIn(t *testing.T) {
 	magiURL, linkchainURL, lc, id, _ := loginServers(t, "")
 	loginEnv(t, "code-1\n")
-	if err := saveProfile(profile{Server: magiURL, Token: "old-token", Credential: "cred-ended", LinkchainURL: linkchainURL, TokenDueMs: 1}); err != nil {
+	if err := saveProfile(profile{Server: magiURL, Token: "old-token", Credential: "cred-ended", LinkchainURL: linkchainURL, TokenDueMs: 1, CredentialRenewedMs: 1}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := newCLI(loadProfile(), "login")
@@ -306,7 +396,7 @@ func TestIdentityLoginForgetsTheLinkchainSignIn(t *testing.T) {
 		t.Fatalf("login output:\n%s", out)
 	}
 	p, mode := readProfile(t)
-	if p.Token != id.token || p.Credential != "" || p.LinkchainURL != "" || p.TokenDueMs != 0 || p.Server != magiURL || mode != 0o600 {
+	if p.Token != id.token || p.Credential != "" || p.LinkchainURL != "" || p.TokenDueMs != 0 || p.CredentialRenewedMs != 0 || p.Server != magiURL || mode != 0o600 {
 		t.Fatalf("profile after identity login %+v (mode %o)", p, mode)
 	}
 	c, err = newCLI(loadProfile(), "pages")
