@@ -497,6 +497,10 @@ export function toBeginLoginRequestCborValue(v) {
         csilMap.set("return_url", v.returnUrl);
     if (v.identityHint !== undefined)
         csilMap.set("identity_hint", v.identityHint);
+    if (v.credentialKey !== undefined)
+        csilMap.set("credential_key", v.credentialKey);
+    if (v.chooseIdentity !== undefined)
+        csilMap.set("choose_identity", v.chooseIdentity);
     return csilMap;
 }
 export function fromBeginLoginRequestCborValue(value) {
@@ -504,6 +508,8 @@ export function fromBeginLoginRequestCborValue(value) {
         client: asString(requireKey(value, "client")),
         identityHint: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "identity_hint")),
         returnUrl: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "return_url")),
+        credentialKey: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "credential_key")),
+        chooseIdentity: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "choose_identity")),
     };
 }
 export function toBeginLoginRequestCbor(v) {
@@ -563,12 +569,15 @@ export function toPollLoginResponseCborValue(v) {
         csilMap.set("credential", v.credential);
     if (v.expiresMs !== undefined)
         csilMap.set("expires_ms", v.expiresMs);
+    if (v.sealedCredential !== undefined)
+        csilMap.set("sealed_credential", v.sealedCredential);
     return csilMap;
 }
 export function fromPollLoginResponseCborValue(value) {
     return {
         status: asString(requireKey(value, "status")),
         credential: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "credential")),
+        sealedCredential: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "sealed_credential")),
         subject: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "subject")),
         expiresMs: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "expires_ms")),
     };

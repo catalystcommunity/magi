@@ -32,11 +32,15 @@ const pending = {
 const [phase, setPhase] = createSignal<"start" | "signin" | "app">("start");
 const [signInStatus, setSignInStatus] = createSignal("");
 
-async function beginLogin(id: string) {
+// chooseIdentity (linkchain only): linkchain remembers the identity in the
+// browser and goes straight to LinkKeys. With chooseIdentity, it shows its
+// page with an empty identity field, so a person can sign in as someone
+// else.
+async function beginLogin(id: string, chooseIdentity = false) {
   setSignInStatus("Opening your identity provider.");
   try {
     if (viaLinkchain) {
-      const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname });
+      const b = await linkchain.beginLogin({ client: "magi", returnUrl: location.origin + location.pathname, chooseIdentity: chooseIdentity || undefined });
       pending.set({ loginId: b.loginId, expiresMs: b.expiresMs, hash: location.hash || undefined });
       // linkchain asks for the identity on its own page.
       location.assign(b.url);
@@ -124,7 +128,10 @@ function SignIn() {
       <h1 class="wordmark">Magi</h1>
       <p class="signin-lede">A household of personas that remember what you said, do work for you, and ask before they share.</p>
       {viaLinkchain
-        ? <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(""); }}><button class="primary">Sign in with LinkKeys</button></form>
+        ? <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(""); }}>
+          <button class="primary">Sign in with LinkKeys</button>
+          <button type="button" class="text-button" onClick={() => beginLogin("", true)}>Sign in as someone else</button>
+        </form>
         : <form onSubmit={(e: SubmitEvent) => { e.preventDefault(); beginLogin(input!.value.trim()); }}>
           <label for="identity">Your LinkKeys identity</label>
           <input id="identity" ref={(el: HTMLInputElement) => (input = el)} placeholder="name@example.com" autocomplete="username" required />

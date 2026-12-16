@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +22,7 @@ import (
 	"time"
 
 	linkchainapi "github.com/catalystcommunity/linkchain/api"
+	"github.com/catalystcommunity/linkchain/tokensource"
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -27,10 +32,13 @@ import (
 
 // loginFakeLinkchain is the TokenService of linkchain for the login tests.
 // Its tokens of the audience magi come from the issuer of the Magi test
-// server, so Magi takes them.
+// server, so Magi takes them. poll-login seals the credential to the
+// credential_key of begin-login, as linkchain does. plain makes it a
+// wrong server: it gives the credential in plain text and ignores the key.
 type loginFakeLinkchain struct {
 	mu        sync.Mutex
 	iss       *authn.Issuer
+	plain     bool
 	begins    []linkchainapi.BeginLoginRequest
 	exchanges []linkchainapi.ExchangeRequest
 	issued    []string
@@ -56,7 +64,48 @@ func (f *loginFakeLinkchain) PollLogin(_ context.Context, r linkchainapi.PollLog
 	case *r.Code != "code-1":
 		return linkchainapi.PollLoginResponse{Status: "failed"}, nil
 	}
-	return linkchainapi.PollLoginResponse{Status: "complete", Credential: ptr("cred-1"), Subject: ptr("user:ada@example.local")}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.plain {
+		return linkchainapi.PollLoginResponse{Status: "complete", Credential: ptr("cred-1"), Subject: ptr("user:ada@example.local")}, nil
+	}
+	if len(f.begins) == 0 || f.begins[len(f.begins)-1].CredentialKey == nil {
+		return linkchainapi.PollLoginResponse{}, rpc.Invalid("this test linkchain seals only: begin-login had no credential_key")
+	}
+	sealed, err := sealCredential(*f.begins[len(f.begins)-1].CredentialKey, "cred-1")
+	if err != nil {
+		return linkchainapi.PollLoginResponse{}, rpc.Invalid("credential_key: %v", err)
+	}
+	return linkchainapi.PollLoginResponse{Status: "complete", SealedCredential: &sealed, Subject: ptr("user:ada@example.local")}, nil
+}
+
+// sealCredential seals credential to the ML-KEM-768 encapsulation key
+// (base64url without padding) as linkchain does: the ciphertext, the
+// AES-256-GCM nonce, and the box, sealed with the shared secret and the
+// additional data tokensource.SealedCredentialAD.
+func sealCredential(key, credential string) (string, error) {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
+	if err != nil {
+		return "", err
+	}
+	ek, err := mlkem.NewEncapsulationKey768(b)
+	if err != nil {
+		return "", err
+	}
+	secret, ciphertext := ek.Encapsulate()
+	block, err := aes.NewCipher(secret)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	rand.Read(nonce)
+	out := append(ciphertext, nonce...)
+	out = gcm.Seal(out, nonce, []byte(credential), []byte(tokensource.SealedCredentialAD))
+	return base64.RawURLEncoding.EncodeToString(out), nil
 }
 
 func (f *loginFakeLinkchain) Exchange(_ context.Context, r linkchainapi.ExchangeRequest) (linkchainapi.ExchangeResponse, error) {
@@ -199,8 +248,15 @@ func TestLinkchainLoginAndExchange(t *testing.T) {
 	if !strings.Contains(out, "\n  https://linkchain.example.local/login/start?t=start-1\n") || !strings.Contains(out, "Signed in as user:ada@example.local.") {
 		t.Fatalf("login output:\n%s", out)
 	}
-	if len(lc.begins) != 1 || lc.begins[0].Client != "magi" || lc.begins[0].IdentityHint != nil || lc.begins[0].ReturnUrl != nil {
+	if len(lc.begins) != 1 || lc.begins[0].Client != "magi" || lc.begins[0].IdentityHint != nil || lc.begins[0].ReturnUrl != nil || lc.begins[0].ChooseIdentity != nil {
 		t.Fatalf("begin-login requests: %+v", lc.begins)
+	}
+	// The credential_key is an ML-KEM-768 encapsulation key in base64url
+	// without padding, and the fake sealed the credential to it.
+	if k := lc.begins[0].CredentialKey; k == nil {
+		t.Fatal("begin-login has no credential_key")
+	} else if b, err := base64.RawURLEncoding.Strict().DecodeString(*k); err != nil || len(b) != mlkem.EncapsulationKeySize768 {
+		t.Fatalf("credential_key %q: %d bytes, %v", *k, len(b), err)
 	}
 	if len(id.begins) != 0 {
 		t.Fatalf("the identity service got a login: %+v", id.begins)
@@ -243,6 +299,68 @@ func TestLinkchainLoginAndExchange(t *testing.T) {
 	// The renewal comes first, and the token is for the new credential.
 	if len(lc.exchanges) != 3 || lc.exchanges[1].Audience != "linkchain" || lc.exchanges[2].Audience != "magi" || lc.exchanges[2].SubjectToken != "cred-2" {
 		t.Fatalf("exchanges after 41 minutes: %+v", lc.exchanges)
+	}
+}
+
+// Each login makes a new key pair, and the profile directory has only the
+// profile: the decapsulation key stays in memory.
+func TestLinkchainLoginNewKeyEachTime(t *testing.T) {
+	magiURL, _, lc, _, _ := loginServers(t, "linkchain")
+	var files [][]string
+	for range 2 {
+		loginEnv(t, "code-1\n")
+		c, err := newCLI(profile{Server: magiURL}, "login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := capture(t, func() error { return c.run("login", nil) }); !strings.Contains(out, "Signed in as user:ada@example.local.") {
+			t.Fatalf("login output:\n%s", out)
+		}
+		if p, _ := readProfile(t); p.Credential != "cred-1" {
+			t.Fatalf("profile %+v", p)
+		}
+		var names []string
+		for _, dir := range []string{os.Getenv("XDG_CONFIG_HOME"), os.Getenv("HOME")} {
+			filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					names = append(names, path)
+				}
+				return nil
+			})
+		}
+		files = append(files, names)
+	}
+	if len(lc.begins) != 2 || lc.begins[0].CredentialKey == nil || lc.begins[1].CredentialKey == nil || *lc.begins[0].CredentialKey == *lc.begins[1].CredentialKey {
+		t.Fatalf("begin-login requests: %+v", lc.begins)
+	}
+	for _, names := range files {
+		if len(names) != 1 || filepath.Base(names[0]) != "cli.json" {
+			t.Fatalf("files after the login: %v", names)
+		}
+	}
+}
+
+// A linkchain that gives the credential in plain text after a
+// credential_key does not seal as it must: the login fails, and the
+// profile gets no credential.
+func TestLinkchainLoginRefusesPlainCredential(t *testing.T) {
+	magiURL, _, lc, _, _ := loginServers(t, "linkchain")
+	lc.plain = true
+	loginEnv(t, "code-1\n")
+	c, err := newCLI(profile{Server: magiURL}, "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runErr error
+	out := capture(t, func() error { runErr = c.run("login", nil); return nil })
+	if runErr == nil || !strings.Contains(runErr.Error(), "did not seal the credential") || strings.Contains(out, "Signed in") {
+		t.Fatalf("login: %v\n%s", runErr, out)
+	}
+	if len(lc.begins) != 1 || lc.begins[0].CredentialKey == nil || len(lc.exchanges) != 0 {
+		t.Fatalf("begin-login requests %+v, %d exchanges", lc.begins, len(lc.exchanges))
+	}
+	if b, err := os.ReadFile(profilePath()); err == nil && strings.Contains(string(b), "cred-1") {
+		t.Fatalf("the profile has the plain credential: %s", b)
 	}
 }
 

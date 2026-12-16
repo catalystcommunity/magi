@@ -20,12 +20,22 @@ export interface ServiceError {
  * return_url must start with an origin in redirect_uris of the audience,
  * or use a reverse-DNS scheme in that list (section 8.2). Open url in a
  * browser, then poll with login_id. Keep login_id secret: it does not go
- * to the browser.
+ * to the browser. credential_key is an ML-KEM-768 encapsulation key (1184
+ * bytes), in base64url without padding. Make a new key pair in memory for
+ * each sign-in. With credential_key, poll-login gives the credential only
+ * sealed to that key (sealed_credential). A key that is not valid fails
+ * with an invalid-argument error. choose_identity true: the start page
+ * always shows, with an empty identity field, also when the browser
+ * remembers an identity (section 8.1). Use it for "sign in as another
+ * person". choose_identity true with an identity_hint fails with an
+ * invalid-argument error.
  */
 export interface BeginLoginRequest {
   client: string;
   identityHint?: string;
   returnUrl?: string;
+  credentialKey?: string;
+  chooseIdentity?: boolean;
 }
 
 export interface BeginLoginResponse {
@@ -41,6 +51,13 @@ export interface BeginLoginResponse {
  * code. wait_ms is the longest wait for a change (a long poll). The
  * server waits at most 10000 ms: a larger wait_ms waits 10000 ms, with
  * no error. A proxy in front of linkchain then does not cut the poll.
+ * When begin-login had a credential_key, the reply never has credential:
+ * it has sealed_credential, base64url without padding of the ML-KEM-768
+ * ciphertext (1088 bytes), the AES-256-GCM nonce (12 bytes), and the
+ * credential sealed with AES-256-GCM. The AES key is the 32-byte ML-KEM
+ * shared secret, and the additional data is "linkchain sealed credential
+ * v1". Only the holder of the decapsulation key can open it. Without a
+ * credential_key, the reply has credential, as before.
  */
 export interface PollLoginRequest {
   loginId: string;
@@ -51,6 +68,7 @@ export interface PollLoginRequest {
 export interface PollLoginResponse {
   status: string;
   credential?: string;
+  sealedCredential?: string;
   subject?: string;
   expiresMs?: number;
 }

@@ -4,6 +4,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/mlkem"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	linkchainapi "github.com/catalystcommunity/linkchain/api"
+	"github.com/catalystcommunity/linkchain/tokensource"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
@@ -1310,7 +1313,16 @@ func (c *cli) login(identity string) error {
 // profile keeps the credential, and each run exchanges it for a token.
 func (c *cli) linkchainLogin(linkchainURL, identity string) error {
 	lc := linkchainapi.NewTokenClient(rpc.NewClient(linkchainURL, nil))
-	req := linkchainapi.BeginLoginRequest{Client: "magi"}
+	// linkchain seals the credential to a one-time key of this login, so a
+	// copy of the poll-login reply (a proxy, a log) does not give the
+	// session. The decapsulation key stays in memory and ends with the
+	// login.
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		return err
+	}
+	key := base64.RawURLEncoding.EncodeToString(dk.EncapsulationKey().Bytes())
+	req := linkchainapi.BeginLoginRequest{Client: "magi", CredentialKey: &key}
 	if identity != "" {
 		req.IdentityHint = &identity
 	}
@@ -1350,10 +1362,19 @@ func (c *cli) linkchainLogin(linkchainURL, identity string) error {
 	if err != nil {
 		return err
 	}
-	if r.Status != "complete" || r.Credential == nil {
+	if r.Status != "complete" {
 		return fmt.Errorf("login %s", r.Status)
 	}
-	c.p.Credential, c.p.LinkchainURL, c.p.Subject = *r.Credential, linkchainURL, deref(r.Subject)
+	// A plain credential is a server that ignored credential_key: the
+	// credential was in the clear on the way, so do not use it.
+	if r.Credential != nil || r.SealedCredential == nil {
+		return errors.New("linkchain did not seal the credential to the key of this login; it must seal it when it gets a credential_key")
+	}
+	credential, err := tokensource.OpenSealedCredential(dk, *r.SealedCredential)
+	if err != nil {
+		return err
+	}
+	c.p.Credential, c.p.LinkchainURL, c.p.Subject = credential, linkchainURL, deref(r.Subject)
 	// A new credential needs no renewal for 10 minutes.
 	c.p.CredentialRenewedMs = time.Now().UnixMilli()
 	c.p.Token, c.p.TokenDueMs = "", 0
