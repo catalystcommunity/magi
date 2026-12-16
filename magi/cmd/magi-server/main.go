@@ -59,6 +59,12 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The page tells the web client and the CLI which sign-in to use. The
+	// cutover to linkchain is one value: MAGI_SIGNIN=linkchain.
+	signIn, err := web.ParseSignIn(os.Getenv("MAGI_SIGNIN"), os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL"))
+	if err != nil {
+		return err
+	}
 	m, err := model.FromEnv()
 	if err != nil {
 		return err
@@ -234,7 +240,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	mux.Handle("/runner/terminal", compose.RunnerTerminal(ver, sys.Terminals))
 	mux.Handle("/inference/connect", hosts.Handler(compose.InferenceHostName(ver)))
 	context.AfterFunc(ctx, hosts.Close)
-	mux.Handle("/", web.Handler())
+	mux.Handle("/", web.Handler(signIn))
 	log.Info("listening", "addr", listen)
 	err = rpc.ListenAndServe(ctx, listen, mux)
 	// The steps of this process stopped with ctx. Each one gives itself
@@ -249,6 +255,9 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 func preflight(log *slog.Logger) error {
 	cfg, err := compose.ConfigFromEnv()
 	if err != nil {
+		return err
+	}
+	if _, err := web.ParseSignIn(os.Getenv("MAGI_SIGNIN"), os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL")); err != nil {
 		return err
 	}
 	m, err := model.FromEnv()

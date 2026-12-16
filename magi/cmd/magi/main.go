@@ -8,15 +8,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	linkchainapi "github.com/catalystcommunity/linkchain/api"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
@@ -26,7 +30,9 @@ import (
 var usage = `usage: magi [--server URL] <command> [args]
 
   login USER@DOMAIN          sign in with LinkKeys in a browser on any
-                             device, then paste the code it shows
+                             device, then paste the code it shows (with
+                             the linkchain sign-in of the server, USER@DOMAIN
+                             is optional: linkchain asks for it)
   whoami                     show the signed-in identity
   chat [-persona P]          talk interactively (text). There are no chats:
                              each person has one stream with each persona
@@ -143,12 +149,21 @@ var usage = `usage: magi [--server URL] <command> [args]
 ` + attentionUsage[1:] + `
 
 The server comes from --server, MAGI_SERVER, or the login profile.
-MAGI_TOKEN_FILE selects a token file instead of the login profile.`
+MAGI_TOKEN_FILE selects a token file instead of the login profile.
+With the linkchain sign-in, the profile keeps the credential of linkchain,
+and each run exchanges it for a token when the token is at 2/3 of its life.`
 
 type profile struct {
 	Server  string `json:"server"`
 	Token   string `json:"token"`
 	Subject string `json:"subject"`
+	// With the linkchain sign-in: the credential (a token of the audience
+	// linkchain that lives as long as the session), the linkchain that
+	// gave it, and the time to get a new Token by exchange (2/3 of its
+	// life).
+	Credential   string `json:"credential,omitempty"`
+	LinkchainURL string `json:"linkchain_url,omitempty"`
+	TokenDueMs   int64  `json:"token_due_ms,omitempty"`
 }
 
 func profilePath() string {
@@ -185,13 +200,108 @@ func main() {
 		fmt.Fprintln(os.Stderr, "magi: no server; use --server or MAGI_SERVER")
 		os.Exit(2)
 	}
-	c := &cli{p: p, ctx: context.Background()}
-	t := rpc.NewClient(p.Server, func() string { return c.p.Token })
-	c.magi, c.id = magiapi.NewMagiClient(t), identityapi.NewIdentityClient(t)
-	if err := c.run(flag.Arg(0), flag.Args()[1:]); err != nil {
+	c, err := newCLI(p, flag.Arg(0))
+	if err == nil {
+		err = c.run(flag.Arg(0), flag.Args()[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "magi:", err)
 		os.Exit(1)
 	}
+}
+
+// newCLI gives the CLI of the profile p for the command cmd. With a
+// linkchain credential in the profile, it first gets a token of the
+// audience magi by exchange, when the token of the profile is at 2/3 of
+// its life. MAGI_TOKEN_FILE gives the token itself, as before.
+func newCLI(p profile, cmd string) (*cli, error) {
+	c := &cli{p: p, ctx: context.Background()}
+	t := rpc.NewClient(p.Server, func() string { return c.p.Token })
+	c.magi, c.id = magiapi.NewMagiClient(t), identityapi.NewIdentityClient(t)
+	if p.Credential != "" && os.Getenv("MAGI_TOKEN_FILE") == "" && cmd != "login" {
+		if err := c.freshToken(time.Now()); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// credentialType is subject_token_type of an exchange of a credential.
+const credentialType = "urn:linkchain:token-type:credential"
+
+// freshToken gets a new token of the audience magi for the credential of
+// the profile when the token is at 2/3 of its life, and keeps it in the
+// profile. When linkchain cannot be reached, the old token stays in use.
+func (c *cli) freshToken(now time.Time) error {
+	if c.p.Token != "" && now.UnixMilli() < c.p.TokenDueMs {
+		return nil
+	}
+	lc := linkchainapi.NewTokenClient(rpc.NewClient(c.p.LinkchainURL, nil))
+	r, err := lc.Exchange(c.ctx, linkchainapi.ExchangeRequest{SubjectToken: c.p.Credential, SubjectTokenType: credentialType, Audience: "magi"})
+	if code := rpc.CodeOf(err); code >= 400 && code < 500 {
+		return fmt.Errorf("linkchain refused the sign-in (%s); sign in again with magi login", rpcMessage(err))
+	}
+	if err != nil {
+		if c.p.Token == "" {
+			return fmt.Errorf("no token from linkchain: %w", err)
+		}
+		fmt.Fprintln(os.Stderr, "magi: no new token from linkchain, the old token stays in use:", err)
+		return nil
+	}
+	c.p.Token, c.p.TokenDueMs = r.Token, now.UnixMilli()+(int64(r.ExpiresMs)-now.UnixMilli())*2/3
+	// Write only the token: a --server of this run does not go into the
+	// profile.
+	var saved profile
+	if b, err := os.ReadFile(profilePath()); err == nil {
+		json.Unmarshal(b, &saved)
+	}
+	saved.Token, saved.TokenDueMs = c.p.Token, c.p.TokenDueMs
+	return saveProfile(saved)
+}
+
+// saveProfile writes p to the profile file. It holds the token and the
+// credential, so only the user can read it.
+func saveProfile(p profile) error {
+	if err := os.MkdirAll(filepath.Dir(profilePath()), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(p)
+	if err := os.WriteFile(profilePath(), data, 0o600); err != nil {
+		return err
+	}
+	// WriteFile keeps the mode of a file that is there.
+	return os.Chmod(profilePath(), 0o600)
+}
+
+// signInElement finds the sign-in of the server in its page (web.SignIn in
+// magi/web).
+var signInElement = regexp.MustCompile(`<script id="magi-signin" type="application/json">(.*?)</script>`)
+
+// serverSignIn gives the sign-in of the server and the URL of its
+// linkchain. The page needs no token. A page without the sign-in is the
+// identity sign-in.
+func (c *cli) serverSignIn() (kind, linkchainURL string, err error) {
+	req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, strings.TrimRight(c.p.Server, "/")+"/", nil)
+	if err != nil {
+		return "", "", err
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	page, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", err
+	}
+	var s struct {
+		Kind         string `json:"signin"`
+		LinkchainURL string `json:"linkchain_url"`
+	}
+	if m := signInElement.FindSubmatch(page); m != nil && json.Unmarshal(m[1], &s) == nil && s.Kind == "linkchain" && s.LinkchainURL != "" {
+		return s.Kind, s.LinkchainURL, nil
+	}
+	return "identity", "", nil
 }
 
 type cli struct {
@@ -234,6 +344,13 @@ func (c *cli) run(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	switch cmd {
 	case "login":
+		kind, linkchainURL, err := c.serverSignIn()
+		if err != nil {
+			return err
+		}
+		if kind == "linkchain" && len(args) <= 1 {
+			return c.linkchainLogin(linkchainURL, strings.Join(args, ""))
+		}
 		if len(args) != 1 {
 			return errors.New("login USER@DOMAIN")
 		}
@@ -1150,11 +1267,67 @@ func (c *cli) login(identity string) error {
 		return fmt.Errorf("login %s: %s", r.Status, deref(r.Message))
 	}
 	c.p.Token, c.p.Subject = deref(r.Token), deref(r.Subject)
-	if err := os.MkdirAll(filepath.Dir(profilePath()), 0o700); err != nil {
+	if err := saveProfile(c.p); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(c.p)
-	if err := os.WriteFile(profilePath(), data, 0o600); err != nil {
+	fmt.Printf("Signed in as %s.\n", c.p.Subject)
+	return nil
+}
+
+// linkchainLogin is login through linkchain (MAGI_SIGNIN=linkchain on the
+// server): the same steps at linkchain, for the audience magi. The
+// profile keeps the credential, and each run exchanges it for a token.
+func (c *cli) linkchainLogin(linkchainURL, identity string) error {
+	lc := linkchainapi.NewTokenClient(rpc.NewClient(linkchainURL, nil))
+	req := linkchainapi.BeginLoginRequest{Client: "magi"}
+	if identity != "" {
+		req.IdentityHint = &identity
+	}
+	b, err := lc.BeginLogin(c.ctx, req)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Open this URL in a browser on any device and sign in:\n\n  %s\n\n", b.Url)
+	if !headless() {
+		openBrowser(b.Url)
+	}
+	// Poll without the code to learn when the browser part ends or fails.
+	// linkchain waits at most 10 s for each poll.
+	for {
+		if time.Now().UnixMilli() >= int64(b.ExpiresMs) {
+			return errors.New("login expired")
+		}
+		r, err := lc.PollLogin(c.ctx, linkchainapi.PollLoginRequest{LoginId: b.LoginId, WaitMs: ptr(uint64(10000))})
+		if err != nil {
+			return err
+		}
+		if r.Status == "needs_code" {
+			break
+		}
+		if r.Status != "pending" {
+			return fmt.Errorf("login %s", r.Status)
+		}
+	}
+	code, err := readSecret("Paste the code from the browser (it is not shown): ")
+	if err != nil {
+		return err
+	}
+	if n := len(code); n >= 6 {
+		fmt.Printf("Code ending in %s.\n", code[n-6:])
+	}
+	r, err := lc.PollLogin(c.ctx, linkchainapi.PollLoginRequest{LoginId: b.LoginId, Code: &code})
+	if err != nil {
+		return err
+	}
+	if r.Status != "complete" || r.Credential == nil {
+		return fmt.Errorf("login %s", r.Status)
+	}
+	c.p.Credential, c.p.LinkchainURL, c.p.Subject = *r.Credential, linkchainURL, deref(r.Subject)
+	c.p.Token, c.p.TokenDueMs = "", 0
+	if err := saveProfile(c.p); err != nil {
+		return err
+	}
+	if err := c.freshToken(time.Now()); err != nil {
 		return err
 	}
 	fmt.Printf("Signed in as %s.\n", c.p.Subject)

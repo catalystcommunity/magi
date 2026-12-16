@@ -855,7 +855,7 @@ func runInBrowser(t *testing.T, script string, flags ...string) string {
 func runInBrowserWith(t *testing.T, script string, handlers map[string]http.Handler, flags ...string) string {
 	t.Helper()
 	b := browser(t)
-	h := Handler()
+	h := Handler(SignIn{Kind: "identity"})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	m := regexp.MustCompile(`(?s)<script type="importmap">.*?</script>`).FindString(rec.Body.String())

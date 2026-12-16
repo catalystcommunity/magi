@@ -297,6 +297,36 @@ class LinkchainCredentialTest(unittest.TestCase):
         self.assertNotIn("optional", vols[0]["secret"])
 
 
+class SignInTest(unittest.TestCase):
+    """SIGNIN and LINKCHAIN_URL: magi tells the web client and the CLI which
+    sign-in to use, and the URL of linkchain."""
+    URL = "https://linkchain.example.local"
+
+    def test_default_is_the_identity_sign_in(self):
+        env = env_of(run(VALUES)[0], "magi")
+        self.assertNotIn("MAGI_SIGNIN", env)
+        self.assertNotIn("MAGI_LINKCHAIN_PUBLIC_URL", env)
+
+    def test_linkchain_url_without_the_switch(self):
+        env = env_of(run({**VALUES, "LINKCHAIN_URL": self.URL})[0], "magi")
+        self.assertNotIn("MAGI_SIGNIN", env)
+        self.assertEqual(env.get("MAGI_LINKCHAIN_PUBLIC_URL"), self.URL)
+
+    def test_the_switch(self):
+        objs, _ = run({**VALUES, "SIGNIN": "linkchain", "LINKCHAIN_URL": self.URL})
+        env = env_of(objs, "magi")
+        self.assertEqual(env.get("MAGI_SIGNIN"), "linkchain")
+        self.assertEqual(env.get("MAGI_LINKCHAIN_PUBLIC_URL"), self.URL)
+        for name in ("identity", "workflow"):
+            self.assertNotIn("MAGI_SIGNIN", env_of(objs, name), name)
+        self.assertEqual(env_of(run({**VALUES, "SIGNIN": "identity"})[0], "magi").get("MAGI_SIGNIN"), "identity")
+
+    def test_bad_values_stop_the_render(self):
+        for v in ({"SIGNIN": "linkchain"}, {"SIGNIN": "magi", "LINKCHAIN_URL": self.URL}):
+            with self.subTest(values=v), self.assertRaises(SystemExit):
+                run({**VALUES, **v})
+
+
 class ReleaseRenderTest(unittest.TestCase):
     """The release of a change renders the released commit with the values
     of the installation (ConfigMap magi-render-values) and placeholder
@@ -393,7 +423,7 @@ FULL = {**VALUES, "EGRESS": "true", "EGRESS_SSH": "true", "EGRESS_RULES": "true"
 VARIANTS = [VALUES, WITH_POLICIES, FULL, {**VALUES, "EGRESS": "true", "GRANTS": "true"},
             {**FULL, "GEMINI_KEY": "magi-secret-gemini", "LINKCHAIN_ISSUER": "https://linkchain.example.local",
              "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "LINKCHAIN_URL": "https://linkchain.example.local",
-             "SPEECH_TURN_URL": "http://speech.example.local:8095",
+             "SIGNIN": "linkchain", "SPEECH_TURN_URL": "http://speech.example.local:8095",
              "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "SESSION_IDLE": "12h", "PERSONA_PROVIDER_FIRST": "true",
              "LIBRARIAN_PROVIDER": "true"}]
 # The kinds with a pod template, and the keyed lists of a container that
