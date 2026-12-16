@@ -172,13 +172,31 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   failed version. The step can resume after Magi itself restarts.
 - With a runner, `release` also releases each Go service that the change
   touches (`primitives/<name>`, `contracts/<name>.csil`, all of them for
-  `lib/`): artifacts, conversation, credentials, identity, knowledge,
-  models, speech, workflow. The services go first in the release, then Magi. When one of
+  `lib/` but not for `lib/authn-rs`): artifacts, conversation,
+  credentials, execution, identity, knowledge, models, source, speech,
+  workflow. The services go first in the release, then Magi. When one of
   them has no build or no release target, nothing is released: a new Magi
-  in front of an old service can fail. A touched service with a Dockerfile
-  (execution, source) is named in a message: a person deploys it. When the
-  release keeps a newer release of Magi, the message names the services
-  of the change too.
+  in front of an old service can fail. When the release keeps a newer
+  release of Magi, the message names the services of the change.
+- execution and source have a Dockerfile for the first install
+  (`tools/build-images.sh`). A release keeps the base of each image:
+  - The runner builds execution as a gzip tar archive with
+    `/usr/local/bin/execution` and envd for linux/amd64 and linux/arm64 in
+    `/usr/local/lib/magi/envd/`. Magi puts these files on the static base
+    (`MAGI_IMAGE_BASE`, the distroless base of the Dockerfile). It sets
+    the entrypoint and `MAGI_EXEC_ENVD_DIR`. Before the push, the step
+    makes sure that the archive has each of the three files. If a file is
+    missing, nothing is released.
+  - Magi puts the new source binary on the image that source runs now
+    (the release controller gives it). Thus the image keeps debian, git,
+    and the user 10001. The binary replaces the top layer of that image
+    when that layer has only the binary, so the image does not grow with
+    each release. If source does not run an image of the registry of
+    Magi, nothing is released.
+
+  On 2026-12-16 a person rebuilt execution and source by hand: they had
+  run images of 2026-11-23, without the linkchain token support of
+  `lib/`.
 - A runner with `magi:publish` also renders the deploy manifests of the
   released commit (`compose.RenderScript`: `deploy/render.py --release`).
   Magi gives the values of the installation (`MAGI_RENDER_VALUES`, the
@@ -1984,10 +2002,11 @@ hosts. It uses `MAGI_TEST_SETUP_URL`, `_MODEL`, `_KEY_FILE`, and `_RUNS`
   turns of one stream run in order in one replica only: with more
   replicas, two turns of one stream can run at the same time.
 - The release step releases `magi-server`, the Go services with a
-  release target, the release controller, and the egress proxy. It does
-  not release execution, source, apprentice, or an inference host. The
-  runner releases the apprentice harness. For execution and source, the
-  step sends a health event with the commands to deploy them by hand.
+  release target (execution and source too), the release controller, and
+  the egress proxy. It does not release apprentice or an inference host.
+  The runner releases the apprentice harness. A release does not change
+  the base of the image of source: to change it, a person runs
+  `tools/build-images.sh source` and deploys that image.
 - Task listings read the person's runs; there is no paging.
 - Terminal sessions meet in the memory of one Magi process (see
   Terminals). A shell does not continue after a reconnect.
