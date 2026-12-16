@@ -90,3 +90,36 @@ func keys(t *testing.T, kf authn.KeyFile) (*authn.Issuer, *authn.Verifier) {
 	}
 	return iss, ver
 }
+
+// A context of WithTokenFunc asks the function at each request, so a
+// context that lives long sends the current token. The latest of
+// WithToken and WithTokenFunc wins.
+func TestWithTokenFunc(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		w.Write(nil)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, StaticToken("client"))
+	n := 0
+	ctx := WithTokenFunc(context.Background(), func(context.Context) string {
+		n++
+		return "t" + string(rune('0'+n))
+	})
+	for range 2 {
+		if _, err := c.Call(ctx, "S", "op", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.Call(WithToken(ctx, "fixed"), "S", "op", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call(WithTokenFunc(WithToken(ctx, "fixed"), func(context.Context) string { return "" }), "S", "op", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Bearer t1", "Bearer t2", "Bearer fixed", "Bearer client"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

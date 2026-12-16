@@ -217,6 +217,25 @@ func WithToken(ctx context.Context, token string) context.Context {
 	return context.WithValue(ctx, tokenKey{}, token)
 }
 
+// WithTokenFunc makes calls with ctx ask token for the token at each
+// request. Work that lasts longer than the life of one token (a step that
+// heartbeats for an hour) then sends a renewed token, and not the token
+// that it got at its start. It uses the key of WithToken, so the latest of
+// the two wins.
+func WithTokenFunc(ctx context.Context, token func(context.Context) string) context.Context {
+	return context.WithValue(ctx, tokenKey{}, token)
+}
+
+func tokenOf(ctx context.Context) string {
+	switch t := ctx.Value(tokenKey{}).(type) {
+	case string:
+		return t
+	case func(context.Context) string:
+		return t(ctx)
+	}
+	return ""
+}
+
 // Forward returns a context that forwards the current caller's token.
 func Forward(ctx context.Context) context.Context {
 	if p, ok := authn.From(ctx); ok && p.Token != "" {
@@ -272,7 +291,7 @@ func (c *Client) call(ctx context.Context, service, op string, req []byte) (_ []
 		return nil, err, true
 	}
 	r.Header.Set("Content-Type", "application/cbor")
-	tok, _ := ctx.Value(tokenKey{}).(string)
+	tok := tokenOf(ctx)
 	if tok == "" && c.Token != nil {
 		tok = c.Token()
 	}
