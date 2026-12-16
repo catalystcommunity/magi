@@ -249,6 +249,24 @@ func TestWorkerPromptNetwork(t *testing.T) {
 	}
 }
 
+// placeholderParagraph is the paragraph of the worker prompt about the
+// empty placeholder files of the sandbox.
+const placeholderParagraph = "New empty files at the top of the directory that you did not make (for example package.json, .npmrc, .env) are placeholders of your sandbox. " +
+	"Do not change or remove them, and do not report them. " +
+	"The runner removes them from the change. " +
+	"A check that fails only because of them is not a failure of your change: run the check on the parts that you changed.\n"
+
+// Workers spent time on the placeholders of their sandbox, warned about
+// them in each summary, and reported a failed check because of them. The
+// prompt tells them that the runner removes the placeholders, after the
+// steps and before the summary.
+func TestWorkerPromptPlaceholders(t *testing.T) {
+	got := workerTask(magiapi.RunnerAssignment{Vars: map[string]string{"title": "Update a module"}}, "")
+	if !strings.Contains(got, "caches that you made in this directory.\n\n"+placeholderParagraph+"\nAt the end, write a short summary") {
+		t.Fatalf("the worker prompt has no placeholder paragraph after the steps:\n%s", got)
+	}
+}
+
 // The worker changes a copy of the tree. The runner puts its diff in the
 // work directory of the task: changed, new, and removed files.
 func TestOutsideWorkerRound(t *testing.T) {
