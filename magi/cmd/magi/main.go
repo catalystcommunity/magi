@@ -1267,6 +1267,9 @@ func (c *cli) login(identity string) error {
 		return fmt.Errorf("login %s: %s", r.Status, deref(r.Message))
 	}
 	c.p.Token, c.p.Subject = deref(r.Token), deref(r.Subject)
+	// Forget an earlier linkchain sign-in. Otherwise the next run exchanges
+	// its credential and replaces this token, also when the switch is off.
+	c.p.Credential, c.p.LinkchainURL, c.p.TokenDueMs = "", "", 0
 	if err := saveProfile(c.p); err != nil {
 		return err
 	}

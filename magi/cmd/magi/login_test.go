@@ -288,3 +288,32 @@ func TestIdentityLoginWithoutTheSwitch(t *testing.T) {
 		t.Fatalf("profile %+v (mode %o)", p, mode)
 	}
 }
+
+// The server went back to the identity sign-in after a linkchain sign-in
+// whose session ended. magi login forgets the credential, and the next run
+// uses the identity token with no exchange at linkchain.
+func TestIdentityLoginForgetsTheLinkchainSignIn(t *testing.T) {
+	magiURL, linkchainURL, lc, id, _ := loginServers(t, "")
+	loginEnv(t, "code-1\n")
+	if err := saveProfile(profile{Server: magiURL, Token: "old-token", Credential: "cred-ended", LinkchainURL: linkchainURL, TokenDueMs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := newCLI(loadProfile(), "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := capture(t, func() error { return c.run("login", []string{"ada@example.local"}) }); !strings.Contains(out, "Signed in as user:ada@example.local.") {
+		t.Fatalf("login output:\n%s", out)
+	}
+	p, mode := readProfile(t)
+	if p.Token != id.token || p.Credential != "" || p.LinkchainURL != "" || p.TokenDueMs != 0 || p.Server != magiURL || mode != 0o600 {
+		t.Fatalf("profile after identity login %+v (mode %o)", p, mode)
+	}
+	c, err = newCLI(loadProfile(), "pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := capture(t, func() error { return c.run("pages", nil) }); !strings.Contains(out, "Trip plan") || c.p.Token != id.token || len(lc.exchanges) != 0 {
+		t.Fatalf("next run (token %q, %d exchanges):\n%s", c.p.Token, len(lc.exchanges), out)
+	}
+}
