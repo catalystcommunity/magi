@@ -20,6 +20,10 @@ require (
 	golang.org/x/sys v0.49.0
 )
 
-require github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c // indirect
+require (
+	github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678 // indirect
+	github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487 // indirect
+	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 // indirect
+)
 
 replace github.com/catalystcommunity/magi/primitives/identity => ../identity

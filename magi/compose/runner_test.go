@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -268,7 +269,7 @@ func proxyTest(t *testing.T, def *modelsapi.Selector, chain ...string) (string, 
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tok,
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": "inference-key"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: fixed.URL, Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
@@ -407,7 +408,7 @@ func TestModelProxyRouterTransport(t *testing.T) {
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tok,
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": "inference-key"}, Transport: hosts, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
@@ -457,7 +458,7 @@ func TestModelProxyStreamsCatalog(t *testing.T) {
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tok,
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": "inference-key"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
@@ -675,7 +676,7 @@ func costEnv(t *testing.T, model string) (*magiapi.RunnerClient, *costWorkflow) 
 	wh := httptest.NewServer(rpc.Mux(wsrv, nil))
 	t.Cleanup(wh.Close)
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
-	sys := New(Config{Workflow: wh.URL, ServiceToken: svcTok, Runner: "pi"}, nil, log)
+	sys := New(Config{Workflow: wh.URL, ServiceToken: tokens.Static(svcTok), Runner: "pi"}, nil, log)
 	endpoint := func(n string) modelsapi.Endpoint {
 		return modelsapi.Endpoint{BaseUrl: ptr("http://" + n + ".invalid/v1"), Model: n, KeyRef: ptr("inference")}
 	}

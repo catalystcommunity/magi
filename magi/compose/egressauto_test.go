@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -113,7 +114,7 @@ func TestEgressAutoDestination(t *testing.T) {
 	sys := New(Config{Execution: serve("ExecutionService", executionapi.ExecutionServiceOps(fakeExecution{})),
 		Workflow:    serve("WorkflowService", workflowapi.WorkflowServiceOps(autoWorkflow{})),
 		Artifacts:   serve("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}})),
-		EgressRules: rules, ServiceToken: svcTok, Admins: []string{"user:admin@example.local"}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		EgressRules: rules, ServiceToken: tokens.Static(svcTok), Admins: []string{"user:admin@example.local"}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	fm := &hostModel{}
 	sys.hostDecide = fm.decide
 	pop, err := readPopularity(strings.NewReader("1,example.org\n7,docs.example.org\n3,google.com\n"))

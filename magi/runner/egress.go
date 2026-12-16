@@ -179,9 +179,9 @@ func (r *Runner) dialEgress(ctx context.Context) (net.Conn, error) {
 
 // dialMagi opens an HTTP upgrade to path on Magi with the runner token.
 func (r *Runner) dialMagi(ctx context.Context, path string) (net.Conn, error) {
-	tok, err := os.ReadFile(r.Cfg.TokenFile)
+	tok, err := r.source().Token(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return envd.DialUpgrade(ctx, r.Cfg.Server, path, string(tok))
+	return envd.DialUpgrade(ctx, r.Cfg.Server, path, tok)
 }

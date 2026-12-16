@@ -26,6 +26,7 @@ import (
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/authn/renew"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/revconn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
@@ -65,7 +66,8 @@ type config struct {
 	ModelDirs []string `json:"model_dirs"`
 	// StateDir is a directory that the host can write: the cache of the
 	// model file hashes and the releases of the host (README, "Updates")
-	// are there. Default: the directory of connect.token_file.
+	// are there. Default: the directory of connect.token_file, or of
+	// connect.credential_file.
 	StateDir string `json:"state_dir"`
 }
 
@@ -74,11 +76,34 @@ type config struct {
 type connect struct {
 	URL       string `json:"url"`        // https://<magi>/inference/connect
 	TokenFile string `json:"token_file"` // token: subject inference:<name>, scope inference:host
-	Idle      int    `json:"idle"`       // idle connections; default 2
-	// NoRenew: do not renew the token. By default the host replaces
+	// LinkchainURL (the public URL of linkchain) and CredentialFile (the
+	// linkchain credential of inference:<name>) replace token_file
+	// (lib/authn/tokens). Set the two together. The host renews the
+	// credential in its file, so the service account needs write access
+	// to its directory.
+	LinkchainURL   string `json:"linkchain_url"`
+	CredentialFile string `json:"credential_file"`
+	Idle           int    `json:"idle"` // idle connections; default 2
+	// NoRenew: do not renew token_file. By default the host replaces
 	// token_file with a renewed token (lib/authn/renew), so the
-	// service account needs write access to its directory.
+	// service account needs write access to its directory. A linkchain
+	// credential always renews.
 	NoRenew bool `json:"no_renew"`
+}
+
+// source gives the token of the host for the calls to Magi at origin: the
+// linkchain credential, else token_file, which renews through Magi unless
+// no_renew is set.
+func (c *connect) source(origin string, log *slog.Logger) (tokens.Machine, error) {
+	tc := tokens.Config{LinkchainURL: c.LinkchainURL, CredentialFile: c.CredentialFile, TokenFile: c.TokenFile, Log: log}
+	if !c.NoRenew {
+		tc.Refresh = refreshAt(origin)
+	}
+	src, err := tokens.Load(tc)
+	if err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	return src, nil
 }
 
 func main() {
@@ -158,8 +183,13 @@ func load(path string) (config, error) {
 	if err := host.CheckAgents(append([]host.Engine{cfg.Engine}, cfg.Engines...), cfg.Agents); err != nil {
 		return config{}, err
 	}
-	if cfg.Connect != nil && (cfg.Connect.URL == "" || cfg.Connect.TokenFile == "") {
-		return config{}, errors.New("connect needs url and token_file")
+	if c := cfg.Connect; c != nil {
+		if (c.LinkchainURL == "") != (c.CredentialFile == "") {
+			return config{}, errors.New("connect: linkchain_url and credential_file: set both, or neither")
+		}
+		if c.URL == "" || (c.TokenFile == "" && c.LinkchainURL == "") {
+			return config{}, errors.New("connect needs url and token_file (or linkchain_url and credential_file)")
+		}
 	}
 	return cfg, nil
 }
@@ -205,20 +235,18 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	// at the origin of connect.url, for the host token.
 	var magi *api.InferenceReleaseClient
 	var token func() string
-	var origin string
+	var src tokens.Machine
 	if cfg.Connect != nil {
-		token = func() string {
-			b, err := os.ReadFile(cfg.Connect.TokenFile)
-			if err != nil {
-				log.Warn("inference host token", "err", err)
-			}
-			return strings.TrimSpace(string(b))
-		}
 		u, err := url.Parse(cfg.Connect.URL)
 		if err != nil {
 			return err
 		}
-		origin = u.Scheme + "://" + u.Host
+		origin := u.Scheme + "://" + u.Host
+		// Each call asks the source, so a renewed token is used at once.
+		if src, err = cfg.Connect.source(origin, log); err != nil {
+			return err
+		}
+		token = tokens.Func(src, log)
 		magi = api.NewInferenceReleaseClient(rpc.NewClient(origin, token))
 		hcfg.Artifacts = magi
 	}
@@ -241,10 +269,9 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		log.Info("inference connecting out", "url", cfg.Connect.URL, "model", cfg.Engine.Model, "version", version)
 		go func() { a.Serve(ctx, mux) }()
 		go up.Run(ctx)
-		if !cfg.Connect.NoRenew {
-			r := &renew.Renewer{File: cfg.Connect.TokenFile, Refresh: refreshAt(origin), Log: log}
-			go r.Run(ctx)
-		}
+		// The token file renews through Magi, a linkchain credential
+		// through linkchain.
+		go src.Keep(ctx)
 	}
 	end := func(err error) error {
 		if restart.Load() {
@@ -305,7 +332,7 @@ func supervise(ctx context.Context, path, logFile string, out io.Writer, log *sl
 	}
 	releases := cfg.releases()
 	if releases.State == "" {
-		return errors.New("supervise needs state_dir or connect.token_file: the releases are there")
+		return errors.New("supervise needs state_dir, connect.token_file, or connect.credential_file: the releases are there")
 	}
 	args := []string{"-config", path}
 	if logFile != "" {
@@ -327,7 +354,7 @@ func install(path, version string, args []string) error {
 	}
 	releases := cfg.releases()
 	if releases.State == "" {
-		return errors.New("install needs state_dir or connect.token_file: the releases are there")
+		return errors.New("install needs state_dir, connect.token_file, or connect.credential_file: the releases are there")
 	}
 	b, err := os.ReadFile(args[0])
 	if err != nil {
@@ -344,13 +371,16 @@ func install(path, version string, args []string) error {
 }
 
 // stateDir is the directory that the host writes: state_dir, else the
-// directory of connect.token_file (the host writes the renewed token
-// there, so it can write there), else "".
+// directory of connect.credential_file or connect.token_file (the host
+// writes the renewed credential or token there, so it can write there),
+// else "".
 func (c config) stateDir() string {
-	if c.StateDir != "" {
+	switch {
+	case c.StateDir != "":
 		return c.StateDir
-	}
-	if c.Connect != nil {
+	case c.Connect != nil && c.Connect.LinkchainURL != "":
+		return filepath.Dir(c.Connect.CredentialFile)
+	case c.Connect != nil:
 		return filepath.Dir(c.Connect.TokenFile)
 	}
 	return ""

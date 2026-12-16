@@ -235,6 +235,12 @@ returns `ok`.
 | `--ssh-host-key` | `MAGI_EGRESS_SSH_HOST_KEY` | none: SSH is not ended, and stops |
 | | `MAGI_EGRESS_DNS` | the first nameserver in `/etc/resolv.conf` |
 
+Known follow-up: the egress proxy reads its token for Magi from
+`MAGI_EGRESS_TOKEN_FILE` (Secret `magi-token-egress`). The Go programs of
+Magi can get their tokens from linkchain (`lib/authn/README.md`, "Own
+tokens"). The proxy does not do this yet. A later change gives it a
+linkchain source.
+
 Commands that make the files (each file has mode 600, and an existing
 file is not replaced):
 

@@ -611,6 +611,22 @@ same `usage`.
 | `MAGI_APPRENTICE_SPEC_STEP` | `true` | With a review model: acceptance checks from the instructions before the work; `false` turns it off |
 | `MAGI_APPRENTICE_TESTER` | `false` | With a review model: tests from the task text, run on the change before the work review |
 
+### Known follow-up
+
+The apprentice keeps its token files (`MAGI_TOKEN_FILE`,
+`MAGI_MODEL_API_KEY_FILE`). The Go programs of Magi can get their tokens
+from linkchain (`lib/authn/README.md`, "Own tokens"). The apprentice does
+not do this yet.
+
+- A runner with a linkchain credential writes its current linkchain token
+  to `<state_dir>/magi-token` before each apprentice starts. It gives this
+  file as `MAGI_MODEL_API_KEY_FILE`.
+- The apprentice reads `MAGI_MODEL_API_KEY_FILE` once, at its start. A
+  linkchain token lives for a short time (one hour). A run that is longer
+  than the remaining life of the token gets 401 on its model calls.
+- A later change makes the apprentice read the key file again for each
+  call, or gives it a linkchain source.
+
 For llama.cpp, start `llama-server` with `--jinja`. For a hosted provider,
 change only the base URL, the model name, and the key file.
 

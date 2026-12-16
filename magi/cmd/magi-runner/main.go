@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -188,18 +189,19 @@ func build(path string, cfg runner.Config, log *slog.Logger) (*runner.Runner, er
 			return nil, err
 		}
 	}
-	token := func() string {
-		b, err := os.ReadFile(cfg.TokenFile)
-		if err != nil {
-			log.Error("runner token", "err", err)
-		}
-		return strings.TrimSpace(string(b))
+	// The token of each call comes from the token file or from linkchain
+	// (runner.TokenSource), so a renewed token is used at once.
+	src, err := runner.TokenSource(cfg, log)
+	if err != nil {
+		return nil, err
 	}
 	// Magi starts again at each release of itself. A call of a step in
 	// that time waits for Magi (runner.Transport), and the step goes on.
-	magi := runner.Transport{Client: rpc.NewClient(cfg.Server, token)}
-	return runner.New(path, cfg, log, magiapi.NewRunnerClient(magi), &sandbox.Sandboxes{Cfg: box},
-		&sourceserver.Service{Dir: filepath.Join(cfg.StateDir, "repos")}), nil
+	magi := runner.Transport{Client: rpc.NewClient(cfg.Server, tokens.Func(src, log))}
+	r := runner.New(path, cfg, log, magiapi.NewRunnerClient(magi), &sandbox.Sandboxes{Cfg: box},
+		&sourceserver.Service{Dir: filepath.Join(cfg.StateDir, "repos")})
+	r.Tokens = src
+	return r, nil
 }
 
 // taskVM checks the files of task VMs and fills in the defaults.

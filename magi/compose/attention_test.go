@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/magi/model"
 	"io"
 	"log/slog"
@@ -33,7 +34,7 @@ func TestFindDevice(t *testing.T) {
 	}}
 	sys := &System{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	sys.Conversation = conversationClient(t, fc)
-	sys.Cfg.ServiceToken = testToken
+	sys.Cfg.ServiceToken = tokens.Static(testToken)
 	for name, want := range map[string]string{
 		"phone": "phone-1", "my phone": "phone-1", "Pixel 9": "phone-1", "the laptop": "desk-1",
 		"firefox": "web-1", "browser": "web-1", "all": "", "": "", "everywhere": "",
@@ -52,7 +53,7 @@ func TestAskedBefore(t *testing.T) {
 	fc := &devConversation{}
 	sys := &System{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	sys.Conversation = conversationClient(t, fc)
-	sys.Cfg.ServiceToken = testToken
+	sys.Cfg.ServiceToken = tokens.Static(testToken)
 	log, _ := json.Marshal(turnLog{Calls: []map[string]any{{"tool": "decide_task", "args": map[string]string{"task": "run_1", "outcome": "approve"},
 		"result": "confirmation needed: tell the person that you will approve task run_1"}}})
 	ask := conversationapi.Utterance{Id: "utt_ask", AuthorKind: "human", CreatedMs: nowMs()}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -587,7 +588,7 @@ func TestModelChoiceOnlyForPersonaTurns(t *testing.T) {
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	cs := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(cs.Close)
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tok, Keys: map[string]string{"inference": "k"},
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok), Keys: map[string]string{"inference": "k"},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	static := model.Chain{{BaseURL: h.URL, Model: "static", HTTP: &http.Client{}}}
 	ctx, _ := withModelChoices(context.Background(), modelChoice{Model: "glm-5.3", Thinking: "medium"})
@@ -633,7 +634,7 @@ func TestModelChoiceThinkingOverEndpoint(t *testing.T) {
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	cs := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(cs.Close)
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tok, Keys: map[string]string{"inference": "k"},
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok), Keys: map[string]string{"inference": "k"},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	msgs := []model.Message{{Role: "user", Content: "hi"}}
 	for _, tc := range []struct {

@@ -5,9 +5,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,39 +17,41 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
 
-// The runner reads the scopes of its own token: a token with magi:publish
-// approves it, a token without it, a file that is not there, and a file
-// with no Magi token do not.
+// The runner reads the scopes of its own token: a magi1 token with
+// magi:publish in its scopes, or a linkchain token with magi:publish in its
+// scope claim, approves it. A token without it, an empty token, and a
+// token of another form do not.
 func TestTokenHas(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	dir := t.TempDir()
-	file := func(name string, scopes ...string) string {
+	magi1 := func(scopes ...string) string {
 		tok, err := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: scopes}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
+		return tok
 	}
-	junk := filepath.Join(dir, "junk")
-	os.WriteFile(junk, []byte("magi1.not-base64!.sig\n"), 0o600)
-	for _, c := range []struct {
-		file string
+	b64 := base64.RawURLEncoding.EncodeToString
+	jwt := func(head, claims string) string { return b64([]byte(head)) + "." + b64([]byte(claims)) + ".c2ln" }
+	lcHead := `{"alg":"ML-DSA-44","typ":"at+jwt"}`
+	for name, c := range map[string]struct {
+		tok  string
 		want bool
 	}{
-		{file("both", "magi:runner", "magi:publish"), true},
-		{file("runner", "magi:runner"), false},
-		{file("none"), false},
-		{filepath.Join(dir, "missing"), false},
-		{junk, false},
-		{"", false},
+		"magi1 both":             {magi1("magi:runner", "magi:publish"), true},
+		"magi1 runner":           {magi1("magi:runner"), false},
+		"magi1 none":             {magi1(), false},
+		"magi1 junk":             {"magi1.not-base64!.sig", false},
+		"empty":                  {"", false},
+		"linkchain both":         {jwt(lcHead, `{"sub":"runner:test","scope":"magi:runner magi:publish"}`), true},
+		"linkchain runner":       {jwt(lcHead, `{"sub":"runner:test","scope":"magi:runner"}`), false},
+		"linkchain prefix only":  {jwt(lcHead, `{"sub":"runner:test","scope":"magi:publisher"}`), false},
+		"linkchain junk":         {b64([]byte(lcHead)) + ".not-base64!.sig", false},
+		"other JWT with scope":   {jwt(`{"alg":"HS256","typ":"JWT"}`, `{"scope":"magi:publish"}`), false},
+		"linkchain scopes claim": {jwt(lcHead, `{"scopes":["magi:publish"]}`), false},
 	} {
-		if got := tokenHas(c.file, "magi:publish"); got != c.want {
-			t.Errorf("%s: %v, want %v", c.file, got, c.want)
+		if got := tokenHas(c.tok, "magi:publish"); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -376,7 +377,7 @@ func TestGitHubRuleOnlyAtItsStepsOrWithTheTaskGrant(t *testing.T) {
 		Execution:    serve("ExecutionService", safeOps(executionapi.ExecutionServiceOps(noEnvironments{}))),
 		EgressRules:  loadRules(t, twoGrantRules),
 		EgressProxy:  &EgressProxy{Addr: "egress:3128", Key: []byte("0123456789abcdef0123456789abcdef")},
-		ServiceToken: tok("service:magi", authn.KindService, "workflow:act-as", "execution:act-as")}, nil, log)
+		ServiceToken: tokens.Static(tok("service:magi", authn.KindService, "workflow:act-as", "execution:act-as"))}, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("EgressAskService", magiapi.EgressAskServiceOps(&Egress{S: sys}))
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))

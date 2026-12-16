@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
@@ -68,7 +69,7 @@ func adminEnv(t *testing.T, cfg Config, services map[string]map[string]func(cont
 			*field = serve(name, ops)
 		}
 	}
-	cfg.ServiceToken = svcTok
+	cfg.ServiceToken = tokens.Static(svcTok)
 	sys := New(cfg, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))

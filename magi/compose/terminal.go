@@ -290,7 +290,7 @@ func (s *System) dialTerminal(ctx context.Context, tg termTarget, cols, rows uin
 	if tg.cwd != "" {
 		q.Set("cwd", tg.cwd)
 	}
-	c, err := envd.DialUpgrade(ctx, s.Cfg.Execution, "/v1/pty?"+q.Encode(), s.Cfg.ServiceToken)
+	c, err := envd.DialUpgrade(ctx, s.Cfg.Execution, "/v1/pty?"+q.Encode(), s.serviceToken(ctx))
 	if err != nil {
 		// The error can name the host of the execution service, or have the
 		// text of a gateway: the log has it, the person gets a fixed text.

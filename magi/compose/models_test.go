@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -116,7 +117,7 @@ func TestModelRouter(t *testing.T) {
 	t.Cleanup(h.Close)
 
 	static := model.Chain{{BaseURL: llm.URL, Model: "static", APIKey: "inference-key", HTTP: &http.Client{}}}
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, nil)), Token: tok,
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, nil)), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": "inference-key"}, Log: log}
 	persona := r.For("persona-turn", static)
 	librarian := r.For("librarian", static)
@@ -171,7 +172,7 @@ func TestModelRouter(t *testing.T) {
 	}
 	cat.mu.Unlock()
 	// A catalog that is down: the static chain.
-	r2 := &ModelRouter{Catalog: r.Catalog, Token: tok, Keys: r.Keys, Log: log}
+	r2 := &ModelRouter{Catalog: r.Catalog, Token: tokens.Static(tok), Keys: r.Keys, Log: log}
 	cat.down = true
 	if got := served(r2.For("persona-turn", static), ctx); got != "static" {
 		t.Errorf("catalog down: %s", got)
@@ -232,7 +233,7 @@ func TestDecision(t *testing.T) {
 		tasks: map[string]modelsapi.Selector{"decide": {All: []string{"decide"}}}}
 	catURL := serve("ModelService", modelsapi.ModelServiceOps(cat))
 	sys := &System{Log: log}
-	sys.Router = &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(catURL, nil)), Token: tok("service:magi"),
+	sys.Router = &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(catURL, nil)), Token: tokens.Static(tok("service:magi")),
 		Keys: map[string]string{"inference": tok("service:magi", "inference:use")}, Log: log}
 	qs := []magiapi.DecisionQuestion{{Id: "record", Type: "noul", Question: "Anything to keep?"}, {Id: "asks", Type: "noul", Question: "A question?"}}
 	res, err := sys.Decide(context.Background(), DecisionTask, nil, false, "state", qs)

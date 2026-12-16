@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 )
@@ -117,7 +118,7 @@ func lessonRepoSystem(t *testing.T, f knowledgeapi.KnowledgeService, buf *string
 	srv.Register("KnowledgeService", knowledgeapi.KnowledgeServiceOps(f))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
-	return &System{Log: slog.New(slog.NewJSONHandler(buf, nil)), Cfg: Config{ServiceToken: tok},
+	return &System{Log: slog.New(slog.NewJSONHandler(buf, nil)), Cfg: Config{ServiceToken: tokens.Static(tok)},
 		Knowledge: knowledgeapi.NewKnowledgeClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))}
 }
 

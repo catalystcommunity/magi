@@ -420,6 +420,30 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     Put the token in the token file of the runner (`token_file`), and
     restart the runner. The runner renews its token, and the renewed
     token keeps its scopes.
+- A runner can get its tokens from linkchain in place of `token_file`
+  (`lib/authn/README.md`, "Own tokens"). Set `linkchain_url` and
+  `credential_file` together in the runner configuration:
+
+  ```json
+  "linkchain_url": "https://linkchain.example.com",
+  "credential_file": "~/.config/magi-runner/magi.example.com.credential"
+  ```
+
+  - `linkchain_url` is the public URL of linkchain. The runner is outside
+    the cluster, and it connects out to linkchain.
+  - `credential_file` has the machine credential of `runner:<name>` from
+    the operation `mint` of linkchain. The runner renews the credential
+    at 2/3 of its life and writes the new credential to the file (mode
+    600). The account of the runner must be able to write the directory
+    of the file.
+  - The runner sends a token of the audience `magi` to Magi. The scopes
+    come from the roles of `runner:<name>` in linkchain. Give it the
+    scope `magi:publish` there for release builds and publish steps.
+  - With the two values, the runner does not read `token_file`. One of
+    the two values alone is an error, and the runner does not start.
+  - The apprentice still reads a token file. The runner writes its
+    current token to `<state_dir>/magi-token` before each apprentice
+    starts (`primitives/apprentice/README.md`, "Known follow-up").
 - Each step has claim loops. A loop claims one step, runs it, and then
   claims the next one. The default is one loop for each step, so the
   runner runs one step of each kind at a time. `loops` in the runner

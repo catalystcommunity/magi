@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -116,7 +117,7 @@ func graphSystem(t *testing.T) *System {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &System{Log: slog.New(slog.DiscardHandler), Cfg: Config{ServiceToken: tok},
+	return &System{Log: slog.New(slog.DiscardHandler), Cfg: Config{ServiceToken: tokens.Static(tok)},
 		Knowledge: knowledgeapi.NewKnowledgeClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok)))}
 }
 

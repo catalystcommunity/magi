@@ -27,6 +27,7 @@ import (
 	speechapi "github.com/catalystcommunity/magi/primitives/speech/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/magi/model"
 )
@@ -71,9 +72,11 @@ type Config struct {
 	// Models is the model catalog (MAGI_MODELS_URL); "" turns the catalog
 	// off, and each task uses its static chain.
 	Models string
-	// ServiceToken authenticates background work. It needs the scopes of
-	// serviceScopes.
-	ServiceToken string
+	// ServiceToken gives the token of background work: a magi1 token file
+	// (MAGI_SERVICE_TOKEN_FILE) or a linkchain credential
+	// (MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE; lib/authn/tokens).
+	// It needs the scopes of serviceScopes. Nil: no token.
+	ServiceToken tokens.Source
 	// Repo is the default repository for code changes.
 	Repo string
 	// EnvImage is the execution environment image for code changes.
@@ -298,13 +301,11 @@ func ConfigFromEnv() (Config, error) {
 		}
 		c.ReleaseCfg.Username, c.ReleaseCfg.Password = cred.Username, cred.Password
 	}
-	if f := os.Getenv("MAGI_SERVICE_TOKEN_FILE"); f != "" {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return c, err
-		}
-		c.ServiceToken = strings.TrimSpace(string(b))
+	src, err := tokens.FromEnv(os.Getenv("MAGI_SERVICE_TOKEN_FILE"), slog.Default())
+	if err != nil {
+		return c, err
 	}
+	c.ServiceToken = src
 	return c, nil
 }
 
@@ -471,9 +472,31 @@ func New(cfg Config, m model.Chatter, log *slog.Logger) *System {
 	return sys
 }
 
-// AsService makes calls with Magi's own service credential.
+// AsService makes calls with Magi's own service credential. It asks the
+// Source for the token at each call, so a renewed token is used without a
+// restart.
 func (s *System) AsService(ctx context.Context) context.Context {
-	return rpc.WithToken(ctx, s.Cfg.ServiceToken)
+	return rpc.WithToken(ctx, s.serviceToken(ctx))
+}
+
+// serviceToken gives the current service token. A failure gives "" and a
+// log line: the call then fails with 401, and the log tells why.
+func (s *System) serviceToken(ctx context.Context) string {
+	return sourceToken(ctx, s.Cfg.ServiceToken, s.Log)
+}
+
+func sourceToken(ctx context.Context, src tokens.Source, log *slog.Logger) string {
+	if src == nil {
+		return ""
+	}
+	tok, err := src.Token(ctx)
+	if err != nil {
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Error("service token", "err", err)
+	}
+	return tok
 }
 
 // AsCaller makes calls with the token of the person who called Magi, so

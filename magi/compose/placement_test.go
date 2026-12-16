@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -370,7 +371,7 @@ func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...
 	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	ch := httptest.NewServer(rpc.Mux(cs, nil))
 	t.Cleanup(ch.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(ch.URL, rpc.StaticToken(tok))), Token: tok,
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(ch.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: ih, Log: quiet}
 	fixed := &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"}
 	pm := http.NewServeMux()

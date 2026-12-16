@@ -506,7 +506,8 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
 - `state_dir` is a directory that the host can write. The cache of the
   model file hashes is there ("Model files"), and the releases of the
   host are in `state_dir/host` ("Updates"). Without `state_dir`, the host
-  uses the directory of `connect.token_file`.
+  uses the directory of `connect.token_file`, or of
+  `connect.credential_file` ("Connect out").
 
 ## Run as a user service
 
@@ -541,6 +542,30 @@ the machine needs no open port.
   "Machine tokens") and replaces the file. The account of the host must
   be able to write the directory of the file. `"no_renew": true` turns
   this off.
+- The host can get its tokens from linkchain in place of `token_file`
+  (`lib/authn/README.md`, "Own tokens"):
+
+  ```json
+  "connect": {
+    "url": "https://magi.example.com/inference/connect",
+    "linkchain_url": "https://linkchain.example.com",
+    "credential_file": "/path/to/credential"
+  }
+  ```
+
+  - `linkchain_url` is the public URL of linkchain. The host is outside
+    the cluster, and it connects out to linkchain.
+  - `credential_file` has the machine credential of `inference:<name>`
+    from the operation `mint` of linkchain. Map a role of the subject to
+    the scope `inference:host` in the audience `magi` of linkchain.
+  - The host renews the credential at 2/3 of its life and writes the new
+    credential to the file (mode 600). The account of the host must be
+    able to write the directory of the file.
+  - The host sends a token of the audience `magi` to Magi. linkchain
+    renews the token before it expires.
+  - Set `linkchain_url` and `credential_file` together. With them, the
+    host does not read `token_file`. One of the two values alone is an
+    error, and the host does not start.
 - The host keeps `idle` (2) idle connections. Each connection carries one
   request. Magi closes an idle connection after 4 minutes, and the host
   opens a new one. When Magi is not available, the host tries again after

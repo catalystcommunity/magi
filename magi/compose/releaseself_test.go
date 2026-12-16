@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -111,7 +112,7 @@ func awayEnv(t *testing.T, rel *awayRelease, away time.Duration) (*System, *turn
 	t.Cleanup(h.Close)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService,
 		Scopes: []string{"release:operate", "release:read", "conversation:act-as", "conversation:admin"}}, time.Hour)
-	sys := New(Config{Release: h.URL, Conversation: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Release: h.URL, Conversation: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	return sys, w
 }
@@ -244,7 +245,7 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: static.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	put := func(body []byte) string {

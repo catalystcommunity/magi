@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
@@ -47,7 +48,7 @@ func catalogRouter(t *testing.T, cat *proxyCatalog) *ModelRouter {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
-	return &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tok,
+	return &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": "k"}, Log: quiet}
 }
 

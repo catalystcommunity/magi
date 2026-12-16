@@ -744,8 +744,45 @@ func (r *Runner) apprenticeEnv(home string) []string {
 		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "PYTHONPATH=" + r.Cfg.Apprentice.Path,
 		"MAGI_EXECUTION_URL=" + r.execURL, "MAGI_TOKEN_FILE=" + r.execTokenFile,
 		"MAGI_MODEL_BASE_URL=" + strings.TrimRight(r.Cfg.Server, "/") + "/runner/v1",
-		"MAGI_MODEL_API_KEY_FILE=" + r.Cfg.TokenFile, "MAGI_MODEL_NAME=coder",
+		"MAGI_MODEL_API_KEY_FILE=" + r.modelKeyFile(), "MAGI_MODEL_NAME=coder",
 	}
+}
+
+// modelKeyFile is the key file of the model route for the apprentice: the
+// token file of the runner. With a linkchain credential the runner has no
+// token file, so it writes its current token to a file in the state
+// directory before each apprentice starts. The apprentice reads its key
+// once at its start (primitives/apprentice/README.md, "Known follow-up").
+func (r *Runner) modelKeyFile() string {
+	if r.Cfg.LinkchainURL == "" {
+		return r.Cfg.TokenFile
+	}
+	p := filepath.Join(r.Cfg.StateDir, "magi-token")
+	if err := writeSecret(p, r.token()+"\n"); err != nil {
+		r.Log.Error("model key file of the apprentice", "err", err)
+	}
+	return p
+}
+
+// writeSecret writes data to a new file of mode 600 and renames it to
+// path, so that an apprentice that starts at the same time reads the old
+// file or the new one, never a part.
+func writeSecret(path, data string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
 
 // modelReviewTimeout: one sample of each lens takes about 3 minutes on a

@@ -5,8 +5,12 @@ github.com/catalystcommunity/catalystcal/clients/go v0.3.0 h1:vmI7oxlca3Y1fBbDG7
 github.com/catalystcommunity/catalystcal/clients/go v0.3.0/go.mod h1:xReCRnOUhP9ei8KE0oVMI60/LXooXdt2b8RxGYB3gao=
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74 h1:rKwYIKIuwNnALy9CXoE6JoIv6FrV79iJgncBcMLvB8Y=
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20261125171933-73ba5ac55f74/go.mod h1:7CdM6CycSuRgLJ1Qt8A10qJZlIIlvSZG8PfkU8s0fCM=
-github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c h1:tgrPsQwWZUf1IUkVnYbn/2hDaiMpapw/lVicRQvn+ZU=
-github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
+github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678 h1:7KYlxc59nLmolgvNV7RxZpbuN+l54gqqbNe5gbE5DZk=
+github.com/catalystcommunity/linkchain v0.0.0-20261215225709-0e428d1df678/go.mod h1:35cnH6x1VNVZYHEegLEGaZyvpHiLXgpiXDuh6FKWDDQ=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487 h1:hDpkHlKDEMeAELNizGIRQuTW9v4xuAu0+9PmprHBacM=
+github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261215230708-44c54fa82487/go.mod h1:O0lL9qrvKTc+IzgFk51n6iHkiMBRXiFvTSONoALg+4I=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 h1:8BYZt4zeNMxD/LVVKlII2nIJuDe7x2U7SA/59dN3Xj4=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461 h1:HDtgtTGwWCeJ6+tdYitQdpQlWNLL6oUSr9lNrnGEuGI=
 github.com/catalystcommunity/longhouse/clients/go v0.0.0-20261127194629-90e2955aa461/go.mod h1:L0HiQYiWyNfLr30xNp1mU6nTJPWdAQTueqfagrnzFRA=
 github.com/catalystcommunity/vcsstar/clients/go v0.2.11 h1:LGOU770EfuIL2dGxZMoQGb1ur1j1xYu27IACderYhpE=

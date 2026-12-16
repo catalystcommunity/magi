@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 )
@@ -207,7 +208,7 @@ func TestDescribeDeviceHealth(t *testing.T) {
 	}
 	sys := &System{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	sys.Conversation = conversationClient(t, fc)
-	sys.Cfg.ServiceToken = testToken
+	sys.Cfg.ServiceToken = tokens.Static(testToken)
 	out := sys.describeDevices(context.Background(), "user:kim@example.local")
 	for _, want := range []string{
 		"- phone-1: Pixel (phone), not in use, hands-free",

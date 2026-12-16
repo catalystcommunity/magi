@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	inferenceapi "github.com/catalystcommunity/magi/primitives/inference/api"
@@ -179,7 +180,7 @@ func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTe
 	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	srv := httptest.NewServer(rpc.Mux(cs, nil))
 	t.Cleanup(srv.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(tok))), Token: tok,
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
 		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: c.ih, Log: quiet}
 	// A release controller for the lookup of the health.
 	rel := &healthRelease{workloads: []releaseapi.Workload{{Name: "web", Kind: "service", Ready: true}}}

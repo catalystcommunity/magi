@@ -11,7 +11,7 @@ require (
 
 require (
 	github.com/catalystcommunity/csilgen/transports/go v0.0.0-20260926220402-baec1dad191c // indirect
-	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c // indirect
+	github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect

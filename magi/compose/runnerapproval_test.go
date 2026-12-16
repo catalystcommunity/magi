@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -88,7 +89,7 @@ func TestReleaseNeedsPublishScope(t *testing.T) {
 	wf := &approvalWorkflow{}
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
 	sys := New(Config{Workflow: serve("WorkflowService", workflowapi.WorkflowServiceOps(wf)),
-		Artifacts: serve("ArtifactService", artifactsapi.ArtifactServiceOps(fa)), ServiceToken: svcTok, Runner: "pi"}, nil, log)
+		Artifacts: serve("ArtifactService", artifactsapi.ArtifactServiceOps(fa)), ServiceToken: tokens.Static(svcTok), Runner: "pi"}, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log, MaxBody: 16 << 20}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
@@ -203,7 +204,7 @@ func TestReleaseRefusesAnUnapprovedBuild(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	n := 0
@@ -253,7 +254,7 @@ func TestRenderValuesGoOnlyToAReleaseBuild(t *testing.T) {
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	values := filepath.Join(t.TempDir(), "values.env")
 	os.WriteFile(values, []byte("NAMESPACE=magi\nGRANTS=true\n"), 0o600)
-	sys := New(Config{Workflow: wh.URL, ServiceToken: svcTok, Runner: "pi", RenderValues: values}, nil, log)
+	sys := New(Config{Workflow: wh.URL, ServiceToken: tokens.Static(svcTok), Runner: "pi", RenderValues: values}, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
