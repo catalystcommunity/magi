@@ -31,6 +31,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -121,7 +122,7 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	put := func(body string) string {
@@ -205,7 +206,7 @@ func TestKeptReleaseNamesTheServices(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	bin, _ := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server"), Labels: approvedBuild("r")})
@@ -305,7 +306,7 @@ func newReleaseWorld(t *testing.T, rel *servicesRelease) *releaseWorld {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as", "conversation:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, Conversation: h.URL, ServiceToken: tok, Admins: []string{releaseAdmin}}, nil,
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, Conversation: h.URL, ServiceToken: tokens.Static(tok), Admins: []string{releaseAdmin}}, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: base.String(), Target: "magi"}
 	w := &releaseWorld{sys: sys, host: host, base: base, rel: rel, conv: conv}
@@ -675,7 +676,7 @@ func TestReleaseOfANewPrimitiveTakesTheTargetsOfTheRender(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: host, PullRegistry: "pull.example.local", BaseImage: baseRef.String(), Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	put := func(body string, labels map[string]string) string {

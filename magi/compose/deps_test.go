@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -41,7 +42,7 @@ func TestCheckDeps(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	cfg := Config{Artifacts: old.URL, Conversation: old.URL, Execution: old.URL, Knowledge: old.URL,
-		Source: old.URL, Speech: old.URL, Workflow: down.URL, Egress: old.URL, ServiceToken: "t"}
+		Source: old.URL, Speech: old.URL, Workflow: down.URL, Egress: old.URL, ServiceToken: tokens.Static("t")}
 	sys := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	got := map[string]error{}
 	for _, c := range sys.CheckDeps(context.Background()) {
@@ -226,7 +227,7 @@ func TestCheckDepsEgress(t *testing.T) {
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"egress:read"}}, time.Hour)
 	check := func(cfg Config) (error, bool) {
-		cfg.ServiceToken = tok
+		cfg.ServiceToken = tokens.Static(tok)
 		for _, c := range New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil))).CheckDeps(context.Background()) {
 			if c.Name == "egress" {
 				return c.Err, true
@@ -257,7 +258,7 @@ func TestCheckDepsEgressRetriesARefusedDial(t *testing.T) {
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"egress:read"}}, time.Hour)
 	closed := closedAddr(t)
 	check := func(refused int32) (DepCheck, int32) {
-		sys := New(Config{Egress: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		sys := New(Config{Egress: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		var dials atomic.Int32
 		var d net.Dialer
 		cl := rpc.NewClient(h.URL, nil)

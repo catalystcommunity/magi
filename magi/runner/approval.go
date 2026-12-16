@@ -3,10 +3,10 @@ package runner
 import (
 	"encoding/base64"
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/magi/compose"
 )
 
@@ -21,21 +21,26 @@ const notApprovedLine = "the runner token has no scope " + compose.ScopePublish 
 // approved runner does release builds and the publish step: Magi refuses
 // them to a runner without it. The renewal of a token keeps its scopes.
 func (r *Runner) approved() bool {
-	return tokenHas(r.Cfg.TokenFile, compose.ScopePublish)
+	return tokenHas(r.token(), compose.ScopePublish)
 }
 
-// tokenHas reports whether the token in file has scope. It reads the claims
-// without a signature check: the result only keeps the runner from work
-// that Magi refuses. Magi checks the token at each call. A file that is
-// not there, or that has no Magi token, has no scope.
-func tokenHas(file, scope string) bool {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return false
-	}
-	tok := strings.TrimSpace(string(b))
-	body, _, ok := strings.Cut(strings.TrimPrefix(tok, "magi1."), ".")
-	if !ok || !strings.HasPrefix(tok, "magi1.") {
+// tokenHas reports whether the token has scope: a magi1 token in its
+// scopes claim, a linkchain token in its scope claim (scopes with spaces
+// between them). It reads the claims without a signature check: the result
+// only keeps the runner from work that Magi refuses. Magi checks the token
+// at each call. An empty token, or a token of another form, has no scope.
+func tokenHas(tok, scope string) bool {
+	var body string
+	linkchain := authn.IsLinkchain(tok)
+	if linkchain {
+		_, rest, _ := strings.Cut(tok, ".")
+		body, _, _ = strings.Cut(rest, ".")
+	} else if rest, ok := strings.CutPrefix(tok, "magi1."); ok {
+		body, _, ok = strings.Cut(rest, ".")
+		if !ok {
+			return false
+		}
+	} else {
 		return false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
@@ -44,6 +49,13 @@ func tokenHas(file, scope string) bool {
 	}
 	var claims struct {
 		Scopes []string `json:"scopes"`
+		Scope  string   `json:"scope"`
 	}
-	return json.Unmarshal(raw, &claims) == nil && slices.Contains(claims.Scopes, scope)
+	if json.Unmarshal(raw, &claims) != nil {
+		return false
+	}
+	if linkchain {
+		return slices.Contains(strings.Fields(claims.Scope), scope)
+	}
+	return slices.Contains(claims.Scopes, scope)
 }

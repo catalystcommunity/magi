@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -170,7 +171,7 @@ func TestSpeakParts(t *testing.T) {
 	svc := tok("service:magi", authn.KindService)
 	sys := New(Config{Conversation: serve("ConversationService", conversationapi.ConversationServiceOps(fc)),
 		Speech: serve("SpeechService", speechapi.SpeechServiceOps(fs)), Artifacts: serve("ArtifactService", artifactsapi.ArtifactServiceOps(fa)),
-		ServiceToken: svc}, nil, log)
+		ServiceToken: tokens.Static(svc)}, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
 	h := httptest.NewServer(rpc.Mux(srv, nil))

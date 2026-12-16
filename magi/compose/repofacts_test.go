@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -44,7 +45,7 @@ func TestRunnerTellsRepoFacts(t *testing.T) {
 	ah := httptest.NewServer(rpc.Mux(asrv, nil))
 	t.Cleanup(ah.Close)
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: ah.URL, ServiceToken: svcTok}, nil, log)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: tokens.Static(svcTok)}, nil, log)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
@@ -341,7 +342,7 @@ func TestListRunnersGivesStart(t *testing.T) {
 	ah := httptest.NewServer(rpc.Mux(asrv, nil))
 	t.Cleanup(ah.Close)
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: ah.URL, ServiceToken: svcTok}, nil, log)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: tokens.Static(svcTok)}, nil, log)
 	sys.started = time.UnixMilli(1770000000000)
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))
@@ -384,7 +385,7 @@ func TestListRunnersNilStart(t *testing.T) {
 	ah := httptest.NewServer(rpc.Mux(asrv, nil))
 	t.Cleanup(ah.Close)
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: ah.URL, ServiceToken: svcTok}, nil, log)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: tokens.Static(svcTok)}, nil, log)
 	sys.started = time.Time{} // zero it: no start time known
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))

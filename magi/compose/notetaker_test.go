@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 )
@@ -85,7 +86,7 @@ func TestRecordChanges(t *testing.T) {
 		w.Write(b)
 	}))
 	defer srv.Close()
-	sys := New(Config{Knowledge: srv.URL, ServiceToken: "t"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Knowledge: srv.URL, ServiceToken: tokens.Static("t")}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	changes, last := sys.recordChanges(context.Background(), "user:a", 1)
 	if last != 30 {
 		t.Fatalf("last %d, want 30", last)

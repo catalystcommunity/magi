@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -59,7 +60,7 @@ func startSystem(t *testing.T, ents ...knowledgeapi.Entity) (*System, *startWork
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	var buf strings.Builder
-	s := &System{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Cfg: Config{ServiceToken: tok, Repo: "magi"},
+	s := &System{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Cfg: Config{ServiceToken: tokens.Static(tok), Repo: "magi"},
 		Knowledge: knowledgeapi.NewKnowledgeClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))),
 		Workflow:  workflowapi.NewWorkflowClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))}
 	return s, wf

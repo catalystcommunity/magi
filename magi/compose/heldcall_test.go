@@ -132,7 +132,7 @@ func TestHeldCallConfirmRunsItOneTime(t *testing.T) {
 	}
 
 	// A service token and another person are denied.
-	svc := rpc.WithToken(context.Background(), sys.Cfg.ServiceToken)
+	svc := sys.AsService(context.Background())
 	other := as("user:b@example.local")
 	denied := map[string]func() error{
 		"list with a service token":    func() error { _, err := mc.ListHeldCalls(svc, magiapi.ListHeldCallsRequest{}); return err },

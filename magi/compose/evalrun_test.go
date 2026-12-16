@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -74,7 +75,7 @@ func evalRunServer(t *testing.T, run workflowapi.Run, arts *fakeArtifacts) (stri
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	s := &System{Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Cfg:       Config{ServiceToken: tok, Repo: "magi"},
+		Cfg:       Config{ServiceToken: tokens.Static(tok), Repo: "magi"},
 		Workflow:  workflowapi.NewWorkflowClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))),
 		Artifacts: artifactsapi.NewArtifactClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))}
 	magi := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}},

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/magi/model"
 	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
@@ -84,8 +85,9 @@ func personaTask(persona string) string {
 // ModelRouter builds model chains from the catalog.
 type ModelRouter struct {
 	Catalog *modelsapi.ModelClient
-	// Token authenticates the catalog calls (Magi's service token).
-	Token string
+	// Token authenticates the catalog calls (Magi's service token). The
+	// router asks it at each call; nil: no token.
+	Token tokens.Source
 	// Keys maps the key_ref of an endpoint to the key ("provider",
 	// "inference", and the named keys of MAGI_MODEL_KEY_<REF>, for example
 	// "gemini"). A model whose key_ref is not here is skipped.
@@ -142,7 +144,7 @@ func (r *ModelRouter) ttl() time.Duration {
 }
 
 func (r *ModelRouter) ctx(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(rpc.WithToken(context.WithoutCancel(ctx), r.Token), 5*time.Second)
+	return context.WithTimeout(rpc.WithToken(context.WithoutCancel(ctx), sourceToken(ctx, r.Token, r.Log)), 5*time.Second)
 }
 
 // taskDefault returns the default selector of task, or nil.

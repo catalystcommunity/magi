@@ -36,6 +36,11 @@ engine "speaker"), for verify-speaker.
 Optional: LINKCHAIN_ISSUER and LINKCHAIN_JWKS (set both or neither) let
 the Go services and magi accept linkchain tokens (MAGI_LINKCHAIN_ISSUER,
 MAGI_LINKCHAIN_JWKS; see lib/authn/README.md).
+Optional: LINKCHAIN_URL (the public URL of linkchain) lets magi get its
+own tokens from linkchain (MAGI_LINKCHAIN_URL,
+MAGI_LINKCHAIN_CREDENTIAL_FILE; see lib/authn/README.md). It needs the
+Secret magi-linkchain-magi with the service credential (deploy/README.md,
+"Linkchain credential of magi").
 Secrets are created separately (see deploy/README.md).
 
     deploy/render.py --release --values PRIVATE.env > out.json
@@ -108,6 +113,25 @@ GO_SERVICES = {"artifacts", "conversation", "credentials", "execution", "identit
 def linkchain_env(v):
     """MAGI_LINKCHAIN_ISSUER and MAGI_LINKCHAIN_JWKS of lib/authn; absent when not in the values."""
     return [{"name": f"MAGI_{k}", "value": v[k]} for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS") if v.get(k)]
+
+
+# The Secret with the linkchain credential of magi (service:magi), and where
+# magi mounts it. A person creates the Secret (deploy/README.md); render
+# only references it. The release controller stops a release whose objects
+# need a Secret that is not there.
+LINKCHAIN_SECRET = "magi-linkchain-magi"
+LINKCHAIN_DIR = "/etc/magi/linkchain"
+
+
+def linkchain_credential(v):
+    """The env and the Secret mount of the linkchain credential of magi
+    (lib/authn/tokens); empty without LINKCHAIN_URL. With them, magi gets its
+    tokens from linkchain and not from its token file."""
+    if not v.get("LINKCHAIN_URL"):
+        return [], []
+    return ([{"name": "MAGI_LINKCHAIN_URL", "value": v["LINKCHAIN_URL"]},
+             {"name": "MAGI_LINKCHAIN_CREDENTIAL_FILE", "value": f"{LINKCHAIN_DIR}/credential"}],
+            [(LINKCHAIN_SECRET, LINKCHAIN_DIR)])
 
 
 def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=()):
@@ -516,8 +540,9 @@ def render(img, v):
     watch_env = []
     if v.get("WATCHES") == "true":
         watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
+    lc_env, lc_secrets = linkchain_credential(v)
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *model_keys, *svc_token, *persona, *egress_env, *detector_env, *search_env, *watch_env,
+        *model, *model_keys, *svc_token, *lc_env, *persona, *egress_env, *detector_env, *search_env, *watch_env,
         # MAGI_MODELS_URL is in this loop: a name that comes twice fails
         # the server-side apply of the release.
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
@@ -546,7 +571,7 @@ def render(img, v):
         {"name": "MAGI_RENDER_VALUES", "value": f"{VALUES_DIR}/values.env"},
         {"name": "MAGI_IMAGE_REGISTRY", "value": f"registry.{ns}.svc:5000"},
         {"name": "MAGI_IMAGE_CREDENTIALS_FILE", "value": "/etc/magi/registry/registry.json"}],
-        secrets=[*model_secret, ("magi-token-magi", "/etc/magi/token"), ("magi-registry-push", "/etc/magi/registry"), *persona_secrets, *detector_secrets,
+        secrets=[*model_secret, ("magi-token-magi", "/etc/magi/token"), *lc_secrets, ("magi-registry-push", "/etc/magi/registry"), *persona_secrets, *detector_secrets,
                  *([("magi-egress-env-key", "/etc/magi/egress-key")] if egress else [])], mem="512Mi")
     configmap(mg, VALUES_CONFIGMAP, VALUES_DIR)
     if egress:

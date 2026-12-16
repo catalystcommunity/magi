@@ -1,7 +1,7 @@
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20260926220402-baec1dad191c h1:9jKjVvpkeHdvT3MPT0He5PW/Mm+M9/MCug280ZGE+5U=
 github.com/catalystcommunity/csilgen/transports/go v0.0.0-20260926220402-baec1dad191c/go.mod h1:7CdM6CycSuRgLJ1Qt8A10qJZlIIlvSZG8PfkU8s0fCM=
-github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c h1:tgrPsQwWZUf1IUkVnYbn/2hDaiMpapw/lVicRQvn+ZU=
-github.com/catalystcommunity/linkchain/verify v0.0.0-20261215184231-d14881a54d9c/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678 h1:8BYZt4zeNMxD/LVVKlII2nIJuDe7x2U7SA/59dN3Xj4=
+github.com/catalystcommunity/linkchain/verify v0.0.0-20261215225709-0e428d1df678/go.mod h1:FBqqFaGtOShCsBW3FwQRI8bmgh+GuKT/BW7MosXEpiM=
 github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125235542-0996efcfa718 h1:TKd+mTXHGHqBXhOPrMJYBueQtn5dtLR/pXI9GlgZTHE=
 github.com/catalystcommunity/linkkeys/sdks/regular-rp/go v0.0.0-20261125235542-0996efcfa718/go.mod h1:pd0VHM0TvCR11tI+BJAVUgCGVLIJTd89nOQa96iOWsM=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

@@ -237,6 +237,48 @@ class LinkchainTest(unittest.TestCase):
         self.assertIn("magi", names)
         for name in names:
             self.assertFalse([k for k in env_of(objs, name) if k.startswith("MAGI_LINKCHAIN_")], name)
+            self.assertNotIn(render.LINKCHAIN_SECRET, secrets_of(objs, name), name)
+
+
+def mounts_of(objs, name):
+    for o in objs:
+        if o["kind"] == "Deployment" and o["metadata"]["name"] == name:
+            return {m["name"]: m["mountPath"] for m in o["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]}
+    raise AssertionError(f"no Deployment {name}")
+
+
+class LinkchainCredentialTest(unittest.TestCase):
+    """LINKCHAIN_URL: magi gets its own tokens from linkchain with the
+    service credential in the Secret magi-linkchain-magi."""
+    URL = "https://linkchain.example.local"
+
+    def test_magi_mounts_the_secret(self):
+        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true", "LINKCHAIN_URL": self.URL})
+        env = env_of(objs, "magi")
+        self.assertEqual(env.get("MAGI_LINKCHAIN_URL"), self.URL)
+        self.assertEqual(env.get("MAGI_LINKCHAIN_CREDENTIAL_FILE"), "/etc/magi/linkchain/credential")
+        self.assertIn("magi-linkchain-magi", secrets_of(objs, "magi"))
+        self.assertEqual(mounts_of(objs, "magi").get("magi-linkchain-magi"), "/etc/magi/linkchain")
+        # The token file stays: magi reads it when the linkchain values are gone.
+        self.assertEqual(env.get("MAGI_SERVICE_TOKEN_FILE"), "/etc/magi/token/token")
+        # Render only references the Secret, as each Secret that a person makes.
+        self.assertFalse([o for o in objs if o["kind"] == "Secret"])
+        # The other services keep their token files in this change.
+        names = deployments(objs)
+        for name in ("egress", "apprentice", "release", "workflow"):
+            self.assertIn(name, names)
+            self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, name), name)
+            self.assertNotIn("magi-linkchain-magi", secrets_of(objs, name), name)
+
+    def test_the_release_controller_needs_the_secret(self):
+        # The release controller stops a release when a needed Secret is
+        # missing; an optional reference would start magi with no file.
+        objs, _ = run({**VALUES, "LINKCHAIN_URL": self.URL})
+        for o in objs:
+            if o["kind"] == "Deployment" and o["metadata"]["name"] == "magi":
+                vols = [vol for vol in o["spec"]["template"]["spec"]["volumes"] if vol.get("secret", {}).get("secretName") == "magi-linkchain-magi"]
+        self.assertEqual(len(vols), 1)
+        self.assertNotIn("optional", vols[0]["secret"])
 
 
 class ReleaseRenderTest(unittest.TestCase):
@@ -334,7 +376,8 @@ FULL = {**VALUES, "EGRESS": "true", "EGRESS_SSH": "true", "EGRESS_RULES": "true"
 # do not set.
 VARIANTS = [VALUES, WITH_POLICIES, FULL, {**VALUES, "EGRESS": "true", "GRANTS": "true"},
             {**FULL, "GEMINI_KEY": "magi-secret-gemini", "LINKCHAIN_ISSUER": "https://linkchain.example.local",
-             "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "SPEECH_TURN_URL": "http://speech.example.local:8095",
+             "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "LINKCHAIN_URL": "https://linkchain.example.local",
+             "SPEECH_TURN_URL": "http://speech.example.local:8095",
              "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "SESSION_IDLE": "12h", "PERSONA_PROVIDER_FIRST": "true",
              "LIBRARIAN_PROVIDER": "true"}]
 # The kinds with a pod template, and the keyed lists of a container that

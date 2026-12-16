@@ -78,3 +78,47 @@ subject is invalid.
 Revocation and the session checks of the identity primitive do not apply
 to linkchain tokens. Linkchain tokens have a short life, and linkchain
 controls their sessions.
+
+## Own tokens
+
+The package `lib/authn/tokens` gives a Go program of Magi its own bearer
+token. The program asks the `Source` for the token at each call. Thus a
+renewed token is used without a restart. A `Source` has one of two forms:
+
+- A magi1 token file (`File`). The `Source` reads the file at each call.
+  A machine (`runner:<name>`, `inference:<name>`) renews the token in the
+  file through the identity primitive (`lib/authn/renew`).
+- A linkchain credential (`Linkchain`). The `Source` gets tokens of the
+  audience `magi` from linkchain through
+  `github.com/catalystcommunity/linkchain/tokensource` (linkchain
+  `docs/design.md` sections 5.4 and 7.4). `tokensource` keeps a token and
+  gets a new one at 2/3 of its life. A machine credential renews at 2/3 of
+  its life, and `tokensource` writes the new credential to its file (mode
+  600, atomic). A service credential does not renew: an admin writes a new
+  file, and the program starts again.
+
+`Keep` of a machine renews its credential also when the machine makes no
+calls.
+
+The configuration of each program:
+
+| Program | Linkchain form | Token file form |
+| --- | --- | --- |
+| `magi` | `MAGI_LINKCHAIN_URL`, `MAGI_LINKCHAIN_CREDENTIAL_FILE` | `MAGI_SERVICE_TOKEN_FILE` |
+| `magi-world` | `-linkchain-url`, `-credential-file` (default: the two variables of `magi`) | `-token-file` |
+| `magi-runner` | `linkchain_url`, `credential_file` | `token_file` |
+| `magi-inference` | `connect.linkchain_url`, `connect.credential_file` | `connect.token_file` |
+
+- Set the two values of the linkchain form together. When only one is
+  set, the program does not start, and the message names the two values.
+- With the two values, the linkchain form wins over the token file.
+- Without them, the program uses the token file as before.
+- The URL is the public URL of linkchain. It must be `https`. Only a test
+  can use `http` with a loopback host.
+
+The package `lib/authn/tokens/tokenstest` is a fake linkchain for tests.
+It answers `TokenService/exchange` with the generated codec of the
+linkchain contract.
+
+The egress proxy (Rust) and the apprentice (Python) keep their token
+files. Their READMEs tell the follow-up.

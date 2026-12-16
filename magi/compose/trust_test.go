@@ -210,7 +210,7 @@ func TestPromoteKnowledgeOverHTTP(t *testing.T) {
 	}
 
 	req := magiapi.ChangeKnowledgeRequest{Id: dana.Id, Operation: "promote", Reason: ptr("I know Dana")}
-	_, err = mc(s.Cfg.ServiceToken).ChangeKnowledge(context.Background(), req)
+	_, err = mc(s.serviceToken(context.Background())).ChangeKnowledge(context.Background(), req)
 	if rpc.CodeOf(err) != http.StatusForbidden || !strings.Contains(err.Error(), "a promote needs the token of a person") {
 		t.Fatalf("the service token: %v", err)
 	}

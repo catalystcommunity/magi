@@ -70,6 +70,55 @@ Create these Secrets in namespace `magi`:
 | `magi-speech-engine` | `token` | Speech engine token |
 | `magi-inference-token` | `token` | With `PERSONA_LOCAL_URL`: a token with the scope `inference:use`, signed by an issuer key in the `auth_keys` of the inference host |
 | `magi-linkkeys` | `runtime.json` | LinkKeys relying-party runtime file (see `primitives/identity/README.md`) |
+| `magi-linkchain-magi` | `credential` | With `LINKCHAIN_URL`: the linkchain service credential of `service:magi` (see "Linkchain credential of magi") |
+
+## Linkchain credential of magi
+
+Magi can get its own tokens from linkchain (`lib/authn/README.md`, "Own
+tokens"). Then magi does not use the token in `magi-token-magi`. Keep that
+Secret: magi uses it again when you remove `LINKCHAIN_URL`.
+
+1. In linkchain, give the subject `service:magi` a role, for example
+   `svc.magi` (`set-subject-roles`). In the audience `magi`, map the role
+   to the scopes of `service:magi` in "Credentials" (`set-role-scopes`).
+   A linkchain token gets its scopes from this map.
+2. Mint the service credential of `service:magi` in linkchain. Use the
+   operation `mint` of `AdminService` with a token that has the scope
+   `linkchain:admin`. Refer to the linkchain README ("Move from Magi",
+   step 5) and to linkchain `docs/design.md` (section 5.1 and the
+   "service credential" rows). A service credential lasts 365 days at
+   most, and it does not renew.
+3. Write the credential to a file with the name `credential`, with mode
+   600.
+4. Create the Secret:
+
+   ```sh
+   kubectl -n magi create secret generic magi-linkchain-magi --from-file=credential=./credential
+   ```
+
+5. Delete the local file `credential`.
+6. Set `LINKCHAIN_URL` to the public URL of linkchain in the values file
+   (see "Values file"). Render and apply.
+
+`render.py` mounts the Secret at `/etc/magi/linkchain`. It sets
+`MAGI_LINKCHAIN_URL` and `MAGI_LINKCHAIN_CREDENTIAL_FILE` for magi. It
+does not make the Secret. When the Secret is not there, the release
+controller stops the release before it changes an object.
+
+Before the credential expires, mint a new one and replace the Secret:
+
+```sh
+kubectl -n magi create secret generic magi-linkchain-magi --from-file=credential=./credential \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n magi rollout restart deployment/magi
+```
+
+Magi reads the credential file only when it starts, so restart it.
+
+The runners and the inference hosts get their own linkchain credentials
+in their configuration files (`magi/README.md`, "Runners", and
+`primitives/inference/README.md`). The egress proxy and the apprentice
+keep their token files for now.
 
 ## Values file
 
@@ -109,6 +158,7 @@ GEMINI_KEY=                   # optional: the key of the catalog models with key
 DETECTOR_URL=                 # optional: the prompt injection detector engine (speech engine host, port 8094; Secret magi-speech-engine)
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
+LINKCHAIN_URL=                # optional: the public URL of linkchain; magi gets its own tokens from linkchain (Secret magi-linkchain-magi, see "Linkchain credential of magi")
 ```
 
 The PostgreSQL cluster has two instances. When the primary fails, the

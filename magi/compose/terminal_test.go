@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/envd"
@@ -72,7 +73,7 @@ func newTermEnv(t *testing.T) *termEnv {
 	wsrv.Register("WorkflowService", workflowapi.WorkflowServiceOps(termWorkflow{}))
 	wf := httptest.NewServer(rpc.Mux(wsrv, nil))
 	t.Cleanup(wf.Close)
-	sys := New(Config{Workflow: wf.URL, ServiceToken: tok("service:magi", authn.KindService, "workflow:admin"),
+	sys := New(Config{Workflow: wf.URL, ServiceToken: tokens.Static(tok("service:magi", authn.KindService, "workflow:admin")),
 		Admins: []string{"user:admin@example.local"}}, nil, log)
 	sys.Terminals.Wait = 500 * time.Millisecond
 	srv := &rpc.Server{Verifier: ver, Log: log}

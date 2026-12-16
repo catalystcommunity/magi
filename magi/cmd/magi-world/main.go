@@ -2,7 +2,10 @@
 // and Longhouse, through Magi's connections (the act-as grants and the
 // Longhouse session of each person). It is a test tool for a development
 // installation: it needs Magi's service token (identity:present,
-// credentials:read, credentials:act-as).
+// credentials:read, credentials:act-as): a magi1 token file (-token-file),
+// or a linkchain credential (-linkchain-url and -credential-file, default
+// MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE). The linkchain
+// credential wins over the token file.
 //
 //	magi-world -world evals/world/world-v1 -identity https://magi.example.local \
 //	  -token-file token-magi -me user:<uuid>@example.local -alex user:<uuid>@example.local \
@@ -27,6 +30,7 @@ import (
 	cal "github.com/catalystcommunity/catalystcal/clients/go"
 	lh "github.com/catalystcommunity/longhouse/clients/go"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/magi/compose"
 )
 
@@ -63,11 +67,32 @@ type house struct {
 
 var loc *time.Location
 
+// serviceToken gives the Source of the service token: the linkchain
+// credential, else the token file. It reads the file now, so that a
+// missing file stops the tool before its first call.
+func serviceToken(lcURL, lcCred, tokenFile string, log *slog.Logger) (tokens.Source, error) {
+	src, err := tokens.Load(tokens.Config{LinkchainURL: lcURL, CredentialFile: lcCred, TokenFile: tokenFile, Log: log})
+	switch {
+	case errors.Is(err, tokens.ErrHalf):
+		return nil, errors.New("set both -linkchain-url and -credential-file, or neither")
+	case err != nil:
+		return nil, err
+	case src == nil:
+		return nil, errors.New("-token-file, or -linkchain-url and -credential-file, is required")
+	}
+	if _, err := src.Token(context.Background()); err != nil {
+		return nil, err
+	}
+	return src, nil
+}
+
 func main() {
 	world := flag.String("world", "", "world directory (calendar.json, longhouse.json)")
 	identity := flag.String("identity", "", "Magi base URL (identity service)")
 	credentials := flag.String("credentials", "", "Magi base URL (credentials service); default: the identity URL")
 	tokenFile := flag.String("token-file", "", "Magi service token file (identity:present, credentials:read, credentials:act-as)")
+	lcURL := flag.String("linkchain-url", os.Getenv(tokens.EnvLinkchainURL), "public URL of linkchain, with -credential-file (default $"+tokens.EnvLinkchainURL+")")
+	lcCred := flag.String("credential-file", os.Getenv(tokens.EnvLinkchainCredentialFile), "linkchain credential file of the service, with -linkchain-url (default $"+tokens.EnvLinkchainCredentialFile+")")
 	me := flag.String("me", "", "subject of the person")
 	alex := flag.String("alex", "", "subject of the partner")
 	calURL := flag.String("calendar", "", "catalystcal URL")
@@ -84,15 +109,15 @@ func main() {
 	if loc, err = time.LoadLocation(*tz); err != nil {
 		fail(err)
 	}
-	tok, err := os.ReadFile(*tokenFile)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	src, err := serviceToken(*lcURL, *lcCred, *tokenFile, log)
 	if err != nil {
 		fail(err)
 	}
 	if *credentials == "" {
 		*credentials = *identity
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	sys := compose.New(compose.Config{Identity: *identity, Credentials: *credentials, CatalystcalURL: *calURL, LonghouseURL: *lhURL, ServiceToken: strings.TrimSpace(string(tok))}, nil, log)
+	sys := compose.New(compose.Config{Identity: *identity, Credentials: *credentials, CatalystcalURL: *calURL, LonghouseURL: *lhURL, ServiceToken: src}, nil, log)
 	ctx := context.Background()
 	if *plantFile != "" || *unplantFile != "" {
 		f := *plantFile

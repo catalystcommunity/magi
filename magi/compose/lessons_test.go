@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -35,7 +36,7 @@ func lessonsEnv(t *testing.T, ents ...knowledgeapi.Entity) (*System, *magiapi.Ma
 	ksrv.Register("KnowledgeService", knowledgeapi.KnowledgeServiceOps(&fakeKnowledge{ents: ents}))
 	kh := httptest.NewServer(rpc.Mux(ksrv, nil))
 	t.Cleanup(kh.Close)
-	s := &System{Log: log, Cfg: Config{ServiceToken: tok, Repo: "magi", Admins: []string{lessonAdmin}},
+	s := &System{Log: log, Cfg: Config{ServiceToken: tokens.Static(tok), Repo: "magi", Admins: []string{lessonAdmin}},
 		Knowledge: knowledgeapi.NewKnowledgeClient(rpc.NewClient(kh.URL, rpc.StaticToken(tok)))}
 	msrv := &rpc.Server{Verifier: ver, Log: log}
 	msrv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))

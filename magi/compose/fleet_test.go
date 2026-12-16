@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -285,7 +286,7 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := sys.AsService(context.Background())
 	// The merge step of a task stores its packages as evidence of the run.
 	build := func(version string) workflowapi.Assignment {
@@ -351,7 +352,7 @@ func TestReleaseKeepsANewerRelease(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	defer h.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
-	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tok}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Artifacts: h.URL, Release: h.URL, ServiceToken: tokens.Static(tok)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sys.ReleaseCfg = ReleaseConfig{Registry: "registry.example.local", PullRegistry: "registry.example.local", Target: "magi"}
 	ctx := sys.AsService(context.Background())
 	bin, err := sys.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "application/octet-stream", Body: []byte("magi-server of the task"), Labels: approvedBuild("r")})

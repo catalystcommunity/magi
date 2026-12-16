@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -58,7 +59,7 @@ func releaseServer(t *testing.T) (*System, *fakeArtifacts, func(subject string, 
 		}
 		return s
 	}
-	sys := New(Config{Artifacts: ah.URL, ServiceToken: tok("service:magi", "artifacts:act-as")}, nil, log)
+	sys := New(Config{Artifacts: ah.URL, ServiceToken: tokens.Static(tok("service:magi", "artifacts:act-as"))}, nil, log)
 	ms := &rpc.Server{Verifier: ver, Log: log}
 	ms.Register("InferenceReleaseService", inferenceapi.InferenceReleaseServiceOps(&InferenceReleases{S: sys}))
 	ms.Register("MagiService", magiapi.MagiServiceOps(&Service{S: sys}))

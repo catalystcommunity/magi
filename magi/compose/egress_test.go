@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -258,7 +259,7 @@ func TestEgressTransport(t *testing.T) {
 	svcTok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"execution:act-as", "artifacts:act-as"}}, time.Hour)
 	wfURL := serve("WorkflowService", workflowapi.WorkflowServiceOps(fakeWorkflow{}))
 	key := []byte("0123456789abcdef0123456789abcdef")
-	sys := New(Config{Execution: execURL, Workflow: wfURL, Artifacts: artURL, EgressRules: rules, ServiceToken: svcTok, Admins: []string{"user:admin@example.local"},
+	sys := New(Config{Execution: execURL, Workflow: wfURL, Artifacts: artURL, EgressRules: rules, ServiceToken: tokens.Static(svcTok), Admins: []string{"user:admin@example.local"},
 		EgressProxy: &EgressProxy{Addr: "egress:3128", Key: key, CA: []byte("ca")}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	fm := &fakeModel{verdict: "block"}
 	sys.ReviewModel = fm

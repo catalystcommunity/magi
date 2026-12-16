@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
@@ -60,7 +61,7 @@ func TestUndoKnowledgeOverHTTP(t *testing.T) {
 	}
 
 	req := magiapi.ChangeKnowledgeRequest{Id: fix.Change.Id, Operation: "undo", Reason: ptr("it was Tucson")}
-	_, err = client(s.Cfg.ServiceToken).ChangeKnowledge(ctx, req)
+	_, err = client(s.serviceToken(ctx)).ChangeKnowledge(ctx, req)
 	if rpc.CodeOf(err) != http.StatusForbidden || !strings.Contains(err.Error(), "an undo needs the token of a person") {
 		t.Fatalf("the service token: %v", err)
 	}
@@ -302,7 +303,7 @@ func TestUndoSupersedesAnEarlierAnswer(t *testing.T) {
 		w.Write(b)
 	}))
 	defer srv.Close()
-	sys := New(Config{Knowledge: srv.URL, ServiceToken: "t"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sys := New(Config{Knowledge: srv.URL, ServiceToken: tokens.Static("t")}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	changes, last := sys.recordChanges(context.Background(), "user:a", 1)
 	if last != 20 || changes["clm_old"].Id != "c2" || changes["clm_new"].Id != "c2" {
 		t.Fatalf("changes %+v, last %d", changes, last)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/compose"
@@ -55,7 +56,7 @@ func TestTerminalInSandbox(t *testing.T) {
 	wsrv.Register("WorkflowService", workflowapi.WorkflowServiceOps(termWorkflow{}))
 	wf := httptest.NewServer(rpc.Mux(wsrv, nil))
 	defer wf.Close()
-	sys := compose.New(compose.Config{Workflow: wf.URL, ServiceToken: tok("service:magi", authn.KindService)}, nil, log)
+	sys := compose.New(compose.Config{Workflow: wf.URL, ServiceToken: tokens.Static(tok("service:magi", authn.KindService))}, nil, log)
 	sys.Terminals.Wait = 10 * time.Second
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&compose.Runners{S: sys}))

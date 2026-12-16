@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -126,7 +127,7 @@ func detectSystem(t *testing.T, fa *fakeArtifacts, mode string, threshold float6
 	sys := New(Config{Execution: serve("ExecutionService", executionapi.ExecutionServiceOps(detectExecution{})),
 		Workflow:     serve("WorkflowService", workflowapi.WorkflowServiceOps(detectWorkflow{})),
 		Artifacts:    serve("ArtifactService", artifactsapi.ArtifactServiceOps(fa)),
-		ServiceToken: tok("service:magi", authn.KindService)}, nil, log)
+		ServiceToken: tokens.Static(tok("service:magi", authn.KindService))}, nil, log)
 	sys.Detector = &Detector{URL: engine.URL, TokenFile: tokFile, Threshold: threshold, Mode: mode}
 
 	magiSrv := &rpc.Server{Verifier: ver, Log: log}
@@ -192,7 +193,7 @@ func TestDetect(t *testing.T) {
 	sys := New(Config{Execution: serve("ExecutionService", executionapi.ExecutionServiceOps(detectExecution{})),
 		Workflow:     serve("WorkflowService", workflowapi.WorkflowServiceOps(detectWorkflow{})),
 		Conversation: serve("ConversationService", conversationapi.ConversationServiceOps(pc)),
-		ServiceToken: tok("service:magi", authn.KindService)}, nil, log)
+		ServiceToken: tokens.Static(tok("service:magi", authn.KindService))}, nil, log)
 	sys.Detector = &Detector{URL: engine.URL, TokenFile: tokFile, Threshold: 0.98, Mode: "review"}
 	srv := &rpc.Server{Verifier: ver, Log: log}
 	srv.Register("EgressAskService", magiapi.EgressAskServiceOps(&Egress{S: sys}))

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn/renew"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -109,11 +110,19 @@ type Config struct {
 	// Server is the Magi base URL, for example https://magi.example.com.
 	Server string `json:"server"`
 	// Name is the runner name; the token subject is runner:<name>.
-	Name      string `json:"name"`
-	TokenFile string `json:"token_file"`
-	// NoRenew: do not renew the token. By default the runner replaces
+	Name string `json:"name"`
+	// TokenFile has the magi1 token of the runner. LinkchainURL and
+	// CredentialFile replace it with a linkchain credential
+	// (lib/authn/tokens): the public URL of linkchain and the credential
+	// file of runner:<name>. Set the two together. With them, the runner
+	// gets its tokens from linkchain, renews the credential in its file,
+	// and does not read token_file.
+	TokenFile      string `json:"token_file"`
+	LinkchainURL   string `json:"linkchain_url"`
+	CredentialFile string `json:"credential_file"`
+	// NoRenew: do not renew token_file. By default the runner replaces
 	// token_file with a renewed token before it expires
-	// (lib/authn/renew).
+	// (lib/authn/renew). A linkchain credential always renews.
 	NoRenew  bool            `json:"no_renew"`
 	StateDir string          `json:"state_dir"`
 	Repos    map[string]Repo `json:"repos"`
@@ -236,6 +245,7 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	fix(&c.TokenFile)
+	fix(&c.CredentialFile)
 	fix(&c.StateDir)
 	fix(&c.Apprentice.Path)
 	for i := range c.Sandbox.ReadOnly {
@@ -303,8 +313,11 @@ func LoadConfig(path string) (Config, error) {
 	shareRust(&c)
 	testBrowser(&c)
 	shareBrowser(&c)
-	if c.Server == "" || c.Name == "" || c.TokenFile == "" || c.StateDir == "" {
-		return c, fmt.Errorf("%s: server, name, token_file, and state_dir are required", path)
+	if (c.LinkchainURL == "") != (c.CredentialFile == "") {
+		return c, fmt.Errorf("%s: linkchain_url and credential_file: set both, or neither", path)
+	}
+	if c.Server == "" || c.Name == "" || (c.TokenFile == "" && c.LinkchainURL == "") || c.StateDir == "" {
+		return c, fmt.Errorf("%s: server, name, token_file (or linkchain_url and credential_file), and state_dir are required", path)
 	}
 	if c.Author.Name == "" {
 		c.Author.Name = "Magi"
@@ -486,6 +499,9 @@ type Runner struct {
 	Magi   *magiapi.RunnerClient
 	Boxes  *sandbox.Sandboxes
 	Source *sourceserver.Service
+	// Tokens gives the token of the runner for the calls to Magi
+	// (TokenSource). Nil: the token file of Cfg.
+	Tokens tokens.Machine
 	// exec is the loopback execution API for the apprentice.
 	execURL, execTokenFile string
 	// cfgPath is the configuration file; a new release gets it too.
@@ -600,9 +616,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	ctx, stopAll := context.WithCancel(ctx)
 	defer stopAll()
-	if !r.Cfg.NoRenew {
-		go (&renew.Renewer{File: r.Cfg.TokenFile, Refresh: refreshAt(r.Cfg.Server), Log: r.Log}).Run(ctx)
-	}
+	// The token file renews through the identity primitive, a linkchain
+	// credential through linkchain (TokenSource).
+	go r.source().Keep(ctx)
 	restart := make(chan struct{})
 	go r.helloLoop(ctx, func() { close(restart) })
 	stopExec, err := r.startExec()
@@ -1207,6 +1223,34 @@ func nonNil(v []string) []string {
 func dirExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// TokenSource gives the token of the runner: the linkchain credential of
+// cfg, else its token file. The token file renews through Magi unless
+// no_renew is set.
+func TokenSource(cfg Config, log *slog.Logger) (tokens.Machine, error) {
+	c := tokens.Config{LinkchainURL: cfg.LinkchainURL, CredentialFile: cfg.CredentialFile, TokenFile: cfg.TokenFile, Log: log}
+	if !cfg.NoRenew {
+		c.Refresh = refreshAt(cfg.Server)
+	}
+	src, err := tokens.Load(c)
+	if err != nil {
+		return nil, fmt.Errorf("runner token: %w", err)
+	}
+	return src, nil
+}
+
+// source gives Tokens, or the token file of Cfg without renewal.
+func (r *Runner) source() tokens.Machine {
+	if r.Tokens != nil {
+		return r.Tokens
+	}
+	return &tokens.File{Path: r.Cfg.TokenFile, Log: r.Log}
+}
+
+// token gives the current token of the runner, or "" with a log line.
+func (r *Runner) token() string {
+	return tokens.Func(r.source(), r.Log)()
 }
 
 // refreshAt returns the refresh call of the Magi at origin for the token

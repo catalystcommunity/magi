@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
 	"net/http"
 	"net/http/httptest"
@@ -55,7 +56,7 @@ func turnSystem(t *testing.T) *System {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Cfg.ServiceToken = tok
+	s.Cfg.ServiceToken = tokens.Static(tok)
 	s.Conversation = conversationapi.NewConversationClient(rpc.NewClient(hs.URL, nil))
 	sctx := s.AsService(context.Background())
 	// A code change can start. No runner does the work: the steps of a
