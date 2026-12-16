@@ -151,7 +151,9 @@ var usage = `usage: magi [--server URL] <command> [args]
 The server comes from --server, MAGI_SERVER, or the login profile.
 MAGI_TOKEN_FILE selects a token file instead of the login profile.
 With the linkchain sign-in, the profile keeps the credential of linkchain,
-and each run exchanges it for a token when the token is at 2/3 of its life.`
+and each run exchanges it for a token when the token is at 2/3 of its life.
+A run also renews the credential when its last renewal is more than 10
+minutes ago, so the sign-in lasts while you use it (30 days at most).`
 
 type profile struct {
 	Server  string `json:"server"`
@@ -160,10 +162,12 @@ type profile struct {
 	// With the linkchain sign-in: the credential (a token of the audience
 	// linkchain that lives as long as the session), the linkchain that
 	// gave it, and the time to get a new Token by exchange (2/3 of its
-	// life).
-	Credential   string `json:"credential,omitempty"`
-	LinkchainURL string `json:"linkchain_url,omitempty"`
-	TokenDueMs   int64  `json:"token_due_ms,omitempty"`
+	// life). CredentialRenewedMs is the time of the last renewal of the
+	// credential: a renewal moves the end of the session.
+	Credential          string `json:"credential,omitempty"`
+	LinkchainURL        string `json:"linkchain_url,omitempty"`
+	TokenDueMs          int64  `json:"token_due_ms,omitempty"`
+	CredentialRenewedMs int64  `json:"credential_renewed_ms,omitempty"`
 }
 
 func profilePath() string {
@@ -231,31 +235,55 @@ const credentialType = "urn:linkchain:token-type:credential"
 
 // freshToken gets a new token of the audience magi for the credential of
 // the profile when the token is at 2/3 of its life, and keeps it in the
-// profile. When linkchain cannot be reached, the old token stays in use.
+// profile. When the last renewal of the credential is more than 10 minutes
+// ago, it first renews the credential (an exchange for the audience
+// linkchain). When linkchain cannot be reached, the old credential and the
+// old token stay in use.
 func (c *cli) freshToken(now time.Time) error {
-	if c.p.Token != "" && now.UnixMilli() < c.p.TokenDueMs {
+	// The session of linkchain ends after 24 hours with no renewal. The web
+	// client renews at the same interval.
+	renew := now.Sub(time.UnixMilli(c.p.CredentialRenewedMs)) > 10*time.Minute
+	if !renew && c.p.Token != "" && now.UnixMilli() < c.p.TokenDueMs {
 		return nil
 	}
 	lc := linkchainapi.NewTokenClient(rpc.NewClient(c.p.LinkchainURL, nil))
-	r, err := lc.Exchange(c.ctx, linkchainapi.ExchangeRequest{SubjectToken: c.p.Credential, SubjectTokenType: credentialType, Audience: "magi"})
-	if code := rpc.CodeOf(err); code >= 400 && code < 500 {
-		return fmt.Errorf("linkchain refused the sign-in (%s); sign in again with magi login", rpcMessage(err))
-	}
-	if err != nil {
-		if c.p.Token == "" {
-			return fmt.Errorf("no token from linkchain: %w", err)
+	changed := false
+	if renew {
+		r, err := lc.Exchange(c.ctx, linkchainapi.ExchangeRequest{SubjectToken: c.p.Credential, SubjectTokenType: credentialType, Audience: "linkchain"})
+		if code := rpc.CodeOf(err); code >= 400 && code < 500 {
+			return fmt.Errorf("linkchain refused the sign-in (%s); sign in again with magi login", rpcMessage(err))
 		}
-		fmt.Fprintln(os.Stderr, "magi: no new token from linkchain, the old token stays in use:", err)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "magi: no renewal of the sign-in at linkchain, the old credential stays in use:", err)
+		} else {
+			c.p.Credential, c.p.CredentialRenewedMs, changed = r.Token, now.UnixMilli(), true
+		}
+	}
+	if c.p.Token == "" || now.UnixMilli() >= c.p.TokenDueMs {
+		r, err := lc.Exchange(c.ctx, linkchainapi.ExchangeRequest{SubjectToken: c.p.Credential, SubjectTokenType: credentialType, Audience: "magi"})
+		if code := rpc.CodeOf(err); code >= 400 && code < 500 {
+			return fmt.Errorf("linkchain refused the sign-in (%s); sign in again with magi login", rpcMessage(err))
+		}
+		switch {
+		case err != nil && c.p.Token == "":
+			return fmt.Errorf("no token from linkchain: %w", err)
+		case err != nil:
+			fmt.Fprintln(os.Stderr, "magi: no new token from linkchain, the old token stays in use:", err)
+		default:
+			c.p.Token, c.p.TokenDueMs, changed = r.Token, now.UnixMilli()+(int64(r.ExpiresMs)-now.UnixMilli())*2/3, true
+		}
+	}
+	if !changed {
 		return nil
 	}
-	c.p.Token, c.p.TokenDueMs = r.Token, now.UnixMilli()+(int64(r.ExpiresMs)-now.UnixMilli())*2/3
-	// Write only the token: a --server of this run does not go into the
-	// profile.
+	// Write only the token and the credential, in one write: a --server of
+	// this run does not go into the profile.
 	var saved profile
 	if b, err := os.ReadFile(profilePath()); err == nil {
 		json.Unmarshal(b, &saved)
 	}
 	saved.Token, saved.TokenDueMs = c.p.Token, c.p.TokenDueMs
+	saved.Credential, saved.CredentialRenewedMs = c.p.Credential, c.p.CredentialRenewedMs
 	return saveProfile(saved)
 }
 
@@ -1269,7 +1297,7 @@ func (c *cli) login(identity string) error {
 	c.p.Token, c.p.Subject = deref(r.Token), deref(r.Subject)
 	// Forget an earlier linkchain sign-in. Otherwise the next run exchanges
 	// its credential and replaces this token, also when the switch is off.
-	c.p.Credential, c.p.LinkchainURL, c.p.TokenDueMs = "", "", 0
+	c.p.Credential, c.p.LinkchainURL, c.p.TokenDueMs, c.p.CredentialRenewedMs = "", "", 0, 0
 	if err := saveProfile(c.p); err != nil {
 		return err
 	}
@@ -1326,6 +1354,8 @@ func (c *cli) linkchainLogin(linkchainURL, identity string) error {
 		return fmt.Errorf("login %s", r.Status)
 	}
 	c.p.Credential, c.p.LinkchainURL, c.p.Subject = *r.Credential, linkchainURL, deref(r.Subject)
+	// A new credential needs no renewal for 10 minutes.
+	c.p.CredentialRenewedMs = time.Now().UnixMilli()
 	c.p.Token, c.p.TokenDueMs = "", 0
 	if err := saveProfile(c.p); err != nil {
 		return err
