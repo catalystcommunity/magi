@@ -155,22 +155,29 @@ func (r *Runner) startEnv(ctx context.Context, st magiapi.RunnerStep, env string
 	if _, err := r.Boxes.Wait(env, r.Boxes.StartTimeout()); err != nil {
 		return err
 	}
-	if r.Boxes.Cfg.VM != nil && r.Boxes.Cfg.VM.Template != "" {
-		if proxy != nil {
-			r.note(ctx, st, "The environment is a macOS VM with no network card; tools reach the egress proxy at "+sandbox.ProxyAddr+".")
-		} else {
-			r.note(ctx, st, "The environment is a macOS VM with no network (no egress proxy).")
-		}
-	} else if r.Boxes.Cfg.VM != nil && proxy != nil {
-		r.note(ctx, st, "The environment is a VM with no network card; each TCP connection goes through the egress proxy.")
-	} else if r.Boxes.Cfg.VM != nil {
-		r.note(ctx, st, "The environment is a VM with no network (no egress proxy).")
-	} else if proxy != nil {
-		r.note(ctx, st, "The environment has no network; its traffic goes through the egress proxy.")
-	} else {
-		r.note(ctx, st, "The environment uses the network of the runner machine (no egress proxy).")
-	}
+	r.note(ctx, st, envNetworkNote(r.Boxes.Cfg.VM, proxy != nil))
 	return nil
+}
+
+// envNetworkNote tells how an environment reaches the network. A worker
+// that read "no network card" once decided that downloads could not work
+// and did not try them, so a VM with the egress proxy does not read as
+// "no network".
+func envNetworkNote(vm *sandbox.VM, proxy bool) string {
+	switch {
+	case vm != nil && vm.Template != "" && proxy:
+		return "The environment is a macOS VM. Its network goes through the egress proxy at " + sandbox.ProxyAddr + ": the hosts that the egress policy allows are reachable."
+	case vm != nil && vm.Template != "":
+		return "The environment is a macOS VM with no network (no egress proxy)."
+	case vm != nil && proxy:
+		return "The environment is a VM. Its network goes through the egress proxy: the hosts that the egress policy allows are reachable."
+	case vm != nil:
+		return "The environment is a VM with no network (no egress proxy)."
+	case proxy:
+		return "The environment has no network; its traffic goes through the egress proxy."
+	default:
+		return "The environment uses the network of the runner machine (no egress proxy)."
+	}
 }
 
 // question is true for a step of an investigation: the apprentice answers

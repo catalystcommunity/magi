@@ -394,6 +394,13 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 		t.Fatal(err)
 	}
 	defer r.removeBox("run_2")
+	note := "The environment has no network; its traffic goes through the egress proxy."
+	if vm != nil {
+		note = "The environment is a VM. Its network goes through the egress proxy: the hosts that the egress policy allows are reachable."
+	}
+	if !hasNote(fake.notes, note) {
+		t.Errorf("no note %q: %q", note, fake.notes)
+	}
 	res, err := r.exec(ctx, "run_2", "/work", `curl -sS --max-time 10 http://example.invalid/x; echo; cat "$SSL_CERT_FILE"`, 30000)
 	if err != nil {
 		t.Fatal(err)
