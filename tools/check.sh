@@ -16,6 +16,9 @@ python3 tools/arch_check_test.py -q || fail "tools/arch_check_test.py"
 step "python: tools/install-runner-tools.sh"
 python3 tools/install_runner_tools_test.py -q || fail "tools/install_runner_tools_test.py"
 
+step "python: tools.sh"
+python3 tools/tools_sh_test.py -q || fail "tools/tools_sh_test.py"
+
 step "python: tools/models.py"
 python3 tools/models_test.py -q || fail "tools/models_test.py"
 

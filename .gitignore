@@ -1,4 +1,5 @@
 /.build/
+/bin/
 /.local/
 /test-results/
 __pycache__/
