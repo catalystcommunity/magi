@@ -76,6 +76,16 @@ class ReleaseResourcesTest(unittest.TestCase):
         # The other services keep their limit.
         self.assertEqual(resources_of(objs, "models")["limits"]["cpu"], "500m")
 
+    def test_magi_memory(self):
+        # The release step in magi makes and pushes the image of one
+        # service at a time: the limit has room for the largest build, and
+        # the request is what magi uses at rest.
+        objs, _ = run(VALUES)
+        self.assertEqual(resources_of(objs, "magi"), {"requests": {"cpu": "20m", "memory": "128Mi"},
+                                                      "limits": {"cpu": "500m", "memory": "1Gi"}})
+        # The other services keep their request.
+        self.assertEqual(resources_of(objs, "models")["requests"]["memory"], "32Mi")
+
 
 def targets_of(objs):
     for o in objs:

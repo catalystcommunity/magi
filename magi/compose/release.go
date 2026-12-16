@@ -134,11 +134,13 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		if d == "" {
 			return Result{Outcome: "skipped"}, nil
 		}
-		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
+		// The bytes of the build are read after the images of the services:
+		// the release holds the bytes of one image at a time.
+		got, err := s.Artifacts.Stat(ctx, artifactsapi.StatRequest{Digest: d})
 		if err != nil {
 			return Result{}, fmt.Errorf("read build %s: %w", d, err)
 		}
-		if why := unapprovedBuild(got.Artifact); why != "" {
+		if why := unapprovedBuild(got); why != "" {
 			msg := "I did not release this change: the build of magi-server " + why + " Nothing was released or published."
 			s.report(ctx, a, "normal", "Release failed", msg)
 			return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed"}}, nil
@@ -147,7 +149,7 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		// later (the gate of a pull request). A release of Magi that
 		// succeeded after the build has code that this build does not
 		// have: the build must not replace it.
-		if newer, ok := s.releasedAfter(ctx, got.Artifact.CreatedMs); ok {
+		if newer, ok := s.releasedAfter(ctx, got.CreatedMs); ok {
 			note(fmt.Sprintf("Release %s succeeded after this build. The release stays.", newer.Id))
 			msg := fmt.Sprintf("I did not release this build: release %s of Magi succeeded after it, and this build could take out what that release has. The running Magi has this change only when release %s has it. A later build of the default branch that has this change releases it.", newer.Id, newer.Id)
 			out := map[string]string{"release.kept": newer.Id}
@@ -162,7 +164,6 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 			s.roleNotice(ctx, a, out, note)
 			return Result{Outcome: "skipped", Outputs: out}, nil
 		}
-		body = got.Body
 		var refused string
 		if manifests, rendered, refused, err = s.releaseRender(ctx, a); err != nil {
 			return Result{}, err
@@ -203,6 +204,13 @@ func (s *System) release(ctx context.Context, a workflowapi.Assignment, note fun
 		s.report(ctx, a, "normal", "Release failed", msg)
 		return Result{Outcome: "build-failed", Outputs: map[string]string{"release.output": msg, "task.result": "build-failed",
 			"release.cause": "Magi did not release the change: " + refused}}, nil
+	}
+	if d := a.Vars["build.binary"]; a.Vars["runner"] != "" {
+		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
+		if err != nil {
+			return Result{}, fmt.Errorf("read build %s: %w", d, err)
+		}
+		body = got.Body
 	}
 	digest, err := pushImage(ctx, rc, rc.BaseImage, "magi/magi", tag, body)
 	if err != nil {
@@ -574,6 +582,17 @@ func IsCommit(s string) bool {
 // (executionFiles), and source must run an image of the registry of Magi
 // (sourceImage). refused tells why the release must not start; nothing was
 // pushed then.
+//
+// The step holds the bytes of at most one build at a time. A change of
+// lib/ releases each Go service: with all builds in memory at once, Magi
+// ran out of memory (OOMKilled at 512Mi). A first pass checks each build
+// before the first push and keeps no bytes: the labels of each build
+// (unapprovedBuild), and the bytes of each build in checkedBuilds
+// (buildCheck). A second pass reads one build, pushes its image, and lets
+// the bytes go before it reads the next build. The second pass pushes a
+// build of checkedBuilds first and checks it before that push: the step
+// reads that build only once. The images go into the release in the order
+// of names.
 func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflowapi.Assignment, tag string, rendered map[string]bool, note func(string)) (images []releaseapi.TargetImage, refused string, err error) {
 	names := requiredServices(a.Vars)
 	if rendered != nil {
@@ -632,59 +651,96 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 			return nil, "the image of source must have the base of the image that source runs now, but " + why + ".", nil
 		}
 	}
-	bodies := map[string][]byte{}
+	isChecked := func(n string) bool { return slices.Contains(checkedBuilds, n) }
+	push := slices.Clone(names)
+	if i := slices.IndexFunc(push, isChecked); i > 0 {
+		push = slices.Insert(slices.Delete(push, i, i+1), 0, names[i])
+	}
 	for _, n := range names {
+		d := a.Vars["build.service."+n]
+		art, err := s.Artifacts.Stat(ctx, artifactsapi.StatRequest{Digest: d})
+		if err != nil {
+			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
+		}
+		if why := unapprovedBuild(art); why != "" {
+			return nil, "the build of " + n + " " + why, nil
+		}
+		if n == push[0] || !isChecked(n) {
+			continue
+		}
+		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: d})
+		if err != nil {
+			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
+		}
+		if why := buildCheck(n, got.Body); why != "" {
+			return nil, why, nil
+		}
+	}
+	pushed := map[string]string{}
+	for _, n := range push {
 		got, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["build.service."+n]})
 		if err != nil {
 			return nil, "", fmt.Errorf("read build of %s: %w", n, err)
 		}
-		if why := unapprovedBuild(got.Artifact); why != "" {
-			return nil, "the build of " + n + " " + why, nil
-		}
-		bodies[n] = got.Body
-	}
-	// The other services are Go programs that the build script builds
-	// with CGO_ENABLED=0. The controller and the egress proxy are built by
-	// cargo: a build against the C library of the host would fail at start
-	// on the static base, and then each rollout of it would roll back.
-	for _, c := range []struct{ name, what string }{{controllerService, "the release controller"}, {egressService, "the egress proxy"}} {
-		if b, ok := bodies[c.name]; ok {
-			if err := staticBinary(b); err != nil {
-				return nil, fmt.Sprintf("the build of %s is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for %s: tools/install-runner.sh adds that Rust target to a runner.", c.what, err, muslTarget), nil
+		if n == push[0] {
+			if why := buildCheck(n, got.Body); why != "" {
+				return nil, why, nil
 			}
 		}
-	}
-	var execFiles []layerFile
-	if b, ok := bodies[executionService]; ok {
-		if execFiles, err = executionFiles(b); err != nil {
-			return nil, "the build of execution " + err.Error() + ".", nil
-		}
-	}
-	var out []releaseapi.TargetImage
-	for _, n := range names {
 		var digest string
 		switch n {
 		case egressService:
-			digest, err = egressImage(ctx, rc, egressFrom, tag, bodies[n])
+			digest, err = egressImage(ctx, rc, egressFrom, tag, got.Body)
 		case executionService:
 			// The static base of the Go services is the base of
 			// primitives/execution/Dockerfile.
-			digest, err = pushFiles(ctx, rc, rc.BaseImage, "magi/"+n, tag, execFiles, func(c *v1.Config) {
+			digest, err = pushFiles(ctx, rc, rc.BaseImage, "magi/"+n, tag, func(add addFile) error { return executionFiles(got.Body, add) }, func(c *v1.Config) {
 				c.Entrypoint, c.Cmd = []string{executionBinary}, nil
 				setEnv(c, []string{executionEnv})
 			})
 		case sourceService:
-			digest, err = sourceImage(ctx, rc, sourceFrom, tag, bodies[n])
+			digest, err = sourceImage(ctx, rc, sourceFrom, tag, got.Body)
 		default:
-			digest, err = pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, bodies[n])
+			digest, err = pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, got.Body)
 		}
 		if err != nil {
 			return nil, "", fmt.Errorf("push image of %s: %w", n, err)
 		}
 		note("Releasing " + n)
-		out = append(out, releaseapi.TargetImage{Target: n, Image: fmt.Sprintf("%s/magi/%s:%s@%s", rc.PullRegistry, n, tag, digest)})
+		pushed[n] = fmt.Sprintf("%s/magi/%s:%s@%s", rc.PullRegistry, n, tag, digest)
+	}
+	var out []releaseapi.TargetImage
+	for _, n := range names {
+		out = append(out, releaseapi.TargetImage{Target: n, Image: pushed[n]})
 	}
 	return out, "", nil
+}
+
+// checkedBuilds are the services with a check of the bytes of their build
+// (buildCheck).
+var checkedBuilds = []string{controllerService, egressService, executionService}
+
+// buildCheck tells why the build b of the service n must not be released,
+// or "" when it can be. The other services are Go programs that the build
+// script builds with CGO_ENABLED=0. The controller and the egress proxy are
+// built by cargo: a build against the C library of the host would fail at
+// start on the static base, and then each rollout of it would roll back.
+func buildCheck(n string, b []byte) string {
+	switch n {
+	case controllerService, egressService:
+		what := "the release controller"
+		if n == egressService {
+			what = "the egress proxy"
+		}
+		if err := staticBinary(b); err != nil {
+			return fmt.Sprintf("the build of %s is not a static linux/amd64 binary (%v). The image base has no C library, so it would not start. Build it for %s: tools/install-runner.sh adds that Rust target to a runner.", what, err, muslTarget)
+		}
+	case executionService:
+		if err := executionFiles(b, nil); err != nil {
+			return "the build of execution " + err.Error() + "."
+		}
+	}
+	return ""
 }
 
 // runningImage gives the image that the release target runs now, as a
@@ -736,47 +792,48 @@ const (
 var executionArches = []string{"amd64", "arm64"}
 
 // executionFiles gives the files of the image of execution from its build
-// (svc-execution of ServiceBuildScript): a gzip tar archive that has
-// executionBinary and envd for each of executionArches, and no other
-// file. An image with no envd for one architecture would start, and each
-// environment on that architecture would fail later.
-func executionFiles(archive []byte) ([]layerFile, error) {
+// (svc-execution of ServiceBuildScript) to add, as it reads them from the
+// archive: a gzip tar archive that has executionBinary and envd for each
+// of executionArches, and no other file. An image with no envd for one
+// architecture would start, and each environment on that architecture
+// would fail later. With a nil add, it only checks the archive.
+func executionFiles(archive []byte, add addFile) error {
 	zr, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
-		return nil, fmt.Errorf("is not a gzip archive: %v", err)
+		return fmt.Errorf("is not a gzip archive: %v", err)
 	}
 	want := map[string]bool{executionBinary: true}
 	for _, a := range executionArches {
 		want[executionEnvd+"envd-linux-"+a] = true
 	}
 	tr := tar.NewReader(zr)
-	var out []layerFile
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("is not a valid tar archive: %v", err)
+			return fmt.Errorf("is not a valid tar archive: %v", err)
 		}
 		if h.Typeflag == tar.TypeDir {
 			continue
 		}
 		p := "/" + strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/")
 		if h.Typeflag != tar.TypeReg || !want[p] {
-			return nil, fmt.Errorf("has %s, which is not a file of the image", p)
+			return fmt.Errorf("has %s, which is not a file of the image", p)
 		}
 		delete(want, p)
-		b, err := io.ReadAll(tr)
-		if err != nil {
-			return nil, fmt.Errorf("is not a valid tar archive: %v", err)
+		if add == nil {
+			continue
 		}
-		out = append(out, layerFile{path: p, mode: 0o755, body: b})
+		if err := add(p, 0o755, h.Size, tr); err != nil {
+			return err
+		}
 	}
 	if len(want) > 0 {
-		return nil, fmt.Errorf("has no %s", strings.Join(slices.Sorted(maps.Keys(want)), ", "))
+		return fmt.Errorf("has no %s", strings.Join(slices.Sorted(maps.Keys(want)), ", "))
 	}
-	return out, nil
+	return nil
 }
 
 // sourceImage pushes an image of source: the image at from (the image
@@ -830,7 +887,7 @@ func sourceImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 	if base, err = mutate.ConfigFile(base, bc); err != nil {
 		return "", err
 	}
-	return pushOn(ctx, rc, base, "magi/"+sourceService, tag, []layerFile{{path: sourceBinary, mode: 0o755, body: binary}}, func(c *v1.Config) {
+	return pushOn(ctx, rc, base, "magi/"+sourceService, tag, filesOf([]layerFile{{path: sourceBinary, mode: 0o755, body: binary}}), func(c *v1.Config) {
 		c.Entrypoint, c.Cmd = []string{sourceBinary}, nil
 	})
 }
@@ -906,7 +963,7 @@ func egressImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 		return "", fmt.Errorf("%s has no files in %s", from, egressPlugins)
 	}
 	files = append(files, layerFile{path: egressBinary, mode: 0o755, body: binary})
-	return pushFiles(ctx, rc, rc.BaseImage, "magi/"+egressService, tag, files, func(c *v1.Config) {
+	return pushFiles(ctx, rc, rc.BaseImage, "magi/"+egressService, tag, filesOf(files), func(c *v1.Config) {
 		c.Entrypoint, c.Cmd, c.User = []string{egressBinary}, nil, egressUser
 		setEnv(c, egressEnv)
 		if c.ExposedPorts == nil {
@@ -1145,7 +1202,7 @@ func (s *System) renderNotes(ctx context.Context, a workflowapi.Assignment, rel 
 
 // pushImage writes the image base + one layer with /app as the entrypoint.
 func pushImage(ctx context.Context, rc ReleaseConfig, base, repo, tag string, binary []byte) (string, error) {
-	return pushFiles(ctx, rc, base, repo, tag, []layerFile{{path: "/app", mode: 0o755, body: binary}}, func(c *v1.Config) {
+	return pushFiles(ctx, rc, base, repo, tag, filesOf([]layerFile{{path: "/app", mode: 0o755, body: binary}}), func(c *v1.Config) {
 		c.Entrypoint, c.Cmd = []string{"/app"}, nil
 	})
 }
@@ -1157,9 +1214,31 @@ type layerFile struct {
 	body []byte
 }
 
+// addFile adds a file to an image layer: an absolute path, owned by root,
+// its mode, its size, and its content.
+type addFile func(path string, mode, size int64, body io.Reader) error
+
+// layerFiles gives the files of an image layer to add, in order. The layer
+// reads its files more than once (its digest, its diff id, the push), and
+// each read calls layerFiles again: the tar of the layer and its gzip form
+// are streams, not two more copies of the files in memory.
+type layerFiles func(add addFile) error
+
+// filesOf gives the files as layerFiles.
+func filesOf(files []layerFile) layerFiles {
+	return func(add addFile) error {
+		for _, f := range files {
+			if err := add(f.path, f.mode, int64(len(f.body)), bytes.NewReader(f.body)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // pushFiles writes the image base + one layer with files, with the
 // configuration that config changes.
-func pushFiles(ctx context.Context, rc ReleaseConfig, base, repo, tag string, files []layerFile, config func(*v1.Config)) (string, error) {
+func pushFiles(ctx context.Context, rc ReleaseConfig, base, repo, tag string, files layerFiles, config func(*v1.Config)) (string, error) {
 	baseRef, err := name.ParseReference(base)
 	if err != nil {
 		return "", err
@@ -1173,25 +1252,14 @@ func pushFiles(ctx context.Context, rc ReleaseConfig, base, repo, tag string, fi
 
 // pushOn writes the image baseImg + one layer with files, with the
 // configuration that config changes.
-func pushOn(ctx context.Context, rc ReleaseConfig, baseImg v1.Image, repo, tag string, files []layerFile, config func(*v1.Config)) (string, error) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	dirs := map[string]bool{}
-	for _, f := range files {
-		rel := strings.TrimPrefix(f.path, "/")
-		// The parent directories go first, so that the layer has them also
-		// on a base that does not.
-		for i := range rel {
-			if d := rel[:i+1]; rel[i] == '/' && !dirs[d] {
-				dirs[d] = true
-				tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d, Mode: 0o755, ModTime: time.Unix(0, 0)})
-			}
-		}
-		tw.WriteHeader(&tar.Header{Name: rel, Mode: f.mode, Size: int64(len(f.body)), Uid: 0, Gid: 0, ModTime: time.Unix(0, 0)})
-		tw.Write(f.body)
-	}
-	tw.Close()
-	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(buf.Bytes())), nil })
+func pushOn(ctx context.Context, rc ReleaseConfig, baseImg v1.Image, repo, tag string, files layerFiles, config func(*v1.Config)) (string, error) {
+	// Each read of the layer gets a new stream of its tar. A reader that
+	// closes the stream early ends the writer with io.ErrClosedPipe.
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		pr, pw := io.Pipe()
+		go func() { pw.CloseWithError(writeLayer(pw, files)) }()
+		return pr, nil
+	})
 	if err != nil {
 		return "", err
 	}
@@ -1218,6 +1286,35 @@ func pushOn(ctx context.Context, rc ReleaseConfig, baseImg v1.Image, repo, tag s
 	}
 	d, err := img.Digest()
 	return d.String(), err
+}
+
+// writeLayer writes the tar of a layer with files to w. Each write gives
+// the same bytes: the digest of the layer must match its push.
+func writeLayer(w io.Writer, files layerFiles) error {
+	tw := tar.NewWriter(w)
+	dirs := map[string]bool{}
+	err := files(func(p string, mode, size int64, body io.Reader) error {
+		rel := strings.TrimPrefix(p, "/")
+		// The parent directories go first, so that the layer has them also
+		// on a base that does not.
+		for i := range rel {
+			if d := rel[:i+1]; rel[i] == '/' && !dirs[d] {
+				dirs[d] = true
+				if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d, Mode: 0o755, ModTime: time.Unix(0, 0)}); err != nil {
+					return err
+				}
+			}
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: rel, Mode: mode, Size: size, Uid: 0, Gid: 0, ModTime: time.Unix(0, 0)}); err != nil {
+			return err
+		}
+		_, err := io.Copy(tw, body)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return tw.Close()
 }
 
 // patchPaths reads the patch.files variable from a run and returns the file

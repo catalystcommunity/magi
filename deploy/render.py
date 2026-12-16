@@ -155,7 +155,7 @@ def signin_env(v):
     return env
 
 
-def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=()):
+def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=(), mem_request="32Mi"):
     """A Deployment and Service for one Magi process."""
     mounts = [{"name": "auth-public", "mountPath": "/etc/magi/auth", "readOnly": True}]
     vols = [{"name": "auth-public", "secret": {"secretName": "magi-auth-public"}}]
@@ -172,7 +172,7 @@ def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, 
                 *(linkchain_env(v) if name in TOKEN_SERVICES else []), *env],
         "ports": [{"name": "http", "containerPort": port}, *extra_ports],
         "readinessProbe": {"httpGet": {"path": "/healthz", "port": "http"}, "periodSeconds": 10},
-        "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": cpu, "memory": mem}},
+        "resources": {"requests": {"cpu": "20m", "memory": mem_request}, "limits": {"cpu": cpu, "memory": mem}},
         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
         "volumeMounts": mounts,
     }
@@ -593,7 +593,12 @@ def render(img, v):
         {"name": "MAGI_IMAGE_REGISTRY", "value": f"registry.{ns}.svc:5000"},
         {"name": "MAGI_IMAGE_CREDENTIALS_FILE", "value": "/etc/magi/registry/registry.json"}],
         secrets=[*model_secret, ("magi-token-magi", "/etc/magi/token"), *lc_secrets, ("magi-registry-push", "/etc/magi/registry"), *persona_secrets, *detector_secrets,
-                 *([("magi-egress-env-key", "/etc/magi/egress-key")] if egress else [])], mem="512Mi")
+                 *([("magi-egress-env-key", "/etc/magi/egress-key")] if egress else [])],
+        # The release step holds the build of one service at a time, and
+        # makes and pushes its image: the limit has room for the largest
+        # build (the archive of execution). At 512Mi the release of a change
+        # of lib/ was OOMKilled. The request is what magi uses at rest.
+        mem="1Gi", mem_request="128Mi")
     configmap(mg, VALUES_CONFIGMAP, VALUES_DIR)
     if egress:
         configmap(mg, "magi-egress-ca", "/etc/magi/egress-ca")

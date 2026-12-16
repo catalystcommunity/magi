@@ -197,6 +197,19 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   On 2026-12-15 a person rebuilt execution and source by hand: they had
   run images of 2026-11-23, without the linkchain token support of
   `lib/`.
+- The release step holds the build of one service at a time
+  (`serviceImages`). First, it checks each build and keeps no bytes: the
+  labels of each build, the archive of execution, and the static binaries
+  of cargo. Then, for each service, it reads the build, makes the image,
+  pushes it, and lets the bytes go before the next service. It pushes a
+  build with a check of its bytes first, and checks it just before that
+  push. Thus nothing is pushed before each check passed, and the step
+  reads each build of a change of `lib/` once. The tar of a layer and its
+  gzip form are streams, not copies in memory. Magi reads its own build
+  last. The memory limit of magi is 1Gi (`deploy/render.py`): room for
+  the largest build. On 2026-12-16 the release of a change of `lib/`
+  (run_tr3Y) read all builds at once, and the 512Mi limit killed Magi
+  three times (OOMKilled).
 - A runner with `magi:publish` also renders the deploy manifests of the
   released commit (`compose.RenderScript`: `deploy/render.py --release`).
   Magi gives the values of the installation (`MAGI_RENDER_VALUES`, the
