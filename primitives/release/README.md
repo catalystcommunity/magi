@@ -35,8 +35,11 @@ gives the runtime only one thread for each CPU.
 `release:admin`, `release:*`, and `*` permit all operations. The owner of a
 release is the subject of the caller.
 
-Every call needs a bearer token from `lib/authn`. The controller verifies the
-issuer, the key ID, the Ed25519 signature, and the expiry.
+Every call needs a bearer token: a magi1 token of `lib/authn`, or a
+linkchain token for the audience `magi`. The crate `lib/authn-rs`
+verifies the two types of token with the rules of `lib/authn`. For a magi1
+token, it verifies the issuer, the key ID, the Ed25519 signature, and the
+expiry. For a linkchain token, refer to `lib/authn-rs/README.md`.
 
 ### Release process
 
@@ -342,7 +345,8 @@ Each flag has an environment variable default.
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `--listen` | `MAGI_LISTEN` | `:8080` |
-| `--auth-keys` | `MAGI_AUTH_KEYS` | none. Comma-separated issuer key files. Only `public_key` is read. With no keys, all calls are rejected. |
+| `--auth-keys` | `MAGI_AUTH_KEYS` | none. Comma-separated issuer key files. Only `public_key` is read. With no keys, all magi1 tokens are rejected. |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none: all linkchain tokens are rejected. Set the two together, or the controller does not start. The JWKS must be `https`. With no keys and no linkchain, all calls are rejected. |
 | `--targets` | `MAGI_RELEASE_TARGETS` | `/etc/magi/release/targets.yaml` |
 | `--data` | `MAGI_RELEASE_DATA` | `/var/lib/magi-release`. The controller writes `releases.jsonl` here. |
 | `--timeout` | `MAGI_RELEASE_TIMEOUT` | `180` seconds for each rollout |
@@ -418,9 +422,13 @@ cargo test                     # unit and transport tests with a fake cluster
 MAGI_TEST_KUBE=1 cargo test    # also the live test
 ```
 
-- `src/auth.rs` verifies tokens from `testdata/authn-vector.json`. Go
-  `lib/authn` makes this file. To make it again:
-  `cd testdata/gen && GOWORK=off go run . > ../authn-vector.json`.
+- `lib/authn-rs` tests the token rules with
+  `lib/authn-rs/testdata/authn-vector.json`. Go `lib/authn` makes this
+  file. To make it again:
+  `cd testdata/gen && GOWORK=off go run . > ../../../../lib/authn-rs/testdata/authn-vector.json`.
+- `tests/service.rs` sends linkchain tokens of the interop fixture of
+  linkchain through the HTTP server. The verifier gets the JWKS from a
+  real HTTP server with the client of the controller (`auth::HttpFetch`).
 - `tests/service.rs` calls every operation through the HTTP transport with
   a fake cluster. It tests success, manual rollback, rollout failure, health
   failure, restore failure, queue order, item order with preflight,

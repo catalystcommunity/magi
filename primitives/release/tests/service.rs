@@ -284,6 +284,44 @@ async fn validation_and_authorization() {
     assert_eq!(h.status(), 200);
 }
 
+/// The server accepts a linkchain token for the audience magi beside the
+/// magi1 tokens. The verifier gets the JWKS with the HTTP client of the
+/// controller (auth::HttpFetch) from a real HTTP server.
+#[tokio::test]
+async fn linkchain_tokens_through_http() {
+    use magi_release::auth::{HttpFetch, Linkchain};
+    let (jwks, fetched) = serve_jwks().await;
+    let issuer = linkchain_fixture()["issuer"].as_str().unwrap().to_string();
+    let now = (magi_release::now_ms() / 1000) as i64;
+    let lc = Linkchain::new(&issuer, &jwks, Arc::new(HttpFetch::new().unwrap()), now).await.unwrap();
+    assert_eq!(fetched.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let mut v = magi1_verifier();
+    v.linkchain = Some(Arc::new(lc));
+    let f = Fake::with(&[("web", "web:1"), ("api", "api:1")]);
+    let s = start_verifier(f.clone(), targets(), v).await;
+
+    // valid has the scopes release:read and release:operate.
+    let user = linkchain_token("valid");
+    let r = s.create(&user, &[("web", "web:2")]).await.unwrap();
+    assert_eq!(r.owner, "user:019d0000-0000-7000-8000-000000000001@example.local");
+    assert_eq!(s.wait(&user, &r.id, LONG).await.status, "succeeded");
+    assert_eq!(f.image("web"), "web:2");
+    // No scopes: no create, and only its own records. no_scope has the
+    // subject of valid, so it owns the release; a different subject
+    // without scopes does not see it.
+    let none = linkchain_token("no_scope");
+    assert_eq!(s.create(&none, &[("web", "web:3")]).await.unwrap_err().0, 403);
+    assert_eq!(s.get(&none, &r.id).await.id, r.id);
+    let e = s.call(&token("noscope"), "get", api::encode_get_release_request(&api::GetReleaseRequest { id: r.id.clone() }).unwrap()).await.unwrap_err();
+    assert_eq!(e.0, 404);
+    assert_eq!(s.create(&linkchain_token("expired"), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "token expired"})));
+    for name in ["wrong_audience", "wrong_issuer", "other_key", "eddsa_wrong_audience"] {
+        assert_eq!(s.create(&linkchain_token(name), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "invalid token"})), "{name}");
+    }
+    // A magi1 token still works on the same server.
+    assert_eq!(s.get(&token("operator"), &r.id).await.id, r.id);
+}
+
 /// list-targets with a name gives the image that the target has now. A
 /// list of all targets reads no Deployment, so it gives no image. A target
 /// whose Deployment cannot be read is an error that names it.

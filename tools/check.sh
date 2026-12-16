@@ -113,6 +113,17 @@ if [[ -d primitives/apprentice/tests ]]; then
   (cd primitives/apprentice && python3 -m unittest discover -s tests -q) || fail "primitives/apprentice"
 fi
 
+# The token verifier of the Rust services (magi1 and linkchain tokens).
+# The release controller and the egress proxy use it by path.
+if [[ -f lib/authn-rs/Cargo.toml ]]; then
+  step "rust: lib/authn-rs"
+  if command -v cargo >/dev/null; then
+    (cd lib/authn-rs && cargo test -q 2>&1 | tail -20; exit "${PIPESTATUS[0]}") || fail "lib/authn-rs"
+  else
+    fail "lib/authn-rs (cargo is not installed)"
+  fi
+fi
+
 # The release controller keeps Magi up when it releases itself; its tests
 # (fake cluster: rollout failure, health failure, restore, restart) must pass.
 if [[ -f primitives/release/Cargo.toml ]]; then

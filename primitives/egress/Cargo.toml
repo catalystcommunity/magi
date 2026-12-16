@@ -19,7 +19,6 @@ axum = "0.8.9"
 base64 = "0.22"
 bytes = "1.12.1"
 ciborium = "0.2.2"
-ed25519-dalek = "2"
 flate2 = "1.1.10"
 hex = "0.4.3"
 hmac = "0.12"
@@ -28,6 +27,7 @@ http-body-util = { version = "0.1.5", features = ["channel"] }
 hyper = { version = "1.12.0", features = ["server", "client", "http1"] }
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["ring", "http1", "tls12", "logging", "webpki-roots"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "client-legacy", "http1"] }
+magi-authn = { path = "../../lib/authn-rs" }
 rand = "0.9"
 rcgen = { version = "0.14.10", default-features = false, features = ["pem", "x509-parser", "ring"] }
 regex = "1.13.1"
@@ -49,4 +49,5 @@ webpki-roots = "1.0.11"
 strip = true
 
 [dev-dependencies]
+ed25519-dalek = "2"
 tempfile = "3.27.0"

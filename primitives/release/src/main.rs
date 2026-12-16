@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use magi_release::auth::Verifier;
+use magi_release::auth::{HttpFetch, Verifier};
 use magi_release::cluster::{GuardSpec, KubeCluster, run_guard};
 use magi_release::config::{Settings, Targets};
 use magi_release::controller::{App, ClusterImages, Worker, is_terminal};
@@ -20,6 +20,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
+    magi_release::install_tls_provider();
     tracing_subscriber::fmt().json().with_env_filter(
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
     ).init();
@@ -31,11 +32,15 @@ async fn run() -> anyhow::Result<()> {
         return run_guard(&cluster, &spec).await;
     }
     let cfg = Settings::from_args(&args)?;
-    let verifier = if cfg.auth_keys.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS is empty; every call is rejected");
+    // Half a linkchain configuration, or a JWKS that cannot be read at
+    // start, stops the controller (lib/authn LoadVerifier).
+    let now = (magi_release::now_ms() / 1000) as i64;
+    let verifier = Verifier::load_env(&cfg.auth_keys, Arc::new(HttpFetch::new()?), now).await?;
+    let verifier = if verifier.is_empty() {
+        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every call is rejected");
         None
     } else {
-        Some(Verifier::load(&cfg.auth_keys)?)
+        Some(verifier)
     };
     // The targets file is read again at each use (a release can change
     // the ConfigMap release-targets).

@@ -12,7 +12,43 @@ use magi_release::server::{Server, router};
 use magi_release::store::Store;
 
 pub fn vector() -> serde_json::Value {
-    serde_json::from_str(include_str!("../../testdata/authn-vector.json")).unwrap()
+    serde_json::from_str(include_str!("../../../../lib/authn-rs/testdata/authn-vector.json")).unwrap()
+}
+
+/// The interop fixture of linkchain (lib/authn-rs/README.md).
+pub fn linkchain_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../lib/authn-rs/testdata/linkchain-tokens.json")).unwrap()
+}
+
+pub fn linkchain_token(name: &str) -> String {
+    linkchain_fixture()["tokens"][name].as_str().unwrap().to_string()
+}
+
+/// The magi1 key of the vector.
+pub fn magi1_verifier() -> Verifier {
+    let mut v = Verifier::default();
+    v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
+    v
+}
+
+/// Serves the JWKS of the linkchain fixture over HTTP on a loopback port.
+/// Gives its URL and the number of requests.
+pub async fn serve_jwks() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let jwks = linkchain_fixture()["jwks"].to_string();
+    let count = n.clone();
+    let app = axum::Router::new().route(
+        "/jwks/magi.json",
+        axum::routing::get(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body = jwks.clone();
+            async move { ([(axum::http::header::CONTENT_TYPE, "application/json")], body) }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/jwks/magi.json", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, n)
 }
 
 pub fn token(name: &str) -> String {
@@ -42,6 +78,18 @@ pub async fn start_with<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfi
 /// `start_with` on a store that the test made in `dir`, for example a store
 /// on a slow disk.
 pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
+    start_full(dir, store, cluster, targets, timeout, stabilize, operator, image, magi1_verifier()).await
+}
+
+/// `start` with the verifier `v`.
+pub async fn start_verifier<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfig>, v: Verifier) -> Running {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    start_full(dir, store, cluster, targets, 5, 0, None, "unknown", v).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_full<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str, v: Verifier) -> Running {
     let store = Arc::new(store);
     let targets = Arc::new(magi_release::config::Targets::fixed(targets));
     let images = Arc::new(ClusterImages(cluster.clone()));
@@ -49,9 +97,8 @@ pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, 
     let w = Worker { store: store.clone(), targets: targets.clone(), cluster, timeout: Duration::from_secs(timeout), stabilize: Duration::from_secs(stabilize) };
     tokio::spawn(w.run(rx));
     let incidents = Arc::new(magi_release::watch::Incidents::open(None).unwrap());
-    let mut v = Verifier::default();
-    v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
     let srv = Arc::new(Server { app: App { store, targets, queue: tx, incidents: incidents.clone(), operator, controller_image: image.into(), images: Some(images) }, verifier: Some(v) });
+    magi_release::install_tls_provider();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router(srv)).await.unwrap() });
