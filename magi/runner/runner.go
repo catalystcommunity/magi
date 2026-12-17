@@ -302,6 +302,16 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	for name, w := range workers {
+		if f := w.ModuleFetch; f != nil {
+			// The downloads go to the module cache that the view of the worker
+			// has: a fetch to another cache gives the worker nothing.
+			if !filepath.IsAbs(expandHome(w.Env["GOMODCACHE"])) {
+				return c, fmt.Errorf("%s: worker %s has module_fetch: set env.GOMODCACHE to an absolute path or ~/", path, name)
+			}
+			if f.GoProxy == "" || f.GoProxy == "off" {
+				return c, fmt.Errorf("%s: worker %s: module_fetch.goproxy is required, for example https://proxy.golang.org", path, name)
+			}
+		}
 		c.Workers[name] = *w
 	}
 	for k, v := range c.Sandbox.Env {

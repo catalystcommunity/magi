@@ -1213,8 +1213,9 @@ models is then free for evals.
       "--settings", "SETTINGS", "--output-format", "stream-json", "--verbose"],
     "timeout_minutes": 90,
     "read_only": ["~/.local/bin/claude", "SETTINGS", "~/.cache/gomod"],
-    "env": {"PATH": "~/.local/bin:/usr/bin:/bin"},
-    "env_files": {"CLAUDE_CODE_OAUTH_TOKEN": "~/.config/magi-runner/claude-token"}
+    "env": {"PATH": "~/.local/bin:/usr/bin:/bin", "GOMODCACHE": "~/.cache/gomod", "GOPROXY": "off"},
+    "env_files": {"CLAUDE_CODE_OAUTH_TOKEN": "~/.config/magi-runner/claude-token"},
+    "module_fetch": {"goproxy": "https://proxy.golang.org", "gosumdb": "sum.golang.org"}
   },
   "codex-agent": {
     "command": ["codex", "exec", "-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=\"high\"", "-s", "workspace-write",
@@ -1271,6 +1272,31 @@ models is then free for evals.
   file. A worker with no new tool call and no change gets no line, and the
   stall check stops it after its time limit. When Magi stops a worker, the
   last note has the turns and the tool calls of the stream.
+- The worker has no network. Its Go modules come only from the module
+  cache in its `GOMODCACHE`, which is read-only in the view. The prompt
+  tells the worker to write one line "NEED MODULE: <module
+  path>@<version>" in its summary for each module that is not in the
+  cache.
+- `module_fetch` (optional) lets the runner download these modules after
+  the round. Absent: the runner downloads nothing, and the check step
+  tells the failure. The runner accepts only a canonical semantic version
+  or a pseudo-version (no `latest`, no branch name), and at most 20
+  modules for each round. It also reads lines "<path>@<version>: module
+  lookup disabled by GOPROXY=off" in the summary. It runs `go mod
+  download -json <path>@<version>` on the host, not in the view, in a new
+  empty directory. The command gets only these variables: `GOMODCACHE` of
+  the worker, `GOPROXY` and `GOSUMDB` of `module_fetch`, `GOFLAGS=-mod=mod`,
+  `GOWORK=off`, `GOTOOLCHAIN=local`, empty `GONOSUMDB`, `GOPRIVATE` and
+  `GOINSECURE`, and a `PATH` with the `go` of the worker. All downloads of
+  a round have 5 minutes. The step gets a note with each module and
+  "downloaded" or the error.
+- When one or more modules downloaded, the worker gets another round in the
+  same step. Its prompt has the line "The runner downloaded these modules:
+  ...". The round counts as a failed check does (`check.attempts`). When
+  no module downloaded, the work goes to the check step.
+- Set `env.GOMODCACHE` to an absolute path (or `~/`) for a worker with
+  `module_fetch`. Set `module_fetch.goproxy`. The runner refuses a
+  configuration without them.
 - Then the steps are the same as after a round of the apprentice. A failed
   check gives the worker a new round. The local review model does not
   review the work of a worker: the checker does.

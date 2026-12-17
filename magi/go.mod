@@ -44,6 +44,7 @@ require (
 	github.com/catalystcommunity/vcsstar/clients/go v0.2.11
 	github.com/google/go-containerregistry v0.20.2
 	github.com/jackc/pgx/v5 v5.11.0
+	golang.org/x/mod v0.41.0
 	golang.org/x/net v0.62.0
 	golang.org/x/term v0.47.0
 )

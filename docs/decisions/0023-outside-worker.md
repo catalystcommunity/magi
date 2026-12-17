@@ -30,6 +30,14 @@ other runs.
   the checker does.
 - A worker with `public_only` works only on a repository with `public`.
   Code enforces this rule, also when a run names the worker.
+- The worker has no network. Its Go modules come only from the module
+  cache of the runner, read-only in the view. The worker writes "NEED
+  MODULE: <module path>@<version>" in its summary for each module that is
+  not in the cache. With `module_fetch` in the configuration of the
+  worker, the runner downloads each such module on the host (at most 20
+  for each round, only canonical versions), and the worker gets another
+  round. That round counts as a failed check does. Without
+  `module_fetch`, the runner downloads nothing.
 
 ## Reason
 
@@ -39,6 +47,13 @@ its own code while the eval runs, and the evals measure the local models
 with no other load. The person owns the sign-in of each agent, and an
 unchanged binary of the agent does the work, so Magi brokers no
 credential.
+
+The view of a worker has no network: a worker cannot download code that
+it then runs on the host. The runner downloads only exact module
+versions, through the module proxy and the checksum database of the
+configuration, with a fixed environment. The worker reads them from the
+cache. Before `module_fetch`, an operator had to
+download each new module by hand.
 
 ## Done when
 
