@@ -233,19 +233,30 @@ func workerSetup(t *testing.T, body string, exit int, more map[string]string) (*
 }
 
 // networkParagraph is the paragraph of the worker prompt about the network.
-const networkParagraph = "The environment has network access through an egress proxy, for the hosts that the egress policy allows. " +
-	"Package registries and module proxies (for example proxy.golang.org, sum.golang.org, github.com) are usually allowed. " +
-	"Downloads (go get, go mod download, pip, cargo) work in the usual way. " +
-	"If a download fails, run it, and write the exact error in the summary. " +
-	"Do not decide that a download fails without a try.\n"
+const networkParagraph = "You have no network. Go modules come only from the module cache of the runner. " +
+	"When the change needs a Go module or a module version that is not in the cache, put it in go.mod as usual. " +
+	"Then write the rest of the change. " +
+	"In the summary, write one line \"NEED MODULE: <module path>@<version>\" for each such module. " +
+	"The runner downloads these modules and starts the next round. " +
+	"Do not stop the change for a missing module.\n"
 
-// A worker once read "no network card", decided that go get could not
-// work, and did not try. The prompt tells that the network goes through
-// the egress proxy, between the paragraph of the copy and the steps.
+// An outside worker runs in a view with no network and GOPROXY=off. The
+// prompt once told of an egress proxy, and workers tried downloads that
+// could not work. The prompt tells the truth, between the paragraph of the
+// copy and the steps, and it tells how to get a missing Go module.
 func TestWorkerPromptNetwork(t *testing.T) {
 	got := workerTask(magiapi.RunnerAssignment{Vars: map[string]string{"title": "Update a module"}}, "")
 	if !strings.Contains(got, "do not run git commands, and do not commit.\n\n"+networkParagraph+"\nSteps:\n") {
 		t.Fatalf("the worker prompt has no network paragraph before the steps:\n%s", got)
+	}
+	for _, old := range []string{"egress proxy", "network access"} {
+		if strings.Contains(got, old) {
+			t.Errorf("the worker prompt still has %q:\n%s", old, got)
+		}
+	}
+	// The first round has no line about downloaded modules.
+	if strings.Contains(got, "The runner downloaded these modules") {
+		t.Errorf("the first round tells of downloaded modules:\n%s", got)
 	}
 }
 

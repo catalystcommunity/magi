@@ -2,7 +2,7 @@ You make one code change in a repository. The task is at the end.
 
 The current directory is a copy of the repository. It has the work of earlier rounds of this task. Change the files here. The runner takes the difference of this directory and puts it in the task branch. It has no git directory: do not run git commands, and do not commit.
 
-The environment has network access through an egress proxy, for the hosts that the egress policy allows. Package registries and module proxies (for example proxy.golang.org, sum.golang.org, github.com) are usually allowed. Downloads (go get, go mod download, pip, cargo) work in the usual way. If a download fails, run it, and write the exact error in the summary. Do not decide that a download fails without a try.
+You have no network. Go modules come only from the module cache of the runner. When the change needs a Go module or a module version that is not in the cache, put it in go.mod as usual. Then write the rest of the change. In the summary, write one line "NEED MODULE: <module path>@<version>" for each such module. The runner downloads these modules and starts the next round. Do not stop the change for a missing module.
 
 Steps:
 1. Read the task. Each sentence that states a behavior is a requirement. When the task ends with the words of the person, a fact of the person that the instructions lost or changed is a requirement in the form of the person.

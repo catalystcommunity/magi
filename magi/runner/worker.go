@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -32,6 +33,8 @@ import (
 // stops before the worker ends (keepCopy). The check step, the
 // checker, and the review of a person then go on as after a round of the
 // apprentice. A failed check gives the next round, as for the apprentice.
+// The worker has no network: with module_fetch, the runner downloads the
+// Go modules that it names and gives it another round (modfetch.go).
 //
 // Decision record 0023 tells why.
 
@@ -44,6 +47,9 @@ type Worker struct {
 	// PublicOnly: the agent may only see public code (its company keeps
 	// what it reads). It works only on a repository with "public": true.
 	PublicOnly bool `json:"public_only"`
+	// ModuleFetch lets the runner download the Go modules that the summary
+	// of a round names, after the round (modfetch.go). Absent: no download.
+	ModuleFetch *ModuleFetch `json:"module_fetch"`
 }
 
 // workerTimeout is the time of one round when the configuration gives none.
@@ -338,6 +344,9 @@ func workerTask(a magiapi.RunnerAssignment, checkCommand string) string {
 	if o := strings.TrimSpace(a.Vars["check_output"]); o != "" {
 		b.WriteString("\nTHE CHECK FAILED AFTER THE EARLIER ROUND. The tree has the work of that round. Make the check pass. Its output:\n" +
 			tail(o, 20000) + "\n")
+	}
+	if m := a.Vars[modulesVar]; m != "" {
+		b.WriteString("\nThe runner downloaded these modules: " + m + ". They are in the module cache now. Go on with the change.\n")
 	}
 	if l := strings.TrimSpace(a.Vars["lessons"]); l != "" {
 		b.WriteString("\nLESSONS OF EARLIER CODE REVIEWS OF THIS REPOSITORY (a change that breaks one has a defect):\n" + l + "\n")
@@ -805,14 +814,71 @@ func (r *Runner) dropAsideCopies(now time.Time) {
 	}
 }
 
-// outsideWork does one work round with an outside worker. It posts one
+// modulesVar has the modules that the runner downloaded after the round
+// before, for the prompt of the next round of the same step.
+const modulesVar = "worker.modules"
+
+// outsideWork does the work rounds of an outside worker (workerRound).
+// After a round, a worker with module_fetch gets the Go modules that its
+// summary names (fetchModules). When one or more downloaded, the worker
+// gets another round in this step, and the next prompt names the modules.
+// That round counts as a failed check does (check.attempts): a worker that
+// names new modules again and again does not work for all time. When no
+// module downloaded, the check step tells the failure.
+func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
+	return r.workerRounds(ctx, a, st, name, w, r.workerRound)
+}
+
+// workerRounds is outsideWork with the function of one round: a test
+// gives a round that needs no environment.
+func (r *Runner) workerRounds(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker,
+	round func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep, string, Worker) (Result, string, error)) (Result, error) {
+	// counted is check.attempts after the rounds for modules: each later
+	// round of the step gives it to the check step.
+	counted := ""
+	for {
+		res, summary, err := round(ctx, a, st, name, w)
+		if err != nil {
+			return res, err
+		}
+		if res.Outputs == nil {
+			res.Outputs = map[string]string{}
+		}
+		if counted != "" {
+			res.Outputs["check.attempts"] = counted
+		}
+		if w.ModuleFetch == nil {
+			return res, nil
+		}
+		got := r.fetchModules(ctx, st, w, summary)
+		if len(got) == 0 {
+			return res, nil
+		}
+		attempts, _ := strconv.Atoi(a.Vars["check.attempts"])
+		attempts++
+		counted = strconv.Itoa(attempts)
+		res.Outputs["check.attempts"] = counted
+		if attempts >= maxCheckAttempts {
+			r.note(ctx, st, fmt.Sprintf("The task had %d rounds; the limit is %d. The outside worker gets no other round for the modules, and the work goes to the checks.",
+				attempts, maxCheckAttempts))
+			return res, nil
+		}
+		r.note(ctx, st, fmt.Sprintf("The outside worker %s gets another round with the downloaded modules (round %d of %d).", name, attempts+1, maxCheckAttempts))
+		a.Vars = maps.Clone(a.Vars)
+		a.Vars["check.attempts"] = counted
+		a.Vars[modulesVar] = strings.Join(got, ", ")
+	}
+}
+
+// workerRound does one work round with an outside worker. It posts one
 // message when the worker starts. While the agent runs, the runner reads
 // its event stream (workerStream), and watchCopy gives the step a status
 // line each time that the copy changed or the agent called tools (each 2
 // minutes at most), so that the stall check does not stop a worker that
 // works.
-// At the end the step gets a note with the result of the agent.
-func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, error) {
+// At the end the step gets a note with the result of the agent. It also
+// gives the summary of the agent as it is, for fetchModules.
+func (r *Runner) workerRound(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep, name string, w Worker) (Result, string, error) {
 	// A copy that an earlier attempt of this step left has work that the
 	// tree of the task does not have yet. The copy of this attempt
 	// replaces it, so it can go only when its work is kept or cannot be.
@@ -821,16 +887,16 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		if !errors.As(err, &bad) || ctx.Err() != nil {
 			// envd starts the environment again for each call: an error
 			// that stays fails this attempt, and the copy waits for the next.
-			return Result{}, fmt.Errorf("keep the work of an earlier outside worker: %w", err)
+			return Result{}, "", fmt.Errorf("keep the work of an earlier outside worker: %w", err)
 		}
 		if err := r.setCopyAside(ctx, st, err); err != nil {
-			return Result{}, err
+			return Result{}, "", err
 		}
 	}
 	r.post(ctx, st, "The outside worker "+name+" started.")
 	base, err := r.makeCopy(ctx, a)
 	if err != nil {
-		return Result{}, err
+		return Result{}, "", err
 	}
 	defer func() {
 		if ctx.Err() == nil {
@@ -859,7 +925,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	}
 	argv, env, err := agentCommand(w.AgentCommand, dir, argv)
 	if err != nil {
-		return Result{}, err
+		return Result{}, "", err
 	}
 	// A stop request of Magi (the stall check) ends the agent, not the
 	// step: the work of the agent goes to the checks.
@@ -896,7 +962,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	// copyDiff and keepCopy work on the copy after the last look.
 	<-watched
 	if ctx.Err() != nil {
-		return Result{}, ctx.Err()
+		return Result{}, "", ctx.Err()
 	}
 	body, err := os.ReadFile(out)
 	if err != nil || len(bytes.TrimSpace(body)) == 0 {
@@ -917,7 +983,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	}
 	patch, err := copyDiff(ctx, gitDir, work)
 	if err != nil {
-		return Result{}, err
+		return Result{}, "", err
 	}
 	why := ""
 	switch {
@@ -930,11 +996,11 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 		why = "the outside worker reported an error: " + tail(res.Summary, 500)
 	}
 	if why != "" && len(patch) == 0 {
-		return Result{}, fmt.Errorf("%s", why)
+		return Result{}, "", fmt.Errorf("%s", why)
 	}
 	if len(patch) > 0 {
 		if _, err := r.applyDiff(ctx, a.Vars["environment"], a.Vars["workdir"], patch, false); err != nil {
-			return Result{}, err
+			return Result{}, "", err
 		}
 	}
 	summary := res.Summary
@@ -963,7 +1029,7 @@ func (r *Runner) outsideWork(ctx context.Context, a magiapi.RunnerAssignment, st
 	files := len(numstatFiles(patch))
 	r.note(ctx, st, fmt.Sprintf("The outside worker %s ended after %s, %d turns%s%s, %d files changed: %s",
 		name, time.Since(start).Round(time.Second), res.Turns, calls, cost, files, tail(summary, 600)))
-	return Result{Outcome: "done", Outputs: outputs}, nil
+	return Result{Outcome: "done", Outputs: outputs}, res.Summary, nil
 }
 
 // summaryTail gives the end of the summary s in at most n bytes: the end
