@@ -45,6 +45,10 @@ type loginFakeLinkchain struct {
 	// renewed has the credentials of the exchanges for the audience
 	// linkchain (the renewals).
 	renewed []string
+	// minted has the class of each credential that a test made (see
+	// testCredential): "service" does not renew, as at linkchain; "person"
+	// renews; "refused" gets subject_not_permitted for another reason.
+	minted map[string]string
 }
 
 func (f *loginFakeLinkchain) BeginLogin(_ context.Context, r linkchainapi.BeginLoginRequest) (linkchainapi.BeginLoginResponse, error) {
@@ -112,10 +116,17 @@ func (f *loginFakeLinkchain) Exchange(_ context.Context, r linkchainapi.Exchange
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.exchanges = append(f.exchanges, r)
-	if (r.SubjectToken != "cred-1" && !slices.Contains(f.renewed, r.SubjectToken)) || r.SubjectTokenType != credentialType {
+	class := f.minted[r.SubjectToken]
+	if (r.SubjectToken != "cred-1" && !slices.Contains(f.renewed, r.SubjectToken) && class == "") || r.SubjectTokenType != credentialType {
 		return linkchainapi.ExchangeResponse{}, rpc.Errorf(401, "credential_invalid: the session ended")
 	}
 	if r.Audience == "linkchain" {
+		switch class {
+		case "service":
+			return linkchainapi.ExchangeResponse{}, rpc.Errorf(403, "subject_not_permitted: a service credential does not renew; an admin mints a new one")
+		case "refused":
+			return linkchainapi.ExchangeResponse{}, rpc.Errorf(403, "subject_not_permitted: user:ada@example.local is not permitted")
+		}
 		cred := fmt.Sprintf("cred-%d", len(f.renewed)+2)
 		f.renewed = append(f.renewed, cred)
 		return linkchainapi.ExchangeResponse{Token: cred, Audience: "linkchain", Subject: "user:ada@example.local", Scope: []string{},
@@ -585,5 +596,190 @@ func TestIdentityLoginForgetsTheLinkchainSignIn(t *testing.T) {
 	}
 	if out := capture(t, func() error { return c.run("pages", nil) }); !strings.Contains(out, "Trip plan") || c.p.Token != id.token || len(lc.exchanges) != 0 {
 		t.Fatalf("next run (token %q, %d exchanges):\n%s", c.p.Token, len(lc.exchanges), out)
+	}
+}
+
+// testCredential is a credential in the form of linkchain (a JWS) with the
+// subject sub and the expiry exp. The fake linkchain takes it as a
+// credential of the class.
+func testCredential(lc *loginFakeLinkchain, class, sub string, exp time.Time) string {
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	claims := map[string]any{"iss": "https://linkchain.example.local", "sub": sub, "aud": "linkchain", "client_id": "linkchain",
+		"iat": time.Now().Unix(), "exp": exp.Unix(), "jti": "jti-" + class}
+	if strings.HasPrefix(sub, "user:") {
+		claims["sid"] = "sid-1"
+	}
+	cred := enc(map[string]string{"alg": "EdDSA", "kid": "k1", "typ": "at+jwt"}) + "." + enc(claims) + ".c2ln"
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.minted == nil {
+		lc.minted = map[string]string{}
+	}
+	lc.minted[cred] = class
+	return cred
+}
+
+// captureStderr gives what run writes to stderr.
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	run()
+	w.Close()
+	os.Stderr = saved
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A service credential that an admin minted does not renew: each run only
+// exchanges it for a token of the audience magi when the token is due, and
+// the profile keeps the new token and the same credential.
+func TestServiceCredentialExchangesOnly(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	cred := testCredential(lc, "service", "service:coding-eval", time.Now().Add(30*24*time.Hour))
+	if err := saveProfile(profile{Server: magiURL, Credential: cred, LinkchainURL: linkchainURL}); err != nil {
+		t.Fatal(err)
+	}
+	var c *cli
+	stderr := captureStderr(t, func() {
+		var err error
+		if c, err = newCLI(loadProfile(), "pages"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if stderr != "" {
+		t.Fatalf("stderr with 30 days left:\n%s", stderr)
+	}
+	if out := capture(t, func() error { return c.run("pages", nil) }); !strings.Contains(out, "Trip plan") {
+		t.Fatalf("pages:\n%s", out)
+	}
+	if len(lc.exchanges) != 1 || len(lc.renewed) != 0 {
+		t.Fatalf("exchanges %+v, renewed %v", lc.exchanges, lc.renewed)
+	}
+	if x := lc.exchanges[0]; x.Audience != "magi" || x.SubjectToken != cred || x.SubjectTokenType != credentialType {
+		t.Fatalf("exchange request %+v", x)
+	}
+	p, mode := readProfile(t)
+	if len(lc.issued) != 1 || p.Token != lc.issued[0] || p.Credential != cred || p.CredentialRenewedMs != 0 || p.TokenDueMs == 0 || mode != 0o600 {
+		t.Fatalf("profile %+v (mode %o), %d tokens", p, mode, len(lc.issued))
+	}
+
+	// Not due: no exchange. Due (41 minutes later): one exchange for the
+	// audience magi, and again no renewal.
+	if err := c.freshToken(time.Now().Add(time.Minute)); err != nil || len(lc.exchanges) != 1 {
+		t.Fatalf("before the token is due: %v, %d exchanges", err, len(lc.exchanges))
+	}
+	if err := c.freshToken(time.Now().Add(41 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.exchanges) != 2 || lc.exchanges[1].Audience != "magi" || lc.exchanges[1].SubjectToken != cred || len(lc.renewed) != 0 {
+		t.Fatalf("exchanges after 41 minutes: %+v", lc.exchanges)
+	}
+	if p, _ := readProfile(t); len(lc.issued) != 2 || p.Token != lc.issued[1] || p.Credential != cred {
+		t.Fatalf("profile after 41 minutes %+v", p)
+	}
+}
+
+// A person's credential in the form of linkchain renews as before: first
+// the renewal, then the token for the new credential.
+func TestPersonCredentialRenews(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	cred := testCredential(lc, "person", "user:ada@example.local", time.Now().Add(24*time.Hour))
+	if err := saveProfile(profile{Server: magiURL, Credential: cred, LinkchainURL: linkchainURL}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newCLI(loadProfile(), "pages"); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.exchanges) != 2 || lc.exchanges[0].Audience != "linkchain" || lc.exchanges[0].SubjectToken != cred ||
+		lc.exchanges[1].Audience != "magi" || lc.exchanges[1].SubjectToken != "cred-2" {
+		t.Fatalf("exchanges %+v", lc.exchanges)
+	}
+	if p, _ := readProfile(t); p.Credential != "cred-2" || p.CredentialRenewedMs == 0 || len(lc.issued) != 1 || p.Token != lc.issued[0] {
+		t.Fatalf("profile %+v", p)
+	}
+}
+
+// A renewal of a person's credential that gets subject_not_permitted for
+// another reason stops the run, as before.
+func TestPersonCredentialRenewalNotPermitted(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	cred := testCredential(lc, "refused", "user:ada@example.local", time.Now().Add(24*time.Hour))
+	_, err := newCLI(profile{Server: magiURL, Credential: cred, LinkchainURL: linkchainURL}, "pages")
+	if err == nil || err.Error() != "linkchain refused the sign-in (subject_not_permitted: user:ada@example.local is not permitted); sign in again with magi login" {
+		t.Fatalf("err = %v", err)
+	}
+	if len(lc.exchanges) != 1 || lc.exchanges[0].Audience != "linkchain" {
+		t.Fatalf("exchanges %+v", lc.exchanges)
+	}
+}
+
+// When a service credential expires in less than 14 days, each run prints
+// one warning line on stderr with the expiry date. At 14 days and more, and
+// for a person's credential, there is no warning.
+func TestServiceCredentialExpiryWarning(t *testing.T) {
+	magiURL, linkchainURL, lc, _, _ := loginServers(t, "linkchain")
+	loginEnv(t, "")
+	now := time.Unix(time.Now().Unix(), 0)
+	for _, tc := range []struct {
+		name, class, sub string
+		left             time.Duration
+		warn             bool
+	}{
+		{"service 15 days", "service", "service:coding-eval", 15 * 24 * time.Hour, false},
+		{"service 14 days", "service", "service:coding-eval", 14 * 24 * time.Hour, false},
+		{"service 14 days less 1 s", "service", "service:coding-eval", 14*24*time.Hour - time.Second, true},
+		{"service 1 day", "service", "service:coding-eval", 24 * time.Hour, true},
+		{"person 1 day", "person", "user:ada@example.local", 24 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exp := now.Add(tc.left)
+			cred := testCredential(lc, tc.class, tc.sub, exp)
+			// The token is not due and the credential is new: no exchange.
+			c := &cli{p: profile{Server: magiURL, Token: "kept", TokenDueMs: now.Add(time.Hour).UnixMilli(), Credential: cred,
+				LinkchainURL: linkchainURL, CredentialRenewedMs: now.UnixMilli()}, ctx: context.Background()}
+			before := len(lc.exchanges)
+			stderr := captureStderr(t, func() {
+				if err := c.freshToken(now); err != nil {
+					t.Fatal(err)
+				}
+			})
+			want := ""
+			if tc.warn {
+				want = "magi: the service credential of service:coding-eval expires on " + exp.Format(time.DateOnly) + "; an admin must mint a new one\n"
+			}
+			if stderr != want || len(lc.exchanges) != before {
+				t.Fatalf("stderr %q, want %q; %d exchanges", stderr, want, len(lc.exchanges)-before)
+			}
+		})
+	}
+
+	// Each run warns: also a run through newCLI.
+	cred := testCredential(lc, "service", "service:coding-eval", time.Now().Add(13*24*time.Hour))
+	if err := saveProfile(profile{Server: magiURL, Credential: cred, LinkchainURL: linkchainURL}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		stderr := captureStderr(t, func() {
+			if _, err := newCLI(loadProfile(), "pages"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if strings.Count(stderr, "\n") != 1 || !strings.Contains(stderr, "the service credential of service:coding-eval expires on ") {
+			t.Fatalf("stderr of a run:\n%s", stderr)
+		}
 	}
 }

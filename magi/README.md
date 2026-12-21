@@ -1928,6 +1928,12 @@ Thus the sign-in lasts while you use the CLI, for 30 days at most. When
 linkchain cannot be reached, the old credential and the old token stay in
 use. When linkchain refuses the credential, the command stops. Then run
 `magi login` again.
+The profile can also hold a service credential that an admin minted
+(`mint` of linkchain, a subject `service:...`). linkchain does not renew a
+service credential. Thus the CLI does not renew it. It only exchanges the
+credential for a token when the token is due. When the service credential
+expires in less than 14 days, each run writes a warning on stderr. Then an
+admin must mint a new credential.
 `MAGI_TOKEN_FILE` selects a token file, as before: then the CLI makes no
 exchange.
 

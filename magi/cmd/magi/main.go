@@ -158,7 +158,9 @@ MAGI_TOKEN_FILE selects a token file instead of the login profile.
 With the linkchain sign-in, the profile keeps the credential of linkchain,
 and each run exchanges it for a token when the token is at 2/3 of its life.
 A run also renews the credential when its last renewal is more than 10
-minutes ago, so the sign-in lasts while you use it (30 days at most).`
+minutes ago, so the sign-in lasts while you use it (30 days at most).
+A profile can also hold a service credential that an admin minted; the CLI
+does not renew it.`
 
 type profile struct {
 	Server  string `json:"server"`
@@ -168,7 +170,9 @@ type profile struct {
 	// linkchain that lives as long as the session), the linkchain that
 	// gave it, and the time to get a new Token by exchange (2/3 of its
 	// life). CredentialRenewedMs is the time of the last renewal of the
-	// credential: a renewal moves the end of the session.
+	// credential: a renewal moves the end of the session. A service
+	// credential (a subject "service:...") that an admin minted does not
+	// renew.
 	Credential          string `json:"credential,omitempty"`
 	LinkchainURL        string `json:"linkchain_url,omitempty"`
 	TokenDueMs          int64  `json:"token_due_ms,omitempty"`
@@ -242,12 +246,21 @@ const credentialType = "urn:linkchain:token-type:credential"
 // the profile when the token is at 2/3 of its life, and keeps it in the
 // profile. When the last renewal of the credential is more than 10 minutes
 // ago, it first renews the credential (an exchange for the audience
-// linkchain). When linkchain cannot be reached, the old credential and the
-// old token stay in use.
+// linkchain). It never renews a service credential, and warns when the
+// service credential expires in less than 14 days. When linkchain cannot be
+// reached, the old credential and the old token stay in use.
 func (c *cli) freshToken(now time.Time) error {
+	// linkchain refuses the renewal of a service credential: an admin mints
+	// a new one. The credential has no claim of its class. Mint gives the
+	// class service to each subject "service:...", so the subject tells it.
+	sub, exp := credentialClaims(c.p.Credential)
+	service := strings.HasPrefix(sub, "service:")
+	if service && exp.Sub(now) < 14*24*time.Hour {
+		fmt.Fprintf(os.Stderr, "magi: the service credential of %s expires on %s; an admin must mint a new one\n", sub, exp.Format(time.DateOnly))
+	}
 	// The session of linkchain ends after 24 hours with no renewal. The web
 	// client renews at the same interval.
-	renew := now.Sub(time.UnixMilli(c.p.CredentialRenewedMs)) > 10*time.Minute
+	renew := !service && now.Sub(time.UnixMilli(c.p.CredentialRenewedMs)) > 10*time.Minute
 	if !renew && c.p.Token != "" && now.UnixMilli() < c.p.TokenDueMs {
 		return nil
 	}
@@ -290,6 +303,28 @@ func (c *cli) freshToken(now time.Time) error {
 	saved.Token, saved.TokenDueMs = c.p.Token, c.p.TokenDueMs
 	saved.Credential, saved.CredentialRenewedMs = c.p.Credential, c.p.CredentialRenewedMs
 	return saveProfile(saved)
+}
+
+// credentialClaims gives the subject and the expiry of a credential. It
+// does not check the signature: linkchain checks it at each exchange. A
+// credential that is not a JWS gives no subject.
+func credentialClaims(credential string) (sub string, exp time.Time) {
+	parts := strings.Split(credential, ".")
+	if len(parts) != 3 {
+		return "", time.Time{}
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", time.Time{}
+	}
+	var c struct {
+		Sub string `json:"sub"`
+		Exp int64  `json:"exp"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return "", time.Time{}
+	}
+	return c.Sub, time.Unix(c.Exp, 0)
 }
 
 // saveProfile writes p to the profile file. It holds the token and the
