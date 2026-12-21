@@ -504,6 +504,13 @@ export interface Device {
  * turns the spoken turns that it sent, dropped the turns that the voice
  * print rejected. Magi keeps the reports for 14 days and computes the
  * battery use from them (list_devices of a persona).
+ * The state of hands-free talk (a report of a phone): mic_wanted is the
+ * choice of the person (on by default), mic_on is true while the
+ * microphone listens, mic_problem tells why the microphone is off though
+ * the person wants it on (at most 200 characters; "" when there is no
+ * problem), models is "ok", "absent" (the build has no voice models),
+ * or "failed" (the models did not load on the device), and wake_names
+ * is the count of names that the spotter of the device has.
  */
 export interface DeviceHealth {
   battery?: number;
@@ -520,6 +527,11 @@ export interface DeviceHealth {
   dnd?: string;
   dndAccess?: boolean;
   notify?: boolean;
+  micWanted?: boolean;
+  micOn?: boolean;
+  micProblem?: string;
+  models?: string;
+  wakeNames?: number;
 }
 
 /**

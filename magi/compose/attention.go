@@ -54,7 +54,8 @@ func device(d conversationapi.Device) magiapi.Device {
 	if h := d.Health; h != nil {
 		out.Health = &magiapi.DeviceHealth{Battery: h.Battery, Charging: h.Charging, WindowS: h.WindowS, ListenS: h.ListenS,
 			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped,
-			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
+			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify,
+			MicWanted: h.MicWanted, MicOn: h.MicOn, MicProblem: h.MicProblem, Models: h.Models, WakeNames: h.WakeNames}
 	}
 	return out
 }
@@ -107,7 +108,8 @@ func (m *Service) PutDevice(ctx context.Context, req magiapi.PutDeviceRequest) (
 		// the reports, and code reads them (devicehealth.go).
 		in.Health = &conversationapi.DeviceHealth{Battery: h.Battery, Charging: h.Charging, WindowS: h.WindowS, ListenS: h.ListenS,
 			SoundS: h.SoundS, Wakes: h.Wakes, Turns: h.Turns, Dropped: h.Dropped,
-			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify}
+			AlarmVolume: h.AlarmVolume, AlarmMax: h.AlarmMax, Ringer: h.Ringer, Dnd: h.Dnd, DndAccess: h.DndAccess, Notify: h.Notify,
+			MicWanted: h.MicWanted, MicOn: h.MicOn, MicProblem: h.MicProblem, Models: h.Models, WakeNames: h.WakeNames}
 	}
 	// A report with no sound fields does not change the state. Copy the
 	// sound fields of the report before into such a report. The

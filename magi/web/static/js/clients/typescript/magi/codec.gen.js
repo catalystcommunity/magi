@@ -1555,6 +1555,10 @@ export function toDeviceHealthCborValue(v) {
         csilMap.set("turns", v.turns);
     if (v.wakes !== undefined)
         csilMap.set("wakes", v.wakes);
+    if (v.micOn !== undefined)
+        csilMap.set("mic_on", v.micOn);
+    if (v.models !== undefined)
+        csilMap.set("models", v.models);
     if (v.notify !== undefined)
         csilMap.set("notify", v.notify);
     if (v.ringer !== undefined)
@@ -1575,6 +1579,12 @@ export function toDeviceHealthCborValue(v) {
         csilMap.set("alarm_max", v.alarmMax);
     if (v.dndAccess !== undefined)
         csilMap.set("dnd_access", v.dndAccess);
+    if (v.micWanted !== undefined)
+        csilMap.set("mic_wanted", v.micWanted);
+    if (v.wakeNames !== undefined)
+        csilMap.set("wake_names", v.wakeNames);
+    if (v.micProblem !== undefined)
+        csilMap.set("mic_problem", v.micProblem);
     if (v.alarmVolume !== undefined)
         csilMap.set("alarm_volume", v.alarmVolume);
     return csilMap;
@@ -1595,6 +1605,11 @@ export function fromDeviceHealthCborValue(value) {
         dnd: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "dnd")),
         dndAccess: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "dnd_access")),
         notify: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "notify")),
+        micWanted: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "mic_wanted")),
+        micOn: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "mic_on")),
+        micProblem: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "mic_problem")),
+        models: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "models")),
+        wakeNames: ((csilV) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "wake_names")),
     };
 }
 export function toDeviceHealthCbor(v) {

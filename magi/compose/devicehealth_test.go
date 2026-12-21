@@ -202,7 +202,8 @@ func TestDescribeDeviceHealth(t *testing.T) {
 	fc := &healthConversation{reports: map[string][]conversationapi.DeviceReport{"phone-1": day, "tablet-1": short, "old-1": old}}
 	fc.devices = []conversationapi.Device{
 		{Id: "phone-1", Kind: "phone", Name: "Pixel", HandsFree: true, SeenMs: uint64(now.UnixMilli()), Health: &day[len(day)-1].Health},
-		{Id: "tablet-1", Kind: "phone", Name: "Tablet", SeenMs: uint64(now.UnixMilli()), Health: &conversationapi.DeviceHealth{Battery: ptr(uint64(77)), Charging: ptr(true)}},
+		{Id: "tablet-1", Kind: "phone", Name: "Tablet", SeenMs: uint64(now.UnixMilli()), Health: &conversationapi.DeviceHealth{Battery: ptr(uint64(77)), Charging: ptr(true),
+			MicWanted: ptr(true), MicOn: ptr(false), MicProblem: ptr("Open Magi."), Models: ptr("ok"), WakeNames: ptr(uint64(3))}},
 		{Id: "old-1", Kind: "phone", Name: "Old phone", SeenMs: uint64(now.Add(-70 * time.Hour).UnixMilli()), Health: &old[len(old)-1].Health},
 		{Id: "web-1", Kind: "browser", Name: "Firefox", SeenMs: uint64(now.UnixMilli())},
 	}
@@ -216,6 +217,7 @@ func TestDescribeDeviceHealth(t *testing.T) {
 		"computed from 361 reports): with the microphone on: 2.0 percent for each hour (from 3.0 hours of reports); with the microphone off: 1.0 percent for each hour (from 3.0 hours of reports)",
 		"the microphone was on for 181 minutes, and the device heard sound for 18 minutes of that; 3 wake names, 6 turns sent, 2 turns dropped",
 		"  battery 77 percent, charging\n",
+		"  battery 77 percent, charging\n  hands-free talk now: the person wants it on, the microphone is off, why: \"Open Magi.\", the voice models work, 3 wake names\n",
 		"with the microphone on: not enough data (0 minutes of reports; 120 minutes are necessary); with the microphone off: not enough data (30 minutes of reports; 120 minutes are necessary)",
 		"- web-1: Firefox (browser)",
 	} {
@@ -273,6 +275,77 @@ func TestPutDeviceHealth(t *testing.T) {
 	// A hello with no report sends none.
 	if _, err := client.PutDevice(as("user:kim@example.local"), magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel"}); err != nil || fc.put.Health != nil {
 		t.Fatalf("put with no health sent %+v, %v", fc.put.Health, err)
+	}
+}
+
+// put-device of Magi gives the state of hands-free talk to the
+// conversation service, and list-devices gives it back.
+func TestPutDeviceMicState(t *testing.T) {
+	fc := newHealthConversation()
+	_, client, as := adminEnv(t, Config{}, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"ConversationService": conversationapi.ConversationServiceOps(fc),
+	})
+	kim := as("user:kim@example.local")
+	problem := "Magi has no permission for the microphone."
+	d, err := client.PutDevice(kim, magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(64)), MicWanted: ptr(true), MicOn: ptr(false), MicProblem: ptr(problem),
+			Models: ptr("ok"), WakeNames: ptr(uint64(4))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := fc.put.Health
+	if h == nil || h.MicWanted == nil || !*h.MicWanted || h.MicOn == nil || *h.MicOn || deref(h.MicProblem) != problem ||
+		deref(h.Models) != "ok" || deref(h.WakeNames) != 4 {
+		t.Fatalf("the conversation service got %+v", h)
+	}
+	if h := d.Health; h == nil || h.MicWanted == nil || !*h.MicWanted || h.MicOn == nil || *h.MicOn || deref(h.MicProblem) != problem ||
+		deref(h.Models) != "ok" || deref(h.WakeNames) != 4 {
+		t.Fatalf("put-device returned %+v", d.Health)
+	}
+	l, err := client.ListDevices(kim, magiapi.ListDevicesRequest{})
+	if err != nil || len(l.Devices) != 1 {
+		t.Fatalf("list-devices = %+v, %v", l, err)
+	}
+	if h := l.Devices[0].Health; h == nil || h.MicWanted == nil || !*h.MicWanted || h.MicOn == nil || *h.MicOn ||
+		deref(h.MicProblem) != problem || deref(h.Models) != "ok" || deref(h.WakeNames) != 4 {
+		t.Fatalf("list-devices returned %+v", h)
+	}
+	// Zero values are values: off, no problem, and no wake name.
+	if _, err := client.PutDevice(kim, magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{MicWanted: ptr(false), MicOn: ptr(false), MicProblem: ptr(""), Models: ptr("absent"), WakeNames: ptr(uint64(0))}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := fc.put.Health; h == nil || h.MicWanted == nil || *h.MicWanted || h.MicOn == nil || *h.MicOn || h.MicProblem == nil || *h.MicProblem != "" ||
+		deref(h.Models) != "absent" || h.WakeNames == nil || *h.WakeNames != 0 {
+		t.Fatalf("the conversation service got %+v", h)
+	}
+	// A report of an older build has none of the fields.
+	if _, err := client.PutDevice(kim, magiapi.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel",
+		Health: &magiapi.DeviceHealth{Battery: ptr(uint64(63))}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := fc.put.Health; h == nil || h.MicWanted != nil || h.MicOn != nil || h.MicProblem != nil || h.Models != nil || h.WakeNames != nil {
+		t.Fatalf("a report with no microphone fields became %+v", h)
+	}
+}
+
+func TestMicState(t *testing.T) {
+	for _, c := range []struct {
+		h    *conversationapi.DeviceHealth
+		want string
+	}{
+		{nil, ""},
+		{&conversationapi.DeviceHealth{Battery: ptr(uint64(50))}, ""},
+		{&conversationapi.DeviceHealth{MicWanted: ptr(true), MicOn: ptr(false), MicProblem: ptr("Magi has no permission for the microphone."), Models: ptr("failed"), WakeNames: ptr(uint64(0))},
+			`the person wants it on, the microphone is off, why: "Magi has no permission for the microphone.", the voice models did not load, 0 wake names`},
+		{&conversationapi.DeviceHealth{MicWanted: ptr(true), MicOn: ptr(true), MicProblem: ptr(""), Models: ptr("ok"), WakeNames: ptr(uint64(3))},
+			"the person wants it on, the microphone listens, the voice models work, 3 wake names"},
+		{&conversationapi.DeviceHealth{MicWanted: ptr(false), MicOn: ptr(false), Models: ptr("absent")},
+			"the person turned it off, the microphone is off, the build has no voice models"},
+	} {
+		if got := micState(c.h); got != c.want {
+			t.Errorf("micState(%+v) = %q, want %q", c.h, got, c.want)
+		}
 	}
 }
 

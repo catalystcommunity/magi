@@ -92,6 +92,9 @@ func (s *System) describeHealthOf(ctx context.Context, owner string, d conversat
 		}
 		b.WriteString("\n")
 	}
+	if line := micState(h); line != "" {
+		fmt.Fprintf(&b, "  hands-free talk now: %s\n", line)
+	}
 	res, err := s.Conversation.ListDeviceReports(s.AsService(ctx), conversationapi.ListDeviceReportsRequest{Device: d.Id, Person: ptr(owner),
 		SinceMs: ptr(uint64(now.Add(-healthWindow).UnixMilli()))})
 	if err != nil {
@@ -109,4 +112,44 @@ func (s *System) describeHealthOf(ctx context.Context, owner string, d conversat
 			int(u.listen.Minutes()), int(u.sound.Minutes()), u.wakes, u.turns, u.dropped)
 	}
 	return b.String()
+}
+
+// micState is the state of hands-free talk in the last report of a
+// device: the choice of the person, the microphone, why it is off, the
+// voice models, and the wake names. It is "" for a report with none of
+// these fields (a build before them, or a device with no microphone).
+func micState(h *conversationapi.DeviceHealth) string {
+	if h == nil {
+		return ""
+	}
+	var parts []string
+	if h.MicWanted != nil {
+		if *h.MicWanted {
+			parts = append(parts, "the person wants it on")
+		} else {
+			parts = append(parts, "the person turned it off")
+		}
+	}
+	if h.MicOn != nil {
+		if *h.MicOn {
+			parts = append(parts, "the microphone listens")
+		} else {
+			parts = append(parts, "the microphone is off")
+		}
+	}
+	if p := deref(h.MicProblem); p != "" {
+		parts = append(parts, fmt.Sprintf("why: %q", p))
+	}
+	switch deref(h.Models) {
+	case "ok":
+		parts = append(parts, "the voice models work")
+	case "absent":
+		parts = append(parts, "the build has no voice models")
+	case "failed":
+		parts = append(parts, "the voice models did not load")
+	}
+	if h.WakeNames != nil {
+		parts = append(parts, fmt.Sprintf("%d wake names", *h.WakeNames))
+	}
+	return strings.Join(parts, ", ")
 }

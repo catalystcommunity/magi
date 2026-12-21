@@ -366,9 +366,9 @@ was not sure about, Magi checks the audio again with the voice profile of
 the person. When that check fails, Magi keeps nothing of the turn, as for
 a turn with no name. Code decides this with a fixed limit.
 
-The Android app listens from its start when the option is on. The person
-does not touch the microphone button. The option off stops the
-microphone.
+The Android app listens from its start when the option is on.
+Hands-free talk is on by default, so the person does not touch the
+microphone button. The option off stops the microphone.
 
 ## 6. The voice of a persona
 
@@ -418,6 +418,11 @@ A device can report about itself with each `put-device` (`health`):
 | `dnd` | The interruption filter: `off`, `priority`, `none`, or `alarms` |
 | `dnd_access` | The app has permission to change the interruption filter |
 | `notify` | The app can show notifications |
+| `mic_wanted` | Hands-free talk is on in the settings of the app (the default, or the choice of the person) |
+| `mic_on` | The microphone listens now |
+| `mic_problem` | Why the microphone is off though hands-free talk is on (at most 200 characters; "" when there is no problem) |
+| `models` | The voice models: `ok`, `absent` (the build has none), or `failed` (they did not load) |
+| `wake_names` | The count of names that the spotter of the device has |
 
 - Magi sends one notice of urgency `high` when a phone reports that it
   cannot sound (the `notify` field is false, or the `dnd` field is
@@ -438,7 +443,11 @@ A device can report about itself with each `put-device` (`health`):
   not charge, and the battery did not go up. It gives a rate only from 2
   hours of such time or more.
 - The tool `list_devices` of a persona shows the battery, the two rates,
-  and the counters of hands-free talk. No model reads the reports.
+  the counters of hands-free talk, and the state of hands-free talk from
+  the last report (the microphone fields above). `magi devices` shows
+  that state too. No model reads the reports.
+- The conversation service cuts `mic_problem` to 200 characters. It
+  refuses a `models` value that is not in the list.
 - The reports stay in the installation. They do not go to a model
   provider outside it.
 

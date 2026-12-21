@@ -35,6 +35,9 @@ class Senses private constructor(context: Context) {
         keywordsFile = "$DIR/kws/keywords.txt", keywordsScore = BOOST, keywordsThreshold = THRESHOLD))
     private val unigram = Unigram.read(assets.open("$DIR/kws/bpe.model").use { it.readBytes() })
     @Volatile private var keywords = ""
+    /** The count of wake names that the spotter has, for the health report. */
+    @Volatile var wakeNames = 0
+        private set
     private val window = FloatArray(WINDOW)
     private var filled = 0
     private var speech = false
@@ -51,6 +54,7 @@ class Senses private constructor(context: Context) {
             if (k == null) bad.add(n) else lines.add("$k @${label(n)}")
         }
         keywords = lines.joinToString("/")
+        wakeNames = lines.size
         return bad
     }
 

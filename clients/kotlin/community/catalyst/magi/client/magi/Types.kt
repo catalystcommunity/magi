@@ -531,7 +531,16 @@ data class DeviceHealth(
     val dnd: String? = null,
     // wire key: dnd_access
     val dndAccess: Boolean? = null,
-    val notify: Boolean? = null
+    val notify: Boolean? = null,
+    // wire key: mic_wanted
+    val micWanted: Boolean? = null,
+    // wire key: mic_on
+    val micOn: Boolean? = null,
+    // wire key: mic_problem
+    val micProblem: String? = null,
+    val models: String? = null,
+    // wire key: wake_names
+    val wakeNames: ULong? = null
 )
 
 /** PutDeviceRequest record. */

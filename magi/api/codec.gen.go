@@ -4016,7 +4016,7 @@ func csilEncDeviceHealth(csilV DeviceHealth, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 14)
+	csilEntries := make(cborMap, 0, 19)
 	if csilV.Dnd != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("dnd"), cborText((*csilV.Dnd))})
 	}
@@ -4025,6 +4025,12 @@ func csilEncDeviceHealth(csilV DeviceHealth, csilDepth int) (cborValue, error) {
 	}
 	if csilV.Wakes != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("wakes"), cborUint((*csilV.Wakes))})
+	}
+	if csilV.MicOn != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("mic_on"), cborBool((*csilV.MicOn))})
+	}
+	if csilV.Models != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("models"), cborText((*csilV.Models))})
 	}
 	if csilV.Notify != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("notify"), cborBool((*csilV.Notify))})
@@ -4055,6 +4061,15 @@ func csilEncDeviceHealth(csilV DeviceHealth, csilDepth int) (cborValue, error) {
 	}
 	if csilV.DndAccess != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("dnd_access"), cborBool((*csilV.DndAccess))})
+	}
+	if csilV.MicWanted != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("mic_wanted"), cborBool((*csilV.MicWanted))})
+	}
+	if csilV.WakeNames != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("wake_names"), cborUint((*csilV.WakeNames))})
+	}
+	if csilV.MicProblem != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("mic_problem"), cborText((*csilV.MicProblem))})
 	}
 	if csilV.AlarmVolume != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("alarm_volume"), cborUint((*csilV.AlarmVolume))})
@@ -4162,6 +4177,41 @@ func csilDecDeviceHealth(csilRoot cborValue) (DeviceHealth, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Notify = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "mic_wanted"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MicWanted = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "mic_on"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MicOn = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "mic_problem"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.MicProblem = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "models"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Models = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "wake_names"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.WakeNames = &csilVal
 	}
 	return csilOut, nil
 }

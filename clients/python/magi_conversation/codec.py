@@ -896,6 +896,12 @@ def _encode_device_health_value(v: "DeviceHealth") -> Dict[Any, Any]:
     csil_x = v.wakes
     if csil_x is not None:
         csil_m["wakes"] = csil_x
+    csil_x = v.mic_on
+    if csil_x is not None:
+        csil_m["mic_on"] = csil_x
+    csil_x = v.models
+    if csil_x is not None:
+        csil_m["models"] = csil_x
     csil_x = v.notify
     if csil_x is not None:
         csil_m["notify"] = csil_x
@@ -926,6 +932,15 @@ def _encode_device_health_value(v: "DeviceHealth") -> Dict[Any, Any]:
     csil_x = v.dnd_access
     if csil_x is not None:
         csil_m["dnd_access"] = csil_x
+    csil_x = v.mic_wanted
+    if csil_x is not None:
+        csil_m["mic_wanted"] = csil_x
+    csil_x = v.wake_names
+    if csil_x is not None:
+        csil_m["wake_names"] = csil_x
+    csil_x = v.mic_problem
+    if csil_x is not None:
+        csil_m["mic_problem"] = csil_x
     csil_x = v.alarm_volume
     if csil_x is not None:
         csil_m["alarm_volume"] = csil_x
@@ -948,6 +963,11 @@ def _decode_device_health_value(tree: Any) -> "DeviceHealth":
         dnd=(None if tree.get("dnd") is None else _csil_expect_text(tree["dnd"])),
         dnd_access=(None if tree.get("dnd_access") is None else _csil_expect_bool(tree["dnd_access"])),
         notify=(None if tree.get("notify") is None else _csil_expect_bool(tree["notify"])),
+        mic_wanted=(None if tree.get("mic_wanted") is None else _csil_expect_bool(tree["mic_wanted"])),
+        mic_on=(None if tree.get("mic_on") is None else _csil_expect_bool(tree["mic_on"])),
+        mic_problem=(None if tree.get("mic_problem") is None else _csil_expect_text(tree["mic_problem"])),
+        models=(None if tree.get("models") is None else _csil_expect_text(tree["models"])),
+        wake_names=(None if tree.get("wake_names") is None else _csil_expect_uint(tree["wake_names"])),
     )
 
 

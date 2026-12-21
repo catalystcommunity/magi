@@ -108,7 +108,7 @@ object Talk {
             try {
                 block()
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { stop(remember = false); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { stop(remember = false, why = "the sign in ended"); view?.signedOut() }
                 else Log.w(TAG, "call: $e")
             }
         }
@@ -133,21 +133,27 @@ object Talk {
     /** The build has the models, and they did not load on this phone. */
     val modelsFailed: Boolean get() = Senses.failed
 
+    /** The count of names that the spotter has now (0 before the models load). Any thread. */
+    val wakeNames: Int get() = senses?.wakeNames ?: 0
+
     /** The counters of the microphone for the health report (any thread). */
     val counters: Ear.Counters? get() = ear?.counters
 
     /**
      * Turns the microphone on. remember: the person did it, so the app turns
-     * it on again at its next start. It returns the failure, or null.
+     * it on again at its next start. why goes to the log (adb logcat -s
+     * MagiTalk MagiEar). It returns the failure, or null.
      */
-    fun start(remember: Boolean = true): String? {
+    fun start(remember: Boolean = true, why: String = "the person turned it on"): String? {
         if (remember) settings.micOn = true
         if (on) return null
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micProblem = "Magi has no permission for the microphone."
+            Log.w(TAG, "microphone not started ($why): no RECORD_AUDIO permission")
             changed()
             return micProblem
         }
+        Log.i(TAG, "microphone on: $why")
         loadSenses()
         // The service gets the microphone type first: Android gives the
         // microphone to a background app only through such a service.
@@ -160,8 +166,9 @@ object Talk {
         return null
     }
 
-    fun stop(remember: Boolean = true) {
+    fun stop(remember: Boolean = true, why: String = "the person turned it off") {
         if (remember) settings.micOn = false
+        if (remember || on) Log.i(TAG, "microphone off: $why")
         micProblem = ""
         val e = ear ?: return
         if (e.on) {
@@ -174,26 +181,34 @@ object Talk {
     }
 
     /**
-     * Turns the microphone on when the person left it on: at the start of
-     * the app, and after the phone starts. Android can refuse the
-     * microphone to an app that is not on the screen; then the next open of
-     * the app turns it on.
+     * Turns the microphone on when hands-free talk is on (the default, or the
+     * choice of the person): at the start of the app, and after the phone
+     * starts. Android can refuse the microphone to an app that is not on the
+     * screen; then the next open of the app turns it on. why goes to the log.
      */
-    fun resume() {
-        if (settings.micOn && !on && settings.signedIn) start(remember = false)
+    fun resume(why: String) {
+        if (settings.micOn && !on && settings.signedIn) start(remember = false, why = why)
     }
 
-    /** The service could not get the microphone type (Attention.kt). Any thread. */
-    fun micRefused() {
+    /**
+     * The service lost the microphone (Attention.kt): Android refused the
+     * microphone type, or the service did not start. reason goes to the log.
+     * Any thread.
+     */
+    fun micRefused(reason: String) {
+        Log.w(TAG, "Android refused the microphone: $reason")
         main.post {
-            ear?.takeIf { it.on }?.stop()
+            ear?.takeIf { it.on }?.let { Log.i(TAG, "microphone off: Android refused it"); it.stop() }
             micProblem = "Android gives the microphone only to an open app. Open Magi, or make Magi the assistant app of the phone."
             changed()
         }
     }
 
     /** Stops the microphone for a moment (the voice setup records by itself). */
-    fun pause() { ear?.takeIf { it.on }?.stop(); changed() }
+    fun pause() {
+        ear?.takeIf { it.on }?.let { Log.i(TAG, "microphone paused: the voice setup records"); it.stop() }
+        changed()
+    }
 
     private fun loadSenses() {
         if (sensesAsked) return
@@ -286,7 +301,7 @@ object Talk {
      */
     fun gesture(): String? {
         val was = on
-        start(remember = false)?.let { return it }
+        start(remember = false, why = "the assistant gesture")?.let { return it }
         if (!was && !settings.micOn) gestureMic = true
         openConversation()
         Ack.play(false)
@@ -301,7 +316,7 @@ object Talk {
         if (tone && on) runCatching { ToneGenerator(if (inCall) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_NACK, 200) }
         if (gestureMic) {
             gestureMic = false
-            if (!settings.micOn) main.post { stop(remember = false) }
+            if (!settings.micOn) main.post { stop(remember = false, why = "the conversation of the assistant gesture ended") }
         }
         changed()
     }
@@ -353,7 +368,7 @@ object Talk {
                     view?.tookTurn(p)
                 }
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { status(""); stop(remember = false); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { status(""); stop(remember = false, why = "the sign in ended"); view?.signedOut() }
                 else main.post { status(e.message ?: e.toString()) }
             }
         }
@@ -551,6 +566,7 @@ object Talk {
             if (++learnedSince >= 4) { learnedSince = 0; background { sendProfile() } }
         }
         override fun stopped(why: String) {
+            Log.w(TAG, "microphone off by itself: $why")
             main.post { micProblem = why; endConversation(tone = false); Attention.start(app, mic = false); changed() }
         }
     }

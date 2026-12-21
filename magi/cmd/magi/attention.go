@@ -55,6 +55,9 @@ func (c *cli) attention(cmd string, args []string) (bool, error) {
 			if line := soundLine(d.Health); line != "" {
 				fmt.Printf("    sound: %s\n", line)
 			}
+			if line := micLine(d.Health); line != "" {
+				fmt.Printf("    microphone: %s\n", line)
+			}
 		}
 		return true, nil
 	case "notices":
@@ -209,6 +212,41 @@ func soundLine(h *magiapi.DeviceHealth) string {
 	}
 	if len(parts) == 0 {
 		return ""
+	}
+	return strings.Join(parts, ", ")
+}
+
+// micLine builds the line of hands-free talk for a device health report:
+// the choice of the person, the microphone, why it is off, the voice
+// models, and the wake names. It returns "" when the health has none of
+// them.
+func micLine(h *magiapi.DeviceHealth) string {
+	if h == nil {
+		return ""
+	}
+	var parts []string
+	if h.MicWanted != nil {
+		if *h.MicWanted {
+			parts = append(parts, "wanted on")
+		} else {
+			parts = append(parts, "turned off")
+		}
+	}
+	if h.MicOn != nil {
+		if *h.MicOn {
+			parts = append(parts, "listening")
+		} else {
+			parts = append(parts, "off")
+		}
+	}
+	if p := deref(h.MicProblem); p != "" {
+		parts = append(parts, fmt.Sprintf("why: %q", p))
+	}
+	if h.Models != nil {
+		parts = append(parts, "models "+*h.Models)
+	}
+	if h.WakeNames != nil {
+		parts = append(parts, fmt.Sprintf("%d wake names", *h.WakeNames))
 	}
 	return strings.Join(parts, ", ")
 }

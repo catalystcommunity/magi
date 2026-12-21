@@ -20,7 +20,9 @@ var (
 	deviceCan   = []string{"speak", "notify", "show"}
 	urgencies   = []string{"low", "normal", "high", "page"}
 	deliveryHow = []string{"spoken", "shown", "notified"}
-	deviceIDRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	// deviceModels: the voice models of a device (health.models).
+	deviceModels = []string{"ok", "absent", "failed"}
+	deviceIDRE   = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
 const (
@@ -29,7 +31,9 @@ const (
 	// and the reason that its update did not install (cut to this size).
 	maxAppVersion  = 80
 	maxUpdateError = 500
-	maxTitle       = 120
+	// maxMicProblem: why the microphone of a device is off (health.mic_problem, cut to this size).
+	maxMicProblem = 200
+	maxTitle      = 120
 	// maxReports is the most reports of a device in one answer.
 	maxReports = 5000
 	// noticeWindow is how long a notice that nobody acknowledged goes to
@@ -82,14 +86,21 @@ func (s *Service) PutDevice(ctx context.Context, req api.PutDeviceRequest) (api.
 	if err := validHealth(req.Health); err != nil {
 		return api.Device{}, err
 	}
+	if h := req.Health; h != nil && h.MicProblem != nil && utf8.RuneCountInString(*h.MicProblem) > maxMicProblem {
+		// A copy: the request of the caller stays as it was.
+		c := *h
+		c.MicProblem = ptr(string([]rune(*h.MicProblem)[:maxMicProblem]))
+		req.Health = &c
+	}
 	now := s.nowMs()
 	return s.DB.PutDevice(ctx, api.Device{Person: who, Id: req.Id, Kind: req.Kind, Name: req.Name, Can: req.Can,
 		Active: deref(req.Active), HandsFree: deref(req.HandsFree), SeenMs: now,
 		AppVersion: req.AppVersion, AppBuild: req.AppBuild, UpdateError: req.UpdateError, Health: req.Health})
 }
 
-// validHealth checks the report of a device: a battery in percent, and
-// counters that fit in the window of the report.
+// validHealth checks the report of a device: a battery in percent,
+// counters that fit in the window of the report, and a known state of the
+// voice models.
 func validHealth(h *api.DeviceHealth) error {
 	if h == nil {
 		return nil
@@ -105,6 +116,8 @@ func validHealth(h *api.DeviceHealth) error {
 		return rpc.Invalid("health.listen_s and health.sound_s are at most %d (one day)", day)
 	case deref(h.Wakes) > day || deref(h.Turns) > day || deref(h.Dropped) > day:
 		return rpc.Invalid("health.wakes, health.turns, and health.dropped are at most %d", day)
+	case h.Models != nil && !slices.Contains(deviceModels, *h.Models):
+		return rpc.Invalid("health.models must be one of %v", deviceModels)
 	}
 	return nil
 }
