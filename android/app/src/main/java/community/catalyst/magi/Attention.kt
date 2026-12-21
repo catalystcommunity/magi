@@ -59,10 +59,11 @@ object Attention {
     }
 
     /**
-     * The health of the phone for Magi: the battery, and what the
-     * microphone did since the report before. With it Magi finds a build
-     * that uses too much battery. At most one report in 5 minutes has the
-     * counters; the calls between have none.
+     * The health of the phone for Magi: the battery, what the microphone
+     * did since the report before, and why the microphone is off. With it
+     * Magi finds a build that uses too much battery, and a phone that does
+     * not listen. At most one report in 5 minutes has the counters; the
+     * calls between have none.
      */
     @Synchronized private fun health(context: Context): DeviceHealth? {
         val now = System.currentTimeMillis()
@@ -70,27 +71,21 @@ object Attention {
         val window = if (lastHealth == 0L) 0L else (now - lastHealth) / 1000
         lastHealth = now
         val b = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = b?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = b?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
-        val status = b?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val c = Talk.counters
         val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
         val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        return DeviceHealth(
-            battery = if (level >= 0 && scale > 0) (level * 100 / scale).toULong() else null,
-            charging = if (status < 0) null else status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL,
-            windowS = window.toULong(),
-            listenS = c?.listenMs?.getAndSet(0)?.let { (it / 1000).toULong() },
-            soundS = c?.soundMs?.getAndSet(0)?.let { (it / 1000).toULong() },
-            wakes = c?.wakes?.getAndSet(0)?.toULong(),
-            turns = c?.turns?.getAndSet(0)?.toULong(),
-            dropped = c?.dropped?.getAndSet(0)?.toULong(),
-            alarmVolume = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM).toULong(),
-            alarmMax = am.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM).toULong(),
-            ringer = SoundState.ringer(am.ringerMode),
-            dnd = SoundState.dnd(nm.currentInterruptionFilter),
+        val phone = Health.Phone(
+            level = b?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1,
+            scale = b?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1,
+            status = b?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1,
+            alarmVolume = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM),
+            alarmMax = am.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM),
+            ringerMode = am.ringerMode,
+            filter = nm.currentInterruptionFilter,
             dndAccess = nm.isNotificationPolicyAccessGranted,
             notify = nm.areNotificationsEnabled())
+        val mic = Health.MicState(wanted = Settings(context).micOn, on = Talk.on, problem = Talk.micProblem,
+            models = Health.models(Senses.present(context), Senses.failed), wakeNames = Talk.wakeNames)
+        return Health.report(window, phone, Talk.counters, mic)
     }
 
     const val EXTRA_MIC = "community.catalyst.magi.MIC"
@@ -104,7 +99,7 @@ object Attention {
      * assistant app of the phone; for another app in the background the
      * service tells Talk that it has no microphone (Talk.micRefused).
      * resume: the phone or the app started; Talk turns the microphone on
-     * when the person left it on.
+     * unless the person turned hands-free talk off.
      */
     fun start(context: Context, mic: Boolean = Talk.on, resume: Boolean = false) {
         val i = Intent(context, NoticeService::class.java).putExtra(EXTRA_MIC, mic).putExtra(EXTRA_RESUME, resume)
@@ -200,6 +195,55 @@ object Attention {
 }
 
 /**
+ * The health report of the phone (put-device, health), from values that
+ * Attention.health reads from Android. It has no call to Android, so a unit
+ * test builds it.
+ */
+internal object Health {
+    /** Magi keeps at most this much of mic_problem. */
+    const val MAX_MIC_PROBLEM = 200
+
+    /** The battery and the sound state, as Android gives them (-1: not known). */
+    data class Phone(val level: Int, val scale: Int, val status: Int, val alarmVolume: Int, val alarmMax: Int,
+                     val ringerMode: Int, val filter: Int, val dndAccess: Boolean, val notify: Boolean)
+
+    /**
+     * Hands-free talk: the setting (wanted), the microphone (on), why it is
+     * off (problem, or ""), the voice models, and the count of wake names.
+     */
+    data class MicState(val wanted: Boolean, val on: Boolean, val problem: String, val models: String, val wakeNames: Int)
+
+    /** "ok", "absent" (the build has no voice models), or "failed" (they did not load on this phone). */
+    fun models(present: Boolean, failed: Boolean): String = when {
+        !present -> "absent"
+        failed -> "failed"
+        else -> "ok"
+    }
+
+    /** The report. It takes the counters of the microphone and sets them to 0. */
+    fun report(windowS: Long, phone: Phone, c: Ear.Counters?, mic: MicState): DeviceHealth = DeviceHealth(
+        battery = if (phone.level >= 0 && phone.scale > 0) (phone.level * 100 / phone.scale).toULong() else null,
+        charging = if (phone.status < 0) null else phone.status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || phone.status == android.os.BatteryManager.BATTERY_STATUS_FULL,
+        windowS = windowS.toULong(),
+        listenS = c?.listenMs?.getAndSet(0)?.let { (it / 1000).toULong() },
+        soundS = c?.soundMs?.getAndSet(0)?.let { (it / 1000).toULong() },
+        wakes = c?.wakes?.getAndSet(0)?.toULong(),
+        turns = c?.turns?.getAndSet(0)?.toULong(),
+        dropped = c?.dropped?.getAndSet(0)?.toULong(),
+        alarmVolume = phone.alarmVolume.toULong(),
+        alarmMax = phone.alarmMax.toULong(),
+        ringer = SoundState.ringer(phone.ringerMode),
+        dnd = SoundState.dnd(phone.filter),
+        dndAccess = phone.dndAccess,
+        notify = phone.notify,
+        micWanted = mic.wanted,
+        micOn = mic.on,
+        micProblem = mic.problem.take(MAX_MIC_PROBLEM),
+        models = mic.models,
+        wakeNames = mic.wakeNames.coerceAtLeast(0).toULong())
+}
+
+/**
  * Waits for notices (a long poll that connects out to Magi) for as long as
  * the person is signed in. A foreground service of type remoteMessaging,
  * with a quiet notification, so that Android lets it run.
@@ -239,6 +283,7 @@ class NoticeService : Service() {
         var type = 0
         if (Build.VERSION.SDK_INT >= 34) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
         var refused = false
+        var refusal = ""
         if (mic && Build.VERSION.SDK_INT >= 30) {
             // Android refuses the microphone type to an app that is not on
             // the screen and is not the assistant app (a SecurityException).
@@ -247,6 +292,7 @@ class NoticeService : Service() {
             } catch (e: Exception) {
                 Log.w("MagiNotices", "no microphone for the service: $e")
                 refused = true
+                refusal = "startForeground with the microphone type: $e"
             }
         }
         if (!mic || refused || Build.VERSION.SDK_INT < 30) {
@@ -257,19 +303,21 @@ class NoticeService : Service() {
                 // Android did not permit a foreground service now (the app is
                 // in the background). The next open of the app starts it.
                 Log.w("MagiNotices", "no foreground service: $e")
+                if (mic) Talk.micRefused("startForeground: $e")
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
-        if (refused) Talk.micRefused()
+        if (refused) Talk.micRefused(refusal)
         if (!running) {
             running = true
             Thread({ loop() }, "magi-notices").start()
         }
         // Android started the service again after it stopped the app
-        // (intent is null), or the phone started: the microphone as the
-        // person left it.
-        if (intent == null || intent.getBooleanExtra(Attention.EXTRA_RESUME, false)) Talk.resume()
+        // (intent is null), or the phone started: hands-free talk is on
+        // unless the person turned it off.
+        if (intent == null || intent.getBooleanExtra(Attention.EXTRA_RESUME, false))
+            Talk.resume(if (intent == null) "Android started the service again" else "the phone started")
         return START_STICKY
     }
 

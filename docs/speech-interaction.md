@@ -425,6 +425,11 @@ from a television or a guest.
 
 The details are in `android/README.md` ("Voice"). In short:
 
+- Hands-free talk is on by default. The person does not turn it on. A tap
+  on the microphone button turns it off, and the app keeps that choice.
+  The health report of the phone tells why the microphone is off
+  (`mic_wanted`, `mic_on`, `mic_problem`, `models`, `wake_names` in
+  `docs/attention.md`, section 7.1).
 - The microphone belongs to the app process and works with the app in the
   background. While it waits for a name, a loud stretch goes to a speech
   detector (Silero) and to a keyword spotter (sherpa-onnx, the Zipformer

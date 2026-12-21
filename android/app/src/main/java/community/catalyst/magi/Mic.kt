@@ -65,6 +65,7 @@ abstract class Mic {
                 // A buffer of one second: a model that takes long loses no audio.
                 val rec = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2))
                 if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    Log.w("MagiMic", "AudioRecord did not initialize (source $source)")
                     rec.release()
                     null
                 } else {
@@ -74,6 +75,8 @@ abstract class Mic {
                     }
                     rec.startRecording()
                     if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        // Android silences or refuses the microphone of an app in the background.
+                        Log.w("MagiMic", "AudioRecord did not start recording (source $source, state ${rec.recordingState})")
                         rec.release()
                         null
                     } else Phone(rec)

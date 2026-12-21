@@ -139,6 +139,74 @@ func TestDevicesAndNotices(t *testing.T) {
 		must[api.Device](t)(a.RemoveDevice(ctx, api.RemoveDeviceRequest{Id: "tablet-002"}))
 	})
 
+	t.Run("the microphone state of a device", func(t *testing.T) {
+		problem := "Android gives the microphone only to an open app."
+		put := api.PutDeviceRequest{Id: "tablet-003", Kind: "phone", Name: "Tablet",
+			Health: &api.DeviceHealth{Battery: ptr(uint64(70)), MicWanted: ptr(true), MicOn: ptr(false),
+				MicProblem: ptr(problem), Models: ptr("failed"), WakeNames: ptr(uint64(3))}}
+		check := func(where string, h *api.DeviceHealth) {
+			t.Helper()
+			if h == nil || h.MicWanted == nil || !*h.MicWanted || h.MicOn == nil || *h.MicOn || deref(h.MicProblem) != problem ||
+				deref(h.Models) != "failed" || deref(h.WakeNames) != 3 {
+				t.Fatalf("%s returned %+v", where, h)
+			}
+		}
+		check("put", must[api.Device](t)(a.PutDevice(ctx, put)).Health)
+		var found bool
+		for _, dev := range must[api.ListDevicesResponse](t)(a.ListDevices(ctx, api.ListDevicesRequest{})).Devices {
+			if dev.Id == "tablet-003" {
+				found = true
+				check("list devices", dev.Health)
+			}
+		}
+		if !found {
+			t.Fatal("tablet-003 not in list devices")
+		}
+		reports := must[api.ListDeviceReportsResponse](t)(a.ListDeviceReports(ctx, api.ListDeviceReportsRequest{Device: "tablet-003"})).Reports
+		if len(reports) != 1 {
+			t.Fatalf("reports = %+v", reports)
+		}
+		check("reports", &reports[0].Health)
+
+		// A report of an older build has none of the fields. On is false,
+		// the problem is "", and no name is 0: they are values, not absent.
+		time.Sleep(5 * time.Millisecond)
+		must[api.Device](t)(a.PutDevice(ctx, api.PutDeviceRequest{Id: "tablet-003", Kind: "phone", Name: "Tablet", Health: &api.DeviceHealth{Battery: ptr(uint64(69))}}))
+		time.Sleep(5 * time.Millisecond)
+		must[api.Device](t)(a.PutDevice(ctx, api.PutDeviceRequest{Id: "tablet-003", Kind: "phone", Name: "Tablet",
+			Health: &api.DeviceHealth{MicWanted: ptr(false), MicOn: ptr(false), MicProblem: ptr(""), Models: ptr("ok"), WakeNames: ptr(uint64(0))}}))
+		reports = must[api.ListDeviceReportsResponse](t)(a.ListDeviceReports(ctx, api.ListDeviceReportsRequest{Device: "tablet-003"})).Reports
+		if len(reports) != 3 {
+			t.Fatalf("reports = %+v", reports)
+		}
+		if h := reports[1].Health; h.MicWanted != nil || h.MicOn != nil || h.MicProblem != nil || h.Models != nil || h.WakeNames != nil {
+			t.Fatalf("a report with no microphone fields = %+v", h)
+		}
+		if h := reports[2].Health; h.MicWanted == nil || *h.MicWanted || h.MicOn == nil || *h.MicOn || h.MicProblem == nil || *h.MicProblem != "" ||
+			deref(h.Models) != "ok" || h.WakeNames == nil || *h.WakeNames != 0 {
+			t.Fatalf("a report with zero values = %+v", h)
+		}
+
+		// The problem is cut to 200 characters (not bytes).
+		long := strings.Repeat("é", 300)
+		put.Health = &api.DeviceHealth{MicProblem: ptr(long)}
+		d := must[api.Device](t)(a.PutDevice(ctx, put))
+		if d.Health == nil || deref(d.Health.MicProblem) != strings.Repeat("é", 200) {
+			t.Fatalf("a long problem = %q", deref(d.Health.MicProblem))
+		}
+		if deref(put.Health.MicProblem) != long {
+			t.Fatal("put-device changed the request of the caller")
+		}
+		put.Health = &api.DeviceHealth{Models: ptr("loaded")}
+		_, err := a.PutDevice(ctx, put)
+		wantCode(t, err, http.StatusBadRequest)
+		if err == nil || !strings.Contains(err.Error(), "health.models must be one of") {
+			t.Fatalf("an unknown models state: %v", err)
+		}
+		// Remove the device: later subtests count devices.
+		must[api.Device](t)(a.RemoveDevice(ctx, api.RemoveDeviceRequest{Id: "tablet-003"}))
+	})
+
 	t.Run("the version of the client app", func(t *testing.T) {
 		put := api.PutDeviceRequest{Id: "phone-0001", Kind: "phone", Name: "Pixel", AppVersion: ptr("0.1.0-abc"), AppBuild: ptr(uint64(41)), UpdateError: ptr("no space")}
 		d := must[api.Device](t)(a.PutDevice(ctx, put))

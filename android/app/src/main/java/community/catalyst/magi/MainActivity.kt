@@ -115,6 +115,10 @@ class MainActivity : Activity() {
         const val RETURN_URL = "community.catalyst.magi:/signed-in"
         const val MIC_REQUEST = 1
         const val NOTIFY_REQUEST = 2
+        /** The one request after sign-in: the microphone for hands-free talk (on by default), and the notifications. */
+        const val LISTEN_REQUEST = 3
+        /** Why the app asks for the microphone, before Android asks. */
+        const val MIC_WHY = "Magi listens for the names of the personas (\u201cHey, Archimedes\u201d). Nothing leaves the phone before a name."
         /** The notices that the conversation shows before the person opens the list. */
         const val NOTICES_SHOWN = 2
         const val WORKING_MS = 3 * 60 * 1000L
@@ -195,8 +199,12 @@ class MainActivity : Activity() {
             runOnUiThread { showUpdateReady() }
         }
         if (settings.signedIn) {
-            // The microphone as the person left it.
-            Talk.resume()
+            // Hands-free talk, on unless the person turned it off. The start
+            // is here, with the activity on the screen: only then Android
+            // gives the notice service the microphone type
+            // (Attention.start(mic = true)), so the microphone also works
+            // later with the screen off.
+            Talk.resume("the app is on the screen")
             background(null) { Attention.hello(this, client()) }
             background(null) { val a = client().magi.getAttention(GetAttentionRequest()); runOnUiThread { attention = a } }
         }
@@ -229,6 +237,17 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(code, permissions, results)
         // The person permitted the microphone: turn it on now.
         if (code == MIC_REQUEST && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) toggleMic()
+        if (code == LISTEN_REQUEST) {
+            val i = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            if (i >= 0 && results.getOrNull(i) == PackageManager.PERMISSION_GRANTED) {
+                // onResume comes next and starts hands-free talk, with the activity on the screen.
+                android.util.Log.i("MagiTalk", "the person permitted the microphone")
+            } else if (i >= 0) {
+                // The app does not ask again at each start. The chat status tells why the microphone is off.
+                android.util.Log.w("MagiTalk", "the person refused the microphone")
+                talkView.talkChanged()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -738,10 +757,7 @@ class MainActivity : Activity() {
         }
         show(root)
         Attention.start(this)
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !settings.askedNotify) {
-            settings.askedNotify = true
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
-        }
+        askPermissions()
         val gen = readGen
         background(status) {
             loadPersonas()
@@ -919,9 +935,34 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Asks one time for each permission that the app needs, after sign-in:
+     * the notifications, and the microphone while hands-free talk is on (the
+     * default). Android shows one request at a time, so both go in one
+     * request. A short line tells first why the app wants the microphone.
+     */
+    private fun askPermissions() {
+        val ask = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !settings.askedNotify) {
+            settings.askedNotify = true
+            ask.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (!settings.askMicNow(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)) {
+            if (ask.isNotEmpty()) requestPermissions(ask.toTypedArray(), NOTIFY_REQUEST)
+            return
+        }
+        ask.add(0, Manifest.permission.RECORD_AUDIO)
+        android.util.Log.i("MagiTalk", "asks for the microphone: hands-free talk is on")
+        AlertDialog.Builder(this).setTitle("Hands-free talk").setMessage(MIC_WHY)
+            .setPositiveButton("Continue", null)
+            .setOnDismissListener { requestPermissions(ask.toTypedArray(), LISTEN_REQUEST) }
+            .show()
+    }
+
+    /**
      * Turns hands-free talk on or off. The app keeps the choice: it turns
      * the microphone on again when it starts, and it listens for the names
-     * of the personas with the app in the background.
+     * of the personas with the app in the background. Hands-free talk is on
+     * until the person turns it off here.
      */
     private fun toggleMic() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

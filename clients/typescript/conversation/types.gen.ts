@@ -207,6 +207,13 @@ export interface Device {
  * dnd is the interruption filter: "off", "priority", "none", or "alarms".
  * dnd_access is true when the app has permission to change the DND filter.
  * notify is true when the app can show notifications.
+ * The state of hands-free talk (a report of a phone): mic_wanted is the
+ * choice of the person (on by default), mic_on is true while the
+ * microphone listens, mic_problem tells why the microphone is off though
+ * the person wants it on (at most 200 characters; "" when there is no
+ * problem), models is "ok", "absent" (the build has no voice models),
+ * or "failed" (the models did not load on the device), and wake_names
+ * is the count of names that the spotter of the device has.
  */
 export interface DeviceHealth {
   battery?: number;
@@ -223,6 +230,11 @@ export interface DeviceHealth {
   dnd?: string;
   dndAccess?: boolean;
   notify?: boolean;
+  micWanted?: boolean;
+  micOn?: boolean;
+  micProblem?: string;
+  models?: string;
+  wakeNames?: number;
 }
 
 export interface DeviceReport {

@@ -119,11 +119,13 @@ class Ear(private val context: Context, private val cb: Callbacks) {
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
+        Log.i(TAG, "start")
         thread = Thread({ loop() }, "magi-ear").also { it.start() }
     }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
+        Log.i(TAG, "stop")
         thread?.join(700)
         thread = null
     }
@@ -132,7 +134,10 @@ class Ear(private val context: Context, private val cb: Callbacks) {
     private fun record(talk: Boolean): Mic? = try {
         call(talk)
         val source = if (talk) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
-        Mic.open(context, source, cancelEcho = talk)?.also { talking = talk }
+        val mic = Mic.open(context, source, cancelEcho = talk)
+        if (mic == null) Log.w(TAG, "AudioRecord did not start (${if (talk) "talking" else "waiting for a name"}); see MagiMic")
+        else talking = talk
+        mic
     } catch (e: Exception) {
         Log.w(TAG, "microphone: $e")
         null
@@ -253,7 +258,10 @@ class Ear(private val context: Context, private val cb: Callbacks) {
             runCatching { call(false) }
             talking = false
             cb.hearing(false)
-            if (why != null && running.compareAndSet(true, false)) cb.stopped(why)
+            if (why != null && running.compareAndSet(true, false)) {
+                Log.w(TAG, "stopped by itself: $why")
+                cb.stopped(why)
+            }
         }
     }
 

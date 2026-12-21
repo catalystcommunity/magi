@@ -531,6 +531,11 @@ class DeviceHealth:
     dnd: Optional[str] = None
     dnd_access: Optional[bool] = None
     notify: Optional[bool] = None
+    mic_wanted: Optional[bool] = None
+    mic_on: Optional[bool] = None
+    mic_problem: Optional[str] = None
+    models: Optional[str] = None
+    wake_names: Optional[int] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -562,12 +567,22 @@ class DeviceHealth:
             result['dnd_access'] = self.dnd_access
         if hasattr(self, 'notify') and self.notify is not None:
             result['notify'] = self.notify
+        if hasattr(self, 'mic_wanted') and self.mic_wanted is not None:
+            result['mic_wanted'] = self.mic_wanted
+        if hasattr(self, 'mic_on') and self.mic_on is not None:
+            result['mic_on'] = self.mic_on
+        if hasattr(self, 'mic_problem') and self.mic_problem is not None:
+            result['mic_problem'] = self.mic_problem
+        if hasattr(self, 'models') and self.models is not None:
+            result['models'] = self.models
+        if hasattr(self, 'wake_names') and self.wake_names is not None:
+            result['wake_names'] = self.wake_names
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'DeviceHealth':
         """Create instance from dictionary."""
-        return cls(battery=data.get('battery'), charging=data.get('charging'), window_s=data.get('window_s'), listen_s=data.get('listen_s'), sound_s=data.get('sound_s'), wakes=data.get('wakes'), turns=data.get('turns'), dropped=data.get('dropped'), alarm_volume=data.get('alarm_volume'), alarm_max=data.get('alarm_max'), ringer=data.get('ringer'), dnd=data.get('dnd'), dnd_access=data.get('dnd_access'), notify=data.get('notify'))
+        return cls(battery=data.get('battery'), charging=data.get('charging'), window_s=data.get('window_s'), listen_s=data.get('listen_s'), sound_s=data.get('sound_s'), wakes=data.get('wakes'), turns=data.get('turns'), dropped=data.get('dropped'), alarm_volume=data.get('alarm_volume'), alarm_max=data.get('alarm_max'), ringer=data.get('ringer'), dnd=data.get('dnd'), dnd_access=data.get('dnd_access'), notify=data.get('notify'), mic_wanted=data.get('mic_wanted'), mic_on=data.get('mic_on'), mic_problem=data.get('mic_problem'), models=data.get('models'), wake_names=data.get('wake_names'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

@@ -318,6 +318,13 @@ Device = {
 ;;; turns the spoken turns that it sent, dropped the turns that the voice
 ;;; print rejected. Magi keeps the reports for 14 days and computes the
 ;;; battery use from them (list_devices of a persona).
+;;; The state of hands-free talk (a report of a phone): mic_wanted is the
+;;; choice of the person (on by default), mic_on is true while the
+;;; microphone listens, mic_problem tells why the microphone is off though
+;;; the person wants it on (at most 200 characters; "" when there is no
+;;; problem), models is "ok", "absent" (the build has no voice models),
+;;; or "failed" (the models did not load on the device), and wake_names
+;;; is the count of names that the spotter of the device has.
 DeviceHealth = {
   ? battery: uint,
   ? charging: bool,
@@ -333,6 +340,11 @@ DeviceHealth = {
   ? dnd: text,
   ? dnd_access: bool,
   ? notify: bool,
+  ? mic_wanted: bool,
+  ? mic_on: bool,
+  ? mic_problem: text,
+  ? models: text,
+  ? wake_names: uint,
 }
 ;;; app_version and app_build: the version name and the version code of
 ;;; the client app. update_error: why the last update of the app did not

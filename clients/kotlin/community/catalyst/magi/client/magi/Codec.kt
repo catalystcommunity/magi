@@ -1651,6 +1651,8 @@ fun DeviceHealth.toCborValue(): CborValue {
     this.dnd?.let { csilV -> csilEntries.add(CborValue.CText("dnd") to CborValue.CText(csilV)) }
     this.turns?.let { csilV -> csilEntries.add(CborValue.CText("turns") to CborValue.CUint(csilV)) }
     this.wakes?.let { csilV -> csilEntries.add(CborValue.CText("wakes") to CborValue.CUint(csilV)) }
+    this.micOn?.let { csilV -> csilEntries.add(CborValue.CText("mic_on") to CborValue.CBool(csilV)) }
+    this.models?.let { csilV -> csilEntries.add(CborValue.CText("models") to CborValue.CText(csilV)) }
     this.notify?.let { csilV -> csilEntries.add(CborValue.CText("notify") to CborValue.CBool(csilV)) }
     this.ringer?.let { csilV -> csilEntries.add(CborValue.CText("ringer") to CborValue.CText(csilV)) }
     this.battery?.let { csilV -> csilEntries.add(CborValue.CText("battery") to CborValue.CUint(csilV)) }
@@ -1661,6 +1663,9 @@ fun DeviceHealth.toCborValue(): CborValue {
     this.windowS?.let { csilV -> csilEntries.add(CborValue.CText("window_s") to CborValue.CUint(csilV)) }
     this.alarmMax?.let { csilV -> csilEntries.add(CborValue.CText("alarm_max") to CborValue.CUint(csilV)) }
     this.dndAccess?.let { csilV -> csilEntries.add(CborValue.CText("dnd_access") to CborValue.CBool(csilV)) }
+    this.micWanted?.let { csilV -> csilEntries.add(CborValue.CText("mic_wanted") to CborValue.CBool(csilV)) }
+    this.wakeNames?.let { csilV -> csilEntries.add(CborValue.CText("wake_names") to CborValue.CUint(csilV)) }
+    this.micProblem?.let { csilV -> csilEntries.add(CborValue.CText("mic_problem") to CborValue.CText(csilV)) }
     this.alarmVolume?.let { csilV -> csilEntries.add(CborValue.CText("alarm_volume") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
 }
@@ -1684,7 +1689,12 @@ fun deviceHealthFromCborValue(cbor: CborValue): DeviceHealth {
     val dnd = CsilCbor.mapGet(cbor, "dnd")?.let { csilV -> CsilCbor.asText(csilV) }
     val dndAccess = CsilCbor.mapGet(cbor, "dnd_access")?.let { csilV -> CsilCbor.asBoolean(csilV) }
     val notify = CsilCbor.mapGet(cbor, "notify")?.let { csilV -> CsilCbor.asBoolean(csilV) }
-    return DeviceHealth(battery = battery, charging = charging, windowS = windowS, listenS = listenS, soundS = soundS, wakes = wakes, turns = turns, dropped = dropped, alarmVolume = alarmVolume, alarmMax = alarmMax, ringer = ringer, dnd = dnd, dndAccess = dndAccess, notify = notify)
+    val micWanted = CsilCbor.mapGet(cbor, "mic_wanted")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    val micOn = CsilCbor.mapGet(cbor, "mic_on")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    val micProblem = CsilCbor.mapGet(cbor, "mic_problem")?.let { csilV -> CsilCbor.asText(csilV) }
+    val models = CsilCbor.mapGet(cbor, "models")?.let { csilV -> CsilCbor.asText(csilV) }
+    val wakeNames = CsilCbor.mapGet(cbor, "wake_names")?.let { csilV -> CsilCbor.asULong(csilV) }
+    return DeviceHealth(battery = battery, charging = charging, windowS = windowS, listenS = listenS, soundS = soundS, wakes = wakes, turns = turns, dropped = dropped, alarmVolume = alarmVolume, alarmMax = alarmMax, ringer = ringer, dnd = dnd, dndAccess = dndAccess, notify = notify, micWanted = micWanted, micOn = micOn, micProblem = micProblem, models = models, wakeNames = wakeNames)
 }
 
 /** Decode CSIL CBOR bytes into a DeviceHealth. */

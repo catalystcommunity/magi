@@ -255,6 +255,44 @@ func TestDevicesCommand(t *testing.T) {
 
 // undo sends change-knowledge with the operation undo, the change, and the
 // reason, and prints the change of the undo.
+// devices shows the state of hands-free talk of a device that reported it.
+func TestDevicesCommandMicrophone(t *testing.T) {
+	devices := []magiapi.Device{
+		{Id: "phone-0001", Kind: "phone", Name: "Pixel", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{MicWanted: ptr(true), MicOn: ptr(false), MicProblem: ptr("Magi has no permission for the microphone."),
+				Models: ptr("ok"), WakeNames: ptr(uint64(0))}},
+		{Id: "phone-0002", Kind: "phone", Name: "Phone2", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{MicWanted: ptr(false), MicOn: ptr(false), MicProblem: ptr(""), Models: ptr("absent")}},
+		{Id: "tablet-0001", Kind: "tablet", Name: "Tablet", SeenMs: uint64(time.Now().UnixMilli()),
+			Health: &magiapi.DeviceHealth{Battery: ptr(uint64(50))}},
+	}
+	f := &fakePages{devices: devices}
+	url, tok := pageServer(t, f)
+	c := &cli{p: profile{Server: url, Token: tok}, ctx: context.Background()}
+	c.magi = magiapi.NewMagiClient(rpc.NewClient(url, rpc.StaticToken(tok)))
+	out := capture(t, func() error { return c.run("devices", nil) })
+	lines := strings.Split(out, "\n")
+	next := func(id string) string {
+		for i, line := range lines {
+			if strings.HasPrefix(line, id+" ") && i+1 < len(lines) {
+				return lines[i+1]
+			}
+		}
+		t.Fatalf("devices output %q has no device %s", out, id)
+		return ""
+	}
+	if got, want := next("phone-0001"), `    microphone: wanted on, off, why: "Magi has no permission for the microphone.", models ok, 0 wake names`; got != want {
+		t.Errorf("phone-0001: %q, want %q", got, want)
+	}
+	if got, want := next("phone-0002"), "    microphone: turned off, off, models absent"; got != want {
+		t.Errorf("phone-0002: %q, want %q", got, want)
+	}
+	// A report with no microphone fields prints no microphone line.
+	if strings.Count(out, "microphone:") != 2 {
+		t.Errorf("devices output %q: want 2 microphone lines", out)
+	}
+}
+
 func TestUndoCommand(t *testing.T) {
 	f := &fakePages{}
 	url, tok := pageServer(t, f)

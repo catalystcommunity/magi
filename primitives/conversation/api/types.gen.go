@@ -152,6 +152,11 @@ type DeviceHealth struct {
 	Dnd         *string `json:"dnd,omitempty" yaml:"dnd,omitempty"`
 	DndAccess   *bool   `json:"dnd_access,omitempty" yaml:"dnd_access,omitempty"`
 	Notify      *bool   `json:"notify,omitempty" yaml:"notify,omitempty"`
+	MicWanted   *bool   `json:"mic_wanted,omitempty" yaml:"mic_wanted,omitempty"`
+	MicOn       *bool   `json:"mic_on,omitempty" yaml:"mic_on,omitempty"`
+	MicProblem  *string `json:"mic_problem,omitempty" yaml:"mic_problem,omitempty"`
+	Models      *string `json:"models,omitempty" yaml:"models,omitempty"`
+	WakeNames   *uint64 `json:"wake_names,omitempty" yaml:"wake_names,omitempty"`
 }
 
 // DeviceReport represents a structured data type

@@ -22,15 +22,26 @@ command-line clients.
   While hands-free talk is on, it also has the type `microphone`, and the
   notification says "Listening for a name".
 - The app opens on the tab that the person used last, with the
-  conversation of the last persona, and with the microphone on or off as
-  the person left it.
+  conversation of the last persona.
+- Hands-free talk is on by default. The app listens for the names of the
+  personas from its first start, with the app open and with the screen
+  off. A tap on the microphone button turns hands-free talk off. The app
+  keeps that choice and does not turn it on again by itself. Another tap
+  turns it on again.
+- After the sign-in, the app asks one time for the permission of the
+  microphone, with one line on why. When the person refuses, the app does
+  not ask again at each start. The chat status then tells why the
+  microphone is off. A tap on the microphone button asks again.
+- The app starts the microphone when the app comes on the screen
+  (`onResume`). Only then Android gives the notice service the type
+  `microphone`.
 
 ## Features
 
 | Screen | Use |
 | --- | --- |
 | Sign in | Server URL and LinkKeys identity. With linkchain, only the server URL: linkchain asks for the identity on its own page. The browser opens for LinkKeys and then comes back to the app. |
-| Talk | One conversation with each persona (Magi, Engineering manager, and others); no chats. Text messages, and the microphone button for hands-free talk: the microphone stays on, also with the app in the background. The name of a persona ("Hey, Archimedes") opens a conversation; then you talk with no name, and you can talk over a persona to stop it (a short "mm-hm" does not stop it). "Goodbye" or "End of line" ends the conversation. A reply to a voice message is spoken. "Speak replies" also speaks replies to text. A message that relates to an earlier one shows an "about" line; tap it to go to that message. Long-press a message to copy it, to see its links and who can read it, and to correct them. |
+| Talk | One conversation with each persona (Magi, Engineering manager, and others); no chats. Text messages, and the microphone button for hands-free talk: hands-free talk is on by default, and the microphone stays on, also with the app in the background. A tap turns it off. The name of a persona ("Hey, Archimedes") opens a conversation; then you talk with no name, and you can talk over a persona to stop it (a short "mm-hm" does not stop it). "Goodbye" or "End of line" ends the conversation. A reply to a voice message is spoken. "Speak replies" also speaks replies to text. A message that relates to an earlier one shows an "about" line; tap it to go to that message. Long-press a message to copy it, to see its links and who can read it, and to correct them. |
 | Magi system | The system feed: Magi tells about its own health here (docs/decisions/0025-system-feed.md). It is the last entry of the row of personas, and it is not a persona. It shows the notices, the newest first, each with its urgency, time, title, and text. It is read-only: it has no text box and no microphone, and nobody answers in it. Talk stays with the persona of the last conversation. A tap on a notification of the feed opens the feed. |
 | Notices | Notices of the personas and of tasks (docs/attention.md). While the app is open, a notice shows at the top (the two newest; a line opens the others), and Magi says it after a tone: at once when it is urgent, else at the next pause. While the app is closed, a background service shows it as a system notification; tap opens the conversation, swipe dismisses it on all devices. A page sounds an alarm of the app, at 70 % of the alarm volume of the phone or more, vibrates, and comes over the lock screen until you touch "Acknowledge". |
 | Review | The questions of the librarian, when it is not sure how a message relates to an earlier one or who can read it |
@@ -107,6 +118,21 @@ seconds that the microphone was on, the seconds of loud sound (the models
 ran), the wake names, the turns, and the turns that the voice print
 dropped. Magi computes the battery use for each hour with the microphone
 on and off (`docs/attention.md`).
+
+Each report also tells why the microphone is off:
+
+| Field | Value |
+| --- | --- |
+| `mic_wanted` | Hands-free talk is on in the settings (the default, or the choice of the person) |
+| `mic_on` | The microphone listens now |
+| `mic_problem` | Why the microphone is off though hands-free talk is on, at most 200 characters, or "" |
+| `models` | `ok`, `absent` (the build has no voice models), or `failed` (they did not load) |
+| `wake_names` | The count of names that the spotter has |
+
+The log has each start and stop of the microphone with the reason, and
+each refusal of Android: no permission, a `SecurityException` of
+`startForeground`, and an `AudioRecord` that does not start. Read it on
+the phone with `adb logcat -s MagiTalk MagiEar MagiMic MagiNotices`.
 
 ## Voice models
 
@@ -279,7 +305,9 @@ a 401, and the calls to linkchain. `LinkchainTest` has the parse of the
 sign-in of the server, the time of the next exchange, the renewal rule,
 and the rule that a refusal of linkchain signs out. `UnigramTest` compares the pieces of names with
 SentencePiece. `VoicePrintsTest` has the decision of the voice print.
-`VadTest` has the turn detector.
+`VadTest` has the turn detector. `SettingsTest` has the default of hands-free
+talk, the choice of the person, and the one request for the microphone.
+`HealthTest` has the health report.
 
 To test the voice path with no person and no microphone (an emulator), a
 debug build can take its sound from files (`Mic.kt`):
