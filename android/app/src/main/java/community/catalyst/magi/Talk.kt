@@ -115,7 +115,7 @@ object Talk {
             try {
                 block()
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { stop(why = "the sign in ended"); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { stop(why = "the sign in ended", signInEnds = true); view?.signedOut() }
                 else Log.w(TAG, "call: $e")
             }
         }
@@ -172,8 +172,12 @@ object Talk {
         return null
     }
 
-    /** Turns the microphone off, and ends the conversation and live talk. why goes to the log. */
-    fun stop(why: String) {
+    /**
+     * Turns the microphone off, and ends the conversation and live talk.
+     * why goes to the log. signInEnds: the person signs out, or the sign in
+     * ended; then the phone sends no hello (Listening.helloAfterStop).
+     */
+    fun stop(why: String, signInEnds: Boolean = false) {
         if (on) Log.i(TAG, "microphone off: $why")
         micProblem = ""
         val e = ear ?: return
@@ -181,10 +185,8 @@ object Talk {
         if (was) e.stop()
         // Also after Android refused the microphone: live talk does not stay on.
         endConversation(tone = false)
-        if (was) {
-            Attention.start(app, mic = false)
-            background { Attention.hello(app, client()) }
-        }
+        if (was) Attention.start(app, mic = false)
+        if (Listening.helloAfterStop(was, signInEnds)) background { Attention.hello(app, client()) }
         changed()
     }
 
@@ -402,7 +404,7 @@ object Talk {
                     view?.tookTurn(p)
                 }
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { status(""); stop("the sign in ended"); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { status(""); stop("the sign in ended", signInEnds = true); view?.signedOut() }
                 else main.post { status(e.message ?: e.toString()) }
             }
         }
