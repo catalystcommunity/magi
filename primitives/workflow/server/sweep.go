@@ -46,7 +46,10 @@ func (s *Service) flush(ctx context.Context, tasks []store.Task) {
 }
 
 // work moves one task row toward the queue state that it records.
+// A task that becomes claimable in the queue wakes the claims that wait on
+// its queue.
 func (s *Service) work(ctx context.Context, key string) {
+	wake := ""
 	err := s.Store.WithTask(ctx, key, func(t store.Task) (store.Task, error) {
 		switch t.State {
 		case store.TaskSubmit:
@@ -54,6 +57,7 @@ func (s *Service) work(ctx context.Context, key string) {
 			if err != nil {
 				return t, err
 			}
+			wake = t.Queue
 			t.State, t.UUID, t.Revision = store.TaskQueued, tk.UUID, tk.Revision
 		case store.TaskFinish:
 			if t.UUID == "" { // the submit outcome is unknown; a keyed submit replays it
@@ -73,6 +77,7 @@ func (s *Service) work(ctx context.Context, key string) {
 			if tk, ok, err := s.Queue.Release(ctx, t.Queue, Ticket{UUID: t.UUID, Revision: t.Revision}); err != nil {
 				return t, err
 			} else if ok {
+				wake = t.Queue
 				t.Revision = tk.Revision
 				if s.Log != nil {
 					s.Log.Warn("released unrecorded claim", "key", t.Key)
@@ -81,6 +86,11 @@ func (s *Service) work(ctx context.Context, key string) {
 		}
 		return t, nil
 	})
+	// Also after a failed commit: the task is in the queue, and accept
+	// takes a claim of a task that the database has in state submit.
+	if wake != "" {
+		s.waits.wake(wake)
+	}
 	if err != nil && s.Log != nil {
 		s.Log.Warn("queue work", "key", key, "err", err)
 	}
