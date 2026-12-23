@@ -366,9 +366,12 @@ was not sure about, Magi checks the audio again with the voice profile of
 the person. When that check fails, Magi keeps nothing of the turn, as for
 a turn with no name. Code decides this with a fixed limit.
 
-The Android app listens from its start when the option is on.
-Hands-free talk is on by default, so the person does not touch the
-microphone button. The option off stops the microphone.
+The Android app listens for the names at all times when the option is on
+(the default): from its start, with the app closed, and after the phone
+starts. The person does not touch the microphone button for it. The option
+off stops the microphone. The microphone button is live talk: a
+conversation with no name, until a second tap or the end of the
+conversation.
 
 ## 6. The voice of a persona
 
@@ -418,9 +421,9 @@ A device can report about itself with each `put-device` (`health`):
 | `dnd` | The interruption filter: `off`, `priority`, `none`, or `alarms` |
 | `dnd_access` | The app has permission to change the interruption filter |
 | `notify` | The app can show notifications |
-| `mic_wanted` | Hands-free talk is on in the settings of the app (the default, or the choice of the person) |
+| `mic_wanted` | The wake word is on in the settings of the app (the default), or live talk is on |
 | `mic_on` | The microphone listens now |
-| `mic_problem` | Why the microphone is off though hands-free talk is on (at most 200 characters; "" when there is no problem) |
+| `mic_problem` | Why the microphone is off though `mic_wanted` is true (at most 200 characters; "" when there is no problem) |
 | `models` | The voice models: `ok`, `absent` (the build has none), or `failed` (they did not load) |
 | `wake_names` | The count of names that the spotter of the device has |
 

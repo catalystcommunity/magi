@@ -425,11 +425,31 @@ from a television or a guest.
 
 The details are in `android/README.md` ("Voice"). In short:
 
-- Hands-free talk is on by default. The person does not turn it on. A tap
-  on the microphone button turns it off, and the app keeps that choice.
-  The health report of the phone tells why the microphone is off
+- The wake word listens at all times. The setting "Wake word" in the menu
+  of the app is on by default. While it is on, the person is signed in,
+  and the app has the permission, the microphone listens for the names of
+  the personas. It listens with the app closed, with the screen locked,
+  and after the phone starts. The person does not open the app or touch a
+  button for it. The setting off stops the microphone, unless live talk is
+  on. The app keeps only this setting.
+- The microphone button is live talk: a conversation with no name. A tap
+  turns the microphone on and opens the conversation. A second tap ends
+  the conversation. A closing phrase ("Goodbye", "End of line") or five
+  quiet minutes also end it. After the end, the microphone listens for the
+  names when the wake word is on, and else it stops. The app does not keep
+  live talk: a new start of the app has none.
+- The button has three states: off, listening for a name only, and live
+  talk (a conversation is open). It is red while it hears the person.
+- Speech with no name goes to Magi only in a conversation: a name, live
+  talk, or the assistant gesture opens it. After the assistant gesture,
+  the microphone goes off with the conversation when it was off before
+  and the wake word is off.
+- The sign out stops the microphone. The sign in starts it again when the
+  wake word is on.
+- The health report of the phone tells why the microphone is off
   (`mic_wanted`, `mic_on`, `mic_problem`, `models`, `wake_names` in
-  `docs/attention.md`, section 7.1).
+  `docs/attention.md`, section 7.1). `mic_wanted` is true while the wake
+  word or live talk is on.
 - The microphone belongs to the app process and works with the app in the
   background. While it waits for a name, a loud stretch goes to a speech
   detector (Silero) and to a keyword spotter (sherpa-onnx, the Zipformer

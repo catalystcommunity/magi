@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         const val RETURN_URL = "community.catalyst.magi:/signed-in"
         const val MIC_REQUEST = 1
         const val NOTIFY_REQUEST = 2
-        /** The one request after sign-in: the microphone for hands-free talk (on by default), and the notifications. */
+        /** The one request after sign-in: the microphone for the wake word (on by default), and the notifications. */
         const val LISTEN_REQUEST = 3
         /** Why the app asks for the microphone, before Android asks. */
         const val MIC_WHY = "Magi listens for the names of the personas (\u201cHey, Archimedes\u201d). Nothing leaves the phone before a name."
@@ -195,8 +195,8 @@ class MainActivity : Activity() {
             runOnUiThread { showUpdateReady() }
         }
         if (settings.signedIn) {
-            // Hands-free talk, on unless the person turned it off. The start
-            // is here, with the activity on the screen: only then Android
+            // The wake names, when the wake word is on. The start is here
+            // too, with the activity on the screen: only then Android
             // gives the notice service the microphone type
             // (Attention.start(mic = true)), so the microphone also works
             // later with the screen off.
@@ -231,12 +231,12 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        // The person permitted the microphone: turn it on now.
+        // The person permitted the microphone after a tap on the button: live talk starts now.
         if (code == MIC_REQUEST && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) toggleMic()
         if (code == LISTEN_REQUEST) {
             val i = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
             if (i >= 0 && results.getOrNull(i) == PackageManager.PERMISSION_GRANTED) {
-                // onResume comes next and starts hands-free talk, with the activity on the screen.
+                // onResume comes next and starts the wake names, with the activity on the screen.
                 android.util.Log.i("MagiTalk", "the person permitted the microphone")
             } else if (i >= 0) {
                 // The app does not ask again at each start. The chat status tells why the microphone is off.
@@ -387,7 +387,11 @@ class MainActivity : Activity() {
         work.execute {
             try {
                 Linkchain.finishLogin(settings, linkchainUrl, pending.first, code)
-                runOnUiThread { showConversation() }
+                runOnUiThread {
+                    showConversation()
+                    // onResume came before the sign in finished.
+                    Talk.resume("the person signed in")
+                }
             } catch (e: Exception) {
                 runOnUiThread { showLogin("The sign in failed: ${e.message}") }
             } finally {
@@ -399,8 +403,8 @@ class MainActivity : Activity() {
 
     private fun signOut(message: String) {
         readGen++
-        // The microphone stops; the choice of the person stays for the next sign in.
-        Talk.stop(remember = false)
+        // The microphone and live talk stop; the wake word stays for the next sign in.
+        Talk.stop("the person signed out")
         // The session ends at linkchain too: the credential then works
         // nowhere. When linkchain cannot be reached, the session ends
         // at its idle time.
@@ -466,8 +470,14 @@ class MainActivity : Activity() {
         m.menu.add("Wake word (“Hey, ${personaName(persona)}, …”)").apply { isCheckable = true; isChecked = settings.wakeWord }
             .setOnMenuItemClickListener {
                 settings.wakeWord = !settings.wakeWord
-                // On: listen now. Off: the microphone stops, so that the app does not take all talk in the room.
-                if (settings.wakeWord != Talk.on) toggleMic() else talkView.talkChanged()
+                // On: listen for the names now. Off: no listening in the
+                // background; only live talk keeps the microphone.
+                if (settings.wakeWord) {
+                    // onResume after the request starts the microphone.
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), LISTEN_REQUEST)
+                    else Talk.resume("the person turned the wake word on")
+                } else if (!Talk.liveTalk) Talk.stop("the person turned the wake word off")
+                talkView.talkChanged()
                 true
             }
         m.menu.add(if (Talk.prints.enrolled) "Your voice (Magi knows it)" else "Your voice (teach Magi)").setOnMenuItemClickListener { showVoiceSetup(); true }
@@ -665,7 +675,7 @@ class MainActivity : Activity() {
         workingRow = workingWrap
         waitingSince = 0L
         chatStatus = status
-        val mic = ui.icon(R.drawable.ic_mic, "Hands-free talk", bg = ui.p.raised) { toggleMic() }
+        val mic = ui.icon(R.drawable.ic_mic, "Live talk", bg = ui.p.raised) { toggleMic() }
         val send = ui.icon(R.drawable.ic_send, "Send", tint = ui.p.onAccent, bg = ui.p.accent) {
             val text = input.text.toString().trim()
             if (text.isNotEmpty()) {
@@ -882,19 +892,21 @@ class MainActivity : Activity() {
         )
     }
 
-    /** The line that tells what the microphone waits for. */
+    /** The line that tells the state of the microphone and what it waits for. */
     private fun listeningText(): String = when {
-        !Talk.on -> Talk.micProblem
+        !Talk.on && Talk.micProblem.isNotEmpty() -> Talk.micProblem
+        !Talk.on && !settings.wakeWord -> "The microphone is off: the wake word is off in the menu. Tap the microphone for live talk."
+        !Talk.on -> "The microphone is off. Tap the microphone for live talk."
+        Talk.liveTalk -> "Live talk: talk with no name. Tap the microphone, or say \u201cGoodbye\u201d or \u201cEnd of line\u201d, to end it."
         Talk.conversationOpen -> "In a conversation: talk with no name. \u201cGoodbye\u201d or \u201cEnd of line\u201d ends it."
         Talk.modelsFailed -> "The voice models did not load on this phone. Magi finds the name in the words of each turn, so each turn goes to Magi."
-        !settings.wakeWord -> "Hands-free: talk at any time. Talk over Magi to stop it."
         Talk.hasModels && !Talk.prints.enrolled -> "Listening for a name: \u201cHey, ${personaName(persona)}\u201d. Teach Magi your voice in the menu, and it hears only you."
         else -> "Listening for a name: \u201cHey, ${personaName(persona)}, \u2026\u201d. Magi keeps nothing of other talk."
     }
 
     /**
      * Asks one time for each permission that the app needs, after sign-in:
-     * the notifications, and the microphone while hands-free talk is on (the
+     * the notifications, and the microphone while the wake word is on (the
      * default). Android shows one request at a time, so both go in one
      * request. A short line tells first why the app wants the microphone.
      */
@@ -909,43 +921,65 @@ class MainActivity : Activity() {
             return
         }
         ask.add(0, Manifest.permission.RECORD_AUDIO)
-        android.util.Log.i("MagiTalk", "asks for the microphone: hands-free talk is on")
-        AlertDialog.Builder(this).setTitle("Hands-free talk").setMessage(MIC_WHY)
+        android.util.Log.i("MagiTalk", "asks for the microphone: the wake word is on")
+        AlertDialog.Builder(this).setTitle("Wake word").setMessage(MIC_WHY)
             .setPositiveButton("Continue", null)
             .setOnDismissListener { requestPermissions(ask.toTypedArray(), LISTEN_REQUEST) }
             .show()
     }
 
     /**
-     * Turns hands-free talk on or off. The app keeps the choice: it turns
-     * the microphone on again when it starts, and it listens for the names
-     * of the personas with the app in the background. Hands-free talk is on
-     * until the person turns it off here.
+     * The microphone button: live talk on or off (Listening.tap). Live talk
+     * is a conversation with no name. A second tap ends the conversation;
+     * then the microphone listens for the names when the wake word is on,
+     * and else it stops. The app does not keep live talk. The wake word in
+     * the menu is the choice for listening in the background.
      */
     private fun toggleMic() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
-            return
-        }
-        if (Talk.on) Talk.stop() else {
-            val problem = Talk.start()
-            if (problem != null) chatStatus?.text = problem
-            else if (!AssistantService.active(this) && !settings.askedAssistant) {
-                settings.askedAssistant = true
-                showAssistant()
+        val shown = Listening.button(Talk.on, Talk.conversationOpen)
+        when (Listening.tap(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED, shown)) {
+            Listening.Tap.ASK_PERMISSION -> {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
+                return
+            }
+            Listening.Tap.END_LIVE -> Talk.endConversation()
+            Listening.Tap.START_LIVE -> {
+                val problem = Talk.live()
+                if (problem != null) chatStatus?.text = problem
+                else if (!AssistantService.active(this) && !settings.askedAssistant) {
+                    settings.askedAssistant = true
+                    showAssistant()
+                }
             }
         }
         talkView.talkChanged()
     }
 
-    /** The microphone button shows the state: off, listening, or hearing the person. */
+    /**
+     * The microphone button shows the state (Listening.button): off,
+     * listening for a name only, or live talk. Red: the microphone hears
+     * the person.
+     */
     private fun updateMic() {
         val mic = micButton ?: return
-        val on = Talk.on
-        val hearing = Talk.hearing
-        mic.background = ui.shape(if (!on) ui.p.raised else if (hearing) ui.p.danger else ui.p.accent, 22)
-        mic.imageTintList = ColorStateList.valueOf(if (on) ui.p.onAccent else ui.p.text)
-        mic.contentDescription = if (!on) "Hands-free talk" else if (hearing) "Hearing you" else "Listening"
+        val state = Listening.button(Talk.on, Talk.conversationOpen)
+        val hearing = Talk.hearing && state != Listening.Button.OFF
+        val bg = when {
+            hearing -> ui.p.danger
+            state == Listening.Button.LIVE -> ui.p.accent
+            else -> ui.p.raised
+        }
+        mic.background = ui.shape(bg, 22)
+        mic.imageTintList = ColorStateList.valueOf(when {
+            bg != ui.p.raised -> ui.p.onAccent
+            state == Listening.Button.NAMES -> ui.p.accent
+            else -> ui.p.muted
+        })
+        mic.contentDescription = when (state) {
+            Listening.Button.OFF -> "Live talk: off. The microphone is off."
+            Listening.Button.NAMES -> if (hearing) "Listening for a name: hearing you. Tap for live talk." else "Listening for a name. Tap for live talk."
+            Listening.Button.LIVE -> if (hearing) "Live talk: hearing you. Tap to end it." else "Live talk: on. Tap to end it."
+        }
     }
 
     /** What Talk tells the open screen. Main thread. */

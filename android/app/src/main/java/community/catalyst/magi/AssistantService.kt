@@ -30,7 +30,7 @@ class AssistantService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         Talk.init(this)
-        // The microphone as the person left it.
+        // The microphone listens for the wake names when the wake word is on.
         if (Settings(this).signedIn) Attention.start(this, mic = false, resume = true)
     }
 

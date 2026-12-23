@@ -34,9 +34,17 @@ import java.util.concurrent.Executors
  * background, and the persona answers. The open screen is only a view of
  * it (View).
  *
- * The name of a persona opens a conversation. In it, a turn needs no name.
- * A closing ("Goodbye", "End of line") or five quiet minutes end it, and
- * then Magi takes no speech until the next name.
+ * The microphone listens for the wake names at all times while the wake
+ * word is on (the menu), the person is signed in, and the app has the
+ * permission: from the start of the app, after the phone starts, and with
+ * the app in the background. With the wake word off, the microphone runs
+ * only for live talk (the microphone button) and for the assistant
+ * gesture.
+ *
+ * The name of a persona, live talk, or the assistant gesture opens a
+ * conversation. In it, a turn needs no name. A closing ("Goodbye", "End
+ * of line"), five quiet minutes, or a second tap on the button end it.
+ * Then Magi takes no speech until the next name.
  *
  * Call it on the main thread, except where marked.
  */
@@ -77,7 +85,6 @@ object Talk {
     @Volatile var view: View? = null
         set(v) {
             field = v
-            // The screen went away: speech with no name is for the open screen only.
             if (::app.isInitialized) changed()
         }
 
@@ -108,7 +115,7 @@ object Talk {
             try {
                 block()
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { stop(remember = false, why = "the sign in ended"); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { stop(why = "the sign in ended"); view?.signedOut() }
                 else Log.w(TAG, "call: $e")
             }
         }
@@ -123,7 +130,7 @@ object Talk {
     private val inCall: Boolean get() = ear?.talking == true
     @Volatile var hearing = false
         private set
-    /** Why the microphone is off though the person left it on, or "". */
+    /** Why the microphone is off though the wake word or live talk wants it, or "". */
     @Volatile var micProblem = ""
         private set
 
@@ -140,12 +147,11 @@ object Talk {
     val counters: Ear.Counters? get() = ear?.counters
 
     /**
-     * Turns the microphone on. remember: the person did it, so the app turns
-     * it on again at its next start. why goes to the log (adb logcat -s
+     * Turns the microphone on. The app keeps no state of it: the wake word
+     * (resume) and live talk decide. why goes to the log (adb logcat -s
      * MagiTalk MagiEar). It returns the failure, or null.
      */
-    fun start(remember: Boolean = true, why: String = "the person turned it on"): String? {
-        if (remember) settings.micOn = true
+    fun start(why: String): String? {
         if (on) return null
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micProblem = "Magi has no permission for the microphone."
@@ -166,28 +172,32 @@ object Talk {
         return null
     }
 
-    fun stop(remember: Boolean = true, why: String = "the person turned it off") {
-        if (remember) settings.micOn = false
-        if (remember || on) Log.i(TAG, "microphone off: $why")
+    /** Turns the microphone off, and ends the conversation and live talk. why goes to the log. */
+    fun stop(why: String) {
+        if (on) Log.i(TAG, "microphone off: $why")
         micProblem = ""
         val e = ear ?: return
-        if (e.on) {
-            e.stop()
-            endConversation(tone = false)
+        val was = e.on
+        if (was) e.stop()
+        // Also after Android refused the microphone: live talk does not stay on.
+        endConversation(tone = false)
+        if (was) {
             Attention.start(app, mic = false)
-            if (remember) background { Attention.hello(app, client()) }
+            background { Attention.hello(app, client()) }
         }
         changed()
     }
 
     /**
-     * Turns the microphone on when hands-free talk is on (the default, or the
-     * choice of the person): at the start of the app, and after the phone
-     * starts. Android can refuse the microphone to an app that is not on the
-     * screen; then the next open of the app turns it on. why goes to the log.
+     * Turns the microphone on for the wake names when the wake word is on
+     * (the default) and the person is signed in: at the start of the app,
+     * after the phone starts, after the sign in, and when the person turns
+     * the wake word on. Android can refuse the microphone to an app that is
+     * not on the screen; then the next open of the app turns it on. why
+     * goes to the log.
      */
     fun resume(why: String) {
-        if (settings.micOn && !on && settings.signedIn) start(remember = false, why = why)
+        if (Listening.micWanted(settings.wakeWord, liveTalk) && !on && settings.signedIn) start(why)
     }
 
     /**
@@ -268,19 +278,12 @@ object Talk {
 
     // --- The conversation ----------------------------------------------------
 
-    /** A conversation that the name of a persona opened. Its turns need no name. */
+    /** A conversation that the name of a persona, live talk, or the assistant gesture opened. Its turns need no name. */
     @Volatile var conversationOpen = false
         private set
     /** The time of the last turn or the end of the last reply of the conversation. */
     private var conversationSeen = 0L
     private val idleClose = Runnable { closeIdleConversation() }
-
-    /**
-     * Magi takes speech with no name now: in a conversation, and with the
-     * wake word off while the app is on the screen. With the app in the
-     * background, the first turn always needs a name.
-     */
-    val openNow: Boolean get() = conversationOpen || (!settings.wakeWord && view != null)
 
     private fun openConversation() {
         val was = conversationOpen
@@ -291,32 +294,63 @@ object Talk {
         if (!was) changed()
     }
 
-    /** The gesture turned the microphone on, and the person had left it off. */
+    /** The gesture turned the microphone on, and the wake word was off. */
     private var gestureMic = false
 
     /**
      * The assistant gesture of the phone: a conversation with no name. The
-     * microphone goes off again with the conversation when the person had
-     * left it off. It returns the failure, or null.
+     * microphone goes off again with the conversation when it was off
+     * before and the wake word is off. It returns the failure, or null.
      */
     fun gesture(): String? {
         val was = on
-        start(remember = false, why = "the assistant gesture")?.let { return it }
-        if (!was && !settings.micOn) gestureMic = true
+        start("the assistant gesture")?.let { return it }
+        if (!was && !settings.wakeWord) gestureMic = true
         openConversation()
         Ack.play(false)
         return null
     }
 
-    /** Magi said that the conversation ended, or nobody talked for a long time. */
+    /**
+     * Live talk: the microphone button opened the conversation. The app does
+     * not keep it: a new start of the app has no live talk.
+     */
+    @Volatile var liveTalk = false
+        private set
+
+    /**
+     * The microphone button: live talk, a conversation with no name. It
+     * turns the microphone on when it is off. The conversation ends as each
+     * conversation ends, or with a second tap (endConversation). Then the
+     * microphone stays on for the wake names only when the wake word is on.
+     * It returns the failure, or null.
+     */
+    fun live(): String? {
+        start("live talk")?.let { return it }
+        liveTalk = true
+        openConversation()
+        Ack.play(false)
+        // The conversation can be open already: Android refused the microphone in it.
+        changed()
+        return null
+    }
+
+    /**
+     * Magi said that the conversation ended, nobody talked for a long time,
+     * or the person tapped the microphone button. Live talk ends too.
+     */
     fun endConversation(tone: Boolean = true) {
         if (!conversationOpen) return
         conversationOpen = false
         main.removeCallbacks(idleClose)
         if (tone && on) runCatching { ToneGenerator(if (inCall) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_NACK, 200) }
-        if (gestureMic) {
-            gestureMic = false
-            if (!settings.micOn) main.post { stop(remember = false, why = "the conversation of the assistant gesture ended") }
+        val owned = gestureMic || liveTalk
+        gestureMic = false
+        liveTalk = false
+        // A microphone that stopped by itself keeps its problem text: stop() would clear it.
+        // A tap can open live talk again before the post runs.
+        if (Listening.stopAfterConversation(owned, on, settings.wakeWord)) main.post {
+            if (!conversationOpen) stop("the conversation of live talk or of the assistant gesture ended, and the wake word is off")
         }
         changed()
     }
@@ -368,7 +402,7 @@ object Talk {
                     view?.tookTurn(p)
                 }
             } catch (e: Exception) {
-                if (e is RpcException && e.code == 401) main.post { status(""); stop(remember = false, why = "the sign in ended"); view?.signedOut() }
+                if (e is RpcException && e.code == 401) main.post { status(""); stop("the sign in ended"); view?.signedOut() }
                 else main.post { status(e.message ?: e.toString()) }
             }
         }
@@ -548,7 +582,7 @@ object Talk {
         override fun interrupt() { main.post { this@Talk.interrupt() } }
         override fun check(message: String, wav: ByteArray, heardUntil: Int, final: Boolean): String = try {
             client().magi.checkOverlap(CheckOverlapRequest(message = message, audio = wav, audioType = "audio/wav",
-                heardUntil = heardUntil.toULong(), final = final, wakeWord = if (!openNow) true else null)).decision
+                heardUntil = heardUntil.toULong(), final = final, wakeWord = if (!conversationOpen) true else null)).decision
         } catch (e: RpcException) {
             if (e.code == 404 || e.code == 501 || e.code == 503) "missing" else "error"
         } catch (e: Exception) { "error" }
@@ -558,7 +592,7 @@ object Talk {
             hearing = on
             changed()
         }
-        override fun open() = openNow
+        override fun open() = conversationOpen
         override fun senses() = senses
         override fun prints() = prints
         override fun learned() {
@@ -587,7 +621,7 @@ object Talk {
         // needs the name again.
         if (conversationOpen && now - conversationSeen >= CONVERSATION_IDLE_MS) endConversation()
         if (conversationOpen) conversationSeen = now
-        val needName = !openNow
+        val needName = !conversationOpen
         val speaker = when (check.state) {
             VoicePrints.State.VERIFIED -> SpeakerCheck(state = "verified", score = check.score.toDouble(), model = VoicePrints.MODEL, wake = check.wake)
             VoicePrints.State.UNSURE -> SpeakerCheck(state = "unsure", score = check.score.toDouble(), model = VoicePrints.MODEL, wake = check.wake)

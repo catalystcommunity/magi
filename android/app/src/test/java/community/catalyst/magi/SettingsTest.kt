@@ -37,33 +37,32 @@ class SettingsTest {
     }
 
     @Test
-    fun handsFreeIsOnInANewInstall() {
-        val s = Settings(Prefs().prefs)
-        assertTrue(s.micOn)
-        assertFalse(s.micChosen)
+    fun theWakeWordIsOnInANewInstall() {
+        assertTrue(Settings(Prefs().prefs).wakeWord)
     }
 
     @Test
-    fun anExplicitOffStays() {
+    fun anExplicitOffOfTheWakeWordStays() {
         val p = Prefs()
-        Settings(p.prefs).micOn = false
+        Settings(p.prefs).wakeWord = false
         // A new start of the app reads the same preferences.
         val s = Settings(p.prefs)
-        assertFalse(s.micOn)
-        assertTrue(s.micChosen)
-        assertEquals(true, p.values["mic_chosen"])
-        assertEquals(false, p.values["mic_on"])
-        s.micOn = true
-        assertTrue(Settings(p.prefs).micOn)
+        assertFalse(s.wakeWord)
+        assertEquals(false, p.values["wake_word"])
+        s.wakeWord = true
+        assertTrue(Settings(p.prefs).wakeWord)
     }
 
     @Test
-    fun theChoiceOfAnOlderBuildStays() {
-        // A build before the default wrote mic_on only when the person touched the button.
-        val off = Settings(Prefs(hashMapOf("mic_on" to false)).prefs)
-        assertFalse(off.micOn)
-        assertTrue(off.micChosen)
-        assertTrue(Settings(Prefs(hashMapOf("mic_on" to true)).prefs).micOn)
+    fun theOldMicrophoneKeysAreIgnored() {
+        // A build before this one wrote mic_on=false at a tap on the button.
+        // That tap stopped the wake word everywhere: the app does not read it now.
+        val p = Prefs(hashMapOf("mic_on" to false, "mic_chosen" to true))
+        val s = Settings(p.prefs)
+        assertTrue(s.wakeWord)
+        assertTrue(s.askMicNow(granted = false))
+        s.wakeWord = false
+        assertEquals(setOf("mic_on", "mic_chosen", "wake_word", "asked_mic"), p.values.keys)
     }
 
     @Test
@@ -78,15 +77,15 @@ class SettingsTest {
     }
 
     @Test
-    fun noQuestionWithThePermissionOrWithHandsFreeOff() {
+    fun noQuestionWithThePermissionOrWithTheWakeWordOff() {
         val s = Settings(Prefs().prefs)
         assertFalse(s.askMicNow(granted = true))
         assertFalse(s.askedMic)
-        s.micOn = false
+        s.wakeWord = false
         assertFalse(s.askMicNow(granted = false))
         assertFalse(s.askedMic)
-        // The person turns hands-free talk on again, with no permission: the one question comes.
-        s.micOn = true
+        // The person turns the wake word on again, with no permission: the one question comes.
+        s.wakeWord = true
         assertTrue(s.askMicNow(granted = false))
     }
 }

@@ -28,9 +28,13 @@ class Settings(private val p: SharedPreferences) {
         get() = p.getBoolean("asked_assistant", false)
         set(v) = p.edit().putBoolean("asked_assistant", v).apply()
     /**
-     * The first turn of a conversation needs the name of a persona ("Hey,
-     * Archimedes"). Off: with the app on the screen, Magi takes each turn.
-     * With the app in the background, a name is always needed.
+     * The wake word: the microphone listens for the names of the personas
+     * ("Hey, Archimedes") at all times. It listens with the app closed,
+     * with the screen locked, and after the phone starts. It is on by
+     * default. It is the only choice of the microphone that the app keeps.
+     * Off: the microphone runs only for live talk (the microphone button)
+     * and for the assistant gesture. Live talk is not a setting: the app
+     * does not keep it.
      */
     var wakeWord: Boolean
         get() = p.getBoolean("wake_word", true)
@@ -39,35 +43,19 @@ class Settings(private val p: SharedPreferences) {
         get() = p.getBoolean("speak", true)
         set(v) = p.edit().putBoolean("speak", v).apply()
 
-    /**
-     * The microphone of hands-free talk. It is on until the person turns it
-     * off: the wake names work with no touch of the button. The app keeps
-     * the choice, and it turns the microphone on again when it starts, and
-     * after the phone starts.
-     */
-    var micOn: Boolean
-        get() = if (micChosen) p.getBoolean("mic_on", true) else true
-        set(v) = p.edit().putBoolean("mic_on", v).putBoolean("mic_chosen", true).apply()
-    /**
-     * The person turned hands-free talk on or off. Only that choice turns it
-     * off: a default never replaces it. A build before the default wrote
-     * mic_on only at a touch of the button.
-     */
-    val micChosen: Boolean
-        get() = p.getBoolean("mic_chosen", p.contains("mic_on"))
-    /** The app asked for the microphone permission once, for hands-free talk. */
+    /** The app asked for the microphone permission once, for the wake word. */
     var askedMic: Boolean
         get() = p.getBoolean("asked_mic", false)
         set(v) = p.edit().putBoolean("asked_mic", v).apply()
 
     /**
-     * True one time: hands-free talk is on and the app has no permission for
+     * True one time: the wake word is on and the app has no permission for
      * the microphone. The app then asks for it. A refusal stays: the app
      * does not ask again at each start, and the chat status tells why the
      * microphone is off. A touch of the button asks again.
      */
     fun askMicNow(granted: Boolean): Boolean {
-        if (granted || !micOn || askedMic) return false
+        if (granted || !wakeWord || askedMic) return false
         askedMic = true
         return true
     }

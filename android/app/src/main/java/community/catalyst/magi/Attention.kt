@@ -83,7 +83,7 @@ object Attention {
             filter = nm.currentInterruptionFilter,
             dndAccess = nm.isNotificationPolicyAccessGranted,
             notify = nm.areNotificationsEnabled())
-        val mic = Health.MicState(wanted = Settings(context).micOn, on = Talk.on, problem = Talk.micProblem,
+        val mic = Health.MicState(wanted = Listening.micWanted(Settings(context).wakeWord, Talk.liveTalk), on = Talk.on, problem = Talk.micProblem,
             models = Health.models(Senses.present(context), Senses.failed), wakeNames = Talk.wakeNames)
         return Health.report(window, phone, Talk.counters, mic)
     }
@@ -99,7 +99,7 @@ object Attention {
      * assistant app of the phone; for another app in the background the
      * service tells Talk that it has no microphone (Talk.micRefused).
      * resume: the phone or the app started; Talk turns the microphone on
-     * unless the person turned hands-free talk off.
+     * when the wake word is on.
      */
     fun start(context: Context, mic: Boolean = Talk.on, resume: Boolean = false) {
         val i = Intent(context, NoticeService::class.java).putExtra(EXTRA_MIC, mic).putExtra(EXTRA_RESUME, resume)
@@ -208,8 +208,9 @@ internal object Health {
                      val ringerMode: Int, val filter: Int, val dndAccess: Boolean, val notify: Boolean)
 
     /**
-     * Hands-free talk: the setting (wanted), the microphone (on), why it is
-     * off (problem, or ""), the voice models, and the count of wake names.
+     * Hands-free talk: the wake word or live talk wants the microphone
+     * (wanted), the microphone (on), why it is off (problem, or ""), the
+     * voice models, and the count of wake names.
      */
     data class MicState(val wanted: Boolean, val on: Boolean, val problem: String, val models: String, val wakeNames: Int)
 
@@ -314,8 +315,8 @@ class NoticeService : Service() {
             Thread({ loop() }, "magi-notices").start()
         }
         // Android started the service again after it stopped the app
-        // (intent is null), or the phone started: hands-free talk is on
-        // unless the person turned it off.
+        // (intent is null), or the phone started: the microphone listens
+        // for the wake names when the wake word is on.
         if (intent == null || intent.getBooleanExtra(Attention.EXTRA_RESUME, false))
             Talk.resume(if (intent == null) "Android started the service again" else "the phone started")
         return START_STICKY
