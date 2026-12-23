@@ -69,14 +69,14 @@ Create these Secrets in namespace `magi`:
 | `magi-model` | `api-key` | Model API key |
 | `magi-speech-engine` | `token` | Speech engine token |
 | `magi-inference-token` | `token` | With `PERSONA_LOCAL_URL`: a token with the scope `inference:use`, signed by an issuer key in the `auth_keys` of the inference host |
-| `magi-linkkeys` | `runtime.json` | LinkKeys relying-party runtime file (see `primitives/identity/README.md`) |
-| `magi-linkchain-magi` | `credential` | With `LINKCHAIN_URL`: the linkchain service credential of `service:magi` (see "Linkchain credential of magi") |
+| `magi-linkkeys` | `runtime.json` | With `GRANTS=true`: LinkKeys relying-party runtime file of the act-as grants (see `primitives/identity/README.md`) |
+| `magi-linkchain-magi` | `credential` | The linkchain service credential of `service:magi` (see "Linkchain credential of magi") |
 
 ## Linkchain credential of magi
 
-Magi can get its own tokens from linkchain (`lib/authn/README.md`, "Own
+Magi gets its own tokens from linkchain (`lib/authn/README.md`, "Own
 tokens"). Then magi does not use the token in `magi-token-magi`. Keep that
-Secret: magi uses it again when you remove `LINKCHAIN_URL`.
+Secret: `render.py` still mounts it (`MAGI_SERVICE_TOKEN_FILE`).
 
 1. In linkchain, give the subject `service:magi` a role, for example
    `svc.magi` (`set-subject-roles`). In the audience `magi`, map the role
@@ -122,10 +122,8 @@ keep their token files for now.
 
 ## Sign-in through linkchain
 
-People sign in with the identity service of Magi by default. The value
-`SIGNIN=linkchain` makes the web client and the CLI sign in through
-linkchain (`magi/README.md`, "Sign-in"). The Android app does not use it
-yet.
+People sign in through linkchain (`magi/README.md`, "Sign-in"). The
+identity service of Magi has no sign-in.
 
 1. Set `LINKCHAIN_URL` to the public URL of linkchain. `render.py` sets
    `MAGI_LINKCHAIN_PUBLIC_URL` for magi. The page of Magi gives this URL
@@ -143,12 +141,9 @@ yet.
    `put-audience` to change them.
 3. Make sure that each person who uses Magi has a role in the audience
    `magi` (linkchain `docs/design.md`, section 6.2).
-4. Set `SIGNIN=linkchain` in the values file. Render and apply.
 
-`render.py` sets `MAGI_SIGNIN=linkchain` for magi. It stops with an error
-when `SIGNIN=linkchain` has no `LINKCHAIN_URL`. To go back, remove
-`SIGNIN` or set `SIGNIN=identity`. Then render and apply. The people sign
-in again.
+`render.py` stops with an error when the values file has no
+`LINKCHAIN_URL`.
 
 ## Values file
 
@@ -172,8 +167,7 @@ SPEECH_STT_URL=http://speech.example.local:8092
 SPEECH_TTS_URL=http://speech.example.local:8093
 SPEECH_TURN_URL=              # optional: speech detection and turn classifier engine (speech engine host, port 8095)
 SPEECH_SPEAKER_URL=           # optional: voice print and extraction engine (speech engine host, port 8096)
-ALLOWED_DOMAINS=example.local
-SESSION_IDLE=                 # optional: a sign in ends after this time with no use (Go duration, for example 24h or 72h); empty: 24h
+SESSION_IDLE=                 # optional: identity: a login session of the old sign-in ends after this time with no refresh (Go duration, for example 24h or 72h); empty: 24h
 ENV_IMAGE=localhost:30500/magi/dev-env:TAG
 RUNNER=                       # optional: default runner for code changes
 PUBLISHER=                    # optional: runner that pushes merged changes upstream; its token needs the scope magi:publish
@@ -188,8 +182,7 @@ GEMINI_KEY=                   # optional: the key of the catalog models with key
 DETECTOR_URL=                 # optional: the prompt injection detector engine (speech engine host, port 8094; Secret magi-speech-engine)
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
-LINKCHAIN_URL=                # optional: the public URL of linkchain; magi gets its own tokens from linkchain (Secret magi-linkchain-magi, see "Linkchain credential of magi"), and the page of magi gives it to the web client and the CLI
-SIGNIN=                       # optional: identity (default: the identity service of Magi) or linkchain (needs LINKCHAIN_URL; see "Sign-in through linkchain")
+LINKCHAIN_URL=https://linkchain.example.local   # the public URL of linkchain: people sign in there (see "Sign-in through linkchain"), and magi gets its own tokens there (Secret magi-linkchain-magi, see "Linkchain credential of magi")
 ```
 
 The PostgreSQL cluster has two instances. When the primary fails, the
@@ -277,7 +270,8 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
 
 `GRANTS=true` makes Magi a LinkKeys application that holds act-as grants
 (`docs/connections.md`). Make the Secret `magi-grants` with the key
-`app-keys.json` (from `identity app-keys generate` and `enroll`). Make the
+`app-keys.json` (from `identity app-keys generate` and `enroll`), and the
+Secret `magi-linkkeys` with the RP runtime file. Make the
 Secret `magi-credentials` with the key `credential-key.txt` (from
 `credentials keygen`). Only the credentials service mounts it. Set
 `CATALYSTCAL_URL` and `LONGHOUSE_URL` to the public URLs. The service token
@@ -285,6 +279,12 @@ of Magi needs the scopes `identity:act-as` and `identity:present` (calendar
 grants), and `credentials:act-as` and `credentials:read` (Longhouse
 sessions). Magi also needs `identity:roles`, because it edits the role
 assignments of the identity primitive.
+
+LinkKeys refuses Ed25519 application keys after 2027-01-21. A file from
+`generate` before the post-quantum keys has Ed25519 keys. Before that date,
+run `identity app-keys pq-migrate` on that file and put the new file in
+`magi-grants` ("Move to post-quantum keys" in
+`primitives/identity/README.md`).
 
 The credentials service uses the database `identity`. At start it copies
 the rows of `identity_credentials` one time
@@ -362,9 +362,9 @@ new Corndogs version, change that line, and change the Go client in
 `primitives/workflow/go.mod` to the commit of the same release. Apply
 `corndogs` first, then `workflow`.
 
-Use `--only name,name` to render a subset. The public route sends `/login/`
-and `/rpc/IdentityService/` to identity and all other paths to `magi`.
-Every API call except login needs a token.
+Use `--only name,name` to render a subset. The public route sends
+`/login/grant/` (the act-as grant callback) and `/rpc/IdentityService/` to
+identity and all other paths to `magi`. Every API call needs a token.
 
 ## Model use
 

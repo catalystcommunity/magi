@@ -16,16 +16,18 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,20 +48,151 @@ const (
 // GrantRequestTTL is the time a person has to approve a grant.
 const GrantRequestTTL = 15 * time.Minute
 
-// AppKeys is the private file of Magi's LinkKeys application instance. Seeds
-// are base64 Ed25519 seeds. The format is the same as the one that
-// catalystcal and Longhouse use.
+// AppKeys is the private file of Magi's LinkKeys application instance.
+// Each key has a base64 32-byte seed. The format is the same as the one
+// that catalystcal and Longhouse use.
 type AppKeys struct {
 	Application struct {
 		SubjectDomain string `json:"subject_domain"`
 		SubjectUserID string `json:"subject_user_id"`
 		ApplicationID string `json:"application_id"`
 	} `json:"application"`
-	InstanceID string `json:"instance_id"`
-	Keys       []struct {
-		KeyID string `json:"key_id"`
-		Seed  string `json:"seed"`
-	} `json:"keys"`
+	InstanceID string   `json:"instance_id"`
+	Keys       []AppKey `json:"keys"`
+}
+
+// AppKey is one key of the application instance. A key with no algorithm
+// and no key_usage is an Ed25519 signing key: the files from before the
+// post-quantum keys have only these.
+type AppKey struct {
+	KeyID string `json:"key_id"`
+	Seed  string `json:"seed"`
+	// Algorithm is the LinkKeys label: "ml_dsa_65" or "ed25519" for a
+	// signing key, "x_wing" for an agree key. Empty is "ed25519".
+	Algorithm string `json:"algorithm,omitempty"`
+	// KeyUsage is "sign" or "agree". Empty is "sign".
+	KeyUsage string `json:"key_usage,omitempty"`
+}
+
+// usage gives the declared use of the key. It reads no key material.
+func (k AppKey) usage() (lk.KeyUsage, error) {
+	if k.KeyUsage == "" {
+		return lk.KeyUsageSign, nil
+	}
+	var u lk.KeyUsage
+	if u.UnmarshalText([]byte(k.KeyUsage)) != nil || (u != lk.KeyUsageSign && u != lk.KeyUsageAgree) {
+		return 0, fmt.Errorf("application keys: key %q: key_usage must be sign or agree", k.KeyID)
+	}
+	return u, nil
+}
+
+// algorithm gives the declared algorithm of the key. It must be one of the
+// use: ML-DSA-65 or Ed25519 for sign, X-Wing for agree. Magi never had a
+// classical agree key, so X25519 is not accepted.
+func (k AppKey) algorithm() (lk.KeyAlgorithm, error) {
+	u, err := k.usage()
+	if err != nil {
+		return 0, err
+	}
+	a := lk.KeyAlgorithmEd25519
+	if k.Algorithm != "" && a.UnmarshalText([]byte(k.Algorithm)) != nil {
+		return 0, fmt.Errorf("application keys: key %q has an unknown algorithm", k.KeyID)
+	}
+	ok := a == lk.KeyAlgorithmXWing
+	if u == lk.KeyUsageSign {
+		ok = a == lk.KeyAlgorithmMlDsa65 || a == lk.KeyAlgorithmEd25519
+	}
+	if !ok {
+		return 0, fmt.Errorf("application keys: key %q: the algorithm is not one of its key_usage", k.KeyID)
+	}
+	return a, nil
+}
+
+// held decodes the key with its public key. Errors never contain key
+// material.
+func (k AppKey) held() (rp.HeldApplicationKey, error) {
+	h := rp.HeldApplicationKey{KeyID: k.KeyID}
+	if k.KeyID == "" {
+		return h, errors.New("application keys: a key has no key_id")
+	}
+	var err error
+	if h.KeyUsage, err = k.usage(); err != nil {
+		return h, err
+	}
+	if h.Algorithm, err = k.algorithm(); err != nil {
+		return h, err
+	}
+	seed, err := base64.StdEncoding.DecodeString(k.Seed)
+	if err != nil || len(seed) != rp.PrivateKeySeedSize {
+		return h, fmt.Errorf("application keys: key %q: the seed is not 32 bytes of base64", k.KeyID)
+	}
+	copy(h.Seed[:], seed)
+	if h.KeyUsage == lk.KeyUsageSign {
+		h.PublicKey, err = rp.SigningPublicKey(h.Algorithm, h.Seed)
+	} else {
+		h.PublicKey, err = rp.KemPublicKey(h.Seed)
+	}
+	return h, err
+}
+
+// appKey is the file form of a held key.
+func appKey(h rp.HeldApplicationKey) AppKey {
+	alg, _ := h.Algorithm.MarshalText()
+	use, _ := h.KeyUsage.MarshalText()
+	return AppKey{KeyID: h.KeyID, Seed: base64.StdEncoding.EncodeToString(h.Seed[:]), Algorithm: string(alg), KeyUsage: string(use)}
+}
+
+// held decodes all the keys.
+func (k AppKeys) held() ([]rp.HeldApplicationKey, error) {
+	out := make([]rp.HeldApplicationKey, 0, len(k.Keys))
+	ids := map[string]bool{}
+	for _, key := range k.Keys {
+		h, err := key.held()
+		if err != nil {
+			return nil, err
+		}
+		if ids[h.KeyID] {
+			return nil, fmt.Errorf("application keys: key_id %q is there two times", h.KeyID)
+		}
+		ids[h.KeyID] = true
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func (k AppKeys) instance() rp.InstanceRef {
+	a := k.Application
+	return rp.InstanceRef{SubjectUserID: a.SubjectUserID, SubjectDomain: a.SubjectDomain, ApplicationID: a.ApplicationID, InstanceID: k.InstanceID}
+}
+
+// grantSigner selects the key that signs grant requests and presentations:
+// a signing key, ML-DSA-65 first. It selects by the declared use and
+// algorithm before it reads a seed. An Ed25519 key signs only before the
+// classical sunset of LinkKeys (2027-01-21).
+func (k AppKeys) grantSigner(now time.Time) (rp.ApplicationSigner, error) {
+	var classical *AppKey
+	for i := range k.Keys {
+		if u, err := k.Keys[i].usage(); err != nil || u != lk.KeyUsageSign {
+			continue
+		}
+		switch a, _ := k.Keys[i].algorithm(); a {
+		case lk.KeyAlgorithmMlDsa65:
+			h, err := k.Keys[i].held()
+			return h.Signer(), err
+		case lk.KeyAlgorithmEd25519:
+			if classical == nil {
+				classical = &k.Keys[i]
+			}
+		}
+	}
+	if classical == nil {
+		return rp.ApplicationSigner{}, errors.New("application keys: there is no signing key")
+	}
+	if !rp.ClassicalAcceptedAt(now) {
+		return rp.ApplicationSigner{}, errors.New("application keys: only Ed25519 signing keys, and LinkKeys refuses Ed25519 after 2027-01-21; register new keys")
+	}
+	h, err := classical.held()
+	return h.Signer(), err
 }
 
 // LoadAppKeys reads and checks an application key file. Errors never
@@ -77,23 +210,43 @@ func LoadAppKeys(path string) (AppKeys, error) {
 	if a.SubjectDomain == "" || a.SubjectUserID == "" || a.ApplicationID == "" || k.InstanceID == "" || len(k.Keys) == 0 {
 		return k, errors.New("application keys: identity, instance, and keys are required")
 	}
-	for _, key := range k.Keys {
-		seed, err := base64.StdEncoding.DecodeString(key.Seed)
-		if err != nil || len(seed) != ed25519.SeedSize || key.KeyID == "" {
-			return k, errors.New("application keys: a key is not valid")
-		}
+	held, err := k.held()
+	if err != nil {
+		return k, err
+	}
+	if !slices.ContainsFunc(held, func(h rp.HeldApplicationKey) bool { return h.KeyUsage == lk.KeyUsageSign }) {
+		return k, errors.New("application keys: there is no signing key")
 	}
 	return k, nil
 }
 
-func (k AppKeys) signer(i int) rp.ApplicationSigner {
-	seed, _ := base64.StdEncoding.DecodeString(k.Keys[i].Seed)
-	return rp.ApplicationSigner{KeyID: k.Keys[i].KeyID, Algorithm: lk.KeyAlgorithmEd25519, PrivateKeyBytes: seed}
-}
-
-func (k AppKeys) public(i int) ed25519.PublicKey {
-	seed, _ := base64.StdEncoding.DecodeString(k.Keys[i].Seed)
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+// writeAppKeys replaces the key file at path: a new file with mode 600 in
+// the same directory, then a rename. A stop in the middle leaves the old
+// file or the new file, never a part of one.
+func writeAppKeys(path string, k AppKeys) error {
+	b, err := json.MarshalIndent(k, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".app-keys-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // Grantee holds Magi's application keys and its RP connection.
@@ -104,16 +257,55 @@ type Grantee struct {
 	RP lk.Transport
 	// Home is the home domain of the application account. Attestation
 	// renewal goes there; it uses application signatures, not an API key.
-	Home     lk.Transport
+	Home lk.Transport
+	// DNS finds the browser address of a home domain. nil is the resolver
+	// of the system.
+	DNS      Resolver
 	signer   rp.GranteeSigner
 	resolver *rp.CachedResolver
 }
 
+// Resolver looks up DNS TXT records. *net.Resolver satisfies it.
+type Resolver interface {
+	LookupTXT(ctx context.Context, name string) ([]string, error)
+}
+
+// browserBase gives the browser address of a home domain: the https=
+// value of the v=lk1 record at _linkkeys_apis.<domain>, else
+// https://<domain>. The person approves a grant there.
+func (g *Grantee) browserBase(ctx context.Context, domain string) string {
+	var dns Resolver = net.DefaultResolver
+	if g.DNS != nil {
+		dns = g.DNS
+	}
+	txts, err := dns.LookupTXT(ctx, "_linkkeys_apis."+domain)
+	if err == nil {
+		for _, txt := range txts {
+			f := strings.Fields(txt)
+			if !slices.Contains(f, "v=lk1") {
+				continue
+			}
+			for _, p := range f {
+				if v, ok := strings.CutPrefix(p, "https="); ok && v != "" {
+					if u, err := url.Parse("https://" + v); err == nil && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" {
+						return strings.TrimRight(u.String(), "/")
+					}
+				}
+			}
+		}
+	}
+	return "https://" + domain
+}
+
 // NewGrantee makes a Grantee. home may be nil (no renewal).
-func NewGrantee(keys AppKeys, rpTransport, home lk.Transport) *Grantee {
+func NewGrantee(keys AppKeys, rpTransport, home lk.Transport) (*Grantee, error) {
+	signer, err := keys.grantSigner(time.Now())
+	if err != nil {
+		return nil, err
+	}
 	return &Grantee{Keys: keys, RP: rpTransport, Home: home,
-		signer:   rp.NewApplicationGranteeSigner(keys.InstanceID, keys.signer(0)),
-		resolver: rp.NewCachedResolver(rpTransport, rp.CachedResolverOptions{})}
+		signer:   rp.NewApplicationGranteeSigner(keys.InstanceID, signer),
+		resolver: rp.NewCachedResolver(rpTransport, rp.CachedResolverOptions{})}, nil
 }
 
 func (g *Grantee) ref() lk.GranteeRef {
@@ -121,23 +313,61 @@ func (g *Grantee) ref() lk.GranteeRef {
 	return lk.GranteeRef{Application: &lk.ApplicationRef{SubjectDomain: a.SubjectDomain, SubjectUserId: a.SubjectUserID, ApplicationId: a.ApplicationID}}
 }
 
-// RenewKeys renews the attestations of every key at the home domain.
+// challenge gives the proof-of-possession challenge for key: the plain
+// challenge of a signing key, or the opened sealed challenge of an agree
+// key.
+func challenge(ch lk.StartApplicationKeyChallengeResponse, key rp.HeldApplicationKey) ([]byte, error) {
+	if key.KeyUsage == lk.KeyUsageSign {
+		if ch.Challenge == nil {
+			return nil, errors.New("home domain did not return a signing challenge")
+		}
+		return *ch.Challenge, nil
+	}
+	if ch.SealedChallenge == nil {
+		return nil, errors.New("home domain did not return a sealed challenge")
+	}
+	return rp.OpenChallenge(*ch.SealedChallenge, key.Seed)
+}
+
+// RenewKeys renews the attestations of every key at the home domain. A
+// signing key signs its own renewal. An agree key cannot sign, so the
+// grant signer signs for it. After the classical sunset an Ed25519 key
+// cannot renew; app-keys pq-migrate replaces it before.
 func (g *Grantee) RenewKeys(ctx context.Context) error {
 	if g.Home == nil {
 		return nil
 	}
+	held, err := g.Keys.held()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	sibling, err := g.Keys.grantSigner(now)
+	if err != nil {
+		return err
+	}
 	c := lk.NewApplicationKeysClient(g.Home)
 	a := g.Keys.Application
-	for i := range g.Keys.Keys {
-		signer := g.Keys.signer(i)
-		ch, err := c.StartKeyChallenge(ctx, lk.StartApplicationKeyChallengeRequest{SubjectUserId: a.SubjectUserID, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, Purpose: lk.ApplicationKeyChallengePurposeRenew, KeyUsage: lk.KeyUsageSign, Algorithm: lk.KeyAlgorithmEd25519, PublicKey: g.Keys.public(i)})
+	for _, key := range held {
+		if key.IsClassical() && !rp.ClassicalAcceptedAt(now) {
+			continue
+		}
+		ch, err := c.StartKeyChallenge(ctx, lk.StartApplicationKeyChallengeRequest{SubjectUserId: a.SubjectUserID, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, Purpose: lk.ApplicationKeyChallengePurposeRenew, KeyUsage: key.KeyUsage, Algorithm: key.Algorithm, PublicKey: key.PublicKey})
 		if err != nil {
 			return err
 		}
-		if ch.Challenge == nil {
-			return errors.New("home domain did not return a signing challenge")
+		nonce, err := challenge(ch, key)
+		if err != nil {
+			return err
 		}
-		req, err := rp.SignRenewal(lk.ApplicationKeyRenewal{SubjectUserId: a.SubjectUserID, SubjectDomain: a.SubjectDomain, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, KeyId: g.Keys.Keys[i].KeyID, ChallengeId: ch.ChallengeId, Challenge: *ch.Challenge, RequestedAt: time.Now().UTC().Truncate(time.Second), ExpiresAt: ch.ExpiresAt}, nil, &signer)
+		renewal := lk.ApplicationKeyRenewal{SubjectUserId: a.SubjectUserID, SubjectDomain: a.SubjectDomain, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, KeyId: key.KeyID, ChallengeId: ch.ChallengeId, Challenge: nonce, RequestedAt: time.Now().UTC().Truncate(time.Second), ExpiresAt: ch.ExpiresAt}
+		var req lk.SignedApplicationKeyRenewal
+		if key.KeyUsage == lk.KeyUsageSign {
+			self := key.Signer()
+			req, err = rp.SignRenewal(renewal, nil, &self)
+		} else {
+			req, err = rp.SignRenewal(renewal, []rp.ApplicationSigner{sibling}, nil)
+		}
 		if err != nil {
 			return err
 		}
@@ -151,20 +381,30 @@ func (g *Grantee) RenewKeys(ctx context.Context) error {
 // Enroll adds the instance and its keys to the application account. The
 // transport authenticates with the account's API key.
 func (g *Grantee) Enroll(ctx context.Context, account lk.Transport) error {
+	held, err := g.Keys.held()
+	if err != nil {
+		return err
+	}
 	c := lk.NewApplicationKeysClient(account)
 	a := g.Keys.Application
 	var signed []lk.SignedApplicationKeyAddition
-	for i := range g.Keys.Keys {
-		signer := g.Keys.signer(i)
-		pub := g.Keys.public(i)
-		ch, err := c.StartKeyChallenge(ctx, lk.StartApplicationKeyChallengeRequest{SubjectUserId: a.SubjectUserID, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, Purpose: lk.ApplicationKeyChallengePurposeAdd, KeyUsage: lk.KeyUsageSign, Algorithm: lk.KeyAlgorithmEd25519, PublicKey: pub})
+	for _, key := range held {
+		ch, err := c.StartKeyChallenge(ctx, lk.StartApplicationKeyChallengeRequest{SubjectUserId: a.SubjectUserID, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, Purpose: lk.ApplicationKeyChallengePurposeAdd, KeyUsage: key.KeyUsage, Algorithm: key.Algorithm, PublicKey: key.PublicKey})
 		if err != nil {
 			return err
 		}
-		if ch.Challenge == nil {
-			return errors.New("home domain did not return a signing challenge")
+		nonce, err := challenge(ch, key)
+		if err != nil {
+			return err
 		}
-		add, err := rp.SignAddition(lk.ApplicationKeyAddition{SubjectUserId: a.SubjectUserID, SubjectDomain: a.SubjectDomain, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, KeyId: g.Keys.Keys[i].KeyID, KeyUsage: lk.KeyUsageSign, Algorithm: lk.KeyAlgorithmEd25519, PublicKey: pub, Fingerprint: rp.Fingerprint(pub), RequestedKeyLifetimeSeconds: 365 * 24 * 3600, ChallengeId: ch.ChallengeId, Challenge: *ch.Challenge, RequestedAt: time.Now().UTC().Truncate(time.Second), ExpiresAt: ch.ExpiresAt}, nil, &signer)
+		// A signing key proves possession with a signature; an agree key
+		// with the opened challenge.
+		var self *rp.ApplicationSigner
+		if key.KeyUsage == lk.KeyUsageSign {
+			s := key.Signer()
+			self = &s
+		}
+		add, err := rp.SignAddition(lk.ApplicationKeyAddition{SubjectUserId: a.SubjectUserID, SubjectDomain: a.SubjectDomain, ApplicationId: a.ApplicationID, InstanceId: g.Keys.InstanceID, KeyId: key.KeyID, KeyUsage: key.KeyUsage, Algorithm: key.Algorithm, PublicKey: key.PublicKey, Fingerprint: key.Fingerprint(), RequestedKeyLifetimeSeconds: 365 * 24 * 3600, ChallengeId: ch.ChallengeId, Challenge: nonce, RequestedAt: time.Now().UTC().Truncate(time.Second), ExpiresAt: ch.ExpiresAt}, nil, self)
 		if err != nil {
 			return err
 		}
@@ -180,8 +420,37 @@ func (g *Grantee) Enroll(ctx context.Context, account lk.Transport) error {
 	return nil
 }
 
-// GenerateAppKeys writes a new key file with three keys (mode 600). It
-// refuses to replace a file.
+// MigrateKeys moves the application instance to post-quantum keys with the
+// migration of the SDK (rp.MigrateToPostQuantum):
+//
+//  1. It makes one ML-DSA-65 key for each Ed25519 key and writes the key
+//     file at path with the old keys and the new keys.
+//  2. It adds each new key at the home domain. The current Ed25519 keys
+//     sign each addition (the quorum of 2), so this works only before the
+//     classical sunset (2027-01-21).
+//  3. It revokes the Ed25519 keys with the new keys, and writes the key
+//     file with only the new keys.
+//
+// A stopped migration continues on the next run with the saved file. A
+// file with no Ed25519 key is not changed. now nil is time.Now.
+func MigrateKeys(ctx context.Context, home rp.ApplicationKeyService, keys AppKeys, path string, now func() time.Time) (rp.PostQuantumMigrationResult, error) {
+	held, err := keys.held()
+	if err != nil {
+		return rp.PostQuantumMigrationResult{}, err
+	}
+	save := func(set []rp.HeldApplicationKey) error {
+		k := keys
+		k.Keys = make([]AppKey, 0, len(set))
+		for _, h := range set {
+			k.Keys = append(k.Keys, appKey(h))
+		}
+		return writeAppKeys(path, k)
+	}
+	return rp.MigrateToPostQuantum(ctx, home, rp.PostQuantumMigration{Instance: keys.instance(), Keys: held, Save: save, Now: now})
+}
+
+// GenerateAppKeys writes a new key file with three ML-DSA-65 signing keys
+// (mode 600). It refuses to replace a file.
 func GenerateAppKeys(path, domain, userID, appID, instance string) error {
 	if domain == "" || userID == "" || appID == "" || instance == "" {
 		return errors.New("domain, user id, application id, and instance id are required")
@@ -189,15 +458,12 @@ func GenerateAppKeys(path, domain, userID, appID, instance string) error {
 	var k AppKeys
 	k.Application.SubjectDomain, k.Application.SubjectUserID, k.Application.ApplicationID = domain, userID, appID
 	k.InstanceID = instance
-	for i := 1; i <= 3; i++ {
-		_, seed, _, err := rp.NewSigningKeyPair()
+	for i := 1; i <= rp.RecommendedSigningKeys; i++ {
+		pub, seed, _, err := rp.NewSigningKeyPair()
 		if err != nil {
 			return err
 		}
-		k.Keys = append(k.Keys, struct {
-			KeyID string `json:"key_id"`
-			Seed  string `json:"seed"`
-		}{fmt.Sprintf("sign-%d", i), base64.StdEncoding.EncodeToString(seed[:])})
+		k.Keys = append(k.Keys, appKey(rp.HeldApplicationKey{KeyID: fmt.Sprintf("sign-%d", i), KeyUsage: lk.KeyUsageSign, Algorithm: lk.KeyAlgorithmMlDsa65, PublicKey: pub, Seed: seed}))
 	}
 	b, _ := json.MarshalIndent(k, "", "  ")
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -335,7 +601,7 @@ func (s *Service) BeginGrant(ctx context.Context, req api.BeginGrantRequest) (ap
 	if err != nil {
 		return api.BeginGrantResponse{}, err
 	}
-	link, err := rp.GrantRequestURL(s.LinkKeys.BrowserBase(ctx, domain), signedReq)
+	link, err := rp.GrantRequestURL(g.browserBase(ctx, domain), signedReq)
 	if err != nil {
 		return api.BeginGrantResponse{}, rpc.Unavailable("the home domain of %s has no browser address", domain)
 	}

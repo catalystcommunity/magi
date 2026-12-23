@@ -31,14 +31,6 @@ class IdentityAsyncClient:
     def __init__(self, transport: AsyncTransport):
         self._transport = transport
 
-    async def begin_login(self, req: BeginLoginRequest) -> BeginLoginResponse:
-        """begin-login"""
-        return BeginLoginResponse.from_cbor(await self._transport.call("IdentityService", "begin-login", req.to_cbor()))
-
-    async def poll_login(self, req: PollLoginRequest) -> PollLoginResponse:
-        """poll-login"""
-        return PollLoginResponse.from_cbor(await self._transport.call("IdentityService", "poll-login", req.to_cbor()))
-
     async def who_am_i(self, req: WhoAmIRequest) -> WhoAmIResponse:
         """who-am-i"""
         return WhoAmIResponse.from_cbor(await self._transport.call("IdentityService", "who-am-i", req.to_cbor()))

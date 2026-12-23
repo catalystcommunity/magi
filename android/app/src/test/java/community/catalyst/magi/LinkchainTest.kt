@@ -12,25 +12,29 @@ class LinkchainTest {
     private fun page(json: String) = "<html><head><title>Magi</title><script id=\"magi-signin\" type=\"application/json\">$json</script>\n</head><body></body></html>"
 
     @Test
-    fun theElementGivesTheSignIn() {
+    fun theElementGivesTheLinkchainUrl() {
         assertEquals(
-            SignIn("linkchain", "https://linkchain.example.local"),
-            Linkchain.parseSignIn(page("""{"signin":"linkchain","linkchain_url":"https://linkchain.example.local"}""")),
+            "https://linkchain.example.local",
+            Linkchain.parseSignIn(page("""{"linkchain_url":"https://linkchain.example.local"}""")),
         )
         assertEquals(
-            SignIn("linkchain", "https://linkchain.example.local/a?b=1&c=2"),
-            Linkchain.parseSignIn(page("""{"signin":"linkchain","linkchain_url":"https://linkchain.example.local/a?b=1&c=2/"}""")),
+            "https://linkchain.example.local/a?b=1&c=2",
+            Linkchain.parseSignIn(page("""{"linkchain_url":"https://linkchain.example.local/a?b=1&c=2/"}""")),
         )
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn(page("""{"signin":"identity"}""")))
+        // Go escapes "&" in JSON (web.go).
+        assertEquals(
+            "https://linkchain.example.local/a?b=1&c=2",
+            Linkchain.parseSignIn(page("""{"linkchain_url":"https://linkchain.example.local/a?b=1\u0026c=2"}""")),
+        )
     }
 
     @Test
-    fun noElementOrNoUrlIsTheIdentitySignIn() {
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn("<html><head></head></html>"))
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn(""))
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn(page("""{"signin":"linkchain"}""")))
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn(page("""{"signin":"linkchain","linkchain_url":""}""")))
-        assertEquals(SignIn("identity"), Linkchain.parseSignIn(page("not json")))
+    fun noElementOrNoUrlIsNoSignIn() {
+        assertEquals(null, Linkchain.parseSignIn("<html><head></head></html>"))
+        assertEquals(null, Linkchain.parseSignIn(""))
+        assertEquals(null, Linkchain.parseSignIn(page("""{}""")))
+        assertEquals(null, Linkchain.parseSignIn(page("""{"linkchain_url":""}""")))
+        assertEquals(null, Linkchain.parseSignIn(page("not json")))
     }
 
     @Test

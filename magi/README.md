@@ -1413,21 +1413,17 @@ answer".
 
 ## Sign-in
 
-People sign in to the web client, to the CLI, and to the Android app in
-one of two ways. The value `MAGI_SIGNIN` selects the way:
+People sign in to the web client, to the CLI, and to the Android app
+through linkchain, the token service of catalystcommunity. The identity
+primitive has no sign-in. Set `MAGI_LINKCHAIN_PUBLIC_URL` to the public
+URL of linkchain. Magi does not start without it.
 
-- Empty or `identity` (the default): the identity service of Magi
-  (`primitives/identity`).
-- `linkchain`: linkchain, the token service of catalystcommunity. Set
-  `MAGI_LINKCHAIN_PUBLIC_URL` to the public URL of linkchain. Magi does
-  not start without it.
+The page of the web client (`/`) has the URL of linkchain in the element
+`magi-signin` (JSON: `{"linkchain_url": "..."}`). The page needs no
+token. The web client, the CLI, and the Android app read it before a
+sign-in. A client has no linkchain host in its code.
 
-The page of the web client (`/`) has the selected way and the URL of
-linkchain in the element `magi-signin` (JSON). The page needs no token.
-The web client, the CLI, and the Android app read it before a sign-in.
-Thus the cutover is one value change. A client has no linkchain host in its code.
-
-With linkchain, the sign-in has these steps (linkchain `docs/design.md`,
+The sign-in has these steps (linkchain `docs/design.md`,
 sections 5, 7.2, and 8):
 
 1. The client calls `begin-login` of linkchain with the client `magi`. The
@@ -1466,7 +1462,7 @@ page of linkchain. This also occurs after "Sign out". This is correct.
 To sign in with a different identity, use "Sign in as someone else":
 
 - The web client and the Android app show this action below the main
-  sign-in action, only with the linkchain sign-in.
+  sign-in action.
 - The action calls `begin-login` with `choose_identity: true`. linkchain
   then always shows its page, with an empty identity field.
 - linkchain refuses `choose_identity` together with `identity_hint`. Thus
@@ -1914,9 +1910,10 @@ after `USER@DOMAIN`. With `--remote`, the program does not open a browser.
 It prints the URL and waits for the code, as before. Open the URL on your
 own device.
 
-`login` reads the sign-in of the server from its page (see "Sign-in").
-With linkchain, `login` signs in at linkchain with the client `magi`. The
-identity argument is optional: linkchain asks for it. linkchain seals the
+`login` reads the URL of linkchain from the page of the server (see
+"Sign-in"). It signs in at linkchain with the client `magi`. A server
+whose page has no URL of linkchain gives an error. The identity argument
+is optional: linkchain asks for it. linkchain seals the
 credential to a one-time key of the login (see "Sign-in"). The profile
 `~/.config/magi/cli.json` (mode 600) keeps the credential of linkchain.
 Each run exchanges the credential for a token of the audience `magi`. The
@@ -2105,7 +2102,7 @@ claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
 
 ## Configuration
 
-`MAGI_SIGNIN` and `MAGI_LINKCHAIN_PUBLIC_URL` (see Sign-in),
+`MAGI_LINKCHAIN_PUBLIC_URL` (required; see Sign-in),
 `MAGI_LISTEN`, `MAGI_AUTH_KEYS`, `MAGI_SERVICE_TOKEN_FILE`, the `MAGI_*_URL`
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,

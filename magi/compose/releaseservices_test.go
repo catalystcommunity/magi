@@ -1231,7 +1231,7 @@ func TestRenderTargets(t *testing.T) {
 
 // renderValues is a values file of deploy/render.py.
 const renderValues = "NAMESPACE=magi\nENV_NAMESPACE=magi-envs\nPUBLIC_HOST=magi.example.local\nMODEL_BASE_URL=http://model.example.local/v1\nMODEL_NAME=m\n" +
-	"SPEECH_STT_URL=http://speech.example.local:1\nSPEECH_TTS_URL=http://speech.example.local:2\nALLOWED_DOMAINS=example.local\n" +
+	"SPEECH_STT_URL=http://speech.example.local:1\nSPEECH_TTS_URL=http://speech.example.local:2\nLINKCHAIN_URL=https://linkchain.example.local\n" +
 	"GATEWAY_NAME=gw\nGATEWAY_NAMESPACE=gw\nGATEWAY_SECTION=http\nENV_IMAGE=registry.example.local/dev-env:1\nGRANTS=true\n"
 
 // The release targets of deploy/render.py are Magi, the release

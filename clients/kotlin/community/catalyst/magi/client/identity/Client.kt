@@ -26,12 +26,6 @@ interface Transport {
 /** Typed client for the IdentityService service. The client owns (de)serialization;
  * the carrier only moves bytes. */
 class IdentityClient(private val transport: Transport) {
-    fun beginLogin(request: BeginLoginRequest): BeginLoginResponse {
-        return decode<BeginLoginResponse>(transport.call("IdentityService", "begin-login", encode(request)))
-    }
-    fun pollLogin(request: PollLoginRequest): PollLoginResponse {
-        return decode<PollLoginResponse>(transport.call("IdentityService", "poll-login", encode(request)))
-    }
     fun whoAmI(request: WhoAmIRequest): WhoAmIResponse {
         return decode<WhoAmIResponse>(transport.call("IdentityService", "who-am-i", encode(request)))
     }

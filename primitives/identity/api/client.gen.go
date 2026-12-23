@@ -43,32 +43,6 @@ func NewIdentityClient(transport Transport) *IdentityClient {
 	return &IdentityClient{transport: transport}
 }
 
-func (c *IdentityClient) BeginLogin(ctx context.Context, req BeginLoginRequest) (BeginLoginResponse, error) {
-	var csilZero BeginLoginResponse
-	csilReq, csilErr := EncodeBeginLoginRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "begin-login", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeBeginLoginResponse(csilResp)
-}
-
-func (c *IdentityClient) PollLogin(ctx context.Context, req PollLoginRequest) (PollLoginResponse, error) {
-	var csilZero PollLoginResponse
-	csilReq, csilErr := EncodePollLoginRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "poll-login", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodePollLoginResponse(csilResp)
-}
-
 func (c *IdentityClient) WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIResponse, error) {
 	var csilZero WhoAmIResponse
 	csilReq, csilErr := EncodeWhoAmIRequest(req)

@@ -15,7 +15,8 @@ credential, or a setup step must also change this guide.
 | Primitives, `magi`, apprentice worker | Kubernetes namespace (for example `magi`) | yes | `deploy/README.md` |
 | Execution environments | second namespace (for example `magi-envs`) | yes | `deploy/README.md` |
 | Model provider | any OpenAI-compatible Chat Completions endpoint | yes | `deploy/README.md`, "Values file" |
-| Sign-in | a LinkKeys relying party | yes | `primitives/identity/README.md` |
+| Sign-in | linkchain; people sign in there with LinkKeys | yes | `magi/README.md`, "Sign-in"; `deploy/README.md`, "Sign-in through linkchain" |
+| Act-as grants | a LinkKeys relying party | for calendar grants | `primitives/identity/README.md` |
 | Runners | Linux or macOS machines that connect out to Magi | for code changes | `magi/README.md`, "Runners" |
 | Local model host | a Linux machine with a GPU (`primitives/inference`) | no | `primitives/inference/README.md`, `docs/host-setup.md` |
 | Speech engine host | a Linux machine (a GPU helps TTS) | for voice | `primitives/speech/README.md` |

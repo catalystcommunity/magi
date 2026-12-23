@@ -501,102 +501,6 @@ object CsilCbor {
     }
 }
 
-/** The CBOR value tree for a BeginLoginRequest (deep, canonical key order). */
-fun BeginLoginRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.client?.let { csilV -> csilEntries.add(CborValue.CText("client") to CborValue.CText(csilV)) }
-    csilEntries.add(CborValue.CText("identity") to CborValue.CText(this.identity))
-    this.returnUrl?.let { csilV -> csilEntries.add(CborValue.CText("return_url") to CborValue.CText(csilV)) }
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a BeginLoginRequest to canonical CSIL CBOR bytes. */
-fun BeginLoginRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a BeginLoginRequest from a decoded CBOR value tree. */
-fun beginLoginRequestFromCborValue(cbor: CborValue): BeginLoginRequest {
-    val identity = CsilCbor.asText(CsilCbor.require(cbor, "identity"))
-    val client = CsilCbor.mapGet(cbor, "client")?.let { csilV -> CsilCbor.asText(csilV) }
-    val returnUrl = CsilCbor.mapGet(cbor, "return_url")?.let { csilV -> CsilCbor.asText(csilV) }
-    return BeginLoginRequest(identity = identity, client = client, returnUrl = returnUrl)
-}
-
-/** Decode CSIL CBOR bytes into a BeginLoginRequest. */
-fun beginLoginRequestFromCbor(bytes: ByteArray): BeginLoginRequest = beginLoginRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a BeginLoginResponse (deep, canonical key order). */
-fun BeginLoginResponse.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("url") to CborValue.CText(this.url))
-    csilEntries.add(CborValue.CText("login_id") to CborValue.CText(this.loginId))
-    csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(this.expiresMs))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a BeginLoginResponse to canonical CSIL CBOR bytes. */
-fun BeginLoginResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a BeginLoginResponse from a decoded CBOR value tree. */
-fun beginLoginResponseFromCborValue(cbor: CborValue): BeginLoginResponse {
-    val loginId = CsilCbor.asText(CsilCbor.require(cbor, "login_id"))
-    val url = CsilCbor.asText(CsilCbor.require(cbor, "url"))
-    val expiresMs = CsilCbor.asULong(CsilCbor.require(cbor, "expires_ms"))
-    return BeginLoginResponse(loginId = loginId, url = url, expiresMs = expiresMs)
-}
-
-/** Decode CSIL CBOR bytes into a BeginLoginResponse. */
-fun beginLoginResponseFromCbor(bytes: ByteArray): BeginLoginResponse = beginLoginResponseFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a PollLoginRequest (deep, canonical key order). */
-fun PollLoginRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.code?.let { csilV -> csilEntries.add(CborValue.CText("code") to CborValue.CText(csilV)) }
-    this.waitMs?.let { csilV -> csilEntries.add(CborValue.CText("wait_ms") to CborValue.CUint(csilV)) }
-    csilEntries.add(CborValue.CText("login_id") to CborValue.CText(this.loginId))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a PollLoginRequest to canonical CSIL CBOR bytes. */
-fun PollLoginRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a PollLoginRequest from a decoded CBOR value tree. */
-fun pollLoginRequestFromCborValue(cbor: CborValue): PollLoginRequest {
-    val loginId = CsilCbor.asText(CsilCbor.require(cbor, "login_id"))
-    val waitMs = CsilCbor.mapGet(cbor, "wait_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
-    val code = CsilCbor.mapGet(cbor, "code")?.let { csilV -> CsilCbor.asText(csilV) }
-    return PollLoginRequest(loginId = loginId, waitMs = waitMs, code = code)
-}
-
-/** Decode CSIL CBOR bytes into a PollLoginRequest. */
-fun pollLoginRequestFromCbor(bytes: ByteArray): PollLoginRequest = pollLoginRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a PollLoginResponse (deep, canonical key order). */
-fun PollLoginResponse.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.token?.let { csilV -> csilEntries.add(CborValue.CText("token") to CborValue.CText(csilV)) }
-    csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
-    this.message?.let { csilV -> csilEntries.add(CborValue.CText("message") to CborValue.CText(csilV)) }
-    this.subject?.let { csilV -> csilEntries.add(CborValue.CText("subject") to CborValue.CText(csilV)) }
-    this.expiresMs?.let { csilV -> csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(csilV)) }
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a PollLoginResponse to canonical CSIL CBOR bytes. */
-fun PollLoginResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a PollLoginResponse from a decoded CBOR value tree. */
-fun pollLoginResponseFromCborValue(cbor: CborValue): PollLoginResponse {
-    val status = CsilCbor.asText(CsilCbor.require(cbor, "status"))
-    val token = CsilCbor.mapGet(cbor, "token")?.let { csilV -> CsilCbor.asText(csilV) }
-    val subject = CsilCbor.mapGet(cbor, "subject")?.let { csilV -> CsilCbor.asText(csilV) }
-    val expiresMs = CsilCbor.mapGet(cbor, "expires_ms")?.let { csilV -> CsilCbor.asULong(csilV) }
-    val message = CsilCbor.mapGet(cbor, "message")?.let { csilV -> CsilCbor.asText(csilV) }
-    return PollLoginResponse(status = status, token = token, subject = subject, expiresMs = expiresMs, message = message)
-}
-
-/** Decode CSIL CBOR bytes into a PollLoginResponse. */
-fun pollLoginResponseFromCbor(bytes: ByteArray): PollLoginResponse = pollLoginResponseFromCborValue(CsilCbor.decode(bytes))
-
 /** The CBOR value tree for a WhoAmIRequest (deep, canonical key order). */
 fun WhoAmIRequest.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -1151,10 +1055,6 @@ fun <T> encode(value: T): ByteArray = CsilCbor.encode(csilToCborValue(value))
 
 private fun csilToCborValue(value: Any?): CborValue = when (value) {
     null -> CborValue.CNull
-    is BeginLoginRequest -> value.toCborValue()
-    is BeginLoginResponse -> value.toCborValue()
-    is PollLoginRequest -> value.toCborValue()
-    is PollLoginResponse -> value.toCborValue()
     is WhoAmIRequest -> value.toCborValue()
     is WhoAmIResponse -> value.toCborValue()
     is IssueServiceTokenRequest -> value.toCborValue()
@@ -1188,10 +1088,6 @@ inline fun <reified T> decode(bytes: ByteArray): T =
     csilFromCborValue(T::class, CsilCbor.decode(bytes)) as T
 
 fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = when (type) {
-    BeginLoginRequest::class -> beginLoginRequestFromCborValue(cbor)
-    BeginLoginResponse::class -> beginLoginResponseFromCborValue(cbor)
-    PollLoginRequest::class -> pollLoginRequestFromCborValue(cbor)
-    PollLoginResponse::class -> pollLoginResponseFromCborValue(cbor)
     WhoAmIRequest::class -> whoAmIRequestFromCborValue(cbor)
     WhoAmIResponse::class -> whoAmIResponseFromCborValue(cbor)
     IssueServiceTokenRequest::class -> issueServiceTokenRequestFromCborValue(cbor)

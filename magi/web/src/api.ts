@@ -2,7 +2,6 @@
 // the generated clients and has no access that other clients do not have.
 import { createSignal } from "solid-js";
 import { MagiAsyncClient } from "../../../clients/typescript/magi/client.async.gen.ts";
-import { IdentityAsyncClient } from "../../../clients/typescript/identity/client.async.gen.ts";
 import { TokenAsyncClient } from "../../../clients/typescript/linkchain/client.async.gen.ts";
 import type { PersonaInfo } from "../../../clients/typescript/magi/types.gen.ts";
 
@@ -23,21 +22,18 @@ export const authToken = () => token;
 export function setToken(t: string | null) {
   token = t;
   store.set(TOKEN_KEY, t);
-  store.set(REFRESHED_KEY, t === null ? null : String(Date.now()));
 }
 
 // --- Sign in through linkchain ------------------------------------------------
-// The page names the sign-in of this installation (web.SignIn in web.go):
-// the identity service of Magi, or linkchain with MAGI_SIGNIN=linkchain.
-// With linkchain, the browser keeps a credential (a token of the audience
-// linkchain that lives as long as the session) beside the token, and
-// exchanges it at linkchain for a token of the audience magi (1 hour).
+// People sign in through linkchain. The page gives the URL of linkchain
+// (web.SignIn in web.go). The browser keeps a credential (a token of the
+// audience linkchain that lives as long as the session) beside the token,
+// and exchanges it at linkchain for a token of the audience magi (1 hour).
 // All Magi calls use that token.
-type SignInConfig = { signin: string; linkchain_url?: string };
+type SignInConfig = { linkchain_url?: string };
 const signInConfig: SignInConfig = (() => {
-  try { return JSON.parse(document.getElementById("magi-signin")?.textContent ?? ""); } catch { return { signin: "identity" }; }
+  try { return JSON.parse(document.getElementById("magi-signin")?.textContent ?? ""); } catch { return {}; }
 })();
-export const viaLinkchain = signInConfig.signin === "linkchain" && !!signInConfig.linkchain_url;
 
 const CREDENTIAL_KEY = "magi.credential";
 const RENEWED_KEY = "magi.credential.renewed";
@@ -96,34 +92,30 @@ export function exchangeToken(): Promise<void> {
 // A hidden page makes no calls, and its token can expire. When the page
 // shows again, it gets a new token before the person does something.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && viaLinkchain && credential !== null && tokenDue()) exchangeToken().catch(() => { /* the next call tries again */ });
+  if (document.visibilityState === "visible" && credential !== null && tokenDue()) exchangeToken().catch(() => { /* the next call tries again */ });
 });
 
 // A sign in ends after a time with no use (24 hours by default, the idle
-// time of the identity service and of linkchain). Each call of the app is
-// a use: at most every 10 minutes, a call also refreshes the token (with
-// linkchain: renews the credential), and that moves the end of the sign in.
-const REFRESHED_KEY = "magi.token.refreshed";
+// time of linkchain). Each call of the app is a use: at most every 10
+// minutes, a call also renews the credential, and that moves the end of
+// the sign in.
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 let refreshing = false;
 function keepSignedIn() {
-  const at = Number(store.get(viaLinkchain ? RENEWED_KEY : REFRESHED_KEY) ?? "0");
-  if (refreshing || token === null || Date.now() - at < REFRESH_EVERY_MS) return;
+  const at = Number(store.get(RENEWED_KEY) ?? "0");
+  if (refreshing || credential === null || Date.now() - at < REFRESH_EVERY_MS) return;
   refreshing = true;
   // An exchange for the audience linkchain is a renewal: a new credential
   // of the same session.
-  const renew = viaLinkchain && credential !== null
-    ? linkchain.exchange({ subjectToken: credential, subjectTokenType: CREDENTIAL_TYPE, audience: "linkchain" }).then((r) => setCredential(r.token))
-    : identity.refresh({}).then((r) => setToken(r.token));
-  renew.catch(() => { /* the next call tries again */ }).finally(() => { refreshing = false; });
+  linkchain.exchange({ subjectToken: credential, subjectTokenType: CREDENTIAL_TYPE, audience: "linkchain" }).then((r) => setCredential(r.token))
+    .catch(() => { /* the next call tries again */ }).finally(() => { refreshing = false; });
 }
 
 const transport = {
   async call(service: string, op: string, req: Uint8Array): Promise<Uint8Array> {
-    const linked = viaLinkchain && service !== "IdentityService";
     // A failed exchange keeps the old token: the call can still pass, and a
     // 401 tries once more.
-    if (linked && credential !== null && tokenDue()) await exchangeToken().catch(() => { /* see above */ });
+    if (credential !== null && tokenDue()) await exchangeToken().catch(() => { /* see above */ });
     const send = () => {
       const headers: Record<string, string> = { "Content-Type": "application/cbor" };
       if (token) headers["Authorization"] = "Bearer " + token;
@@ -132,7 +124,7 @@ const transport = {
     let r = await send();
     // Magi refused the token, for example after it expired in a sleep of
     // the computer: one new token, and one more try.
-    if (r.status === 401 && linked && credential !== null) {
+    if (r.status === 401 && credential !== null) {
       try { await exchangeToken(); r = await send(); } catch (e) {
         // linkchain refused the credential: exchangeToken forgot it, and
         // the 401 below shows the sign-in. Otherwise linkchain could not
@@ -142,24 +134,23 @@ const transport = {
     }
     if (!r.ok) {
       const e = await failure(r);
-      if (r.status === 401 && service !== "IdentityService") forget();
+      if (r.status === 401) forget();
       throw e;
     }
-    if (service !== "IdentityService") keepSignedIn();
+    keepSignedIn();
     return new Uint8Array(await r.arrayBuffer());
   },
 };
 export const magi = new MagiAsyncClient(transport);
-export const identity = new IdentityAsyncClient(transport);
 
 export type Me = { subject: string; name: string };
 export const [me, setMe] = createSignal<Me | null>(null);
 // forget drops the sign-in of this browser; the sign-in shows again.
 function forget() { setToken(null); setCredential(null); store.set(TOKEN_DUE_KEY, null); setMe(null); }
-// signOut is the sign out of the person. With linkchain, it also ends the
-// session there, so the credential does not work anywhere after it.
+// signOut is the sign out of the person. It also ends the session at
+// linkchain, so the credential does not work anywhere after it.
 export async function signOut() {
-  if (viaLinkchain && credential !== null) {
+  if (credential !== null) {
     try { await linkchain.endSession({}); } catch { /* the session ends at its idle time */ }
   }
   forget();

@@ -9,8 +9,6 @@ import (
 
 // IdentityService defines the service interface
 type IdentityService interface {
-	BeginLogin(ctx context.Context, req BeginLoginRequest) (BeginLoginResponse, error)
-	PollLogin(ctx context.Context, req PollLoginRequest) (PollLoginResponse, error)
 	WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIResponse, error)
 	IssueServiceToken(ctx context.Context, req IssueServiceTokenRequest) (TokenResponse, error)
 	Refresh(ctx context.Context, req RefreshRequest) (TokenResponse, error)

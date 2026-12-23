@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, IssueServiceTokenRequest, KnownUser, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
+import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, IssueServiceTokenRequest, KnownUser, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -470,106 +470,6 @@ export function csilTsToText(d: Date): string {
   const year = d.getUTCFullYear();
   if (year < 1 || year > 9999) throw new Error("timestamp is outside years 0001-9999");
   return d.toISOString().replace(/\.000Z$/, "Z");
-}
-
-export function toBeginLoginRequestCborValue(v: BeginLoginRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.client !== undefined) csilMap.set("client", v.client);
-  csilMap.set("identity", v.identity);
-  if (v.returnUrl !== undefined) csilMap.set("return_url", v.returnUrl);
-  return csilMap;
-}
-
-export function fromBeginLoginRequestCborValue(value: CborValue): BeginLoginRequest {
-  return {
-    identity: asString(requireKey(value, "identity")),
-    client: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "client")),
-    returnUrl: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "return_url")),
-  };
-}
-
-export function toBeginLoginRequestCbor(v: BeginLoginRequest): Uint8Array {
-  return encodeValue(toBeginLoginRequestCborValue(v));
-}
-
-export function fromBeginLoginRequestCbor(bytes: Uint8Array): BeginLoginRequest {
-  return fromBeginLoginRequestCborValue(decode(bytes));
-}
-
-export function toBeginLoginResponseCborValue(v: BeginLoginResponse): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("url", v.url);
-  csilMap.set("login_id", v.loginId);
-  csilMap.set("expires_ms", v.expiresMs);
-  return csilMap;
-}
-
-export function fromBeginLoginResponseCborValue(value: CborValue): BeginLoginResponse {
-  return {
-    loginId: asString(requireKey(value, "login_id")),
-    url: asString(requireKey(value, "url")),
-    expiresMs: asNumber(requireKey(value, "expires_ms")),
-  };
-}
-
-export function toBeginLoginResponseCbor(v: BeginLoginResponse): Uint8Array {
-  return encodeValue(toBeginLoginResponseCborValue(v));
-}
-
-export function fromBeginLoginResponseCbor(bytes: Uint8Array): BeginLoginResponse {
-  return fromBeginLoginResponseCborValue(decode(bytes));
-}
-
-export function toPollLoginRequestCborValue(v: PollLoginRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.code !== undefined) csilMap.set("code", v.code);
-  if (v.waitMs !== undefined) csilMap.set("wait_ms", v.waitMs);
-  csilMap.set("login_id", v.loginId);
-  return csilMap;
-}
-
-export function fromPollLoginRequestCborValue(value: CborValue): PollLoginRequest {
-  return {
-    loginId: asString(requireKey(value, "login_id")),
-    waitMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "wait_ms")),
-    code: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "code")),
-  };
-}
-
-export function toPollLoginRequestCbor(v: PollLoginRequest): Uint8Array {
-  return encodeValue(toPollLoginRequestCborValue(v));
-}
-
-export function fromPollLoginRequestCbor(bytes: Uint8Array): PollLoginRequest {
-  return fromPollLoginRequestCborValue(decode(bytes));
-}
-
-export function toPollLoginResponseCborValue(v: PollLoginResponse): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.token !== undefined) csilMap.set("token", v.token);
-  csilMap.set("status", v.status);
-  if (v.message !== undefined) csilMap.set("message", v.message);
-  if (v.subject !== undefined) csilMap.set("subject", v.subject);
-  if (v.expiresMs !== undefined) csilMap.set("expires_ms", v.expiresMs);
-  return csilMap;
-}
-
-export function fromPollLoginResponseCborValue(value: CborValue): PollLoginResponse {
-  return {
-    status: asString(requireKey(value, "status")),
-    token: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "token")),
-    subject: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "subject")),
-    expiresMs: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "expires_ms")),
-    message: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "message")),
-  };
-}
-
-export function toPollLoginResponseCbor(v: PollLoginResponse): Uint8Array {
-  return encodeValue(toPollLoginResponseCborValue(v));
-}
-
-export function fromPollLoginResponseCbor(bytes: Uint8Array): PollLoginResponse {
-  return fromPollLoginResponseCborValue(decode(bytes));
 }
 
 export function toWhoAmIRequestCborValue(v: WhoAmIRequest): CborValue {
