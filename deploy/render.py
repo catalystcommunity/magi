@@ -358,6 +358,14 @@ def render(img, v):
     # task for each readiness probe (5 s limit, "workflow probe-queue").
     # After 3 failed probes the pod is not ready, and the watch of the
     # release controller restarts it (docs/decisions/0015-health.md).
+    # Corndogs keeps completed tasks in its archive. Without a retention the
+    # archive grows for ever on the volume. Workflow reads a closed task only
+    # in the minutes after it closes, and a submit replays through a receipt
+    # (CORNDOGS_RECEIPT_RETENTION, default 1h). The archive must keep a task
+    # at least as long as its receipt, so a replay finds the task.
+    corndogs_env = [{"name": "STORAGE_BACKEND", "value": "file"}, {"name": "CORNDOGS_FILESTORE_DIR", "value": "/data"},
+                    {"name": "CORNDOGS_SUBMISSION_KEY_POLICY", "value": "required"}, {"name": "CORNDOGS_TASK_GUARD_POLICY", "value": "required"},
+                    {"name": "CORNDOGS_ARCHIVE_RETENTION", "value": "720h"}]
     write_probe = {"name": "probe", "image": img["IMAGE_WORKFLOW"], "args": ["probe-queue"],
                    "env": [{"name": "MAGI_LISTEN", "value": ":8081"}, {"name": "MAGI_CORNDOGS_URL", "value": "127.0.0.1:5080"}],
                    "ports": [{"name": "probe", "containerPort": 8081}],
@@ -372,8 +380,7 @@ def render(img, v):
                       "imagePullSecrets": [{"name": "magi-registry"}],
                       "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
                       "containers": [{"name": "corndogs", "image": img["IMAGE_CORNDOGS"],
-                                      "env": [{"name": "STORAGE_BACKEND", "value": "file"}, {"name": "CORNDOGS_FILESTORE_DIR", "value": "/data"},
-                                              {"name": "CORNDOGS_SUBMISSION_KEY_POLICY", "value": "required"}, {"name": "CORNDOGS_TASK_GUARD_POLICY", "value": "required"}],
+                                      "env": corndogs_env,
                                       "ports": [{"name": "rpc", "containerPort": 5080}],
                                       "readinessProbe": {"tcpSocket": {"port": "rpc"}, "periodSeconds": 10},
                                       "resources": {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "500m", "memory": "256Mi"}},
