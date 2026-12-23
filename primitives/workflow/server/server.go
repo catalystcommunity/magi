@@ -68,8 +68,15 @@ type Service struct {
 	Store *store.Store
 	Queue Queue
 	Log   *slog.Logger
-	// ClaimPoll is the interval between queue polls in claim. Default 200ms.
+	// ClaimPoll is the first interval between queue polls in claim while
+	// the queue is empty. Each empty poll doubles it, up to ClaimPollMax.
+	// Default 1s. A submit of this service wakes a claim at once; the poll
+	// finds the tasks that the queue makes claimable by itself (time-outs
+	// and backoffs in Corndogs) and the submits of other replicas.
 	ClaimPoll time.Duration
+	// ClaimPollMax is the longest interval between queue polls in claim.
+	// Default 5s.
+	ClaimPollMax time.Duration
 	// WatchPoll is the interval between database reads in watch-run. Default 500ms.
 	WatchPoll time.Duration
 	// QueueCheck is the feature check of the queue. When it is set, the
@@ -82,6 +89,64 @@ type Service struct {
 	mu      sync.Mutex
 	defs    map[string]*api.Definition
 	queueOK atomic.Bool
+	waits   claimWaits
+}
+
+// claimWaits wakes the claims that wait on a queue when this service
+// submits a task to it. About 64 claims wait at the same time, and a poll
+// of each every 200 ms kept Corndogs busy with empty claims (2026-12-23).
+type claimWaits struct {
+	mu sync.Mutex
+	m  map[string]*claimWait
+}
+
+// claimWait is the waiters of one queue. ch closes at the next wake.
+type claimWait struct {
+	ch chan struct{}
+	n  int
+}
+
+func (w *claimWaits) join(queue string) *claimWait {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.m == nil {
+		w.m = map[string]*claimWait{}
+	}
+	e := w.m[queue]
+	if e == nil {
+		e = &claimWait{ch: make(chan struct{})}
+		w.m[queue] = e
+	}
+	e.n++
+	return e
+}
+
+// leave removes a waiter. The entry of a queue goes away with its last
+// waiter, so the names of old queues do not stay in memory.
+func (w *claimWaits) leave(queue string, e *claimWait) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if e.n--; e.n == 0 {
+		delete(w.m, queue)
+	}
+}
+
+// next returns the channel that closes at the next wake of the queue.
+func (w *claimWaits) next(e *claimWait) <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return e.ch
+}
+
+// wake wakes all claims that wait on queue. Only one of them gets the
+// task; the others wait again.
+func (w *claimWaits) wake(queue string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if e := w.m[queue]; e != nil {
+		close(e.ch)
+		e.ch = make(chan struct{})
+	}
 }
 
 var _ api.WorkflowService = (*Service)(nil)
@@ -371,9 +436,16 @@ func (s *Service) Claim(ctx context.Context, req api.ClaimRequest) (api.ClaimRes
 	if err := s.QueueReady(); err != nil {
 		return api.ClaimResponse{}, rpc.Unavailable("the queue is not ready")
 	}
+	e := s.waits.join(req.Queue)
+	defer s.waits.leave(req.Queue, e)
 	deadline := time.Now().Add(wait)
-	poll := cmp(s.ClaimPoll, 200*time.Millisecond)
+	first := cmp(s.ClaimPoll, time.Second)
+	most := max(cmp(s.ClaimPollMax, 5*time.Second), first)
+	poll := first
 	for {
+		// The channel comes before the claim: a submit after an empty
+		// claim and before the wait closes it, and the wait ends at once.
+		woke := s.waits.next(e)
 		d, err := s.Queue.Claim(ctx, req.Queue)
 		if err != nil {
 			// The error of the queue client can name the queue host.
@@ -383,14 +455,26 @@ func (s *Service) Claim(ctx context.Context, req api.ClaimRequest) (api.ClaimRes
 			return api.ClaimResponse{}, rpc.Unavailable("the queue did not answer")
 		}
 		if d != nil {
+			poll = first
 			a, err := s.accept(ctx, req, d, lease)
 			if err != nil || a != nil {
 				return api.ClaimResponse{Assignment: a}, err
 			}
 			continue
 		}
-		if !time.Now().Before(deadline) || !sleep(ctx, min(poll, time.Until(deadline))) {
+		left := time.Until(deadline)
+		if left <= 0 {
 			return api.ClaimResponse{}, nil
+		}
+		t := time.NewTimer(min(poll, left))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return api.ClaimResponse{}, nil
+		case <-woke:
+			t.Stop()
+		case <-t.C:
+			poll = min(2*poll, most)
 		}
 	}
 }

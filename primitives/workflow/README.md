@@ -67,6 +67,28 @@ Step rules:
   after a failure, expires leases, and returns a queue task to pending when
   a claim got to Corndogs but not to the database.
 
+## How a claim waits
+
+A claim with `wait_ms` waits for a task in its queue. It does not ask
+Corndogs again and again.
+
+- First, the claim asks Corndogs for a task. When the queue has no task,
+  the claim waits.
+- When this replica sends a task to a queue, it wakes all claims that wait
+  on that queue. A request, the sweep, and the release of an unrecorded
+  claim do this. A woken claim asks Corndogs at once.
+- Only one woken claim gets the task. The other claims wait again.
+- The claim registers before it asks Corndogs. Thus a submit between an
+  empty answer and the start of the wait also wakes it.
+- Some tasks become claimable with no submit of this replica: Corndogs
+  ends a time-out or a backoff, or a different replica sends the task.
+  For these tasks, the claim also asks Corndogs after a time. The first
+  time is 1 second (`ClaimPoll`). After each empty answer, the time
+  doubles, up to 5 seconds (`ClaimPollMax`). When the claim gets a task,
+  the time is 1 second again.
+- In a wait of 10 seconds with no task, a claim asks Corndogs 5 times: at
+  0, 1, 3, 7, and 10 seconds.
+
 ## Start
 
 The service checks the features of Corndogs at start. Corndogs can be
@@ -168,7 +190,8 @@ skips when its variable is not set.
 ## Known limits
 
 - `watch-run` reads the database every 500 ms. It does not use LISTEN/NOTIFY.
-- `claim` polls Corndogs every 200 ms.
+- A claim finds a task of a different replica, or the end of a time-out
+  in Corndogs, only at its next poll: up to 5 seconds later.
 - A lease expires on the next sweep, up to 500 ms after the lease ends.
 - Corndogs keeps submission receipts for `CORNDOGS_RECEIPT_RETENTION`
   (default 1 hour). If Corndogs is unavailable for longer than that, a
