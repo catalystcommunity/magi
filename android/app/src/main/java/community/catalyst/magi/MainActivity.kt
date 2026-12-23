@@ -404,7 +404,7 @@ class MainActivity : Activity() {
     private fun signOut(message: String) {
         readGen++
         // The microphone and live talk stop; the wake word stays for the next sign in.
-        Talk.stop("the person signed out")
+        Talk.stop("the person signed out", signInEnds = true)
         // The session ends at linkchain too: the credential then works
         // nowhere. When linkchain cannot be reached, the session ends
         // at its idle time.

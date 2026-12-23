@@ -446,6 +446,9 @@ The details are in `android/README.md` ("Voice"). In short:
   and the wake word is off.
 - The sign out stops the microphone. The sign in starts it again when the
   wake word is on.
+- A stop of the microphone sends the new state to Magi. The sign out and
+  the end of the sign in send nothing: the phone has no working
+  credential then.
 - The health report of the phone tells why the microphone is off
   (`mic_wanted`, `mic_on`, `mic_problem`, `models`, `wake_names` in
   `docs/attention.md`, section 7.1). `mic_wanted` is true while the wake

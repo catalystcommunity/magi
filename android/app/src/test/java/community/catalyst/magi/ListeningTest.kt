@@ -59,4 +59,19 @@ class ListeningTest {
         // stop() clears the problem text; the microphone is already off.
         assertFalse(Listening.stopAfterConversation(micOwned = true, micOn = false, wakeWord = false))
     }
+
+    @Test
+    fun aStopSendsTheNewStateToMagi() {
+        // The person turned the wake word off, or live talk ended: Magi gets the new state.
+        assertTrue(Listening.helloAfterStop(micWasOn = true, signInEnds = false))
+        // The microphone was off: nothing changed.
+        assertFalse(Listening.helloAfterStop(micWasOn = false, signInEnds = false))
+    }
+
+    @Test
+    fun aSignOutSendsNoHello() {
+        // A hello after the sign out has no credential: its 401 ends the sign in a second time.
+        assertFalse(Listening.helloAfterStop(micWasOn = true, signInEnds = true))
+        assertFalse(Listening.helloAfterStop(micWasOn = false, signInEnds = true))
+    }
 }

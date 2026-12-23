@@ -49,4 +49,12 @@ internal object Listening {
      */
     fun stopAfterConversation(micOwned: Boolean, micOn: Boolean, wakeWord: Boolean): Boolean =
         micOwned && micOn && !micWanted(wakeWord, liveTalk = false)
+
+    /**
+     * A stop of the microphone sends the new state to Magi (the hello),
+     * except when the sign in ends: then the hello has no credential or a
+     * dead one, its 401 ends the sign in a second time, and the phone
+     * calls Magi after the sign out.
+     */
+    fun helloAfterStop(micWasOn: Boolean, signInEnds: Boolean): Boolean = micWasOn && !signInEnds
 }
