@@ -1,19 +1,30 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/sumdb"
+	"golang.org/x/mod/sumdb/dirhash"
+	"golang.org/x/mod/sumdb/note"
+	modzip "golang.org/x/mod/zip"
 )
 
 // The runner downloads only exact module versions that a summary names in
@@ -114,6 +125,8 @@ func TestModuleDownloadCommandEnv(t *testing.T) {
 	t.Setenv("GOFLAGS", "-insecure")
 	t.Setenv("GONOSUMDB", "example.local")
 	t.Setenv("GOPROXY", "https://other.example.local")
+	t.Setenv("GOPATH", "/runner/gopath")
+	t.Setenv("GOCACHE", "/runner/gocache")
 	w, _ := fetchWorker(t, "{}", 0)
 	home, _ := os.UserHomeDir()
 	bin := strings.Split(w.Env["PATH"], ":")[1]
@@ -126,8 +139,10 @@ func TestModuleDownloadCommandEnv(t *testing.T) {
 	}
 	env := slices.Clone(cmd.Env)
 	sort.Strings(env)
-	want := []string{"GOFLAGS=-mod=mod", "GOINSECURE=", "GOMODCACHE=" + filepath.Join(home, "cache/gomod"), "GONOSUMDB=", "GOPRIVATE=",
-		"GOPROXY=https://proxy.example.local", "GOSUMDB=sum.example.local", "GOTOOLCHAIN=local", "GOWORK=off", "PATH=" + bin + ":/usr/bin:/bin"}
+	// GOPATH, GOCACHE, and HOME are in the empty directory of the download.
+	want := []string{"GOCACHE=/tmp/empty/gocache", "GOFLAGS=-mod=mod", "GOINSECURE=", "GOMODCACHE=" + filepath.Join(home, "cache/gomod"), "GONOSUMDB=",
+		"GOPATH=/tmp/empty/gopath", "GOPRIVATE=", "GOPROXY=https://proxy.example.local", "GOSUMDB=sum.example.local", "GOTOOLCHAIN=local", "GOWORK=off",
+		"HOME=/tmp/empty", "PATH=" + bin + ":/usr/bin:/bin"}
 	if !slices.Equal(env, want) {
 		t.Errorf("env =\n%q\nwant\n%q", env, want)
 	}
@@ -162,7 +177,7 @@ func TestGoModDownloadRunsInAnEmptyDirectory(t *testing.T) {
 		return strings.TrimSpace(string(b))
 	}
 	env := read("env")
-	if strings.Contains(env, "MAGI_SECRET_TOKEN") || strings.Contains(env, "HOME=") || !strings.Contains(env, "GOPROXY=https://proxy.example.local\n") {
+	if strings.Contains(env, "MAGI_SECRET_TOKEN") || !strings.Contains(env, "HOME="+read("pwd")+"\n") || !strings.Contains(env, "GOPROXY=https://proxy.example.local\n") {
 		t.Errorf("the env of the command:\n%s", env)
 	}
 	if args := read("args"); args != "mod download -json example.local/m@v1.2.3" {
@@ -190,6 +205,118 @@ func TestGoModDownloadError(t *testing.T) {
 	w, _ = fetchWorker(t, "not json", 2)
 	if err := goModDownload(context.Background(), w, module.Version{Path: "example.local/m", Version: "v1.2.3"}); err == nil || !strings.Contains(err.Error(), "exit status 2") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The real go command downloads a module from a local proxy and checks it
+// with a local checksum database. The sumdb client of go needs a GOPATH
+// for its state: with no GOPATH and no HOME, go stops with "missing
+// $GOPATH" before the download. A checksum that the database does not
+// agree with stops the download.
+func TestGoModDownloadWithSumDB(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go command")
+	}
+	// The proxy has example.local/m v1.0.0 and v1.0.1.
+	proxy := t.TempDir()
+	vdir := filepath.Join(proxy, "example.local", "m", "@v")
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gomod := []byte("module example.local/m\n\ngo 1.21\n")
+	modHash, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(gomod)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipHash := map[string]string{}
+	for _, v := range []string{"v1.0.0", "v1.0.1"} {
+		src := t.TempDir()
+		if err := os.WriteFile(filepath.Join(src, "go.mod"), gomod, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "m.go"), []byte("package m\n\nconst V = \""+v+"\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var zb bytes.Buffer
+		if err := modzip.CreateFromDir(&zb, module.Version{Path: "example.local/m", Version: v}, src); err != nil {
+			t.Fatal(err)
+		}
+		zipPath := filepath.Join(vdir, v+".zip")
+		files := map[string][]byte{v + ".info": []byte(`{"Version":"` + v + `","Time":"2026-01-01T00:00:00Z"}`), v + ".mod": gomod, v + ".zip": zb.Bytes()}
+		for name, data := range files {
+			if err := os.WriteFile(filepath.Join(vdir, name), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if zipHash[v], err = dirhash.HashZip(zipPath, dirhash.Hash1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(vdir, "list"), []byte("v1.0.0\nv1.0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The database gives the right hashes of v1.0.0, and the zip hash of
+	// v1.0.0 for v1.0.1.
+	skey, vkey, err := note.GenerateKey(rand.Reader, "sum.example.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sumdb.NewServer(sumdb.NewTestServer(skey, func(path, vers string) ([]byte, error) {
+		return []byte(fmt.Sprintf("%[1]s %[2]s %[3]s\n%[1]s %[2]s/go.mod %[4]s\n", path, vers, zipHash["v1.0.0"], modHash)), nil
+	}))
+	var lookups atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/lookup/") {
+			lookups.Add(1)
+		}
+		db.ServeHTTP(rw, r)
+	}))
+	defer srv.Close()
+
+	cache := t.TempDir()
+	// The files of the module cache are read-only: make them writable for
+	// the removal of the temp directory.
+	t.Cleanup(func() {
+		filepath.WalkDir(cache, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				os.Chmod(p, 0o755)
+			}
+			return nil
+		})
+	})
+	t.Setenv("MAGI_SECRET_TOKEN", "secret-value")
+	w := Worker{AgentCommand: AgentCommand{Command: []string{"claude"}, Env: map[string]string{"PATH": filepath.Dir(goBin), "GOMODCACHE": cache}},
+		ModuleFetch: &ModuleFetch{GoProxy: "file://" + filepath.ToSlash(proxy), GoSumDB: vkey + " " + srv.URL}}
+	if err := goModDownload(context.Background(), w, module.Version{Path: "example.local/m", Version: "v1.0.0"}); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	if lookups.Load() == 0 {
+		t.Error("the download did not ask the checksum database")
+	}
+	if _, err := os.Stat(filepath.Join(cache, "cache", "download", "example.local", "m", "@v", "v1.0.0.zip")); err != nil {
+		t.Errorf("the module is not in the cache: %v", err)
+	}
+	err = goModDownload(context.Background(), w, module.Version{Path: "example.local/m", Version: "v1.0.1"})
+	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Errorf("a download with a wrong checksum: %v", err)
+	}
+
+	// go env with the env of the command gives a GOPATH and a GOCACHE in
+	// dir.
+	dir := t.TempDir()
+	cmd, err := moduleDownloadCommand(context.Background(), w, dir, module.Version{Path: "example.local/m", Version: "v1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	genv := exec.Command(goBin, "env", "GOPATH", "GOCACHE")
+	genv.Dir, genv.Env = dir, cmd.Env
+	out, err := genv.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(out)), filepath.Join(dir, "gopath")+"\n"+filepath.Join(dir, "gocache"); got != want {
+		t.Errorf("go env = %q, want %q", got, want)
 	}
 }
 
