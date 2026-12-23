@@ -146,7 +146,11 @@ func goModDownload(ctx context.Context, w Worker, m module.Version) error {
 // the variables of the download: the variables of the runner (tokens,
 // agent sockets, a GOFLAGS or GONOSUMDB of the person) do not go to it. The
 // modules go to the module cache of the worker (its GOMODCACHE), and the
-// go command is the go of the worker.
+// go command is the go of the worker. The sumdb client of the go command
+// keeps its state in GOPATH, and a go command with no GOPATH and no HOME
+// stops before the download. GOPATH, GOCACHE, and HOME are in dir: the
+// runner removes dir after the download, and no go env file or GOPATH of
+// the person goes to the command.
 func moduleDownloadCommand(ctx context.Context, w Worker, dir string, m module.Version) (*exec.Cmd, error) {
 	if w.ModuleFetch == nil {
 		return nil, errors.New("the worker has no module_fetch")
@@ -163,6 +167,9 @@ func moduleDownloadCommand(ctx context.Context, w Worker, dir string, m module.V
 	cmd.Dir = dir
 	cmd.Env = []string{
 		"PATH=" + filepath.Dir(goBin) + ":/usr/bin:/bin",
+		"HOME=" + dir,
+		"GOPATH=" + filepath.Join(dir, "gopath"),
+		"GOCACHE=" + filepath.Join(dir, "gocache"),
 		"GOMODCACHE=" + cache,
 		"GOPROXY=" + w.ModuleFetch.GoProxy,
 		"GOSUMDB=" + w.ModuleFetch.GoSumDB,
