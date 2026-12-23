@@ -16,12 +16,6 @@ interface AsyncTransport {
 /** Typed client for the IdentityService service. The client owns (de)serialization;
  * the carrier only moves bytes. */
 class IdentityAsyncClient(private val transport: AsyncTransport) {
-    suspend fun beginLogin(request: BeginLoginRequest): BeginLoginResponse {
-        return decode<BeginLoginResponse>(transport.call("IdentityService", "begin-login", encode(request)))
-    }
-    suspend fun pollLogin(request: PollLoginRequest): PollLoginResponse {
-        return decode<PollLoginResponse>(transport.call("IdentityService", "poll-login", encode(request)))
-    }
     suspend fun whoAmI(request: WhoAmIRequest): WhoAmIResponse {
         return decode<WhoAmIResponse>(transport.call("IdentityService", "who-am-i", encode(request)))
     }

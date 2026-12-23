@@ -18,35 +18,27 @@ import (
 //go:embed static
 var static embed.FS
 
-// SignIn is the sign-in that the clients of this installation use. The
-// page has it as JSON in the element SignInElement: the web client reads
-// it there, and the CLI reads it from the page, before a sign-in. It
-// names no secret, so the page needs no token.
+// SignIn is the sign-in that the clients of this installation use: people
+// sign in through linkchain. The page has it as JSON in the element
+// SignInElement: the web client reads it there, and the CLI and the
+// Android app read it from the page, before a sign-in. It names no secret,
+// so the page needs no token.
 type SignIn struct {
-	// Kind is "identity" (the identity primitive of Magi) or "linkchain".
-	Kind string `json:"signin"`
-	// LinkchainURL is the public URL of linkchain, with Kind "linkchain".
-	LinkchainURL string `json:"linkchain_url,omitempty"`
+	// LinkchainURL is the public URL of linkchain.
+	LinkchainURL string `json:"linkchain_url"`
 }
 
 // SignInElement is the id of the script element of SignIn in the page.
 const SignInElement = "magi-signin"
 
-// ParseSignIn gives the SignIn of the values of MAGI_SIGNIN and
-// MAGI_LINKCHAIN_PUBLIC_URL. An empty kind is "identity": the sign-in of
-// today until the cutover changes the value.
-func ParseSignIn(kind, linkchainURL string) (SignIn, error) {
-	switch kind {
-	case "", "identity":
-		return SignIn{Kind: "identity"}, nil
-	case "linkchain":
-		u, err := url.Parse(linkchainURL)
-		if linkchainURL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return SignIn{}, fmt.Errorf("MAGI_SIGNIN=linkchain needs MAGI_LINKCHAIN_PUBLIC_URL, the public URL of linkchain (got %q)", linkchainURL)
-		}
-		return SignIn{Kind: "linkchain", LinkchainURL: strings.TrimRight(linkchainURL, "/")}, nil
+// ParseSignIn gives the SignIn of the value of MAGI_LINKCHAIN_PUBLIC_URL.
+// The value is required: without it, no person can sign in.
+func ParseSignIn(linkchainURL string) (SignIn, error) {
+	u, err := url.Parse(linkchainURL)
+	if linkchainURL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return SignIn{}, fmt.Errorf("MAGI_LINKCHAIN_PUBLIC_URL must be the public URL of linkchain, where people sign in (got %q)", linkchainURL)
 	}
-	return SignIn{}, fmt.Errorf("MAGI_SIGNIN is %q: use identity or linkchain", kind)
+	return SignIn{LinkchainURL: strings.TrimRight(linkchainURL, "/")}, nil
 }
 
 // Handler serves index.html at "/" and the other files under

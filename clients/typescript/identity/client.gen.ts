@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, BeginLoginRequest, BeginLoginResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, IssueServiceTokenRequest, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PollLoginRequest, PollLoginResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
-import { fromAppRefCbor, fromBeginGrantResponseCbor, fromBeginLoginResponseCbor, fromEmptyResponseCbor, fromListGrantsResponseCbor, fromListRolesResponseCbor, fromListUsersResponseCbor, fromPollLoginResponseCbor, fromPresentGrantResponseCbor, fromTokenResponseCbor, fromWhoAmIResponseCbor, toApplicationRequestCbor, toBeginGrantRequestCbor, toBeginLoginRequestCbor, toExpiringGrantsRequestCbor, toForgetGrantRequestCbor, toIssueServiceTokenRequestCbor, toListGrantsRequestCbor, toListRolesRequestCbor, toListUsersRequestCbor, toPollLoginRequestCbor, toPresentGrantRequestCbor, toRefreshRequestCbor, toSetRoleSubjectsRequestCbor, toSetSubjectRolesRequestCbor, toWhoAmIRequestCbor } from "./codec.gen.ts";
+import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, IssueServiceTokenRequest, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
+import { fromAppRefCbor, fromBeginGrantResponseCbor, fromEmptyResponseCbor, fromListGrantsResponseCbor, fromListRolesResponseCbor, fromListUsersResponseCbor, fromPresentGrantResponseCbor, fromTokenResponseCbor, fromWhoAmIResponseCbor, toApplicationRequestCbor, toBeginGrantRequestCbor, toExpiringGrantsRequestCbor, toForgetGrantRequestCbor, toIssueServiceTokenRequestCbor, toListGrantsRequestCbor, toListRolesRequestCbor, toListUsersRequestCbor, toPresentGrantRequestCbor, toRefreshRequestCbor, toSetRoleSubjectsRequestCbor, toSetSubjectRolesRequestCbor, toWhoAmIRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
@@ -14,24 +14,6 @@ export class IdentityClient {
 
   constructor(t: ServiceTransport) {
     this.t = t;
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  beginLogin(req: BeginLoginRequest): BeginLoginResponse {
-    const csilResp = this.t.call("IdentityService", "begin-login", toBeginLoginRequestCbor(req));
-    return fromBeginLoginResponseCbor(csilResp);
-  }
-
-  /**
-   * @throws {ServiceError} when the API returns an error response
-   * @throws transport errors (network, timeout) raised by the transport
-   */
-  pollLogin(req: PollLoginRequest): PollLoginResponse {
-    const csilResp = this.t.call("IdentityService", "poll-login", toPollLoginRequestCbor(req));
-    return fromPollLoginResponseCbor(csilResp);
   }
 
   /**

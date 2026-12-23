@@ -7,28 +7,6 @@ import "context"
 // IdentityServiceOps returns the server dispatch table for IdentityService.
 func IdentityServiceOps(impl IdentityService) map[string]func(context.Context, []byte) ([]byte, error) {
 	return map[string]func(context.Context, []byte) ([]byte, error){
-		"begin-login": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeBeginLoginRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.BeginLogin(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeBeginLoginResponse(resp)
-		},
-		"poll-login": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodePollLoginRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.PollLogin(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodePollLoginResponse(resp)
-		},
 		"who-am-i": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeWhoAmIRequest(b)
 			if err != nil {

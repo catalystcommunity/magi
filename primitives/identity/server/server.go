@@ -1,35 +1,13 @@
-// Package server implements IdentityService and the browser login routes.
-//
-// Login flow and its bindings:
-//
-//  1. begin-login (anonymous) signs a LinkKeys request and stores a pending
-//     login. It returns a secret login_id to the client, and a start URL on
-//     the Magi public origin that carries a different one-time start token.
-//  2. GET /login/start shows the identity and the client name. The person
-//     continues with one click, so a link alone cannot sign a person in.
-//     The web client posts the start form from its own page and skips this
-//     page. POST /login/start (same origin only) sets a random browser-binding
-//     cookie, stores its hash, and redirects to the IDP. It works once.
-//  3. GET /login/callback takes the login by lk_state exactly once, requires
-//     the binding cookie of the browser that continued at step 2, and
-//     completes the LinkKeys checks.
-//  4. poll-login (anonymous) with login_id returns the token once.
-//
-// The poller and the browser never share a secret: login_id never goes to
-// the browser, and lk_state and the cookie never go to the poller. A
-// callback from another browser fails the binding check (login CSRF), and a
-// replayed callback finds no started login.
+// Package server implements IdentityService: tokens, act-as grants, and
+// roles. People sign in to Magi with linkchain, not here.
 package server
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +15,6 @@ import (
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/identity/api"
-	"github.com/catalystcommunity/magi/primitives/identity/linkkeys"
 	"github.com/catalystcommunity/magi/primitives/identity/store"
 )
 
@@ -49,8 +26,6 @@ const (
 	// DefaultSessionIdle: a login session ends when no token of it was
 	// issued or refreshed for this long. Each refresh moves the end.
 	DefaultSessionIdle = 24 * time.Hour
-	LoginTTL           = 10 * time.Minute
-	MaxPollWait        = 30 * time.Second
 )
 
 // Lifetime caps of a minted token (the command identity mint and
@@ -100,14 +75,10 @@ func CapDays(d time.Duration) string {
 type Service struct {
 	DB          *store.DB
 	Issuer      *authn.Issuer
-	LinkKeys    *linkkeys.Client
-	PublicURL   string          // such as https://magi.example.local
-	Domains     map[string]bool // admitted identity domains
+	PublicURL   string // such as https://magi.example.local
 	SessionIdle time.Duration
 	Now         func() time.Time
 	Log         *slog.Logger
-	// PollInterval is the store check interval of a long poll.
-	PollInterval time.Duration
 	// Grantee holds Magi's LinkKeys application keys (act-as grants).
 	Grantee *Grantee
 
@@ -116,14 +87,9 @@ type Service struct {
 	last   time.Time
 }
 
-// Register adds the service to s and marks the login operations anonymous.
+// Register adds the service to s. Each operation needs a token.
 func Register(s *rpc.Server, svc *Service) {
 	s.Register("IdentityService", api.IdentityServiceOps(svc))
-	if s.Anonymous == nil {
-		s.Anonymous = map[string]bool{}
-	}
-	s.Anonymous["IdentityService/begin-login"] = true
-	s.Anonymous["IdentityService/poll-login"] = true
 }
 
 func (s *Service) now() time.Time {
@@ -140,8 +106,8 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-// allow is a token bucket for anonymous begin-login: burst 10, 1 per second.
-// Each begin-login costs one LinkKeys API-key call.
+// allow is a token bucket for begin-grant: burst 10, 1 per second. Each
+// grant request makes a link that a person can approve at the home domain.
 func (s *Service) allow() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,140 +123,6 @@ func (s *Service) allow() bool {
 	}
 	s.tokens--
 	return true
-}
-
-func (s *Service) BeginLogin(ctx context.Context, req api.BeginLoginRequest) (api.BeginLoginResponse, error) {
-	id, err := linkkeys.ParseIdentity(req.Identity)
-	if err != nil {
-		return api.BeginLoginResponse{}, rpc.Invalid("%v", err)
-	}
-	if !s.Domains[id.Domain] {
-		return api.BeginLoginResponse{}, rpc.Denied("identity domain %s is not admitted", id.Domain)
-	}
-	client := ""
-	if req.Client != nil {
-		client = strings.TrimSpace(*req.Client)
-	}
-	if len(client) > 80 {
-		return api.BeginLoginResponse{}, rpc.Invalid("client is longer than 80 characters")
-	}
-	returnURL := ""
-	if req.ReturnUrl != nil && *req.ReturnUrl != "" {
-		u, err := url.Parse(*req.ReturnUrl)
-		if err != nil || !(u.Scheme+"://"+u.Host == s.origin() || privateScheme(u)) || u.User != nil || u.Fragment != "" || len(*req.ReturnUrl) > 512 {
-			return api.BeginLoginResponse{}, rpc.Invalid("return_url must be a page on %s or a reverse-DNS app scheme", s.origin())
-		}
-		returnURL = u.String()
-	}
-	if !s.allow() {
-		return api.BeginLoginResponse{}, rpc.Errorf(429, "too many logins; try again soon")
-	}
-	idpURL, p, err := s.LinkKeys.Begin(ctx, id, s.PublicURL+"/login/callback")
-	if err != nil {
-		s.log().Error("begin login", "err", err, "why", linkkeys.Why(err))
-		return api.BeginLoginResponse{}, rpc.Unavailable("LinkKeys is not available")
-	}
-	loginID, start := "lgn_"+token(), "lst_"+token()
-	now := s.now()
-	exp := now.Add(LoginTTL)
-	err = s.DB.CreateLogin(ctx, store.Login{
-		LoginHash: store.Hash(loginID), StartHash: store.Hash(start), StateHash: store.Hash(p.State),
-		Identity: strings.ToLower(id.Username + "@" + id.Domain), Domain: id.Domain, Client: client, ReturnURL: returnURL,
-		Nonce: p.Nonce, APIBase: p.APIBase, CallbackURL: p.CallbackURL, IDPURL: idpURL,
-		Status: store.Pending, CreatedMs: now.UnixMilli(), ExpiresMs: exp.UnixMilli(),
-	})
-	if err != nil {
-		return api.BeginLoginResponse{}, err
-	}
-	return api.BeginLoginResponse{
-		LoginId: loginID, Url: s.PublicURL + "/login/start?t=" + start,
-		ExpiresMs: uint64(exp.UnixMilli()),
-	}, nil
-}
-
-var schemeRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$`)
-
-// privateScheme reports whether u uses a reverse-DNS private-use scheme of a
-// native app (RFC 8252 section 7.1), for example "org.example.app:/done".
-// Another app that claims the scheme gets only the code, which is useless
-// without the login_id.
-func privateScheme(u *url.URL) bool {
-	return schemeRE.MatchString(u.Scheme) && u.Host == "" && u.Opaque == ""
-}
-
-func (s *Service) PollLogin(ctx context.Context, req api.PollLoginRequest) (api.PollLoginResponse, error) {
-	if !strings.HasPrefix(req.LoginId, "lgn_") {
-		return api.PollLoginResponse{}, rpc.NotFound("unknown login")
-	}
-	wait := 25 * time.Second
-	if req.WaitMs != nil {
-		wait = min(time.Duration(*req.WaitMs)*time.Millisecond, MaxPollWait)
-	}
-	interval := s.PollInterval
-	if interval == 0 {
-		interval = 250 * time.Millisecond
-	}
-	h := store.Hash(req.LoginId)
-	deadline := time.Now().Add(wait)
-	for {
-		l, err := s.DB.LoginByID(ctx, h)
-		if errors.Is(err, store.ErrNotFound) {
-			return api.PollLoginResponse{}, rpc.NotFound("unknown login")
-		}
-		if err != nil {
-			return api.PollLoginResponse{}, err
-		}
-		if resp, final, err := s.pollResult(ctx, l, req.Code); final || err != nil {
-			return resp, err
-		}
-		if time.Now().After(deadline) {
-			return api.PollLoginResponse{Status: "pending", ExpiresMs: ptr(uint64(l.ExpiresMs))}, nil
-		}
-		select {
-		case <-ctx.Done():
-			return api.PollLoginResponse{}, ctx.Err()
-		case <-time.After(interval):
-		}
-	}
-}
-
-var codeRE = regexp.MustCompile(`^lcd_[A-Za-z0-9_-]{32}$`)
-
-func (s *Service) pollResult(ctx context.Context, l store.Login, code *string) (api.PollLoginResponse, bool, error) {
-	switch l.Status {
-	case store.Failed:
-		return api.PollLoginResponse{Status: "failed", Message: ptr(l.Message)}, true, nil
-	case store.Delivered:
-		return api.PollLoginResponse{Status: "complete", Subject: ptr(l.Subject), Message: ptr("the token was already returned")}, true, nil
-	case store.Complete:
-		if code == nil || *code == "" {
-			return api.PollLoginResponse{Status: "needs_code", Subject: ptr(l.Subject), ExpiresMs: ptr(uint64(l.ExpiresMs)),
-				Message: ptr("the browser sign in is complete; poll again with the code from the browser")}, true, nil
-		}
-		if !codeRE.MatchString(*code) || !equal(store.Hash(*code), l.CodeHash) {
-			if err := s.DB.Reject(ctx, l.LoginHash, "wrong code"); err != nil {
-				return api.PollLoginResponse{}, true, err
-			}
-			s.log().Warn("login code mismatch", "subject", l.Subject)
-			return api.PollLoginResponse{Status: "failed", Message: ptr("wrong code; start the sign in again")}, true, nil
-		}
-		d, err := s.DB.Deliver(ctx, l.LoginHash, l.CodeHash)
-		if errors.Is(err, store.ErrNotFound) { // another poll took it
-			return api.PollLoginResponse{Status: "complete", Subject: ptr(l.Subject), Message: ptr("the token was already returned")}, true, nil
-		}
-		if err != nil {
-			return api.PollLoginResponse{}, true, err
-		}
-		tok, exp, err := s.issueUser(ctx, d.Subject, 0, s.now().UnixMilli()+1000)
-		if err != nil {
-			return api.PollLoginResponse{}, true, err
-		}
-		return api.PollLoginResponse{Status: "complete", Token: &tok, Subject: ptr(d.Subject), ExpiresMs: ptr(exp)}, true, nil
-	}
-	if s.now().UnixMilli() >= l.ExpiresMs {
-		return api.PollLoginResponse{Status: "expired", Message: ptr("the login expired")}, true, nil
-	}
-	return api.PollLoginResponse{}, false, nil
 }
 
 func (s *Service) sessionIdle() time.Duration {
@@ -428,8 +260,6 @@ func (s *Service) renewMachine(ctx context.Context, p authn.Principal, req api.R
 	return api.TokenResponse{Token: tok, Subject: p.Subject, ExpiresMs: uint64(now.Add(ttl).Unix() * 1000)}, nil
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func token() string {
 	b := make([]byte, 32)
 	rand.Read(b)
@@ -440,8 +270,6 @@ func token() string {
 	}
 	return string(out)
 }
-
-func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 func optional(s string) *string {
 	if s == "" {

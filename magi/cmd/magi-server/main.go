@@ -59,9 +59,9 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	// The page tells the web client and the CLI which sign-in to use. The
-	// cutover to linkchain is one value: MAGI_SIGNIN=linkchain.
-	signIn, err := web.ParseSignIn(os.Getenv("MAGI_SIGNIN"), os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL"))
+	// The page tells the web client, the CLI, and the Android app where
+	// people sign in: linkchain.
+	signIn, err := web.ParseSignIn(os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL"))
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func preflight(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if _, err := web.ParseSignIn(os.Getenv("MAGI_SIGNIN"), os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL")); err != nil {
+	if _, err := web.ParseSignIn(os.Getenv("MAGI_LINKCHAIN_PUBLIC_URL")); err != nil {
 		return err
 	}
 	m, err := model.FromEnv()

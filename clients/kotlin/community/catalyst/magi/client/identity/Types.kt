@@ -3,42 +3,6 @@
 
 package community.catalyst.magi.client.identity
 
-/** BeginLoginRequest record. */
-data class BeginLoginRequest(
-    val identity: String,
-    val client: String? = null,
-    // wire key: return_url
-    val returnUrl: String? = null
-)
-
-/** BeginLoginResponse record. */
-data class BeginLoginResponse(
-    // wire key: login_id
-    val loginId: String,
-    val url: String,
-    // wire key: expires_ms
-    val expiresMs: ULong
-)
-
-/** PollLoginRequest record. */
-data class PollLoginRequest(
-    // wire key: login_id
-    val loginId: String,
-    // wire key: wait_ms
-    val waitMs: ULong? = null,
-    val code: String? = null
-)
-
-/** PollLoginResponse record. */
-data class PollLoginResponse(
-    val status: String,
-    val token: String? = null,
-    val subject: String? = null,
-    // wire key: expires_ms
-    val expiresMs: ULong? = null,
-    val message: String? = null
-)
-
 /** WhoAmIRequest record. */
 data class WhoAmIRequest(
     val detail: Boolean? = null

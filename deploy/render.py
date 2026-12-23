@@ -6,8 +6,8 @@
 
 The repository holds no private values. The values file supplies them:
   NAMESPACE, ENV_NAMESPACE, PUBLIC_HOST, MODEL_BASE_URL, MODEL_NAME,
-  SPEECH_STT_URL, SPEECH_TTS_URL, ALLOWED_DOMAINS, GATEWAY_NAME,
-  GATEWAY_NAMESPACE, GATEWAY_SECTION, ENV_IMAGE.
+  SPEECH_STT_URL, SPEECH_TTS_URL, GATEWAY_NAME, GATEWAY_NAMESPACE,
+  GATEWAY_SECTION, ENV_IMAGE, LINKCHAIN_URL.
 Optional: STORAGE_CLASS for the volumes (empty: the default class of the
 cluster).
 Optional: DB_INSTANCES is the number of PostgreSQL instances (default 2:
@@ -37,15 +37,12 @@ Optional: LINKCHAIN_ISSUER and LINKCHAIN_JWKS (set both or neither) let
 the Go services, magi, egress, and release accept linkchain tokens
 (MAGI_LINKCHAIN_ISSUER, MAGI_LINKCHAIN_JWKS; see lib/authn/README.md and
 lib/authn-rs/README.md).
-Optional: LINKCHAIN_URL (the public URL of linkchain) lets magi get its
-own tokens from linkchain (MAGI_LINKCHAIN_URL,
-MAGI_LINKCHAIN_CREDENTIAL_FILE; see lib/authn/README.md). It needs the
-Secret magi-linkchain-magi with the service credential (deploy/README.md,
-"Linkchain credential of magi"). Magi also gives LINKCHAIN_URL to the web
-client and the CLI (MAGI_LINKCHAIN_PUBLIC_URL).
-Optional: SIGNIN is the sign-in of people: "identity" (default, the
-identity service of Magi) or "linkchain" (MAGI_SIGNIN; it needs
-LINKCHAIN_URL).
+LINKCHAIN_URL is the public URL of linkchain. People sign in there: Magi
+gives the URL to the web client, the CLI, and the Android app
+(MAGI_LINKCHAIN_PUBLIC_URL). Magi also gets its own tokens from linkchain
+(MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE; see
+lib/authn/README.md). It needs the Secret magi-linkchain-magi with the
+service credential (deploy/README.md, "Linkchain credential of magi").
 Secrets are created separately (see deploy/README.md).
 
     deploy/render.py --release --values PRIVATE.env > out.json
@@ -141,18 +138,12 @@ def linkchain_credential(v):
 
 
 def signin_env(v):
-    """MAGI_SIGNIN and MAGI_LINKCHAIN_PUBLIC_URL of magi: the page gives them
-    to the web client and the CLI (magi/web, web.SignIn). Without SIGNIN,
-    people sign in with the identity service."""
-    kind = v.get("SIGNIN", "")
-    if kind not in ("", "identity", "linkchain"):
-        sys.exit(f"SIGNIN is {kind!r}: use identity or linkchain")
-    if kind == "linkchain" and not v.get("LINKCHAIN_URL"):
-        sys.exit("SIGNIN=linkchain needs LINKCHAIN_URL, the public URL of linkchain")
-    env = [{"name": "MAGI_SIGNIN", "value": kind}] if kind else []
-    if v.get("LINKCHAIN_URL"):
-        env.append({"name": "MAGI_LINKCHAIN_PUBLIC_URL", "value": v["LINKCHAIN_URL"]})
-    return env
+    """MAGI_LINKCHAIN_PUBLIC_URL of magi: people sign in through linkchain,
+    and the page gives its URL to the web client, the CLI, and the Android
+    app (magi/web, web.SignIn)."""
+    if not v.get("LINKCHAIN_URL"):
+        sys.exit("LINKCHAIN_URL is required: people sign in through linkchain at this public URL")
+    return [{"name": "MAGI_LINKCHAIN_PUBLIC_URL", "value": v["LINKCHAIN_URL"]}]
 
 
 def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=(), mem_request="32Mi"):
@@ -428,18 +419,19 @@ def render(img, v):
     if egress:
         out += egress_proxy(img, v)
     # GRANTS=true: Magi is a LinkKeys application that holds act-as grants
-    # (Secret magi-grants: app-keys.json), and it keeps the Longhouse
-    # sessions of people (Secret magi-credentials: credential-key.txt).
+    # (Secret magi-grants: app-keys.json; Secret magi-linkkeys: the RP
+    # runtime file), and it keeps the Longhouse sessions of people (Secret
+    # magi-credentials: credential-key.txt). People sign in through
+    # linkchain, so identity needs LinkKeys only for the grants.
     grants = v.get("GRANTS") == "true"
     out += service(v, "identity", img["IMAGE_IDENTITY"], db_env("identity") + [
         {"name": "MAGI_ISSUER_KEY", "value": "/etc/magi/issuer/issuer.json"},
         {"name": "MAGI_PUBLIC_URL", "value": f"https://{v['PUBLIC_HOST']}"},
-        {"name": "MAGI_ALLOWED_DOMAINS", "value": v["ALLOWED_DOMAINS"]},
-        {"name": "MAGI_LINKKEYS_RUNTIME", "value": "/etc/magi/linkkeys/runtime.json"},
         *([{"name": "MAGI_SESSION_IDLE", "value": v["SESSION_IDLE"]}] if v.get("SESSION_IDLE") else []),
-        *([{"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"}] if grants else [])],
-        secrets=[("magi-issuer", "/etc/magi/issuer"), ("magi-linkkeys", "/etc/magi/linkkeys"),
-                 *([("magi-grants", "/etc/magi/grants")] if grants else [])])
+        *([{"name": "MAGI_LINKKEYS_RUNTIME", "value": "/etc/magi/linkkeys/runtime.json"},
+           {"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"}] if grants else [])],
+        secrets=[("magi-issuer", "/etc/magi/issuer"),
+                 *([("magi-linkkeys", "/etc/magi/linkkeys"), ("magi-grants", "/etc/magi/grants")] if grants else [])])
     # The credentials primitive uses the database of identity: its copy
     # migration reads identity_credentials there (primitives/credentials/README.md).
     # Only it mounts the credential key.
@@ -633,12 +625,13 @@ def render(img, v):
     c.pop("readinessProbe")
     c["ports"] = []
     out.append(apprentice)
-    # Public routes: only identity login, the credentials of the owner, the
-    # Magi API, and the web client.
+    # Public routes: only the act-as grant callback of identity, the
+    # credentials of the owner, the Magi API, and the web client. People
+    # sign in at linkchain.
     # Long polls wait up to 30 s; the gateway default timeout is shorter.
     timeouts = {"request": "120s", "backendRequest": "120s"}
     route_rules = [
-        {"matches": [{"path": {"type": "PathPrefix", "value": "/login/"}}], "backendRefs": [{"name": "identity", "port": 8080}], "timeouts": timeouts},
+        {"matches": [{"path": {"type": "PathPrefix", "value": "/login/grant/"}}], "backendRefs": [{"name": "identity", "port": 8080}], "timeouts": timeouts},
         {"matches": [{"path": {"type": "PathPrefix", "value": "/rpc/IdentityService/"}}], "backendRefs": [{"name": "identity", "port": 8080}], "timeouts": timeouts},
         {"matches": [{"path": {"type": "PathPrefix", "value": "/rpc/CredentialsService/"}}], "backendRefs": [{"name": "credentials", "port": 8080}], "timeouts": timeouts},
         {"matches": [{"path": {"type": "PathPrefix", "value": "/"}}], "backendRefs": [{"name": "magi", "port": 8080}], "timeouts": timeouts},

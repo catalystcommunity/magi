@@ -34,8 +34,6 @@ import android.widget.ImageView
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import community.catalyst.magi.Ui.Kind
-import community.catalyst.magi.client.identity.BeginLoginRequest
-import community.catalyst.magi.client.identity.PollLoginRequest
 import community.catalyst.magi.client.identity.RefreshRequest
 import community.catalyst.magi.client.magi.ActivityRequest
 import community.catalyst.magi.client.magi.CancelTaskRequest
@@ -82,28 +80,26 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /**
- * The Magi Android client. It uses only public APIs: IdentityService or
- * linkchain to sign in, MagiService for the conversation, voice, reviews,
- * and tasks.
+ * The Magi Android client. It uses only public APIs: linkchain to sign in,
+ * MagiService for the conversation, voice, reviews, and tasks.
  *
  * There are no chats: the person has one stream with each persona. The
  * librarian links messages to earlier ones; the view shows those links as
  * "about" lines. A long press on a message shows its links and who can
  * read it, for correction.
  *
- * Sign in: before a sign-in, the app reads the sign-in of the server from
- * its page (Linkchain.serverSignIn). With "identity", the app asks for the
- * server and the LinkKeys identity, and it starts the login at
- * IdentityService. With "linkchain", the app asks only for the server, and
- * it starts the login at linkchain. linkchain asks for the identity on its
- * own page, or it goes straight to LinkKeys with the identity that it
- * remembers in the browser. "Sign in as someone else" makes linkchain ask
+ * Sign in: people sign in through linkchain. Before a sign-in, the app
+ * reads the URL of linkchain from the page of the server
+ * (Linkchain.serverSignIn). The app asks only for the server, and it starts
+ * the login at linkchain. linkchain asks for the identity on its own page,
+ * or it goes straight to LinkKeys with the identity that it remembers in
+ * the browser. "Sign in as someone else" makes linkchain ask
  * again (choose_identity). The browser goes to LinkKeys and then back to
  * this app with RETURN_URL and a one-time code. The app polls with its
  * login_id and the code. The code is useless without the login_id, so an
  * app that claims the same scheme cannot use it.
  *
- * With linkchain, the poll gives a credential. The app does not seal it to
+ * The poll gives a credential. The app does not seal it to
  * a one-time key (credential_key) now: it comes over TLS. The app keeps it in
  * Settings and exchanges it at linkchain for each token of Magi (1 hour).
  * Each carrier of Magi gets its token from Linkchain.token, also the
@@ -317,25 +313,16 @@ class MainActivity : Activity() {
 
     // --- Sign in ------------------------------------------------------------
 
-    /**
-     * Shows or hides the identity field of the login page: linkchain does
-     * not need it. Without the field, the page has "Sign in as someone else".
-     */
-    private var showIdentity: (Boolean) -> Unit = {}
-
     private fun showLogin(message: String) {
         navBar = null
         back = null
         val server = ui.field("magi.example.com", settings.server, InputType.TYPE_TEXT_VARIATION_URI)
-        val identity = ui.field("name@example.com", settings.identity, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        val identityLabel = label("Your LinkKeys identity")
         val status = ui.text(message, 14f, ui.p.muted).apply { setPadding(0, ui.dp(14), 0, ui.dp(14)) }
-        // chooseIdentity: only with linkchain, which then asks for the
-        // identity again instead of the one that it remembers.
+        // chooseIdentity: linkchain then asks for the identity again
+        // instead of the one that it remembers.
         fun begin(chooseIdentity: Boolean) {
             var s = server.text.toString().trim().trimEnd('/')
             if (s.isNotEmpty() && !s.contains("://")) s = "https://$s"
-            val id = identity.text.toString().trim()
             val problem = when {
                 s.isEmpty() -> "Enter the Magi server, for example magi.example.com."
                 !s.startsWith("https://") -> "The server must use https."
@@ -351,35 +338,22 @@ class MainActivity : Activity() {
             settings.server = s
             status.text = "Opening the browser..."
             background(status) {
-                val signIn = Linkchain.serverSignIn(s)
-                runOnUiThread { showIdentity(signIn.kind != "linkchain") }
-                if (signIn.kind == "linkchain") {
-                    val b = Linkchain.beginLogin(signIn.linkchainUrl, chooseIdentity)
-                    settings.loginLinkchainUrl = signIn.linkchainUrl
-                    settings.pendingLogin = b.loginId to b.expiresMs.toLong()
-                    runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
-                    return@background
-                }
-                if (!id.contains("@")) {
+                val linkchainUrl = Linkchain.serverSignIn(s)
+                if (linkchainUrl == null) {
                     runOnUiThread {
-                        status.text = "Enter your identity like name@example.com."
+                        status.text = "The server does not give the address of linkchain, where people sign in."
                         status.setTextColor(ui.p.danger)
                     }
                     return@background
                 }
-                settings.identity = id
-                val b = client().identity.beginLogin(BeginLoginRequest(identity = id, client = "android", returnUrl = RETURN_URL))
-                settings.loginLinkchainUrl = ""
+                val b = Linkchain.beginLogin(linkchainUrl, chooseIdentity)
+                settings.loginLinkchainUrl = linkchainUrl
                 settings.pendingLogin = b.loginId to b.expiresMs.toLong()
                 runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url))) }
             }
         }
         val go = ui.button("Sign in", Kind.PRIMARY) { begin(false) }
-        val someoneElse = ui.button("Sign in as someone else", Kind.LINK) { begin(true) }.apply { visibility = View.GONE }
-        showIdentity = { on ->
-            listOf(identityLabel, identity).forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
-            someoneElse.visibility = if (on) View.GONE else View.VISIBLE
-        }
+        val someoneElse = ui.button("Sign in as someone else", Kind.LINK) { begin(true) }
         val logo = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher_monochrome)
             imageTintList = ColorStateList.valueOf(ui.p.text)
@@ -391,18 +365,11 @@ class MainActivity : Activity() {
             addView(ui.text("Magi", 28f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, ui.dp(20)) })
             addView(label("Magi server"))
             addView(server)
-            addView(identityLabel)
-            addView(identity)
             addView(status)
             addView(go)
             addView(someoneElse)
         }
         show(ScrollView(this).apply { isFillViewport = true; addView(col, LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
-        // With linkchain, linkchain asks for the identity on its own page.
-        if (settings.server.isNotEmpty()) {
-            val known = settings.server
-            work.execute { runCatching { Linkchain.serverSignIn(known) }.onSuccess { runOnUiThread { showIdentity(it.kind != "linkchain") } } }
-        }
     }
 
     /** Finishes a sign in when the browser comes back with the code. */
@@ -413,22 +380,13 @@ class MainActivity : Activity() {
         val pending = settings.pendingLogin
         val linkchainUrl = settings.loginLinkchainUrl
         showLogin("Finishing the sign in...")
-        if (pending == null || pending.second < System.currentTimeMillis()) {
+        if (pending == null || pending.second < System.currentTimeMillis() || linkchainUrl.isEmpty()) {
             showLogin("This sign in is not from this app or it expired. Sign in again.")
             return true
         }
         work.execute {
             try {
-                if (linkchainUrl.isNotEmpty()) {
-                    Linkchain.finishLogin(settings, linkchainUrl, pending.first, code)
-                } else {
-                    val r = client().identity.pollLogin(PollLoginRequest(loginId = pending.first, waitMs = 25_000UL, code = code))
-                    val token = r.token
-                    if (r.status != "complete" || token == null) throw RpcException(0, r.message ?: "The sign in is ${r.status}.")
-                    // A credential of an earlier linkchain sign-in must not replace this token.
-                    settings.clearCredential()
-                    settings.saveToken(token, r.subject ?: "", r.expiresMs?.toLong() ?: 0)
-                }
+                Linkchain.finishLogin(settings, linkchainUrl, pending.first, code)
                 runOnUiThread { showConversation() }
             } catch (e: Exception) {
                 runOnUiThread { showLogin("The sign in failed: ${e.message}") }
@@ -443,8 +401,8 @@ class MainActivity : Activity() {
         readGen++
         // The microphone stops; the choice of the person stays for the next sign in.
         Talk.stop(remember = false)
-        // With linkchain, the session ends there too: the credential then
-        // works nowhere. When linkchain cannot be reached, the session ends
+        // The session ends at linkchain too: the credential then works
+        // nowhere. When linkchain cannot be reached, the session ends
         // at its idle time.
         val credential = settings.credential
         if (credential != null) {

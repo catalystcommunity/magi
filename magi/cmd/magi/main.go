@@ -33,10 +33,10 @@ import (
 var usage = `usage: magi [--server URL] <command> [args]
 
   login [--remote] [USER@DOMAIN]
-                             sign in with LinkKeys in a browser on any
-                             device, then paste the code it shows (with
-                             the linkchain sign-in of the server, USER@DOMAIN
-                             is optional: linkchain asks for it)
+                             sign in through linkchain with LinkKeys in a
+                             browser on any device, then paste the code it
+                             shows (USER@DOMAIN is optional: linkchain asks
+                             for it)
                              --remote: do not open a browser on this machine
   whoami                     show the signed-in identity
   chat [-persona P]          talk interactively (text). There are no chats:
@@ -345,31 +345,29 @@ func saveProfile(p profile) error {
 // magi/web).
 var signInElement = regexp.MustCompile(`<script id="magi-signin" type="application/json">(.*?)</script>`)
 
-// serverSignIn gives the sign-in of the server and the URL of its
-// linkchain. The page needs no token. A page without the sign-in is the
-// identity sign-in.
-func (c *cli) serverSignIn() (kind, linkchainURL string, err error) {
+// serverSignIn gives the URL of the linkchain of the server, where people
+// sign in. The page needs no token.
+func (c *cli) serverSignIn() (linkchainURL string, err error) {
 	req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, strings.TrimRight(c.p.Server, "/")+"/", nil)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	defer resp.Body.Close()
 	page, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	var s struct {
-		Kind         string `json:"signin"`
 		LinkchainURL string `json:"linkchain_url"`
 	}
-	if m := signInElement.FindSubmatch(page); m != nil && json.Unmarshal(m[1], &s) == nil && s.Kind == "linkchain" && s.LinkchainURL != "" {
-		return s.Kind, s.LinkchainURL, nil
+	if m := signInElement.FindSubmatch(page); m != nil && json.Unmarshal(m[1], &s) == nil && s.LinkchainURL != "" {
+		return s.LinkchainURL, nil
 	}
-	return "identity", "", nil
+	return "", fmt.Errorf("the page of %s does not give the URL of linkchain, where people sign in", c.p.Server)
 }
 
 type cli struct {
@@ -435,17 +433,14 @@ func (c *cli) run(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		kind, linkchainURL, err := c.serverSignIn()
+		if len(pos) > 1 {
+			return errors.New("login [--remote] [USER@DOMAIN]")
+		}
+		linkchainURL, err := c.serverSignIn()
 		if err != nil {
 			return err
 		}
-		if kind == "linkchain" && len(pos) <= 1 {
-			return c.linkchainLogin(linkchainURL, strings.Join(pos, ""), *remote)
-		}
-		if len(pos) != 1 {
-			return errors.New("login USER@DOMAIN")
-		}
-		return c.login(pos[0], *remote)
+		return c.linkchainLogin(linkchainURL, strings.Join(pos, ""), *remote)
 	case "whoami":
 		w, err := c.id.WhoAmI(c.ctx, identityapi.WhoAmIRequest{})
 		if err != nil {
@@ -1316,62 +1311,11 @@ func trunc(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// login signs in with a browser on any machine. The browser shows a code
-// after the sign in, and the person pastes it here. remote (--remote) opens
-// no browser on this machine.
-func (c *cli) login(identity string, remote bool) error {
-	b, err := c.id.BeginLogin(c.ctx, identityapi.BeginLoginRequest{Identity: identity, Client: ptr("cli")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Open this URL in a browser on any device and sign in:\n\n  %s\n\n", b.Url)
-	if !remote && !headless() {
-		openBrowser(b.Url)
-	}
-	// Poll without the code to learn when the browser part ends or fails.
-	for {
-		if time.Now().UnixMilli() >= int64(b.ExpiresMs) {
-			return errors.New("login expired")
-		}
-		r, err := c.id.PollLogin(c.ctx, identityapi.PollLoginRequest{LoginId: b.LoginId, WaitMs: ptr(uint64(25000))})
-		if err != nil {
-			return err
-		}
-		if r.Status == "needs_code" {
-			break
-		}
-		if r.Status != "pending" {
-			return fmt.Errorf("login %s: %s", r.Status, deref(r.Message))
-		}
-	}
-	code, err := readSecret("Paste the code from the browser (it is not shown): ")
-	if err != nil {
-		return err
-	}
-	if n := len(code); n >= 6 {
-		fmt.Printf("Code ending in %s.\n", code[n-6:])
-	}
-	r, err := c.id.PollLogin(c.ctx, identityapi.PollLoginRequest{LoginId: b.LoginId, Code: &code})
-	if err != nil {
-		return err
-	}
-	if r.Status != "complete" || r.Token == nil {
-		return fmt.Errorf("login %s: %s", r.Status, deref(r.Message))
-	}
-	c.p.Token, c.p.Subject = deref(r.Token), deref(r.Subject)
-	// Forget an earlier linkchain sign-in. Otherwise the next run exchanges
-	// its credential and replaces this token, also when the switch is off.
-	c.p.Credential, c.p.LinkchainURL, c.p.TokenDueMs, c.p.CredentialRenewedMs = "", "", 0, 0
-	if err := saveProfile(c.p); err != nil {
-		return err
-	}
-	fmt.Printf("Signed in as %s.\n", c.p.Subject)
-	return nil
-}
-
-// linkchainLogin is login through linkchain (MAGI_SIGNIN=linkchain on the
-// server): the same steps at linkchain, for the audience magi. The
-// profile keeps the credential, and each run exchanges it for a token.
+// linkchainLogin signs in through linkchain, for the audience magi, with a
+// browser on any machine. The browser shows a code after the sign in, and
+// the person pastes it here. remote (--remote) opens no browser on this
+// machine. The profile keeps the credential, and each run exchanges it for
+// a token.
 func (c *cli) linkchainLogin(linkchainURL, identity string, remote bool) error {
 	lc := linkchainapi.NewTokenClient(rpc.NewClient(linkchainURL, nil))
 	// linkchain seals the credential to a one-time key of this login, so a

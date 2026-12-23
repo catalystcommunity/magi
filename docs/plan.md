@@ -35,7 +35,7 @@ can use one primitive without the rest of Magi.
 | source | `contracts/source.csil` | Hosted Git repositories, diffs, and merges |
 | speech | `contracts/speech.csil` | Speech to text and text to speech behind one contract |
 | inference | `contracts/inference.csil` | Model engine on demand on a shared machine. It yields when the machine is busy |
-| identity | `contracts/identity.csil` | LinkKeys login and Magi bearer tokens |
+| identity | `contracts/identity.csil` | Magi bearer tokens, LinkKeys act-as grants, and roles. People sign in with linkchain |
 | credentials | `contracts/credentials.csil` | Encrypted credentials that people give Magi, such as a Longhouse session |
 | apprentice | none (worker) | Magi-owned Python harness. Claims workflow tasks, uses a model and execution tools |
 | release | `contracts/release.csil` | Rust controller. Applies images, checks health, rolls back |

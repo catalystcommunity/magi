@@ -220,7 +220,7 @@ func ptr[T any](v T) *T { return &v }
 // test server takes the body as the result.
 const linkchainPage = `
 document.head.insertAdjacentHTML("beforeend", '<script id="magi-signin" type="application/json">' +
-  JSON.stringify({ signin: "linkchain", linkchain_url: location.origin + "/lc" }) + "<\/script>");
+  JSON.stringify({ linkchain_url: location.origin + "/lc" }) + "<\/script>");
 const out = [];
 const check = (ok, what) => out.push(ok ? "ok" : what);
 const until = async (ok) => { for (let i = 0; i < 250 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 20)); };

@@ -31,14 +31,6 @@ class IdentityClient:
     def __init__(self, transport: Transport):
         self._transport = transport
 
-    def begin_login(self, req: BeginLoginRequest) -> BeginLoginResponse:
-        """begin-login"""
-        return BeginLoginResponse.from_cbor(self._transport.call("IdentityService", "begin-login", req.to_cbor()))
-
-    def poll_login(self, req: PollLoginRequest) -> PollLoginResponse:
-        """poll-login"""
-        return PollLoginResponse.from_cbor(self._transport.call("IdentityService", "poll-login", req.to_cbor()))
-
     def who_am_i(self, req: WhoAmIRequest) -> WhoAmIResponse:
         """who-am-i"""
         return WhoAmIResponse.from_cbor(self._transport.call("IdentityService", "who-am-i", req.to_cbor()))

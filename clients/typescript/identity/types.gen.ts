@@ -7,47 +7,6 @@ export interface ServiceError {
   message: string;
 }
 
-/**
- * Starts a LinkKeys login. identity is "user@domain". Open url in a
- * browser, then poll with login_id. Keep login_id secret. return_url is a
- * page on the Magi public origin, or a reverse-DNS app scheme (RFC 8252:
- * org.example.app:/path). After the sign in,
- * the browser goes to return_url with the query parameter "code".
- * Without return_url, the page shows the code for the person to paste.
- */
-export interface BeginLoginRequest {
-  identity: string;
-  client?: string;
-  returnUrl?: string;
-}
-
-export interface BeginLoginResponse {
-  loginId: string;
-  url: string;
-  expiresMs: number;
-}
-
-/**
- * status: "pending", "complete", "failed", or "expired".
- * The token is returned once, on the first poll after completion.
- * status is pending, needs_code, complete, or failed. needs_code: the
- * browser sign in is complete; poll again with code. The token comes only
- * with the correct code. A wrong code fails the login.
- */
-export interface PollLoginRequest {
-  loginId: string;
-  waitMs?: number;
-  code?: string;
-}
-
-export interface PollLoginResponse {
-  status: string;
-  token?: string;
-  subject?: string;
-  expiresMs?: number;
-  message?: string;
-}
-
 export interface WhoAmIRequest {
   detail?: boolean;
 }
@@ -73,7 +32,9 @@ export interface IssueServiceTokenRequest {
 }
 
 /**
- * Issues a new user token for the caller, inside the login lifetime limit.
+ * Issues a new token for the caller. A user token needs an active login
+ * session of the old sign-in (until its idle end). A machine token
+ * (runner:<name>, inference:<name>) renews with the same scopes.
  */
 export interface RefreshRequest {
   ttlSeconds?: number;

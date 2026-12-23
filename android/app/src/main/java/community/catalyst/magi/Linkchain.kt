@@ -8,9 +8,6 @@ import community.catalyst.magi.client.linkchain.PollLoginRequest
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** The sign-in of a Magi server: "identity", or "linkchain" with the public URL of linkchain. */
-data class SignIn(val kind: String, val linkchainUrl: String = "")
-
 /**
  * Sign in through linkchain (magi/README.md, "Sign-in"). The app keeps a
  * credential (a token of the audience linkchain that lives as long as the
@@ -25,19 +22,21 @@ object Linkchain {
 
     // The CLI finds the element with the same expression (serverSignIn in magi/cmd/magi).
     private val element = Regex("""<script id="magi-signin" type="application/json">(.*?)</script>""")
-    private val kindRE = Regex(""""signin"\s*:\s*"([^"]*)"""")
     private val urlRE = Regex(""""linkchain_url"\s*:\s*"([^"]*)"""")
 
-    /** The sign-in in the page of a server. A page without the element is the identity sign-in. */
-    fun parseSignIn(page: String): SignIn {
-        val json = element.find(page)?.groupValues?.get(1) ?: return SignIn("identity")
+    /**
+     * The public URL of linkchain in the page of a server: people sign in
+     * there. null: the page does not give it.
+     */
+    fun parseSignIn(page: String): String? {
+        val json = element.find(page)?.groupValues?.get(1) ?: return null
         // Go escapes "&" in JSON; the app has no JSON library.
         val url = urlRE.find(json)?.groupValues?.get(1)?.replace("\\u0026", "&")?.replace("\\/", "/")?.trimEnd('/')
-        return if (kindRE.find(json)?.groupValues?.get(1) == "linkchain" && !url.isNullOrEmpty()) SignIn("linkchain", url) else SignIn("identity")
+        return url?.takeIf { it.isNotEmpty() }
     }
 
-    /** Reads the sign-in of the server from its page. The page needs no token. Call it off the main thread. */
-    fun serverSignIn(server: String): SignIn {
+    /** Reads the URL of linkchain from the page of the server. The page needs no token. Call it off the main thread. */
+    fun serverSignIn(server: String): String? {
         val c = URL(server.trimEnd('/') + "/").openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
