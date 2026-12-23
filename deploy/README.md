@@ -362,6 +362,22 @@ new Corndogs version, change that line, and change the Go client in
 `primitives/workflow/go.mod` to the commit of the same release. Apply
 `corndogs` first, then `workflow`.
 
+Corndogs keeps each completed task in its archive for
+`CORNDOGS_ARCHIVE_RETENTION`. The render sets 720h (30 days). After this
+time, Corndogs deletes the task, so the volume does not fill. The workflow
+database keeps the state of each run, so the delete loses no run. Workflow
+reads a completed task from the queue only in the minutes after the task
+completes. A repeated submit finds its task through a receipt. Corndogs keeps
+each receipt for `CORNDOGS_RECEIPT_RETENTION` (default 1h). Do not set the
+archive retention shorter than the receipt retention. The value needs
+Corndogs 0.8.4 or later.
+
+The first start of Corndogs 0.9.1 on an older volume makes an index of the
+archive. This start takes longer than a usual start, and the pod can be not
+ready during this time. The corndogs container has no liveness probe, so
+Kubernetes does not stop it. The watch of the release controller restarts
+the pod only when it is not ready for 3 minutes.
+
 Use `--only name,name` to render a subset. The public route sends
 `/login/grant/` (the act-as grant callback) and `/rpc/IdentityService/` to
 identity and all other paths to `magi`. Every API call needs a token.

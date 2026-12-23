@@ -14,7 +14,7 @@ pull=${MAGI_PULL_REGISTRY:-localhost:30500}
 
 # Corndogs is an image from outside of this repository. This line is its pin:
 # change the version and the digest here.
-corndogs=${MAGI_CORNDOGS_IMAGE:-containers.catalystsquad.com/public/catalystcommunity/corndogs:0.8.1@sha256:02972688f72e971106224f116d2cb49b67da033aa8f2650099064e22ded4dfc2}
+corndogs=${MAGI_CORNDOGS_IMAGE:-containers.catalystsquad.com/public/catalystcommunity/corndogs:0.9.1@sha256:c5d7753e2cb4537a88271c7a42e0e3681822cccfa6730ce8472129ed9548c2aa}
 
 # name -> "go MODULE CMD" or "file DOCKERFILE"
 declare -A images=(

@@ -129,7 +129,7 @@ docker run -d --name magi-test-corndogs --cpus 1 --memory 512m \
   -p 127.0.0.1:55080:5080 --tmpfs /data:uid=65532,gid=65532,size=64m \
   -e STORAGE_BACKEND=file -e CORNDOGS_FILESTORE_DIR=/data \
   -e CORNDOGS_SUBMISSION_KEY_POLICY=required -e CORNDOGS_TASK_GUARD_POLICY=required \
-  containers.catalystsquad.com/public/catalystcommunity/corndogs:0.8.1
+  containers.catalystsquad.com/public/catalystcommunity/corndogs:0.9.1@sha256:c5d7753e2cb4537a88271c7a42e0e3681822cccfa6730ce8472129ed9548c2aa
 ```
 
 ## Test

@@ -3,13 +3,15 @@
 of the release controller, the release target and the network policy of
 the egress proxy, the targets of execution and source, the health port of
 each release target that the release controller must reach, the
-credentials service, the render of a release, and the entries that
-server-side apply refuses twice."""
+credentials service, the archive retention and the image pin of Corndogs,
+the render of a release, and the entries that server-side apply refuses
+twice."""
 import contextlib
 import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -234,6 +236,58 @@ class CredentialsTest(unittest.TestCase):
         self.assertNotIn("MAGI_CREDENTIAL_KEY", env_of(objs, "credentials"))
         self.assertNotIn("magi-credentials", secrets_of(objs, "credentials"))
         self.assertNotIn("MAGI_CREDENTIALS_URL", env_of(objs, "magi"))
+
+
+def go_duration(text):
+    """Seconds of a Go duration with the units h, m and s, such as "720h"
+    or "1h30m"."""
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", text)
+    if not text or not m:
+        raise ValueError(f"not a duration: {text!r}")
+    h, mins, s = (int(g or 0) for g in m.groups())
+    return h * 3600 + mins * 60 + s
+
+
+def corndogs_pin():
+    with open(os.path.join(HERE, "..", "tools", "build-images.sh")) as f:
+        m = re.search(r"^corndogs=\$\{MAGI_CORNDOGS_IMAGE:-([^}]+)\}$", f.read(), re.M)
+    if not m:
+        raise AssertionError("tools/build-images.sh has no default of MAGI_CORNDOGS_IMAGE")
+    return m.group(1)
+
+
+class CorndogsTest(unittest.TestCase):
+    def test_archive_keeps_tasks_for_30_days(self):
+        env = env_of(run(VALUES)[0], "corndogs")
+        self.assertEqual(env["CORNDOGS_ARCHIVE_RETENTION"], "720h")
+        self.assertEqual(go_duration(env["CORNDOGS_ARCHIVE_RETENTION"]), 30 * 24 * 3600)
+        # A replayed submit finds its task through the receipt: the archive
+        # must keep the task at least as long (default receipt retention 1h).
+        receipt = go_duration(env.get("CORNDOGS_RECEIPT_RETENTION") or "1h")
+        self.assertGreaterEqual(go_duration(env["CORNDOGS_ARCHIVE_RETENTION"]), receipt)
+
+    def test_no_auth_token(self):
+        # The workflow client sends no token: an empty value means no auth.
+        env = env_of(run(VALUES)[0], "corndogs")
+        self.assertNotIn("CORNDOGS_AUTH_TOKEN_FILE", env)
+        self.assertEqual(env["STORAGE_BACKEND"], "file")
+
+    def test_go_duration(self):
+        self.assertEqual(go_duration("1h30m5s"), 5405)
+        for bad in ("", "30d", "h"):
+            with self.subTest(text=bad), self.assertRaisesRegex(ValueError, "not a duration"):
+                go_duration(bad)
+
+    def test_image_pin(self):
+        pin = corndogs_pin()
+        m = re.fullmatch(r"containers\.catalystsquad\.com/public/catalystcommunity/corndogs:(\d+)\.(\d+)\.(\d+)@sha256:[0-9a-f]{64}", pin)
+        self.assertIsNotNone(m, pin)
+        # CORNDOGS_ARCHIVE_RETENTION came in 0.8.4. The claim that changes
+        # nothing writes nothing from 0.9.1 on.
+        self.assertGreaterEqual(tuple(int(g) for g in m.groups()), (0, 9, 1))
+        # The development command of the workflow README uses the same image.
+        with open(os.path.join(HERE, "..", "primitives", "workflow", "README.md")) as f:
+            self.assertIn(pin, f.read())
 
 
 def deployments(objs):
