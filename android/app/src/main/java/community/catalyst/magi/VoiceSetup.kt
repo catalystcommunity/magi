@@ -109,7 +109,7 @@ internal fun MainActivity.showVoiceSetup() {
           } finally {
             runOnUiThread {
                 line.text = ""
-                if (wasOn) Talk.start(remember = false, why = "the voice setup ended")
+                if (wasOn) Talk.start("the voice setup ended")
                 describe()
                 showActions()
             }

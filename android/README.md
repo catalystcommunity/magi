@@ -19,15 +19,19 @@ command-line clients.
   `remoteMessaging` with a quiet notification ("Ready for notices"). It
   waits for notices with a long poll that connects out to Magi, and it
   refreshes the sign in. It starts with the app and after the phone starts.
-  While hands-free talk is on, it also has the type `microphone`, and the
+  While the microphone is on, it also has the type `microphone`, and the
   notification says "Listening for a name".
 - The app opens on the tab that the person used last, with the
   conversation of the last persona.
-- Hands-free talk is on by default. The app listens for the names of the
-  personas from its first start, with the app open and with the screen
-  off. A tap on the microphone button turns hands-free talk off. The app
-  keeps that choice and does not turn it on again by itself. Another tap
-  turns it on again.
+- The wake word (in the menu) is on by default. While it is on, the app
+  listens for the names of the personas at all times: from its first
+  start, with the app closed, with the screen locked, and after the phone
+  starts. The wake word off stops the microphone, unless live talk is on.
+- The microphone button is live talk: a tap opens a conversation with no
+  name. A second tap, a closing phrase, or five quiet minutes end it. Then
+  the microphone listens for the names when the wake word is on, and else
+  it stops. The app does not keep live talk. The button shows off,
+  listening for a name, or live talk.
 - After the sign-in, the app asks one time for the permission of the
   microphone, with one line on why. When the person refuses, the app does
   not ask again at each start. The chat status then tells why the
@@ -41,7 +45,7 @@ command-line clients.
 | Screen | Use |
 | --- | --- |
 | Sign in | Only the server URL: linkchain asks for the identity on its own page. The browser opens for LinkKeys and then comes back to the app. |
-| Talk | One conversation with each persona (Magi, Engineering manager, and others); no chats. Text messages, and the microphone button for hands-free talk: hands-free talk is on by default, and the microphone stays on, also with the app in the background. A tap turns it off. The name of a persona ("Hey, Archimedes") opens a conversation; then you talk with no name, and you can talk over a persona to stop it (a short "mm-hm" does not stop it). "Goodbye" or "End of line" ends the conversation. A reply to a voice message is spoken. "Speak replies" also speaks replies to text. A message that relates to an earlier one shows an "about" line; tap it to go to that message. Long-press a message to copy it, to see its links and who can read it, and to correct them. |
+| Talk | One conversation with each persona (Magi, Engineering manager, and others); no chats. Text messages, and the microphone button for live talk: a tap opens a conversation with no name, and a second tap ends it. With the wake word on (the default), the microphone listens for the names at all times, also with the app in the background. The name of a persona ("Hey, Archimedes") opens a conversation; then you talk with no name, and you can talk over a persona to stop it (a short "mm-hm" does not stop it). "Goodbye" or "End of line" ends the conversation. A reply to a voice message is spoken. "Speak replies" also speaks replies to text. A message that relates to an earlier one shows an "about" line; tap it to go to that message. Long-press a message to copy it, to see its links and who can read it, and to correct them. |
 | Magi system | The system feed: Magi tells about its own health here (docs/decisions/0025-system-feed.md). It is the last entry of the row of personas, and it is not a persona. It shows the notices, the newest first, each with its urgency, time, title, and text. It is read-only: it has no text box and no microphone, and nobody answers in it. Talk stays with the persona of the last conversation. A tap on a notification of the feed opens the feed. |
 | Notices | Notices of the personas and of tasks (docs/attention.md). While the app is open, a notice shows at the top (the two newest; a line opens the others), and Magi says it after a tone: at once when it is urgent, else at the next pause. While the app is closed, a background service shows it as a system notification; tap opens the conversation, swipe dismisses it on all devices. A page sounds an alarm of the app, at 70 % of the alarm volume of the phone or more, vibrates, and comes over the lock screen until you touch "Acknowledge". |
 | Review | The questions of the librarian, when it is not sure how a message relates to an earlier one or who can read it |
@@ -123,9 +127,9 @@ Each report also tells why the microphone is off:
 
 | Field | Value |
 | --- | --- |
-| `mic_wanted` | Hands-free talk is on in the settings (the default, or the choice of the person) |
+| `mic_wanted` | The wake word is on in the settings (the default), or live talk is on |
 | `mic_on` | The microphone listens now |
-| `mic_problem` | Why the microphone is off though hands-free talk is on, at most 200 characters, or "" |
+| `mic_problem` | Why the microphone is off though `mic_wanted` is true, at most 200 characters, or "" |
 | `models` | `ok`, `absent` (the build has no voice models), or `failed` (they did not load) |
 | `wake_names` | The count of names that the spotter has |
 
@@ -294,8 +298,9 @@ a 401, and the calls to linkchain. `LinkchainTest` has the parse of the
 sign-in of the server, the time of the next exchange, the renewal rule,
 and the rule that a refusal of linkchain signs out. `UnigramTest` compares the pieces of names with
 SentencePiece. `VoicePrintsTest` has the decision of the voice print.
-`VadTest` has the turn detector. `SettingsTest` has the default of hands-free
-talk, the choice of the person, and the one request for the microphone.
+`VadTest` has the turn detector. `SettingsTest` has the default of the wake
+word, the choice of the person, and the one request for the microphone.
+`ListeningTest` has the rules of the microphone and of its button.
 `HealthTest` has the health report.
 
 To test the voice path with no person and no microphone (an emulator), a
