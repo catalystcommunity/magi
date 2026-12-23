@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -61,19 +62,47 @@ func main() {
 		fatal("database", err)
 	}
 	defer st.Close()
-	q, err := server.NewCorndogs(ctx, *cdURL, *prefix)
+	q := &server.Corndogs{Client: corndogs.NewCluster(strings.Split(*cdURL, ",")...), Prefix: *prefix}
+	svc := &server.Service{Store: st, Queue: q, Log: log, QueueCheck: q.CheckFeatures}
+	l, err := net.Listen("tcp", *listen)
 	if err != nil {
-		fatal("corndogs", err)
-	}
-	svc := &server.Service{Store: st, Queue: q, Log: log}
-	go svc.Sweep(ctx)
-
-	rs := &rpc.Server{Verifier: verifier, Log: log}
-	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
-	log.Info("listening", "addr", *listen)
-	if err := rpc.ListenAndServe(ctx, *listen, rpc.Mux(rs, func() error { return st.DB.Ping(ctx) })); err != nil {
 		fatal("serve", err)
 	}
+	log.Info("listening", "addr", *listen)
+	if err := serve(ctx, l, verifier, svc); err != nil {
+		fatal("serve", err)
+	}
+}
+
+// serve serves svc on l until ctx ends. The server listens while
+// svc.WaitQueue waits for the queue, and /healthz is not ready in that
+// time: Kubernetes and the release controller see a pod that is not
+// ready, not a crash. The sweep starts after the check. serve returns the
+// error of a check that found a missing feature at once.
+func serve(ctx context.Context, l net.Listener, verifier *authn.Verifier, svc *server.Service) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rs := &rpc.Server{Verifier: verifier, Log: svc.Log}
+	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
+	ready := func() error {
+		if err := svc.QueueReady(); err != nil {
+			return err
+		}
+		return svc.Store.DB.Ping(ctx)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		errc <- rpc.Serve(ctx, l, rpc.Mux(rs, ready))
+		// A server that stops ends the wait for the queue too.
+		cancel()
+	}()
+	switch err := svc.WaitQueue(ctx); {
+	case err == nil:
+		go svc.Sweep(ctx)
+	case ctx.Err() == nil:
+		return err
+	}
+	return <-errc
 }
 
 func probeQueue(args []string) {

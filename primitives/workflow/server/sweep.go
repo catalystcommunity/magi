@@ -32,8 +32,12 @@ var (
 )
 
 // flush sends the queue work of tasks that a transition wrote. Failures stay
-// in the table for the sweep.
+// in the table for the sweep. Before the feature check of the queue passed,
+// all of the work stays there: the sweep starts after the check.
 func (s *Service) flush(ctx context.Context, tasks []store.Task) {
+	if s.QueueReady() != nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	for _, t := range tasks {
