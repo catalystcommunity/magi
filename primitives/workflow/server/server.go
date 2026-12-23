@@ -13,8 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	corndogs "github.com/CatalystCommunity/corndogs/clients/corndogs"
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -70,12 +72,63 @@ type Service struct {
 	ClaimPoll time.Duration
 	// WatchPoll is the interval between database reads in watch-run. Default 500ms.
 	WatchPoll time.Duration
+	// QueueCheck is the feature check of the queue. When it is set, the
+	// queue is not ready until WaitQueue passed it. Nil means ready.
+	QueueCheck func(context.Context) error
+	// QueueRetry is the first wait after a failed QueueCheck. Each wait
+	// doubles, up to 15 seconds. Default 1s.
+	QueueRetry time.Duration
 
-	mu   sync.Mutex
-	defs map[string]*api.Definition
+	mu      sync.Mutex
+	defs    map[string]*api.Definition
+	queueOK atomic.Bool
 }
 
 var _ api.WorkflowService = (*Service)(nil)
+
+// errQueueWait is the readiness error while WaitQueue did not pass.
+var errQueueWait = errors.New("the feature check of the queue did not pass yet")
+
+// QueueReady returns an error until the feature check of the queue passed.
+func (s *Service) QueueReady() error {
+	if s.QueueCheck != nil && !s.queueOK.Load() {
+		return errQueueWait
+	}
+	return nil
+}
+
+// WaitQueue runs QueueCheck until it passes, and returns nil then. A queue
+// that restarts does not answer for some seconds. In that time the service
+// is not ready, but it does not stop: a container that stops again and
+// again makes the release controller roll back a release (2026-12-23).
+// WaitQueue returns the error of an answer that a feature is missing,
+// because each later try gets the same answer. It returns ctx.Err() when
+// ctx ends first.
+func (s *Service) WaitQueue(ctx context.Context) error {
+	wait := cmp(s.QueueRetry, time.Second)
+	for {
+		err := s.QueueCheck(ctx)
+		switch {
+		case err == nil:
+			s.queueOK.Store(true)
+			if s.Log != nil {
+				s.Log.Info("queue ready")
+			}
+			return nil
+		case corndogs.IsUnsupported(err):
+			return err
+		case ctx.Err() != nil:
+			return ctx.Err()
+		}
+		if s.Log != nil {
+			s.Log.Warn("queue feature check failed", "err", err, "retry_in", wait.String())
+		}
+		if !sleep(ctx, wait) {
+			return ctx.Err()
+		}
+		wait = min(2*wait, 15*time.Second)
+	}
+}
 
 func newID(prefix string) string {
 	b := make([]byte, 15)
@@ -314,6 +367,9 @@ func (s *Service) Claim(ctx context.Context, req api.ClaimRequest) (api.ClaimRes
 	lease := uint64(defaultLeaseMs)
 	if req.LeaseMs != nil && *req.LeaseMs > 0 {
 		lease = max(min(*req.LeaseMs, maxLeaseMs), minLeaseMs)
+	}
+	if err := s.QueueReady(); err != nil {
+		return api.ClaimResponse{}, rpc.Unavailable("the queue is not ready")
 	}
 	deadline := time.Now().Add(wait)
 	poll := cmp(s.ClaimPoll, 200*time.Millisecond)

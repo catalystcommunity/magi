@@ -67,6 +67,29 @@ Step rules:
   after a failure, expires leases, and returns a queue task to pending when
   a claim got to Corndogs but not to the database.
 
+## Start
+
+The service checks the features of Corndogs at start. Corndogs can be
+away for some seconds, for example when its pod restarts during a
+release. Thus the service waits for the queue and does not stop.
+
+- The HTTP server listens before the check.
+- When the check fails, the service logs a warning with the error. Then
+  it tries again. The first wait is 1 second. Each wait doubles, up to
+  15 seconds.
+- Until a check passes, `/healthz` answers 503. Kubernetes and the
+  release controller see a pod that is not ready, not a crash. The
+  release controller waits for a pod that is not ready until the time of
+  the rollout ends. It rolls back a release at once for a container in
+  `CrashLoopBackOff` (`primitives/release`).
+- Until a check passes, `claim` answers 503 ("the queue is not ready").
+  The other operations write their queue work only in the database. The
+  sweep starts after the check, and it sends that work to the queue.
+- The service stops only when Corndogs answers that it does not have a
+  feature (a server before 0.8.0). Each later try gets the same answer.
+  An error of the connection is not a reason to stop.
+- A stop signal ends the wait.
+
 ## Configuration
 
 | Flag | Variable | Default |

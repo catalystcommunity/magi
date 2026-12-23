@@ -60,12 +60,23 @@ type Corndogs struct {
 // "corndogs:5080" or "tcp://a:5080,tcp://b:5080", and checks features.
 func NewCorndogs(ctx context.Context, seeds, prefix string) (*Corndogs, error) {
 	c := &Corndogs{Client: corndogs.NewCluster(strings.Split(seeds, ",")...), Prefix: prefix}
+	if err := c.CheckFeatures(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// CheckFeatures asks the server for the features that this Queue uses.
+// The error wraps corndogs.ErrUnsupported only when the server answered
+// that it does not have a feature (a server before 0.8.0 does not know the
+// check). Any other error can pass on a later try.
+func (c *Corndogs) CheckFeatures(ctx context.Context) error {
 	ctx, cancel := c.deadline(ctx)
 	defer cancel()
 	if _, err := c.Client.RequireFeatures(ctx, corndogs.FeatureSubmissionKeys, corndogs.FeatureTaskGuards); err != nil {
-		return nil, fmt.Errorf("corndogs: %w", err)
+		return fmt.Errorf("corndogs: %w", err)
 	}
-	return c, nil
+	return nil
 }
 
 func (c *Corndogs) deadline(ctx context.Context) (context.Context, context.CancelFunc) {
