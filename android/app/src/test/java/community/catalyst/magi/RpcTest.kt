@@ -21,8 +21,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
-/** A one-thread HTTP/1.1 server: enough for the carrier, without com.sun.net.httpserver. */
-private class FakeServer(val handle: (path: String, headers: Map<String, String>, body: ByteArray) -> Triple<Int, String, ByteArray>) {
+/** A one-thread HTTP/1.1 server: enough for the carrier, without com.sun.net.httpserver. LinkchainTest uses it too. */
+internal class FakeServer(val handle: (path: String, headers: Map<String, String>, body: ByteArray) -> Triple<Int, String, ByteArray>) {
     val socket = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
     private val thread = Thread {
         while (!socket.isClosed) {

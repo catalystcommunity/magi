@@ -13,7 +13,9 @@ import java.net.URL
  * credential (a token of the audience linkchain that lives as long as the
  * session) and exchanges it at linkchain for a token of the audience magi
  * (1 hour). Each carrier of Magi gets its token here, also the background
- * parts, so that only one exchange runs at a time.
+ * parts, so that only one exchange runs at a time. One lock of this object
+ * covers each decision and its exchange, for all Settings objects and
+ * threads of the process.
  */
 object Linkchain {
     const val CREDENTIAL_TYPE = "urn:linkchain:token-type:credential"
@@ -85,43 +87,74 @@ object Linkchain {
         exchange(s)
     }
 
+    /** Writes a failure of linkchain to the log of the phone. A test of the JVM has no android.util.Log. */
+    @Volatile internal var warn: (String) -> Unit = { android.util.Log.w("MagiSignIn", it) }
+
+    // The number of exchanges for the audience magi that this process
+    // started. A call that waited for the exchange of another call takes
+    // its result, also a failure: calls at the same time make one
+    // exchange. All Settings objects of the process share this object and
+    // its lock.
+    @Volatile private var exchanges = 0L
+
     /**
      * The token for a call of Magi. With linkchain, it exchanges the
      * credential when the token is due, and it renews the credential after
      * 10 minutes. A failure keeps the old token: the call can still pass,
-     * and a 401 tries once more (HttpCarrier).
+     * and a 401 tries once more (HttpCarrier, refused).
      */
-    @Synchronized
     fun token(s: Settings): String? {
-        val credential = s.credential ?: return s.token
-        val now = System.currentTimeMillis()
-        try {
-            if (s.token == null || now >= s.tokenDueMs) exchange(s)
-            if (renewDue(now, s.renewedMs)) renew(s, credential)
-        } catch (e: Exception) {
-            android.util.Log.w("MagiSignIn", "linkchain: $e")
+        if (s.credential == null) return s.token
+        val seen = exchanges
+        synchronized(this) {
+            val now = s.now()
+            try {
+                if (exchanges == seen && (s.token == null || now >= s.tokenDueMs)) exchange(s)
+                val credential = s.credential
+                if (credential != null && renewDue(now, s.renewedMs)) renew(s, credential, now)
+            } catch (e: Exception) {
+                warn("linkchain: $e")
+            }
         }
         return s.token
     }
 
     /** Gets a new token of the audience magi. A refusal of linkchain forgets the sign-in. */
     @Synchronized
-    fun exchange(s: Settings) {
+    fun exchange(s: Settings, afterRefusal: Boolean = false) {
         val credential = s.credential ?: throw RpcException(401, "Sign in again.")
-        val now = System.currentTimeMillis()
+        val now = s.now()
+        exchanges++
         try {
             val r = client(s.linkchainUrl).exchange(ExchangeRequest(subjectToken = credential, subjectTokenType = CREDENTIAL_TYPE, audience = "magi"))
             val expires = r.expiresMs.toLong()
-            s.saveToken(r.token, r.subject, expires, nextExchange(now, expires))
+            s.saveToken(r.token, r.subject, expires, nextExchange(now, expires), afterRefusal)
         } catch (e: Exception) {
             if (signsOut(e)) forget(s)
             throw e
         }
     }
 
+    /**
+     * Magi refused the token used (a 401). The app gets a new token only
+     * when no other call got one, and only one time for each token: when
+     * Magi also refuses the token of that exchange, a new exchange at each
+     * call gives the same refusal. HttpCarrier tries the call again only
+     * with a different token.
+     */
+    @Synchronized
+    fun refused(s: Settings, used: String?) {
+        if (s.token != used || s.tokenAfterRefusal) return
+        exchange(s, afterRefusal = true)
+    }
+
     // An exchange for the audience linkchain is a renewal: a new credential
-    // of the same session. It moves the end of the session.
-    private fun renew(s: Settings, credential: String) {
+    // of the same session. It moves the end of the session. The time of the
+    // renewal is written before the exchange: when the answer does not come
+    // (the network, a timeout), the next try is 10 minutes later, not at
+    // the next call.
+    private fun renew(s: Settings, credential: String, now: Long) {
+        s.renewedMs = now
         try {
             val r = client(s.linkchainUrl).exchange(ExchangeRequest(subjectToken = credential, subjectTokenType = CREDENTIAL_TYPE, audience = "linkchain"))
             s.saveCredential(r.token, s.linkchainUrl)
