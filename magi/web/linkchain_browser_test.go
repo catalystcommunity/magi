@@ -361,6 +361,66 @@ Date.now = realNow;
 done();
 `
 
+// linkchainStorageCase: 100 calls in 30 minutes of a fake clock make one
+// exchange for the audience magi and at most 3 renewals, also when the storage
+// does not keep a value. STORAGE is "throws" (each write of localStorage
+// throws), "nothing" (store.set does nothing), or "works". Calls at the
+// same time share one exchange and one renewal. A failed renewal also
+// waits 10 minutes.
+const linkchainStorageCase = linkchainPage + `
+const mode = "STORAGE";
+const api = await import("/s/@/js/magi/web/src/api.js");
+if (mode === "throws") {
+  Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
+} else if (mode === "nothing") {
+  api.store.set = () => {};
+}
+const realNow = Date.now;
+const start = realNow();
+let at = start;
+Date.now = () => at;
+api.setCredential("cred-0");
+const access = async () => { try { await api.magi.getAccess({}); return "ok"; } catch (e) { return "error " + e.code + " " + e.message; } };
+const results = [];
+// A call every 18 s: the last of the 100 calls is at 29.7 minutes. At the
+// start and at the first call after 10 minutes, 5 calls go at the same time.
+for (let i = 0; i < 100;) {
+  at = start + i * 18000;
+  const n = i === 0 || i === 34 ? 5 : 1;
+  results.push(...await Promise.all(Array.from({ length: n }, access)));
+  i += n;
+}
+// A renewal can still wait for its answer.
+await new Promise((r) => setTimeout(r, 200));
+let s = await state();
+const count = (a) => s.audiences.filter((x) => x === a).length;
+check(results.length === 100 && results.every((r) => r === "ok"), "calls: " + results.filter((r) => r !== "ok").join(", "));
+check(count("magi") === 1, "exchanges for magi: " + count("magi") + " of " + s.audiences.join(","));
+// A renewal at 10 minutes, and one 10 minutes after its answer.
+check(count("linkchain") >= 1 && count("linkchain") <= 3, "renewals: " + count("linkchain") + " of " + s.audiences.join(","));
+check(s.magi_refused === 0 && s.magi_bearers.length === 100, "magi calls " + s.magi_bearers.length + ", refused " + s.magi_refused);
+check(api.hasCredential(), "the sign-in is gone");
+const stored = (k) => mode === "works" ? localStorage.getItem(k) !== null : localStorage.getItem(k) === null;
+check(stored("magi.token.due") && stored("magi.credential.renewed"), "storage (" + mode + "): due " + localStorage.getItem("magi.token.due") + ", renewed " + localStorage.getItem("magi.credential.renewed"));
+
+// The renewals fail (linkchain cannot be reached): from 45 to 51 minutes,
+// 20 calls make one try of a renewal, not one in each call.
+const exchange = api.linkchain.exchange;
+let tries = 0;
+api.linkchain.exchange = (req) => req.audience === "linkchain" ? (tries++, Promise.reject(new TypeError("Failed to fetch"))) : exchange.call(api.linkchain, req);
+const failed = [];
+for (let i = 0; i < 20; i++) {
+  at = start + 45 * 60000 + i * 18000;
+  failed.push(await access());
+  await new Promise((r) => setTimeout(r, 0));
+}
+check(failed.every((r) => r === "ok"), "calls with failed renewals: " + failed.filter((r) => r !== "ok").join(", "));
+check(tries === 1, "tries of a renewal: " + tries);
+api.linkchain.exchange = exchange;
+Date.now = realNow;
+done();
+`
+
 func TestLinkchainSignInInBrowser(t *testing.T) {
 	f := newFakeLinkchain()
 	if got := runInBrowserWith(t, linkchainSignInCase, f.handlers(t)); !strings.HasPrefix(got, "PASS") {
@@ -385,5 +445,21 @@ func TestLinkchainTokensInBrowser(t *testing.T) {
 		t.Fatalf("linkchain tokens: %s", got)
 	} else {
 		t.Log(got)
+	}
+}
+
+// TestLinkchainStorageInBrowser: the due time of the token and the time
+// of the last renewal hold also when the storage of the tab does not keep
+// a value. A background tab of Firefox on a phone renewed on each call.
+func TestLinkchainStorageInBrowser(t *testing.T) {
+	for _, mode := range []string{"throws", "nothing", "works"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFakeLinkchain("cred-0")
+			if got := runInBrowserWith(t, strings.ReplaceAll(linkchainStorageCase, "STORAGE", mode), f.handlers(t)); !strings.HasPrefix(got, "PASS") {
+				t.Fatalf("storage %s: %s", mode, got)
+			} else {
+				t.Log(got)
+			}
+		})
 	}
 }
