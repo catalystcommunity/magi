@@ -10,10 +10,11 @@ import sys
 import time
 from dataclasses import replace
 
-from ._clients import artifacts as art, execution as ex, token_source, transport, workflow as wf
+from ._clients import artifacts as art, execution as ex, transport, workflow as wf
 from .apprentice import NO_USAGE, QUESTION, Task, add_usage
 from .config import Limits, ModelConfig, ServiceConfig
 from .guards import outcome_of
+from .linkchain import LinkchainError, OwnToken, own_token
 from .local import LocalExecution
 from .model import ChatModel, ModelError
 from .prereview import pre_review, summary
@@ -28,18 +29,26 @@ def _need(value: str, name: str) -> str:
     return value
 
 
+def _own_token(sc: ServiceConfig) -> OwnToken:
+    """The own token for Magi. A bad linkchain configuration stops the start."""
+    try:
+        return own_token(sc.token_file, sc.linkchain_url, sc.credential_file)
+    except LinkchainError as e:
+        sys.exit(f"magi_apprentice: {e}")
+
+
 def cmd_worker(args: argparse.Namespace) -> int:
     sc = ServiceConfig.from_env()
     if args.queue:
         sc.queue = args.queue
-    tok = token_source(sc.token_file)
+    tok = _own_token(sc)
     worker = Worker(
-        workflow=wf.WorkflowClient(transport(_need(sc.workflow_url, "MAGI_WORKFLOW_URL"), sc.token_file)),
-        execution=ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), sc.token_file,
+        workflow=wf.WorkflowClient(transport(_need(sc.workflow_url, "MAGI_WORKFLOW_URL"), tok)),
+        execution=ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), tok,
                                                timeout=Limits().bash_timeout_max_s + 120)),
-        artifacts=art.ArtifactClient(transport(sc.artifacts_url, sc.token_file)) if sc.artifacts_url else None,
+        artifacts=art.ArtifactClient(transport(sc.artifacts_url, tok)) if sc.artifacts_url else None,
         model_cfg=ModelConfig.from_env(), limits=Limits.from_env(), queue=sc.queue,
-        worker_id=sc.worker_id, extra_secrets=lambda: (tok(),),
+        worker_id=sc.worker_id, extra_secrets=tok.secrets,
         check_command=os.environ.get("MAGI_APPRENTICE_CHECK_COMMAND", DEFAULT_CHECK))
 
     def stop(*_: object) -> None:
@@ -54,6 +63,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     sc = ServiceConfig.from_env()
+    tok = _own_token(sc)
     model_cfg, limits = apply_model_override(ModelConfig.from_env(), Limits.from_env(), args.model, fetch_limits)
     if args.question:
         # The catalog gives the work time of a change. A person waits for
@@ -71,11 +81,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         execution, env_id = LocalExecution(), "local"
         workdir = args.workdir or args.local
     else:
-        execution = ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), sc.token_file,
+        execution = ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), tok,
                                                  timeout=limits.bash_timeout_max_s + 120))
         env_id = _need(args.environment or "", "--environment")
         workdir = args.workdir or "/work/repo"
-    artifacts = art.ArtifactClient(transport(sc.artifacts_url, sc.token_file)) if sc.artifacts_url and not args.no_upload else None
+    artifacts = art.ArtifactClient(transport(sc.artifacts_url, tok)) if sc.artifacts_url and not args.no_upload else None
     task = Task(instructions=instructions, workdir=workdir, check_command=args.check_command,
                 check_output=args.check_output, title=args.title, review_comment=args.review_comment,
                 base_commit=args.base_commit,
@@ -90,7 +100,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     out = run_task(task, execution=execution, environment=env_id, model_cfg=model_cfg, limits=limits,
                    artifacts=artifacts, labels={"run": "cli", "step": "cli"},
                    on_progress=lambda n: logging.info("progress: %s", n),
-                   transcript_path=args.transcript, extra_secrets=(token_source(sc.token_file)(),),
+                   transcript_path=args.transcript, extra_secrets=tok.secrets(),
                    supervisor_model=args.supervisor_model or None,
                    review_model=args.review_model or None, review_price=review_price,
                    on_cost=lambda c: logging.info("spent_usd: %.6f", c))
@@ -108,6 +118,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     object; a failed review is a result with an error, not a failed command,
     because the review of a person goes on without it."""
     sc = ServiceConfig.from_env()
+    tok = _own_token(sc)
     model_cfg, limits = apply_model_override(ModelConfig.from_env(), Limits.from_env(), args.model)
     # The lens answers are long: each lens writes out what it checked.
     model_cfg = replace(model_cfg, max_tokens=max(model_cfg.max_tokens, 12000), temperature=0.6)
@@ -118,7 +129,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     if args.local:
         execution, env_id, workdir = LocalExecution(), "local", args.workdir or args.local
     else:
-        execution = ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), sc.token_file,
+        execution = ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), tok,
                                                  timeout=limits.bash_timeout_max_s + 120))
         env_id, workdir = _need(args.environment or "", "--environment"), args.workdir or "/work/repo"
     tools = Tools(Workspace(execution, env_id, workdir, limits))

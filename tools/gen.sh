@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate all code from contracts/*.csil.
 # Go server and client code goes to <module>/api. Other languages go to clients/.
-# contracts/linkchain.csil gets only the TypeScript and Kotlin clients.
+# contracts/linkchain.csil gets only the TypeScript, Kotlin, and Python clients.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 csilgen=${CSILGEN:-csilgen}
@@ -43,12 +43,11 @@ for csil in "$root"/contracts/*.csil; do
   fi
   # linkchain.csil is a pinned copy of the contract of linkchain, a system
   # outside Magi (tools/pinned_contract_test.py). Magi has no server of it,
-  # and Go and Python take the clients of linkchain itself. Only the web
-  # app and the Android app need a client from Magi.
-  if [[ $name != linkchain ]]; then
-    py="$root/clients/python/magi_$name"
-    rm -rf "$py" && "$csilgen" generate -q --no-schema -i "$csil" -t python-client -o "$py"
-  fi
+  # and Go takes the client of linkchain itself. The web app, the Android
+  # app, and the apprentice (its own tokens, magi_apprentice/linkchain.py)
+  # take a client from Magi.
+  py="$root/clients/python/magi_$name"
+  rm -rf "$py" && "$csilgen" generate -q --no-schema -i "$csil" -t python-client -o "$py"
   ts="$root/clients/typescript/$name"
   rm -rf "$ts" && "$csilgen" generate -q --no-schema -i "$csil" -t typescript-client -o "$ts"
   # Kotlin (Android) only for the public API and the sign-in. csilgen

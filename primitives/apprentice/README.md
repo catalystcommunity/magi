@@ -594,7 +594,9 @@ same `usage`.
 | `MAGI_WORKFLOW_URL` | none | WorkflowService base URL (worker mode) |
 | `MAGI_EXECUTION_URL` | none | ExecutionService base URL |
 | `MAGI_ARTIFACTS_URL` | none | ArtifactService base URL. If not set, no upload |
-| `MAGI_TOKEN_FILE` | none | Bearer token file. The apprentice reads it again for each call |
+| `MAGI_TOKEN_FILE` | none | Bearer token file (a magi1 token). The apprentice reads it again for each call. The linkchain form wins over it |
+| `MAGI_LINKCHAIN_URL` | none | The public URL of linkchain, for the own token of the apprentice (see "Own token for Magi") |
+| `MAGI_LINKCHAIN_CREDENTIAL_FILE` | none | The file with the linkchain credential of the apprentice (see "Own token for Magi") |
 | `MAGI_APPRENTICE_QUEUE` | `apprentice` | Workflow queue |
 | `MAGI_APPRENTICE_WORKER_ID` | `apprentice-<host>-<pid>` | Worker name for claims |
 | `MAGI_APPRENTICE_CHECK_COMMAND` | `./tools/check.sh` | Default check command (worker mode). Empty disables it |
@@ -611,12 +613,61 @@ same `usage`.
 | `MAGI_APPRENTICE_SPEC_STEP` | `true` | With a review model: acceptance checks from the instructions before the work; `false` turns it off |
 | `MAGI_APPRENTICE_TESTER` | `false` | With a review model: tests from the task text, run on the change before the work review |
 
+### Own token for Magi
+
+The apprentice sends a bearer token with each call to Magi (workflow,
+execution, artifacts). The token has one of two forms:
+
+- A linkchain credential (`MAGI_LINKCHAIN_URL` and
+  `MAGI_LINKCHAIN_CREDENTIAL_FILE`). This is the behavior of the Go
+  programs (`lib/authn/README.md`, "Own tokens").
+- A magi1 token file (`MAGI_TOKEN_FILE`). The apprentice reads the file
+  again for each call.
+
+The rules of the configuration:
+
+- Set the two linkchain values together. When only one is set, the
+  apprentice does not start. The message names the two variables.
+- With the two values, the linkchain form wins over `MAGI_TOKEN_FILE`.
+- Without them, the apprentice uses `MAGI_TOKEN_FILE` as before.
+- The URL must be `https`. Only a test can use `http` with a loopback
+  host.
+- A credential file that is not there, or that has no credential, stops
+  the start.
+
+The linkchain form (`magi_apprentice/linkchain.py`) does these steps:
+
+1. It exchanges the credential for a token of the audience `magi`
+   (`TokenService/exchange` of the linkchain contract, with the generated
+   client `clients/python/magi_linkchain` and the CBOR transport
+   `magi_rpc`). The exchange has no bearer token.
+2. It keeps the token, and gets a new one at 2/3 of its life, before the
+   token expires. When a new token fails, it uses the kept token while it
+   is valid.
+3. At 2/3 of the life of the credential, it renews the credential with an
+   exchange for the audience `linkchain`. It writes the new credential to
+   the file atomically, with mode 600, before it uses it.
+4. When linkchain refuses the renewal (an HTTP 4xx other than 429), it
+   tries again after one hour. After another failure, it tries again after
+   one minute. The current credential stays in use until it expires. A
+   service credential does not renew: an admin writes a new file, and the
+   apprentice starts again.
+
+Only the token of the audience `magi` goes to Magi. The credential goes
+only to linkchain. The apprentice does not do the legacy renewal of a
+magi1 token: a magi1 token in the credential file stops the start, so a
+magi1 token never goes to linkchain.
+
+When the apprentice gets no token, the call to Magi has no bearer token
+and fails with 401. The log tells the error of linkchain.
+
+`deploy/render.py` sets the two variables when the values give
+`APPRENTICE_LINKCHAIN_SECRET` (`deploy/README.md`, "Linkchain credentials
+of the egress proxy and the apprentice").
+
 ### Known follow-up
 
-The apprentice keeps its token files (`MAGI_TOKEN_FILE`,
-`MAGI_MODEL_API_KEY_FILE`). The Go programs of Magi can get their tokens
-from linkchain (`lib/authn/README.md`, "Own tokens"). The apprentice does
-not do this yet.
+The apprentice keeps its model key file (`MAGI_MODEL_API_KEY_FILE`).
 
 - A runner with a linkchain credential writes its current linkchain token
   to `<state_dir>/magi-token` before each apprentice starts. It gives this
@@ -625,7 +676,7 @@ not do this yet.
   linkchain token lives for a short time (one hour). A run that is longer
   than the remaining life of the token gets 401 on its model calls.
 - A later change makes the apprentice read the key file again for each
-  call, or gives it a linkchain source.
+  call.
 
 For llama.cpp, start `llama-server` with `--jinja`. For a hosted provider,
 change only the base URL, the model name, and the key file.
@@ -634,7 +685,7 @@ change only the base URL, the model name, and the key file.
 
 The transcript and the model context do not contain these values:
 
-- The model API key and the Magi bearer token.
+- The model API key, the Magi bearer token, and the linkchain credential.
 - The values of environment variables with `TOKEN`, `KEY`, `SECRET`,
   `PASSWORD`, `PASSWD`, or `CREDENTIAL` in the name.
 
@@ -660,6 +711,15 @@ python3 -m unittest discover -s tests          # or: .venv/bin/python -m pytest
 The unit tests use a scripted model, an in-memory execution client, and a
 fake workflow and artifact service behind the generated clients. One test
 uses the real HTTP transport.
+
+`tests/test_linkchain.py` tests the own token against a fake linkchain on
+the loopback address. The fake decodes and answers `TokenService/exchange`
+with the generated codec of the linkchain contract, as
+`lib/authn/tokens/tokenstest` does for Go. A fixture of the Go codec of
+linkchain checks the bytes of the request and of the answer. The tests
+cover the exchange, the kept token, the renewal of the file, a refused
+exchange, a refused renewal, a magi1 token in the credential file, and a
+configuration with only one of the two values.
 
 Live test with a real model. The tools run as local subprocesses in a
 temporary directory:

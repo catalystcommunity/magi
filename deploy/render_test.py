@@ -365,6 +365,65 @@ class LinkchainCredentialTest(unittest.TestCase):
         self.assertNotIn("optional", vols[0]["secret"])
 
 
+class OwnLinkchainCredentialTest(unittest.TestCase):
+    """EGRESS_LINKCHAIN_SECRET and APPRENTICE_LINKCHAIN_SECRET: the egress
+    proxy and the apprentice get their own tokens from linkchain with the
+    credential in the named Secret, as magi does."""
+    URL = "https://linkchain.example.local"
+    SECRETS = {"egress": "magi-linkchain-egress", "apprentice": "magi-linkchain-apprentice"}
+    VALUES = {**VALUES, "EGRESS": "true", "LINKCHAIN_URL": URL,
+              "EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress", "APPRENTICE_LINKCHAIN_SECRET": "magi-linkchain-apprentice"}
+
+    def test_egress_and_apprentice_mount_their_secrets(self):
+        objs, _ = run(self.VALUES)
+        token_files = {"egress": "MAGI_EGRESS_TOKEN_FILE", "apprentice": "MAGI_TOKEN_FILE"}
+        for name, secret in self.SECRETS.items():
+            env = env_of(objs, name)
+            self.assertEqual(env.get("MAGI_LINKCHAIN_URL"), self.URL, name)
+            self.assertEqual(env.get("MAGI_LINKCHAIN_CREDENTIAL_FILE"), "/etc/magi/linkchain/credential", name)
+            self.assertEqual(mounts_of(objs, name).get(secret), "/etc/magi/linkchain", name)
+            # The token file stays for this stage: the program reads it when
+            # the value is removed.
+            self.assertEqual(env.get(token_files[name]), "/etc/magi/token/token", name)
+            self.assertIn(f"magi-token-{name}", secrets_of(objs, name), name)
+            # Each program mounts only its own credential.
+            other = [s for n, s in self.SECRETS.items() if n != name] + ["magi-linkchain-magi"]
+            for s in other:
+                self.assertNotIn(s, secrets_of(objs, name), name)
+        self.assertNotIn("magi-linkchain-egress", secrets_of(objs, "magi"))
+        self.assertNotIn("magi-linkchain-apprentice", secrets_of(objs, "magi"))
+        self.assertFalse([o for o in objs if o["kind"] == "Secret"])
+
+    def test_the_release_controller_needs_the_secrets(self):
+        objs, _ = run(self.VALUES)
+        for name, secret in self.SECRETS.items():
+            o = next(o for o in objs if o["kind"] == "Deployment" and o["metadata"]["name"] == name)
+            vols = [vol for vol in o["spec"]["template"]["spec"]["volumes"] if vol.get("secret", {}).get("secretName") == secret]
+            self.assertEqual(len(vols), 1, name)
+            self.assertNotIn("optional", vols[0]["secret"])
+
+    def test_one_value_changes_one_program(self):
+        objs, _ = run({**self.VALUES, "APPRENTICE_LINKCHAIN_SECRET": ""})
+        self.assertIn("MAGI_LINKCHAIN_URL", env_of(objs, "egress"))
+        self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, "apprentice"))
+        self.assertNotIn("MAGI_LINKCHAIN_CREDENTIAL_FILE", env_of(objs, "apprentice"))
+        self.assertNotIn("magi-linkchain-apprentice", secrets_of(objs, "apprentice"))
+
+    def test_without_the_values_render_as_before(self):
+        values = {k: v for k, v in self.VALUES.items() if not k.endswith("_LINKCHAIN_SECRET")}
+        objs, _ = run(values)
+        for name in self.SECRETS:
+            self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, name), name)
+            self.assertNotIn("MAGI_LINKCHAIN_CREDENTIAL_FILE", env_of(objs, name), name)
+            self.assertNotIn("/etc/magi/linkchain", mounts_of(objs, name).values(), name)
+
+    def test_a_secret_needs_the_linkchain_url(self):
+        with self.assertRaises(SystemExit) as e:
+            render.own_linkchain_credential({"EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress"}, "egress")
+        self.assertEqual(str(e.exception.code),
+                         "EGRESS_LINKCHAIN_SECRET needs LINKCHAIN_URL: egress gets its tokens from linkchain at this URL")
+
+
 class SignInTest(unittest.TestCase):
     """LINKCHAIN_URL: people sign in through linkchain, and magi gives its
     URL to the web client, the CLI, and the Android app."""
@@ -504,7 +563,8 @@ VARIANTS = [VALUES, WITH_POLICIES, FULL, {**VALUES, "EGRESS": "true", "GRANTS": 
              "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "LINKCHAIN_URL": "https://linkchain.example.local",
              "SPEECH_TURN_URL": "http://speech.example.local:8095",
              "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "SESSION_IDLE": "12h", "PERSONA_PROVIDER_FIRST": "true",
-             "LIBRARIAN_PROVIDER": "true"}]
+             "LIBRARIAN_PROVIDER": "true", "EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress",
+             "APPRENTICE_LINKCHAIN_SECRET": "magi-linkchain-apprentice"}]
 # The kinds with a pod template, and the keyed lists of a container that
 # server-side apply merges by key: (field, key, label).
 POD_KINDS = {"Deployment", "StatefulSet", "Job"}

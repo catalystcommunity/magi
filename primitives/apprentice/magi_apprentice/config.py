@@ -146,6 +146,10 @@ class ServiceConfig:
     execution_url: str = ""
     artifacts_url: str = ""
     token_file: str | None = None
+    # The linkchain form of the own token (magi_apprentice/linkchain.py).
+    # With the two values, it wins over token_file.
+    linkchain_url: str = ""
+    credential_file: str = ""
     queue: str = "apprentice"
     worker_id: str = ""
 
@@ -156,6 +160,8 @@ class ServiceConfig:
             execution_url=_env("MAGI_EXECUTION_URL"),
             artifacts_url=_env("MAGI_ARTIFACTS_URL"),
             token_file=_env("MAGI_TOKEN_FILE") or None,
+            linkchain_url=_env("MAGI_LINKCHAIN_URL"),
+            credential_file=_env("MAGI_LINKCHAIN_CREDENTIAL_FILE"),
             queue=_env("MAGI_APPRENTICE_QUEUE", "apprentice"),
             worker_id=_env("MAGI_APPRENTICE_WORKER_ID") or f"apprentice-{os.uname().nodename}-{os.getpid()}",
         )
