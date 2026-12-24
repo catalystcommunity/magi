@@ -8,9 +8,10 @@ import android.content.SharedPreferences
  * the identity sign-in, the token is a 12-hour user token; refresh gives a
  * new one while the login session is active (7 days). With linkchain, the
  * app keeps the credential and gets each 1-hour token by exchange
- * (Linkchain.kt).
+ * (Linkchain.kt). now is the clock of the times of the sign-in: a test
+ * gives a fake clock.
  */
-class Settings(private val p: SharedPreferences) {
+class Settings(private val p: SharedPreferences, val now: () -> Long = System::currentTimeMillis) {
     constructor(context: Context) : this(context.getSharedPreferences("magi", Context.MODE_PRIVATE))
 
     var server: String
@@ -102,7 +103,7 @@ class Settings(private val p: SharedPreferences) {
         get() = p.getBoolean("operator", false)
         set(v) = p.edit().putBoolean("operator", v).apply()
 
-    val token: String? get() = p.getString("token", null)?.takeIf { System.currentTimeMillis() < tokenExpiresMs }
+    val token: String? get() = p.getString("token", null)?.takeIf { now() < tokenExpiresMs }
     val tokenExpiresMs: Long get() = p.getLong("token_expires", 0)
     var subject: String
         get() = p.getString("subject", "") ?: ""
@@ -111,13 +112,17 @@ class Settings(private val p: SharedPreferences) {
     /** With linkchain: the time to get the next token by exchange. */
     val tokenDueMs: Long get() = p.getLong("token_due", 0)
 
-    fun saveToken(token: String, subject: String, expiresMs: Long, dueMs: Long = expiresMs) {
-        p.edit().putString("token", token).putString("subject", subject).putLong("token_expires", expiresMs).putLong("token_due", dueMs).apply()
+    /** With linkchain: the token came from an exchange after Magi refused the token before it (a 401). */
+    val tokenAfterRefusal: Boolean get() = p.getBoolean("token_after_401", false)
+
+    fun saveToken(token: String, subject: String, expiresMs: Long, dueMs: Long = expiresMs, afterRefusal: Boolean = false) {
+        p.edit().putString("token", token).putString("subject", subject).putLong("token_expires", expiresMs).putLong("token_due", dueMs)
+            .putBoolean("token_after_401", afterRefusal).apply()
     }
 
     /** Forgets the sign-in: the token, and the credential of linkchain. */
     fun clearToken() {
-        p.edit().remove("token").remove("subject").remove("token_expires").remove("token_due").remove("operator").apply()
+        p.edit().remove("token").remove("subject").remove("token_expires").remove("token_due").remove("token_after_401").remove("operator").apply()
         clearCredential()
     }
 
@@ -127,14 +132,18 @@ class Settings(private val p: SharedPreferences) {
     /**
      * The sign-in through linkchain: the credential (keep it secret), the
      * URL of linkchain, and the time of the last renewal of the credential.
+     * The time of a renewal is the time of its start: a renewal that fails
+     * also waits 10 minutes for the next try.
      */
     val credential: String? get() = p.getString("credential", null)
     val linkchainUrl: String get() = p.getString("linkchain_url", "") ?: ""
-    val renewedMs: Long get() = p.getLong("credential_renewed", 0)
+    var renewedMs: Long
+        get() = p.getLong("credential_renewed", 0)
+        set(v) = p.edit().putLong("credential_renewed", v).apply()
 
     fun saveCredential(credential: String, linkchainUrl: String) {
         p.edit().putString("credential", credential).putString("linkchain_url", linkchainUrl)
-            .putLong("credential_renewed", System.currentTimeMillis()).apply()
+            .putLong("credential_renewed", now()).apply()
     }
 
     /** linkchain refused the credential, maybe with no screen open: the login page says that the sign in ended. */

@@ -213,17 +213,23 @@ After this sign-in:
   new token at 2/3 of the life of the token.
 - All Magi calls use this token, also the calls of the notice service,
   the assistant, and the self-update. They get the token from one place
-  (`Linkchain.token`). Only one exchange runs at a time.
+  (`Linkchain.token`). Only one exchange runs at a time. Calls at the
+  same time share one exchange, also when it fails.
 - When the last renewal is more than 10 minutes old, a call also renews
   the credential (an exchange for the audience `linkchain`). Thus the
   sign-in lasts while you use the app, up to the maximum session time of
-  linkchain.
+  linkchain. The app writes the time of a renewal before it asks
+  linkchain. Thus a renewal with no answer also waits 10 minutes for the
+  next try.
 - When linkchain refuses the credential (a 4xx status), the app signs
   out. The login page shows "Your sign in ended. Sign in again." A
   network error does not sign out: the app keeps the old token and tries
   again at the next call.
 - When Magi refuses the token (401), the app gets one new token and tries
-  one more time. A second 401 signs out.
+  one more time. A second 401 signs out. When another call got a new
+  token already, the call uses that token and makes no exchange. A token
+  from an exchange after a 401 does not make a second exchange after a
+  401: the call fails.
 - "Sign out" calls `end-session` of linkchain with the credential. Then
   the app forgets the credential and the token.
 - linkchain remembers the identity in the browser. Thus the next "Sign
@@ -318,7 +324,11 @@ generated codec to a fake server, and checks the token, the user agent, and
 the error codes. It also checks the new token and the one more try after
 a 401, and the calls to linkchain. `LinkchainTest` has the parse of the
 sign-in of the server, the time of the next exchange, the renewal rule,
-and the rule that a refusal of linkchain signs out. `UnigramTest` compares the pieces of names with
+and the rule that a refusal of linkchain signs out. It also runs many
+calls from different `Settings` objects and threads over a fake clock
+against a fake linkchain: one exchange in 2/3 of the token life, one
+renewal in 10 minutes, one exchange for a Magi that refuses each token,
+and one exchange for calls that get a 401 at the same time. `UnigramTest` compares the pieces of names with
 SentencePiece. `VoicePrintsTest` has the decision of the voice print.
 `VadTest` has the turn detector. `SettingsTest` has the default of the wake
 word, the choice of the person, and the one request for the microphone.
