@@ -41,13 +41,21 @@ const RENEWED_KEY = "magi.credential.renewed";
 const TOKEN_DUE_KEY = "magi.token.due";
 const CREDENTIAL_TYPE = "urn:linkchain:token-type:credential";
 let credential = store.get(CREDENTIAL_KEY);
+// The due time and the time of the last renewal are also in memory. The
+// storage of a tab can lose a write (a full or blocked storage, a
+// background tab of a phone), and then each call made an exchange and a
+// renewal. The stored value can be newer (from another tab): the later
+// value counts.
+let tokenDueMs = 0;
+let renewedMs = 0;
 export const hasCredential = () => credential !== null;
 export function setCredential(c: string | null) {
   credential = c;
+  renewedMs = c === null ? 0 : Date.now();
   store.set(CREDENTIAL_KEY, c);
-  store.set(RENEWED_KEY, c === null ? null : String(Date.now()));
+  store.set(RENEWED_KEY, c === null ? null : String(renewedMs));
 }
-const tokenDue = () => token === null || Date.now() >= Number(store.get(TOKEN_DUE_KEY) ?? "0");
+const tokenDue = () => token === null || Date.now() >= Math.max(tokenDueMs, Number(store.get(TOKEN_DUE_KEY)) || 0);
 
 async function failure(r: Response): Promise<RpcError> {
   let msg = r.statusText;
@@ -80,7 +88,8 @@ export function exchangeToken(): Promise<void> {
       const now = Date.now();
       const r = await linkchain.exchange({ subjectToken: credential, subjectTokenType: CREDENTIAL_TYPE, audience: "magi" });
       setToken(r.token);
-      store.set(TOKEN_DUE_KEY, String(now + (r.expiresMs - now) * 2 / 3));
+      tokenDueMs = now + (r.expiresMs - now) * 2 / 3;
+      store.set(TOKEN_DUE_KEY, String(tokenDueMs));
     } catch (e) {
       if (e instanceof RpcError && e.code >= 400 && e.code < 500) forget();
       throw e;
@@ -98,17 +107,22 @@ document.addEventListener("visibilitychange", () => {
 // A sign in ends after a time with no use (24 hours by default, the idle
 // time of linkchain). Each call of the app is a use: at most every 10
 // minutes, a call also renews the credential, and that moves the end of
-// the sign in.
+// the sign in. Calls at the same time share one renewal.
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 let refreshing = false;
 function keepSignedIn() {
-  const at = Number(store.get(RENEWED_KEY) ?? "0");
+  const at = Math.max(renewedMs, Number(store.get(RENEWED_KEY)) || 0);
   if (refreshing || credential === null || Date.now() - at < REFRESH_EVERY_MS) return;
   refreshing = true;
+  // The time is set before the renewal starts, as the Android app does: a
+  // renewal with no answer (a suspended tab) or a failed one also waits 10
+  // minutes, and the next calls do not each start one.
+  renewedMs = Date.now();
+  store.set(RENEWED_KEY, String(renewedMs));
   // An exchange for the audience linkchain is a renewal: a new credential
   // of the same session.
   linkchain.exchange({ subjectToken: credential, subjectTokenType: CREDENTIAL_TYPE, audience: "linkchain" }).then((r) => setCredential(r.token))
-    .catch(() => { /* the next call tries again */ }).finally(() => { refreshing = false; });
+    .catch(() => { /* a call after 10 minutes tries again */ }).finally(() => { refreshing = false; });
 }
 
 const transport = {
@@ -146,7 +160,7 @@ export const magi = new MagiAsyncClient(transport);
 export type Me = { subject: string; name: string };
 export const [me, setMe] = createSignal<Me | null>(null);
 // forget drops the sign-in of this browser; the sign-in shows again.
-function forget() { setToken(null); setCredential(null); store.set(TOKEN_DUE_KEY, null); setMe(null); }
+function forget() { setToken(null); setCredential(null); tokenDueMs = 0; store.set(TOKEN_DUE_KEY, null); setMe(null); }
 // signOut is the sign out of the person. It also ends the session at
 // linkchain, so the credential does not work anywhere after it.
 export async function signOut() {
