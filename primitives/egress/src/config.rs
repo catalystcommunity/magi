@@ -4,14 +4,12 @@ use std::path::PathBuf;
 
 use crate::linkchain::{ENV_CREDENTIAL_FILE, ENV_URL};
 
-/// Where the proxy gets its token for Magi.
+/// Where the proxy gets its token for Magi: the public URL of linkchain and
+/// the linkchain credential file of the proxy.
 #[derive(Debug, Clone, PartialEq)]
-pub enum OwnToken {
-    /// The linkchain form: the public URL of linkchain and the credential
-    /// file. It wins over the token file.
-    Linkchain { url: String, credential_file: PathBuf },
-    /// A magi1 token file.
-    File(PathBuf),
+pub struct OwnToken {
+    pub url: String,
+    pub credential_file: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -20,7 +18,6 @@ pub struct Settings {
     pub listen: String,
     /// The proxy port for environments.
     pub proxy_listen: String,
-    pub auth_keys: Vec<PathBuf>,
     pub policy: PathBuf,
     pub ca_cert: PathBuf,
     pub ca_key: PathBuf,
@@ -59,9 +56,6 @@ impl Settings {
         let s = Settings {
             listen: addr(get("listen", "MAGI_LISTEN").unwrap_or_else(|| ":8080".into())),
             proxy_listen: addr(get("proxy-listen", "MAGI_EGRESS_PROXY_LISTEN").unwrap_or_else(|| ":3128".into())),
-            auth_keys: get("auth-keys", "MAGI_AUTH_KEYS")
-                .map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect())
-                .unwrap_or_default(),
             policy: need("policy", "MAGI_EGRESS_POLICY")?.into(),
             ca_cert: need("ca-cert", "MAGI_EGRESS_CA_CERT")?.into(),
             ca_key: need("ca-key", "MAGI_EGRESS_CA_KEY")?.into(),
@@ -74,18 +68,18 @@ impl Settings {
         };
         anyhow::ensure!(
             s.magi_url.is_some() == s.magi_token.is_some(),
-            "MAGI_URL and a token for Magi go together: set MAGI_URL with {ENV_URL} and {ENV_CREDENTIAL_FILE}, or with MAGI_EGRESS_TOKEN_FILE"
+            "MAGI_URL and a token for Magi go together: set MAGI_URL with {ENV_URL} and {ENV_CREDENTIAL_FILE}"
         );
         Ok(s)
     }
 }
 
-/// The linkchain form when its two values are set, else the token file.
-/// Only one of the two values stops the start.
+/// The linkchain credential when its two values are set. Only one of the
+/// two values stops the start.
 fn own_token(get: &dyn Fn(&str, &str) -> Option<String>) -> anyhow::Result<Option<OwnToken>> {
     match (get("linkchain-url", ENV_URL), get("credential-file", ENV_CREDENTIAL_FILE)) {
-        (Some(url), Some(f)) => Ok(Some(OwnToken::Linkchain { url, credential_file: f.into() })),
-        (None, None) => Ok(get("magi-token", "MAGI_EGRESS_TOKEN_FILE").map(|p| OwnToken::File(p.into()))),
+        (Some(url), Some(f)) => Ok(Some(OwnToken { url, credential_file: f.into() })),
+        (None, None) => Ok(None),
         (u, f) => anyhow::bail!(
             "linkchain credential: set both --linkchain-url ({ENV_URL}) and --credential-file ({ENV_CREDENTIAL_FILE}), or neither ({ENV_URL}={:?}, {ENV_CREDENTIAL_FILE}={:?})",
             u.unwrap_or_default(),
@@ -106,28 +100,24 @@ mod tests {
     }
 
     #[test]
-    fn linkchain_wins_over_the_token_file() {
-        let s = settings(&[
-            "--magi-url", "http://magi.example.local", "--magi-token", "/t/token",
-            "--linkchain-url", "https://linkchain.example.local", "--credential-file", "/c/credential",
-        ])
-        .unwrap();
-        assert_eq!(
-            s.magi_token,
-            Some(OwnToken::Linkchain { url: "https://linkchain.example.local".into(), credential_file: "/c/credential".into() })
-        );
+    fn linkchain_credential() {
+        let s = settings(&["--magi-url", "http://magi.example.local", "--linkchain-url", "https://linkchain.example.local", "--credential-file", "/c/credential"])
+            .unwrap();
+        assert_eq!(s.magi_token, Some(OwnToken { url: "https://linkchain.example.local".into(), credential_file: "/c/credential".into() }));
+        assert_eq!(settings(&[]).unwrap().magi_token, None);
     }
 
+    /// A token file is no form of the own token: with only a token file,
+    /// MAGI_URL has no token, and the proxy does not start.
     #[test]
-    fn token_file_without_linkchain() {
-        let s = settings(&["--magi-url", "http://magi.example.local", "--magi-token", "/t/token"]).unwrap();
-        assert_eq!(s.magi_token, Some(OwnToken::File("/t/token".into())));
-        assert_eq!(settings(&[]).unwrap().magi_token, None);
+    fn a_token_file_is_not_a_token() {
+        let e = settings(&["--magi-url", "http://magi.example.local", "--magi-token", "/t/token"]).unwrap_err().to_string();
+        assert!(e.starts_with("MAGI_URL and a token for Magi go together"), "{e}");
     }
 
     #[test]
     fn half_linkchain_configuration_stops_the_start() {
-        let e = settings(&["--magi-url", "http://magi.example.local", "--magi-token", "/t/token", "--linkchain-url", "https://linkchain.example.local"])
+        let e = settings(&["--magi-url", "http://magi.example.local", "--linkchain-url", "https://linkchain.example.local"])
             .unwrap_err()
             .to_string();
         assert_eq!(

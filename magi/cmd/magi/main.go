@@ -154,7 +154,9 @@ var usage = `usage: magi [--server URL] <command> [args]
 ` + attentionUsage[1:] + `
 
 The server comes from --server, MAGI_SERVER, or the login profile.
-MAGI_TOKEN_FILE selects a token file instead of the login profile.
+MAGI_TOKEN_FILE selects a file with a linkchain access token of the
+audience magi instead of the login profile. The token expires soon: use
+it for a short run. A magi1 token does not work: sign in again.
 With the linkchain sign-in, the profile keeps the credential of linkchain,
 and each run exchanges it for a token when the token is at 2/3 of its life.
 A run also renews the credential when its last renewal is more than 10
@@ -226,8 +228,13 @@ func main() {
 // newCLI gives the CLI of the profile p for the command cmd. With a
 // linkchain credential in the profile, it first gets a token of the
 // audience magi by exchange, when the token of the profile is at 2/3 of
-// its life. MAGI_TOKEN_FILE gives the token itself, as before.
+// its life. MAGI_TOKEN_FILE gives the token itself: a linkchain access
+// token. A magi1 token is an error before the first call, because each
+// service refuses it with 401.
 func newCLI(p profile, cmd string) (*cli, error) {
+	if strings.HasPrefix(p.Token, "magi1.") && cmd != "login" {
+		return nil, errors.New("the token is a magi1 token, and magi1 tokens are removed: run magi login, or put a linkchain access token in MAGI_TOKEN_FILE")
+	}
 	c := &cli{p: p, ctx: context.Background()}
 	t := rpc.NewClient(p.Server, func() string { return c.p.Token })
 	c.magi, c.id = magiapi.NewMagiClient(t), identityapi.NewIdentityClient(t)

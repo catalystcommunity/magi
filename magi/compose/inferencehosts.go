@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/revconn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -37,8 +38,10 @@ const inferenceReportEvery = 15 * time.Second
 // each host for the placement of the models (placement.go).
 type InferenceHosts struct {
 	Pool *revconn.Pool
-	// Key is the token that Magi sends to a host (scope inference:use).
-	Key string
+	// Token gives the token that Magi sends to a host: the own linkchain
+	// token of Magi (service:magi with the scope inference:use). Nil: no
+	// token, and each host refuses the calls.
+	Token tokens.Source
 	// Wait replaces inferenceHostWait in a test.
 	Wait time.Duration
 	// Every replaces inferenceReportEvery in a test.
@@ -145,9 +148,16 @@ func hostRoot(host string) string { return "http://" + host + revconn.Suffix }
 // client gives an rpc client for host. The context of each call limits
 // its time.
 func (ih *InferenceHosts) client(host string) *rpc.Client {
-	c := rpc.NewClient(hostRoot(host), rpc.StaticToken(ih.Key))
+	c := rpc.NewClient(hostRoot(host), func() string { return ih.key(context.Background()) })
 	c.HTTP = &http.Client{Transport: ih.Pool.Transport(nil)}
 	return c
+}
+
+// key gives the token of a call to a host: the own token of Magi, asked at
+// each call so that a renewed token is used. A failure gives "" and a log
+// line, and the host refuses the call.
+func (ih *InferenceHosts) key(ctx context.Context) string {
+	return sourceToken(ctx, ih.Token, nil)
 }
 
 // note keeps st as the report of host. A new host or a change of the
@@ -175,7 +185,7 @@ func (ih *InferenceHosts) refresh(ctx context.Context, host string) (hostStatus,
 	}
 	// The key of the hosts, never a token of the context: a host must not
 	// get the token of the admin.
-	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(host), "status", req)
+	st, err := hostCall(rpc.WithToken(ctx, ih.key(ctx)), ih.client(host), "status", req)
 	if err != nil {
 		return hostStatus{}, err
 	}

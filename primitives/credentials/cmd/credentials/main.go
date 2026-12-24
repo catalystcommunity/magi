@@ -54,7 +54,6 @@ func main() {
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", env("MAGI_LISTEN", ":8080"), "listen address")
-	keys := fs.String("auth-keys", env("MAGI_AUTH_KEYS", ""), "comma-separated issuer key files")
 	dbURL := fs.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
 	keyFile := fs.String("credential-key", env("MAGI_CREDENTIAL_KEY", ""), "credential encryption key file; without it each call returns 503")
 	fs.Parse(args)
@@ -62,10 +61,10 @@ func serve(args []string) error {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *keys == "" || *dbURL == "" {
-		return errors.New("MAGI_AUTH_KEYS and MAGI_DATABASE_URL are required")
+	if *dbURL == "" {
+		return errors.New("MAGI_DATABASE_URL is required")
 	}
-	v, err := authn.LoadVerifier(strings.Split(*keys, ",")...)
+	v, err := authn.LoadVerifier()
 	if err != nil {
 		return err
 	}

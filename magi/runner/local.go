@@ -2,15 +2,16 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	"github.com/catalystcommunity/magi/lib/rpc"
@@ -72,34 +73,55 @@ func (r *Runner) envd(id string) (*envd.Client, error) {
 }
 
 // startExec serves the execution API that the apprentice uses, on loopback,
-// with a token that only the apprentice gets.
+// with a bearer secret that only the apprentice gets: 32 random bytes in a
+// file of mode 600 (MAGI_TOKEN_FILE of the apprentice). The secret never
+// leaves the machine, so it needs no signature: requireSecret compares it.
 func (r *Runner) startExec() (func(), error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	iss := &authn.Issuer{Name: "magi-runner-local", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: iss.Name, Keys: map[string]ed25519.PublicKey{"k1": pub}}
-	tok, err := iss.Issue(authn.Principal{Subject: "service:apprentice", Kind: authn.KindService}, 10*365*24*time.Hour)
-	if err != nil {
+	secret := base64.RawURLEncoding.EncodeToString(b)
+	name := make([]byte, 8)
+	rand.Read(name)
+	r.execTokenFile = filepath.Join(r.Cfg.StateDir, "apprentice-token-"+hex.EncodeToString(name))
+	if err := os.WriteFile(r.execTokenFile, []byte(secret), 0o600); err != nil {
 		return nil, err
 	}
-	b := make([]byte, 8)
-	rand.Read(b)
-	r.execTokenFile = filepath.Join(r.Cfg.StateDir, "apprentice-token-"+hex.EncodeToString(b))
-	if err := os.WriteFile(r.execTokenFile, []byte(tok), 0o600); err != nil {
-		return nil, err
+	// requireSecret authenticates each call, so the rpc server needs no
+	// verifier of tokens.
+	ops := executionapi.ExecutionServiceOps(&localExec{r: r})
+	open := map[string]bool{}
+	for op := range ops {
+		open["ExecutionService/"+op] = true
 	}
-	srv := &rpc.Server{Verifier: ver, MaxBody: 64 << 20, Log: r.Log}
-	srv.Register("ExecutionService", executionapi.ExecutionServiceOps(&localExec{r: r}))
+	srv := &rpc.Server{Anonymous: open, MaxBody: 64 << 20, Log: r.Log}
+	srv.Register("ExecutionService", ops)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	r.execURL = "http://" + l.Addr().String()
-	hs := &http.Server{Handler: rpc.Mux(srv, nil)}
+	hs := &http.Server{Handler: requireSecret(secret, rpc.Mux(srv, nil))}
 	go hs.Serve(l)
 	return func() { hs.Close(); os.Remove(r.execTokenFile) }, nil
+}
+
+// requireSecret answers 401, in the error form of lib/rpc, to a request
+// without the bearer secret. The comparison takes the same time for each
+// wrong secret of the same length, so the time of an answer tells nothing
+// of the secret.
+func requireSecret(secret string, next http.Handler) http.Handler {
+	want := []byte("Bearer " + secret)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), want) != 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(rpc.Error{Code: http.StatusUnauthorized, Message: "invalid token"})
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
 }
 
 // localExec is the execution API of the runner's sandboxes. It offers

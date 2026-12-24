@@ -2,29 +2,33 @@
 -- sign-in are of no use.
 DROP TABLE IF EXISTS identity_logins;
 
--- Login sessions of the old sign-in. A user token can be refreshed until
--- expires_ms. New sessions are not made: people sign in with linkchain.
-CREATE TABLE IF NOT EXISTS identity_sessions (
-  session_id       text   PRIMARY KEY,
-  subject          text   NOT NULL,
-  user_id          text   NOT NULL,
-  domain           text   NOT NULL,
-  authenticated_ms bigint NOT NULL,
-  expires_ms       bigint NOT NULL,
-  revoked_ms       bigint
+-- The old sign-in and the magi1 tokens are removed (lib/authn/README.md).
+-- This migration drops their state: the login sessions (identity_sessions)
+-- and the renewal state of the machines (identity_machines). list-users
+-- still names the people of the old sessions, so the migration first
+-- copies each subject, its newest sign-in, and the name of its newest
+-- session that has one, to identity_known_users. The copy runs only while
+-- identity_sessions is there, so it runs once.
+CREATE TABLE IF NOT EXISTS identity_known_users (
+  subject      text   PRIMARY KEY,
+  last_seen_ms bigint NOT NULL,
+  name         text   NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS identity_sessions_subject ON identity_sessions (subject, expires_ms DESC);
-ALTER TABLE identity_sessions ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
-
--- Machine subjects (inference:<name>, runner:<name>) that renew their own
--- tokens. A token issued before not_before_ms cannot renew: set it to the
--- current time to stop a machine at the expiry of its current token.
-CREATE TABLE IF NOT EXISTS identity_machines (
-  subject       text   PRIMARY KEY,
-  first_ms      bigint NOT NULL,
-  renewed_ms    bigint NOT NULL,
-  not_before_ms bigint NOT NULL DEFAULT 0
-);
+-- A database of a version before the name column gets it, so the copy
+-- reads the same columns in each database.
+ALTER TABLE IF EXISTS identity_sessions ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+DO $$
+BEGIN
+  IF to_regclass('identity_sessions') IS NOT NULL THEN
+    INSERT INTO identity_known_users (subject, last_seen_ms, name)
+      SELECT subject, max(authenticated_ms),
+        coalesce((array_agg(name ORDER BY authenticated_ms DESC) FILTER (WHERE name <> ''))[1], '')
+      FROM identity_sessions GROUP BY subject
+      ON CONFLICT (subject) DO NOTHING;
+  END IF;
+END $$;
+DROP TABLE IF EXISTS identity_sessions;
+DROP TABLE IF EXISTS identity_machines;
 
 -- Act-as grant requests that wait for the browser callback. The nonce is
 -- stored only as a SHA-256 hex digest.

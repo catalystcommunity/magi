@@ -62,7 +62,7 @@ database is necessary.
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `-listen` | `MAGI_LISTEN` | `:8080` |
-| `-auth-keys` | `MAGI_AUTH_KEYS` | none (required). Comma-separated issuer key files. |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none (required). The issuer of the linkchain tokens and its JWKS (`lib/authn/README.md`). |
 | `-source-dir` | `MAGI_SOURCE_DIR` | `/var/lib/magi/source` |
 
 The process needs `git` 2.38 or later on `PATH`. RPC requests can be up to
@@ -71,7 +71,8 @@ The process needs `git` 2.38 or later on `PATH`. RPC requests can be up to
 ## Run
 
 ```sh
-MAGI_AUTH_KEYS=/etc/magi/issuer.json MAGI_SOURCE_DIR=/srv/source go run ./cmd/source
+MAGI_LINKCHAIN_ISSUER=https://linkchain.example.local MAGI_LINKCHAIN_JWKS=https://linkchain.example.local/jwks/magi.json \
+MAGI_SOURCE_DIR=/srv/source go run ./cmd/source
 git clone http://x:$MAGI_TOKEN@source.example.local:8080/git/demo.git
 ```
 

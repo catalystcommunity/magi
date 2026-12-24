@@ -3,8 +3,6 @@ package runner
 import (
 	"bufio"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -23,6 +21,8 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/compose"
@@ -156,10 +156,9 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	git(t, work, "commit", "-q", "-m", "start")
 	git(t, work, "push", "-q", "origin", "HEAD:main")
 
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	defer ts.Close()
@@ -170,14 +169,11 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	box.Root, box.Envd, box.EnvdArgs = filepath.Join(state, "envs"), self, []string{"envd"}
 	// The repository has release builds, and the token has only
 	// magi:runner: the runner merges and publishes, with no release build.
-	if err := os.WriteFile(filepath.Join(state, "token"), []byte(tok), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := Config{Server: ts.URL, Name: "test", StateDir: state, TokenFile: filepath.Join(state, "token"),
+	cfg := Config{Server: ts.URL, Name: "test", StateDir: state,
 		Repos: map[string]Repo{"r": {Upstream: "file://" + up, DefaultBranch: "main", Publish: true, Build: true}}}
 	cfg.Author.Name, cfg.Author.Email = "Magi's runner", "magi@test.example"
 	cfg.Sandbox.AllowHostNetwork = true // the fake Magi has no egress proxy
-	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Tokens: tokens.Static(tok),
 		Magi:   magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok))),
 		Boxes:  &sandbox.Sandboxes{Cfg: box},
 		Source: &sourceserver.Service{Dir: filepath.Join(state, "repos"), AllowFileUpstream: true}}
@@ -354,9 +350,8 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 			}()
 		}
 	}()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}, proxy: &magiapi.RunnerEgressProxy{Environment: "run_2", Credential: "cred", Ca: []byte("ca")}}
 	srv := &rpc.Server{Verifier: ver, MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
@@ -366,7 +361,6 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 	defer ts.Close()
 	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
 	state := t.TempDir()
-	os.WriteFile(filepath.Join(state, "token"), []byte(tok), 0o600)
 
 	up := t.TempDir()
 	git(t, up, "init", "-q", "--bare", "--initial-branch=main", up)
@@ -379,9 +373,9 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 
 	self, _ := os.Executable()
 	box := sandbox.Config{Root: filepath.Join(state, "envs"), Envd: self, EnvdArgs: []string{"envd"}, Bwrap: bwrap, VM: vm}
-	cfg := Config{Server: ts.URL, Name: "test", StateDir: state, TokenFile: filepath.Join(state, "token"),
+	cfg := Config{Server: ts.URL, Name: "test", StateDir: state,
 		Repos: map[string]Repo{"r": {Upstream: "file://" + up, DefaultBranch: "main"}}}
-	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	r := &Runner{Cfg: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Tokens: tokens.Static(tok),
 		Magi:   magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(tok))),
 		Boxes:  &sandbox.Sandboxes{Cfg: box},
 		Source: &sourceserver.Service{Dir: filepath.Join(state, "repos"), AllowFileUpstream: true}}
@@ -447,7 +441,7 @@ func egressThroughMagi(t *testing.T, bwrap string, vm *sandbox.VM) {
 	for r.Boxes.Alive("run_2") {
 		time.Sleep(10 * time.Millisecond)
 	}
-	r2 := &Runner{Cfg: r.Cfg, Log: r.Log, Magi: r.Magi, Boxes: &sandbox.Sandboxes{Cfg: box}, Source: r.Source}
+	r2 := &Runner{Cfg: r.Cfg, Log: r.Log, Tokens: r.Tokens, Magi: r.Magi, Boxes: &sandbox.Sandboxes{Cfg: box}, Source: r.Source}
 	defer r2.removeBox("run_2")
 	res, err = r2.exec(ctx, "run_2", "/work", `curl -sS --max-time 10 http://example.invalid/y`, 30000)
 	if err != nil || !strings.HasPrefix(string(res.Stdout), "GET http://example.invalid/y Basic ") {
@@ -459,9 +453,8 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // The tunnel needs a runner token.
 func TestEgressTunnelNeedsRunner(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	ts := httptest.NewServer(compose.EgressTunnel(ver, &compose.EgressProxy{Addr: "127.0.0.1:1"}))
 	defer ts.Close()
 	user, _ := iss.Issue(authn.Principal{Subject: "user:x@example.local", Kind: authn.KindUser}, time.Hour)
@@ -498,13 +491,12 @@ func (f *statusMagi) RunStatus(_ context.Context, r magiapi.RunnerRunStatusReque
 // at review), as for a run that ended. The environment of a normal task
 // that waits for review stays: a revise needs it.
 func TestCollectRemovesReleasedEnvironment(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &statusMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}, asked: make(chan string, 8), status: map[string]magiapi.RunnerRunStatusResponse{
 		"run_eval":   {Status: "waiting", Release: ptr(true)},
 		"run_normal": {Status: "waiting"},
 	}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	defer ts.Close()

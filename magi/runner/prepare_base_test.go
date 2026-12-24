@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
@@ -64,10 +63,9 @@ func prepareWith(t *testing.T, up string, vars map[string]string, set func(*Runn
 	} else {
 		t.Skip("neither bubblewrap nor sandbox-exec is installed")
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(ts.Close)

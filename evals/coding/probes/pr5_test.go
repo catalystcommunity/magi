@@ -3,8 +3,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
@@ -60,10 +59,9 @@ func probeWork(t *testing.T, stdout string, transcript bool) (map[string]string,
 	if err := os.WriteFile(filepath.Join(pkg, "__main__.py.out"), []byte(stdout), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &probeMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	defer ts.Close()

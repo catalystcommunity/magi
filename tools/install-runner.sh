@@ -6,9 +6,10 @@
 #     --ssh USER@HOST    install on that machine (default: this machine)
 #     --upstream URL     upstream of the magi repository (default: origin of this checkout)
 #     --publish          the runner pushes merged changes with its Git credentials
-#     --token FILE       copy this runner token (subject runner:NAME, scope
-#                        magi:runner; with --publish also magi:publish) to
-#                        the target when it has none
+#     --linkchain URL    public URL of linkchain (required)
+#     --credential FILE  copy this linkchain machine credential (subject
+#                        runner:NAME, scope magi:runner; with --publish also
+#                        magi:publish) to the target when it has none
 #     --service          install and start the service (systemd user unit on
 #                        Linux, launchd daemon on macOS; macOS needs root over SSH)
 #
@@ -26,21 +27,23 @@
 # exists keeps its settings: magi/README.md ("Runner tools") tells how to
 # add the settings of the runner tools to it.
 set -euo pipefail
-usage() { sed -n 2,27p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n 2,28p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 host=${1:-}; [[ -n $host && $host != -* ]] || usage; shift
-name="" ssh_target="" upstream="" publish=false token="" service=false
+name="" ssh_target="" upstream="" publish=false linkchain="" credential="" service=false
 while (( $# )); do
   case $1 in
     --name) name=$2; shift 2 ;;
     --ssh) ssh_target=$2; shift 2 ;;
     --upstream) upstream=$2; shift 2 ;;
     --publish) publish=true; shift ;;
-    --token) token=$2; shift 2 ;;
+    --linkchain) linkchain=$2; shift 2 ;;
+    --credential) credential=$2; shift 2 ;;
     --service) service=true; shift ;;
     *) usage ;;
   esac
 done
 [[ $host =~ ^[a-z0-9.-]+$ ]] || { echo "bad host $host" >&2; exit 2; }
+[[ $linkchain =~ ^https://[a-zA-Z0-9.:/-]+$ ]] || { echo "--linkchain https://HOST is required" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 on() { if [[ -n $ssh_target ]]; then ssh -o BatchMode=yes "$ssh_target" "$@"; else bash -c "$*"; fi; }
 put() { if [[ -n $ssh_target ]]; then scp -q -o BatchMode=yes "$1" "$ssh_target:$2"; else cp "$1" "$2"; fi; }
@@ -63,10 +66,10 @@ tar -xzf "$pkg" -C "$tmp" magi-runner
 rtmp=$(on 'mktemp -d')
 put "$pkg" "$rtmp/pkg.tar.gz"
 put "$tmp/magi-runner" "$rtmp/magi-runner"
-if [[ -n $token ]]; then
-  on "test -f ~/.config/magi-runner/$host.token" || { put "$token" "$rtmp/token"; on "mkdir -p ~/.config/magi-runner && chmod 700 ~/.config/magi-runner && install -m 600 $rtmp/token ~/.config/magi-runner/$host.token"; }
+if [[ -n $credential ]]; then
+  on "test -f ~/.config/magi-runner/$host.credential" || { put "$credential" "$rtmp/credential"; on "mkdir -p ~/.config/magi-runner && chmod 700 ~/.config/magi-runner && install -m 600 $rtmp/credential ~/.config/magi-runner/$host.credential"; }
 fi
-on "HOST=$host NAME=$name UPSTREAM=$upstream PUBLISH=$publish VERSION=$version RTMP=$rtmp bash -s" <<'SH'
+on "HOST=$host NAME=$name UPSTREAM=$upstream PUBLISH=$publish LINKCHAIN=$linkchain VERSION=$version RTMP=$rtmp bash -s" <<'SH'
 set -euo pipefail
 conf=$HOME/.config/magi-runner state=$HOME/.local/share/magi-runner/$HOST cache=$HOME/.cache/magi-runner/$HOST
 tools=$HOME/.local/share/magi-runner-tools
@@ -75,7 +78,7 @@ chmod 700 "$conf" "$state"
 install -m 755 "$RTMP/magi-runner" "$HOME/.local/bin/magi-runner.new"
 mv "$HOME/.local/bin/magi-runner.new" "$HOME/.local/bin/magi-runner"
 cfg=$conf/$HOST.json
-"$HOME/.local/bin/magi-runner" new-config -config "$cfg" -host "$HOST" -name "$NAME" -upstream "$UPSTREAM" -publish="$PUBLISH"
+"$HOME/.local/bin/magi-runner" new-config -config "$cfg" -host "$HOST" -name "$NAME" -upstream "$UPSTREAM" -linkchain-url "$LINKCHAIN" -publish="$PUBLISH"
 # The sandbox builds for these targets (compose.RustTargets). rustup adds a
 # target only when the toolchain does not have it.
 if [[ -x $tools/cargo/bin/rustup ]]; then
@@ -86,7 +89,7 @@ fi
 "$HOME/.local/bin/magi-runner" install -config "$cfg" -version "$VERSION" "$RTMP/pkg.tar.gz"
 rm -rf "$RTMP"
 echo "installed release $VERSION of runner $NAME for $HOST"
-[[ -f $conf/$HOST.token ]] || echo "missing: a runner token in $conf/$HOST.token (mode 600)"
+[[ -f $conf/$HOST.credential ]] || echo "missing: a linkchain machine credential in $conf/$HOST.credential (mode 600)"
 SH
 
 if $service; then

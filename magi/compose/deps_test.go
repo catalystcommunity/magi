@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -229,9 +228,8 @@ func (f *egressFlows) ListFlows(_ context.Context, r egressapi.ListFlowsRequest)
 // dependency checks (and so the preflight of a release of Magi) call
 // list-flows through the transport. Without it, there is no check.
 func TestCheckDepsEgress(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	eg := &egressFlows{}
 	srv.Register("EgressService", egressapi.EgressServiceOps(eg))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
@@ -259,9 +257,8 @@ func TestCheckDepsEgress(t *testing.T) {
 // 2026-12-14). The egress check tries again and passes. An egress proxy
 // that stays away fails the check within depTimeout.
 func TestCheckDepsEgressRetriesARefusedDial(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	eg := &egressFlows{}
 	srv.Register("EgressService", egressapi.EgressServiceOps(eg))
 	h := httptest.NewServer(rpc.Mux(srv, nil))

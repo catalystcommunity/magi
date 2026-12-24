@@ -26,7 +26,8 @@ VALUES = {"NAMESPACE": "magi", "ENV_NAMESPACE": "magi-envs", "PUBLIC_HOST": "mag
           "MODEL_BASE_URL": "http://model.example.local:8091/v1", "MODEL_NAME": "magi-coder",
           "SPEECH_STT_URL": "http://speech.example.local:8092", "SPEECH_TTS_URL": "http://speech.example.local:8093",
           "GATEWAY_NAME": "gw", "GATEWAY_NAMESPACE": "gw", "GATEWAY_SECTION": "http",
-          "ENV_IMAGE": "registry.example.local/dev-env:1", "LINKCHAIN_URL": "https://linkchain.example.local"}
+          "ENV_IMAGE": "registry.example.local/dev-env:1", "LINKCHAIN_URL": "https://linkchain.example.local",
+          "LINKCHAIN_ISSUER": "https://linkchain.example.local", "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks/magi.json"}
 
 
 def env_of(objs, name):
@@ -295,10 +296,10 @@ def deployments(objs):
 
 
 class LinkchainTest(unittest.TestCase):
-    ISSUER, JWKS = "https://linkchain.example.local", "https://linkchain.example.local/jwks.json"
+    ISSUER, JWKS = VALUES["LINKCHAIN_ISSUER"], VALUES["LINKCHAIN_JWKS"]
 
     def test_token_services(self):
-        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true", "LINKCHAIN_ISSUER": self.ISSUER, "LINKCHAIN_JWKS": self.JWKS})
+        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true"})
         names = deployments(objs)
         # Each service that verifies tokens is in the manifest, so the loop
         # checks each one. The Rust services verify with lib/authn-rs.
@@ -307,21 +308,39 @@ class LinkchainTest(unittest.TestCase):
         for name in render.TOKEN_SERVICES:
             env = env_of(objs, name)
             self.assertEqual((env.get("MAGI_LINKCHAIN_ISSUER"), env.get("MAGI_LINKCHAIN_JWKS")), (self.ISSUER, self.JWKS), name)
-        # The apprentice verifies no tokens.
+        # The apprentice verifies no tokens: it only gets its own.
         self.assertIn("apprentice", names)
-        self.assertFalse([k for k in env_of(objs, "apprentice") if k.startswith("MAGI_LINKCHAIN_")])
+        self.assertEqual(sorted(k for k in env_of(objs, "apprentice") if k.startswith("MAGI_LINKCHAIN_")),
+                         ["MAGI_LINKCHAIN_CREDENTIAL_FILE", "MAGI_LINKCHAIN_URL"])
 
-    def test_absent(self):
-        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true"})
-        names = deployments(objs)
-        self.assertIn("magi", names)
-        # LINKCHAIN_URL is required (the sign-in of people): only magi has
-        # the values of it, and no service verifies linkchain tokens.
-        for name in names:
-            want = ["MAGI_LINKCHAIN_URL", "MAGI_LINKCHAIN_CREDENTIAL_FILE", "MAGI_LINKCHAIN_PUBLIC_URL"] if name == "magi" else []
-            self.assertEqual(sorted(k for k in env_of(objs, name) if k.startswith("MAGI_LINKCHAIN_")), sorted(want), name)
-            if name != "magi":
-                self.assertNotIn(render.LINKCHAIN_SECRET, secrets_of(objs, name), name)
+    def test_no_issuer_stops_the_render(self):
+        # Linkchain tokens are the only tokens, so a service with no
+        # verifier refuses each call.
+        for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS"):
+            v = {key: val for key, val in VALUES.items() if key != k}
+            for values in (v, {**v, k: ""}):
+                with self.subTest(value=k, set=k in values), self.assertRaises(SystemExit) as e:
+                    run(values)
+                self.assertIn(f"{k} is required", str(e.exception.code))
+
+    def test_no_magi1_keys_or_tokens(self):
+        # magi1 tokens are removed (lib/authn/README.md): no Deployment
+        # mounts the public keys, the issuer key, or a magi1 token.
+        removed = {"magi-auth-public", "magi-issuer", "magi-inference-token",
+                   "magi-token-magi", "magi-token-egress", "magi-token-apprentice"}
+        for values in VARIANTS:
+            objs, _ = run(values)
+            checked = deployments(objs)
+            self.assertIn("magi", checked)
+            for name in checked:
+                with self.subTest(values=len(values), deployment=name):
+                    self.assertFalse(removed & secrets_of(objs, name))
+                    env = env_of(objs, name)
+                    for k in ("MAGI_AUTH_KEYS", "MAGI_ISSUER_KEY", "MAGI_SERVICE_TOKEN_FILE", "MAGI_EGRESS_TOKEN_FILE",
+                              "MAGI_INFERENCE_KEY_FILE", "MAGI_TOKEN_FILE", "MAGI_SESSION_IDLE"):
+                        self.assertNotIn(k, env)
+                    self.assertNotIn("/etc/magi/auth", mounts_of(objs, name).values())
+                    self.assertNotIn("/etc/magi/token", mounts_of(objs, name).values())
 
 
 def mounts_of(objs, name):
@@ -332,102 +351,91 @@ def mounts_of(objs, name):
 
 
 class LinkchainCredentialTest(unittest.TestCase):
-    """LINKCHAIN_URL: magi gets its own tokens from linkchain with the
-    service credential in the Secret magi-linkchain-magi."""
-    URL = "https://linkchain.example.local"
+    """LINKCHAIN_URL: magi, the egress proxy, and the apprentice get their
+    own tokens from linkchain, each with the service credential in its own
+    Secret."""
+    URL = VALUES["LINKCHAIN_URL"]
+    SECRETS = {"magi": "magi-linkchain-magi", "egress": "magi-linkchain-egress", "apprentice": "magi-linkchain-apprentice"}
 
-    def test_magi_mounts_the_secret(self):
-        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true", "LINKCHAIN_URL": self.URL})
-        env = env_of(objs, "magi")
-        self.assertEqual(env.get("MAGI_LINKCHAIN_URL"), self.URL)
-        self.assertEqual(env.get("MAGI_LINKCHAIN_CREDENTIAL_FILE"), "/etc/magi/linkchain/credential")
-        self.assertIn("magi-linkchain-magi", secrets_of(objs, "magi"))
-        self.assertEqual(mounts_of(objs, "magi").get("magi-linkchain-magi"), "/etc/magi/linkchain")
-        # The token file stays: magi reads it when the linkchain values are gone.
-        self.assertEqual(env.get("MAGI_SERVICE_TOKEN_FILE"), "/etc/magi/token/token")
-        # Render only references the Secret, as each Secret that a person makes.
-        self.assertFalse([o for o in objs if o["kind"] == "Secret"])
-        # The other services keep their token files in this change.
-        names = deployments(objs)
-        for name in ("egress", "apprentice", "release", "workflow"):
-            self.assertIn(name, names)
-            self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, name), name)
-            self.assertNotIn("magi-linkchain-magi", secrets_of(objs, name), name)
-
-    def test_the_release_controller_needs_the_secret(self):
-        # The release controller stops a release when a needed Secret is
-        # missing; an optional reference would start magi with no file.
-        objs, _ = run({**VALUES, "LINKCHAIN_URL": self.URL})
-        for o in objs:
-            if o["kind"] == "Deployment" and o["metadata"]["name"] == "magi":
-                vols = [vol for vol in o["spec"]["template"]["spec"]["volumes"] if vol.get("secret", {}).get("secretName") == "magi-linkchain-magi"]
-        self.assertEqual(len(vols), 1)
-        self.assertNotIn("optional", vols[0]["secret"])
-
-
-class OwnLinkchainCredentialTest(unittest.TestCase):
-    """EGRESS_LINKCHAIN_SECRET and APPRENTICE_LINKCHAIN_SECRET: the egress
-    proxy and the apprentice get their own tokens from linkchain with the
-    credential in the named Secret, as magi does."""
-    URL = "https://linkchain.example.local"
-    SECRETS = {"egress": "magi-linkchain-egress", "apprentice": "magi-linkchain-apprentice"}
-    VALUES = {**VALUES, "EGRESS": "true", "LINKCHAIN_URL": URL,
-              "EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress", "APPRENTICE_LINKCHAIN_SECRET": "magi-linkchain-apprentice"}
-
-    def test_egress_and_apprentice_mount_their_secrets(self):
-        objs, _ = run(self.VALUES)
-        token_files = {"egress": "MAGI_EGRESS_TOKEN_FILE", "apprentice": "MAGI_TOKEN_FILE"}
+    def test_each_program_mounts_its_secret(self):
+        objs, _ = run({**VALUES, "EGRESS": "true", "GRANTS": "true"})
         for name, secret in self.SECRETS.items():
             env = env_of(objs, name)
             self.assertEqual(env.get("MAGI_LINKCHAIN_URL"), self.URL, name)
             self.assertEqual(env.get("MAGI_LINKCHAIN_CREDENTIAL_FILE"), "/etc/magi/linkchain/credential", name)
             self.assertEqual(mounts_of(objs, name).get(secret), "/etc/magi/linkchain", name)
-            # The token file stays for this stage: the program reads it when
-            # the value is removed.
-            self.assertEqual(env.get(token_files[name]), "/etc/magi/token/token", name)
-            self.assertIn(f"magi-token-{name}", secrets_of(objs, name), name)
             # Each program mounts only its own credential.
-            other = [s for n, s in self.SECRETS.items() if n != name] + ["magi-linkchain-magi"]
-            for s in other:
+            for s in set(self.SECRETS.values()) - {secret}:
                 self.assertNotIn(s, secrets_of(objs, name), name)
-        self.assertNotIn("magi-linkchain-egress", secrets_of(objs, "magi"))
-        self.assertNotIn("magi-linkchain-apprentice", secrets_of(objs, "magi"))
+        # Render only references the Secrets, as each Secret that a person makes.
         self.assertFalse([o for o in objs if o["kind"] == "Secret"])
+        # The other services get no credential.
+        names = deployments(objs)
+        for name in ("release", "workflow", "identity"):
+            self.assertIn(name, names)
+            self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, name), name)
+            self.assertFalse(set(self.SECRETS.values()) & secrets_of(objs, name), name)
 
     def test_the_release_controller_needs_the_secrets(self):
-        objs, _ = run(self.VALUES)
+        # The release controller stops a release when a needed Secret is
+        # missing; an optional reference would start a program with no file.
+        objs, _ = run({**VALUES, "EGRESS": "true"})
         for name, secret in self.SECRETS.items():
             o = next(o for o in objs if o["kind"] == "Deployment" and o["metadata"]["name"] == name)
             vols = [vol for vol in o["spec"]["template"]["spec"]["volumes"] if vol.get("secret", {}).get("secretName") == secret]
             self.assertEqual(len(vols), 1, name)
             self.assertNotIn("optional", vols[0]["secret"])
 
-    def test_one_value_changes_one_program(self):
-        objs, _ = run({**self.VALUES, "APPRENTICE_LINKCHAIN_SECRET": ""})
-        self.assertIn("MAGI_LINKCHAIN_URL", env_of(objs, "egress"))
-        self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, "apprentice"))
-        self.assertNotIn("MAGI_LINKCHAIN_CREDENTIAL_FILE", env_of(objs, "apprentice"))
-        self.assertNotIn("magi-linkchain-apprentice", secrets_of(objs, "apprentice"))
-
-    def test_without_the_values_render_as_before(self):
-        values = {k: v for k, v in self.VALUES.items() if not k.endswith("_LINKCHAIN_SECRET")}
-        objs, _ = run(values)
+    def test_the_credentials_need_the_linkchain_url(self):
         for name in self.SECRETS:
-            self.assertNotIn("MAGI_LINKCHAIN_URL", env_of(objs, name), name)
-            self.assertNotIn("MAGI_LINKCHAIN_CREDENTIAL_FILE", env_of(objs, name), name)
-            self.assertNotIn("/etc/magi/linkchain", mounts_of(objs, name).values(), name)
+            with self.subTest(program=name), self.assertRaises(SystemExit) as e:
+                render.linkchain_credential({}, name)
+            self.assertIn("LINKCHAIN_URL is required", str(e.exception.code))
 
-    def test_a_secret_needs_the_linkchain_url(self):
-        with self.assertRaises(SystemExit) as e:
-            render.own_linkchain_credential({"EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress"}, "egress")
-        self.assertEqual(str(e.exception.code),
-                         "EGRESS_LINKCHAIN_SECRET needs LINKCHAIN_URL: egress gets its tokens from linkchain at this URL")
+
+class InferenceTokenTest(unittest.TestCase):
+    """An inference host accepts only the linkchain token of magi, so each
+    local endpoint of the persona says magi_token and has no key."""
+
+    def test_local_endpoints_use_the_token_of_magi(self):
+        objs, _ = run({**VALUES, "PERSONA_LOCAL_URL": "http://a.example.local/v1,http://b.revconn/v1",
+                       "PERSONA_LOCAL_MODEL": "m1,m2"})
+        env = env_of(objs, "magi")
+        chain = json.loads(env["MAGI_PERSONA_MODELS"])
+        local = [e for e in chain if e["base_url"] != VALUES["MODEL_BASE_URL"]]
+        self.assertEqual([e["base_url"] for e in local], ["http://a.example.local/v1", "http://b.revconn/v1"])
+        for e in local + json.loads(env["MAGI_LIBRARIAN_MODELS"]):
+            self.assertIs(e.get("magi_token"), True, e)
+            self.assertNotIn("key", e)
+            self.assertNotIn("key_file", e)
+        # The provider keeps its own key.
+        provider = [e for e in chain if e["base_url"] == VALUES["MODEL_BASE_URL"]]
+        self.assertEqual(len(provider), 1)
+        self.assertNotIn("magi_token", provider[0])
+        self.assertIn("key_file", provider[0])
+        self.assertNotIn("magi-inference-token", secrets_of(objs, "magi"))
+
+
+class ApprenticeReleaseTest(unittest.TestCase):
+    """A release rolls out the apprentice (apprenticeService in
+    magi/compose/release.go). It has no HTTP port, so its target has no
+    health check."""
+
+    def test_target(self):
+        for values in (VALUES, FULL):
+            t = targets_of(run(values)[0])["apprentice"]
+            self.assertEqual(t, {"name": "apprentice", "namespace": "magi", "deployment": "apprentice", "container": "apprentice"})
+
+    def test_the_controller_is_last(self):
+        names = list(targets_of(run(FULL)[0]))
+        self.assertEqual(names[-1], "release")
+        self.assertIn("apprentice", names)
 
 
 class SignInTest(unittest.TestCase):
     """LINKCHAIN_URL: people sign in through linkchain, and magi gives its
     URL to the web client, the CLI, and the Android app."""
-    URL = "https://linkchain.example.local"
+    URL = VALUES["LINKCHAIN_URL"]
 
     def test_magi_gives_the_url(self):
         objs, _ = run(VALUES)
@@ -444,12 +452,13 @@ class SignInTest(unittest.TestCase):
                 run(values)
 
     def test_identity_has_no_sign_in(self):
-        # identity needs LinkKeys only for the act-as grants.
+        # identity needs LinkKeys only for the act-as grants, and it issues
+        # no tokens, so it has no issuer key.
         objs, _ = run({**VALUES, "PUBLIC_ROUTE": "true"})
         env = env_of(objs, "identity")
-        for k in ("MAGI_ALLOWED_DOMAINS", "MAGI_LINKKEYS_RUNTIME", "MAGI_APP_KEYS"):
+        for k in ("MAGI_ALLOWED_DOMAINS", "MAGI_LINKKEYS_RUNTIME", "MAGI_APP_KEYS", "MAGI_ISSUER_KEY"):
             self.assertNotIn(k, env)
-        self.assertIn("magi-issuer", secrets_of(objs, "identity"))
+        self.assertNotIn("magi-issuer", secrets_of(objs, "identity"))
         self.assertNotIn("magi-linkkeys", secrets_of(objs, "identity"))
         self.assertNotIn("magi-grants", secrets_of(objs, "identity"))
         objs, _ = run({**VALUES, "GRANTS": "true", "PUBLIC_ROUTE": "true"})
@@ -458,6 +467,7 @@ class SignInTest(unittest.TestCase):
         self.assertEqual(env.get("MAGI_APP_KEYS"), "/etc/magi/grants/app-keys.json")
         self.assertNotIn("MAGI_ALLOWED_DOMAINS", env)
         self.assertLessEqual({"magi-linkkeys", "magi-grants"}, secrets_of(objs, "identity"))
+        self.assertNotIn("magi-issuer", secrets_of(objs, "identity"))
         # The public route of identity is only the grant callback.
         route = next(o for o in objs if o["kind"] == "HTTPRoute")
         backends = {r["matches"][0]["path"]["value"]: r["backendRefs"][0]["name"] for r in route["spec"]["rules"]}
@@ -535,15 +545,15 @@ class ReleaseRenderTest(unittest.TestCase):
         pod = magi["spec"]["template"]["spec"]
         c = pod["containers"][0]
         c["env"].append({"name": "MAGI_MODELS_URL", "value": "http://models.magi.svc:8080"})
-        c["volumeMounts"].append({"name": "other", "mountPath": "/etc/magi/token"})
+        c["volumeMounts"].append({"name": "other", "mountPath": "/etc/magi/linkchain"})
         c["ports"].append({"name": "http", "containerPort": 9090})
-        pod["volumes"].append({"name": "auth-public", "emptyDir": {}})
+        pod["volumes"].append({"name": "magi-linkchain-magi", "emptyDir": {}})
         pod["initContainers"] = [{"name": "init", "env": [{"name": "A"}, {"name": "A"}]}]
         self.assertEqual(duplicates(objs), [
-            "Deployment/magi: volume auth-public comes twice",
+            "Deployment/magi: volume magi-linkchain-magi comes twice",
             "Deployment/magi container init: env A comes twice",
             "Deployment/magi container magi: env MAGI_MODELS_URL comes twice",
-            "Deployment/magi container magi: volumeMount /etc/magi/token comes twice",
+            "Deployment/magi container magi: volumeMount /etc/magi/linkchain comes twice",
             "Deployment/magi container magi: port http comes twice",
         ])
 
@@ -559,12 +569,9 @@ FULL = {**VALUES, "EGRESS": "true", "EGRESS_SSH": "true", "EGRESS_RULES": "true"
 # The values of the tests of this file, and the optional values that they
 # do not set.
 VARIANTS = [VALUES, WITH_POLICIES, FULL, {**VALUES, "EGRESS": "true", "GRANTS": "true"},
-            {**FULL, "GEMINI_KEY": "magi-secret-gemini", "LINKCHAIN_ISSUER": "https://linkchain.example.local",
-             "LINKCHAIN_JWKS": "https://linkchain.example.local/jwks.json", "LINKCHAIN_URL": "https://linkchain.example.local",
-             "SPEECH_TURN_URL": "http://speech.example.local:8095",
-             "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "SESSION_IDLE": "12h", "PERSONA_PROVIDER_FIRST": "true",
-             "LIBRARIAN_PROVIDER": "true", "EGRESS_LINKCHAIN_SECRET": "magi-linkchain-egress",
-             "APPRENTICE_LINKCHAIN_SECRET": "magi-linkchain-apprentice"}]
+            {**FULL, "GEMINI_KEY": "magi-secret-gemini", "SPEECH_TURN_URL": "http://speech.example.local:8095",
+             "SPEECH_SPEAKER_URL": "http://speech.example.local:8096", "PERSONA_PROVIDER_FIRST": "true",
+             "LIBRARIAN_PROVIDER": "true"}]
 # The kinds with a pod template, and the keyed lists of a container that
 # server-side apply merges by key: (field, key, label).
 POD_KINDS = {"Deployment", "StatefulSet", "Job"}

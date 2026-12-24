@@ -32,16 +32,10 @@ async fn run() -> anyhow::Result<()> {
         return run_guard(&cluster, &spec).await;
     }
     let cfg = Settings::from_args(&args)?;
-    // Half a linkchain configuration, or a JWKS that cannot be read at
-    // start, stops the controller (lib/authn LoadVerifier).
+    // No linkchain configuration, or a JWKS that cannot be read at start,
+    // stops the controller (lib/authn LoadVerifier).
     let now = (magi_release::now_ms() / 1000) as i64;
-    let verifier = Verifier::load_env(&cfg.auth_keys, Arc::new(HttpFetch::new()?), now).await?;
-    let verifier = if verifier.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every call is rejected");
-        None
-    } else {
-        Some(verifier)
-    };
+    let verifier = Some(Verifier::load_env(Arc::new(HttpFetch::new()?), now).await?);
     // The targets file is read again at each use (a release can change
     // the ConfigMap release-targets).
     let targets = Arc::new(Targets::load(&cfg.targets)?);

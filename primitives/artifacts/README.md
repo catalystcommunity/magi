@@ -32,7 +32,7 @@ Authorization:
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `-listen` | `MAGI_LISTEN` | `:8080` |
-| `-auth-keys` | `MAGI_AUTH_KEYS` | none (required). Comma-separated issuer key files. |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none (required). The issuer of the linkchain tokens and its JWKS (`lib/authn/README.md`). |
 | `-database-url` | `MAGI_DATABASE_URL` | none (required) |
 | `-artifact-dir` | `MAGI_ARTIFACT_DIR` | `/var/lib/magi/artifacts` |
 
@@ -42,7 +42,8 @@ temporary file and then renames it. All replicas must use the same directory.
 ## Run
 
 ```sh
-MAGI_AUTH_KEYS=/etc/magi/issuer.json \
+MAGI_LINKCHAIN_ISSUER=https://linkchain.example.local \
+MAGI_LINKCHAIN_JWKS=https://linkchain.example.local/jwks/magi.json \
 MAGI_DATABASE_URL=postgres://magi@db.example.local/artifacts \
 MAGI_ARTIFACT_DIR=/srv/artifacts \
 go run ./cmd/artifacts

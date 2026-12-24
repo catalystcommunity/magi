@@ -162,7 +162,11 @@ type Client struct {
 	BaseURL string
 	Model   string
 	APIKey  string
-	HTTP    *http.Client
+	// Token gives the bearer token of each attempt in place of APIKey: a
+	// token that renews, such as the own linkchain token of Magi for the
+	// inference hosts. An error of Token ends the call with no retry.
+	Token func(ctx context.Context) (string, error)
+	HTTP  *http.Client
 	// Attempts is the number of tries. 0 means 4.
 	Attempts int
 	// Sampling is the sampling of the model (from its model card). A field
@@ -283,15 +287,20 @@ type Endpoint struct {
 	KeyFile string `json:"key_file"`
 	// Key is a key placeholder for the egress proxy (magi-secret-<name>),
 	// never a real key: the proxy puts the secret in its place.
-	Key      string `json:"key"`
-	Attempts int    `json:"attempts"`
+	Key string `json:"key"`
+	// MagiToken: the endpoint is an inference host, and each request has
+	// the own linkchain token of Magi (inference:use). The host refuses
+	// each other token.
+	MagiToken bool `json:"magi_token"`
+	Attempts  int  `json:"attempts"`
 	// TimeoutS limits one request. 0 means 10 minutes.
 	TimeoutS int `json:"timeout_s"`
 }
 
 // ChainFromEnv reads the JSON list in the variable name. When it is empty,
-// the chain is only primary.
-func ChainFromEnv(name string, primary *Client) (Chain, error) {
+// the chain is only primary. own gives the own token of Magi for the
+// endpoints with magi_token.
+func ChainFromEnv(name string, primary *Client, own func(context.Context) (string, error)) (Chain, error) {
 	v := os.Getenv(name)
 	if v == "" {
 		return Chain{primary}, nil
@@ -311,6 +320,12 @@ func ChainFromEnv(name string, primary *Client) (Chain, error) {
 		}
 		c := &Client{BaseURL: strings.TrimRight(e.BaseURL, "/"), Model: e.Model, Attempts: e.Attempts, HTTP: &http.Client{Timeout: t}}
 		c.APIKey = e.Key
+		if e.MagiToken {
+			if e.Key != "" || e.KeyFile != "" || own == nil {
+				return nil, fmt.Errorf("%s: %s: magi_token needs the own token of Magi and no key or key_file", name, e.BaseURL)
+			}
+			c.Token = own
+		}
 		if e.KeyFile != "" {
 			b, err := os.ReadFile(e.KeyFile)
 			if err != nil {
@@ -513,8 +528,14 @@ func (c *Client) once(ctx context.Context, base string, body []byte) (Message, i
 		return Message{}, 0, false, err
 	}
 	r.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		r.Header.Set("Authorization", "Bearer "+c.APIKey)
+	key := c.APIKey
+	if c.Token != nil {
+		if key, err = c.Token(ctx); err != nil {
+			return Message{}, 0, false, fmt.Errorf("model token: %w", err)
+		}
+	}
+	if key != "" {
+		r.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := c.HTTP.Do(r)
 	if err != nil {

@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -278,9 +277,8 @@ func TestDeployStepFollowsTheRollout(t *testing.T) {
 // was set after the task built it: that release is from newer code. A
 // task whose build is the newest one makes it the release.
 func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
@@ -342,9 +340,8 @@ func TestRunnerRolloutKeepsANewerRelease(t *testing.T) {
 // that succeeded after that build: it has code that the build does not
 // have. The change still goes to the default branch (the step publish).
 func TestReleaseKeepsANewerRelease(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	rel := &healthRelease{}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))

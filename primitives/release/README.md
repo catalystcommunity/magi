@@ -35,11 +35,9 @@ gives the runtime only one thread for each CPU.
 `release:admin`, `release:*`, and `*` permit all operations. The owner of a
 release is the subject of the caller.
 
-Every call needs a bearer token: a magi1 token of `lib/authn`, or a
-linkchain token for the audience `magi`. The crate `lib/authn-rs`
-verifies the two types of token with the rules of `lib/authn`. For a magi1
-token, it verifies the issuer, the key ID, the Ed25519 signature, and the
-expiry. For a linkchain token, refer to `lib/authn-rs/README.md`.
+Every call needs a bearer token: a linkchain token for the audience
+`magi`. The crate `lib/authn-rs` verifies it with the rules of
+`lib/authn` (`lib/authn-rs/README.md`). A magi1 token gets 401.
 
 ### Release process
 
@@ -345,8 +343,7 @@ Each flag has an environment variable default.
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `--listen` | `MAGI_LISTEN` | `:8080` |
-| `--auth-keys` | `MAGI_AUTH_KEYS` | none. Comma-separated issuer key files. Only `public_key` is read. With no keys, all magi1 tokens are rejected. |
-| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none: all linkchain tokens are rejected. Set the two together, or the controller does not start. The JWKS must be `https`. With no keys and no linkchain, all calls are rejected. |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | required: the controller does not start without the two. The JWKS must be `https`. |
 | `--targets` | `MAGI_RELEASE_TARGETS` | `/etc/magi/release/targets.yaml` |
 | `--data` | `MAGI_RELEASE_DATA` | `/var/lib/magi-release`. The controller writes `releases.jsonl` here. |
 | `--timeout` | `MAGI_RELEASE_TIMEOUT` | `180` seconds for each rollout |
@@ -423,8 +420,9 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 ```
 
 - `lib/authn-rs` tests the token rules with
-  `lib/authn-rs/testdata/authn-vector.json`. Go `lib/authn` makes this
-  file. To make it again:
+  `lib/authn-rs/testdata/authn-vector.json`: linkchain tokens and their
+  JWKS that Go signs with ML-DSA-44 from a fixed seed, and a magi1 token
+  that the verifier must refuse. To make it again:
   `cd testdata/gen && GOWORK=off go run . > ../../../../lib/authn-rs/testdata/authn-vector.json`.
 - `tests/service.rs` sends linkchain tokens of the interop fixture of
   linkchain through the HTTP server. The verifier gets the JWKS from a

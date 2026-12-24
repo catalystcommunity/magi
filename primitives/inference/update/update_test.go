@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	api "github.com/catalystcommunity/magi/primitives/inference/api"
@@ -79,9 +79,8 @@ func (f *fakeMagi) lastHello() api.HostHelloRequest {
 // the token of host "box".
 func serve(t *testing.T, f *fakeMagi) *api.InferenceReleaseClient {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	s := &rpc.Server{Verifier: iss.Verifier(t)}
 	s.Register("InferenceReleaseService", api.InferenceReleaseServiceOps(f))
 	hs := httptest.NewServer(rpc.Mux(s, nil))
 	t.Cleanup(hs.Close)

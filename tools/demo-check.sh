@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end check of a running installation through the public API.
-#   MAGI_SERVER=https://magi.example.local MAGI_TOKEN_FILE=token tools/demo-check.sh [--code-change] [--approve]
+#   MAGI_SERVER=https://magi.example.local tools/demo-check.sh [--code-change] [--approve]
 # It uses only the command-line client, so it tests what any client can do.
+# The client uses its login profile (magi login). For a short run, set
+# MAGI_TOKEN_FILE to a file with a linkchain access token instead.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 magi=${MAGI_CLI:-$root/.build/bin/magi}

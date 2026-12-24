@@ -12,12 +12,11 @@ use axum::body::Bytes;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ciborium::Value;
-use ed25519_dalek::{Signer as _, SigningKey};
 use http_body_util::{BodyExt as _, Full};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use magi_egress::api;
-use magi_egress::auth::{KeyFile, Verifier};
+use magi_egress::auth::{Fetch, FetchFuture, Linkchain, Verifier};
 use magi_egress::ca::{self, Ca};
 use magi_egress::flow::Proxy;
 use magi_egress::magi::{Magi, Token};
@@ -30,6 +29,44 @@ use sha2::{Digest, Sha256};
 
 const SECRET: &str = "ghp_s3cr3tTOKENvalue0123456789";
 const ENV_KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
+const ISSUER: &str = "https://linkchain.example.local";
+
+/// A fake linkchain issuer: an ML-DSA-44 key from a fixed seed. The API of
+/// the proxy verifies its tokens with the real verifier of lib/authn-rs.
+struct Signer(ml_dsa::ExpandedSigningKey<ml_dsa::MlDsa44>, String, String);
+
+impl Signer {
+    fn new() -> Self {
+        let key = ml_dsa::ExpandedSigningKey::<ml_dsa::MlDsa44>::from_seed(&[7u8; 32].into());
+        let public = URL_SAFE_NO_PAD.encode(key.verifying_key().encode());
+        // The kid is the RFC 7638 thumbprint, as linkchain gives it.
+        let kid = URL_SAFE_NO_PAD.encode(Sha256::digest(format!(r#"{{"alg":"ML-DSA-44","kty":"AKP","pub":"{public}"}}"#).as_bytes()));
+        Signer(key, public, kid)
+    }
+
+    fn jwks(&self) -> Vec<u8> {
+        serde_json::json!({"keys": [{"kty": "AKP", "alg": "ML-DSA-44", "use": "sig", "pub": self.1, "kid": self.2}]}).to_string().into_bytes()
+    }
+
+    fn token(&self, sub: &str, scopes: &[&str]) -> String {
+        let now = (magi_egress::now_ms() / 1000) as i64;
+        let head = serde_json::json!({"alg": "ML-DSA-44", "typ": "at+jwt", "kid": self.2});
+        let claims = serde_json::json!({"iss": ISSUER, "aud": "magi", "sub": sub, "scope": scopes.join(" "), "iat": now, "exp": now + 600, "jti": "t"});
+        let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(head.to_string()), URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let sig = self.0.sign_deterministic(input.as_bytes(), &[]).unwrap();
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.encode()))
+    }
+}
+
+/// Gives the JWKS of the Signer, as linkchain gives it.
+struct StaticJwks(Vec<u8>);
+
+impl Fetch for StaticJwks {
+    fn get<'a>(&'a self, _url: &'a str) -> FetchFuture<'a> {
+        let body = self.0.clone();
+        Box::pin(async move { Ok(body) })
+    }
+}
 
 /// Builds the plugins once for all tests.
 fn plugins_dir() -> &'static Path {
@@ -70,7 +107,7 @@ struct World {
     up_port: u16,
     ca_file: PathBuf,
     seen: Shared,
-    signer: SigningKey,
+    signer: Signer,
     _dir: tempfile::TempDir,
 }
 
@@ -223,8 +260,6 @@ async fn world_with(ssh_hosts: serde_json::Value, ssh_key: Option<russh::keys::P
     let seen: Shared = Arc::default();
     let (up_port, up_ca) = upstream(seen.clone(), dir.path()).await;
     let magi_addr = fake_magi(seen.clone()).await;
-    let token = dir.path().join("token");
-    std::fs::write(&token, "magi1.fake.token\n").unwrap();
     let (ca_pem, ca_key) = ca::generate("Magi egress test CA").unwrap();
     let ca_file = dir.path().join("ca.pem");
     std::fs::write(&ca_file, &ca_pem).unwrap();
@@ -243,7 +278,7 @@ async fn world_with(ssh_hosts: serde_json::Value, ssh_key: Option<russh::keys::P
     .unwrap();
     policy.validate().unwrap();
     let client = net::client(net::roots(Some(&up_ca)).unwrap()).unwrap();
-    let magi = Arc::new(Magi::new(&format!("http://{magi_addr}"), Token::File(token), net::client(net::roots(None).unwrap()).unwrap()));
+    let magi = Arc::new(Magi::new(&format!("http://{magi_addr}"), Token::Static("magi-token-of-the-proxy".into()), net::client(net::roots(None).unwrap()).unwrap()));
     let plugins = Plugins::load(&policy.plugins, Some(magi.clone())).unwrap();
     let records = Arc::new(Records::new(100));
     let p = Arc::new(Proxy {
@@ -260,9 +295,11 @@ async fn world_with(ssh_hosts: serde_json::Value, ssh_key: Option<russh::keys::P
     let pl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy_addr = pl.local_addr().unwrap();
     tokio::spawn(proxy::serve(p.clone(), pl));
-    let signer = SigningKey::from_bytes(&[7u8; 32]);
-    let mut v = Verifier::default();
-    v.add(KeyFile { issuer: "magi.example.local".into(), kid: "k1".into(), public_key: STANDARD.encode(signer.verifying_key().as_bytes()) }).unwrap();
+    let signer = Signer::new();
+    let l = Linkchain::new(ISSUER, "https://linkchain.example.local/jwks/magi.json", Arc::new(StaticJwks(signer.jwks())), (magi_egress::now_ms() / 1000) as i64)
+        .await
+        .unwrap();
+    let v = Verifier { linkchain: Some(Arc::new(l)) };
     let srv = Arc::new(server::Server { records, verifier: Some(v) });
     let al = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_addr = al.local_addr().unwrap();
@@ -304,12 +341,9 @@ impl World {
         self.seen.lock().unwrap().upstream.take().unwrap_or(serde_json::Value::Null)
     }
 
+    /// A linkchain access token of the audience magi for `sub`.
     fn token(&self, sub: &str, scopes: &[&str]) -> String {
-        let exp = (magi_egress::now_ms() / 1000 + 600) as i64;
-        let p = serde_json::json!({"sub": sub, "kind": "service", "scopes": scopes, "iss": "magi.example.local", "kid": "k1", "iat": 1, "exp": exp});
-        let signed = format!("magi1.{}", URL_SAFE_NO_PAD.encode(p.to_string()));
-        let sig = self.signer.sign(signed.as_bytes());
-        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+        self.signer.token(sub, scopes)
     }
 
     async fn rpc(&self, op: &str, token: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
@@ -571,6 +605,10 @@ async fn reviews_block_now_and_report_to_magi() {
     assert_eq!(flows.iter().filter(|f| f.outcome == "review").count(), 4, "{flows:?}");
     let (s, _) = w.rpc("list-flows", &w.token("service:x", &[]), api::encode_list_flows_request(&api::ListFlowsRequest { environment: None, owner: None, limit: None }).unwrap()).await;
     assert_eq!(s, 403);
+    // A magi1 token is invalid: the API answers 401.
+    let magi1 = format!("magi1.{}.c2ln", URL_SAFE_NO_PAD.encode(r#"{"sub":"service:x","kind":"service","scopes":["egress:read"],"iss":"magi.example.local","kid":"k1","exp":4102444800}"#));
+    let (s, b) = w.rpc("list-flows", &magi1, api::encode_list_flows_request(&api::ListFlowsRequest { environment: None, owner: None, limit: None }).unwrap()).await;
+    assert_eq!((s, String::from_utf8_lossy(&b).contains("invalid token")), (401, true));
 }
 
 /// Sends CONNECT to the proxy and returns the status code and the stream.

@@ -7,16 +7,16 @@ import (
 	"testing"
 )
 
-// The deploy guide mints the service token of Magi with the scopes that
-// Magi needs: a new scope changes both lists.
+// The deploy guide gives the linkchain role of service:magi the scopes
+// that Magi needs: a new scope changes both lists.
 func TestDeployGuideHasTheServiceScopes(t *testing.T) {
 	b, err := os.ReadFile("../../deploy/README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`--subject service:magi [^\n]*\\\n\s*--scopes (\S+)`).FindAllStringSubmatch(string(b), -1)
+	m := regexp.MustCompile(`role svc\.magi, audience magi, scopes:\n(\S+)`).FindAllStringSubmatch(string(b), -1)
 	if len(m) != 1 {
-		t.Fatalf("deploy/README.md has %d commands that mint the token of service:magi, want 1", len(m))
+		t.Fatalf("deploy/README.md has %d scope lists of the role of service:magi, want 1", len(m))
 	}
 	got, want := m[0][1], strings.Join(serviceScopes, ",")
 	if got != want {

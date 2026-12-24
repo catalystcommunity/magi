@@ -56,32 +56,6 @@ func (c *IdentityClient) WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIR
 	return DecodeWhoAmIResponse(csilResp)
 }
 
-func (c *IdentityClient) IssueServiceToken(ctx context.Context, req IssueServiceTokenRequest) (TokenResponse, error) {
-	var csilZero TokenResponse
-	csilReq, csilErr := EncodeIssueServiceTokenRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "issue-service-token", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeTokenResponse(csilResp)
-}
-
-func (c *IdentityClient) Refresh(ctx context.Context, req RefreshRequest) (TokenResponse, error) {
-	var csilZero TokenResponse
-	csilReq, csilErr := EncodeRefreshRequest(req)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	csilResp, csilErr := c.transport.Call(ctx, "IdentityService", "refresh", csilReq)
-	if csilErr != nil {
-		return csilZero, csilErr
-	}
-	return DecodeTokenResponse(csilResp)
-}
-
 func (c *IdentityClient) Application(ctx context.Context, req ApplicationRequest) (AppRef, error) {
 	var csilZero AppRef
 	csilReq, csilErr := EncodeApplicationRequest(req)

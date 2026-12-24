@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +18,8 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
@@ -112,10 +112,9 @@ func (f *restartMagi) GetPackage(context.Context, magiapi.RunnerGetPackageReques
 // restartRunner gives a runner with a fake Magi behind a gateway.
 func restartRunner(t *testing.T) (*Runner, *restartMagi) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &restartMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}}, away: map[string]int{}, done: make(chan magiapi.RunnerCompleteRequest, 8), refusals: make(chan string, 64)}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	mux := rpc.Mux(srv, nil)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -137,10 +136,7 @@ func restartRunner(t *testing.T) (*Runner, *restartMagi) {
 	// An approved runner: it also claims the publish step.
 	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner", "magi:publish"}}, time.Hour)
 	state := t.TempDir()
-	if err := os.WriteFile(filepath.Join(state, "token"), []byte(tok+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r := &Runner{Cfg: Config{StateDir: state, Name: "test", TokenFile: filepath.Join(state, "token")}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	r := &Runner{Cfg: Config{StateDir: state, Name: "test"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Tokens: tokens.Static(tok),
 		Magi: magiapi.NewRunnerClient(Transport{Client: rpc.NewClient(ts.URL, rpc.StaticToken(tok))})}
 	r.heartbeatEvery = 20 * time.Millisecond
 	return r, fake
@@ -963,7 +959,6 @@ func openClaims(t *testing.T, loops map[string]int, updating bool, want int, set
 		f(r)
 	}
 	r.Cfg.Loops = loops
-	r.Cfg.NoRenew = true
 	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: filepath.Join(r.Cfg.StateDir, "envs")}}
 	r.Source = &sourceserver.Service{Dir: filepath.Join(r.Cfg.StateDir, "repos")}
 	r.updating.Store(updating)

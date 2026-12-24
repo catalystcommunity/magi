@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -302,7 +301,7 @@ func choiceEnv(t *testing.T, conv map[string]func(context.Context, []byte) ([]by
 		"ConversationService": conv,
 		"ModelService":        safeOps(modelsapi.ModelServiceOps(cat)),
 	})
-	sys.Router = &ModelRouter{Catalog: sys.Models, Token: sys.Cfg.ServiceToken, Keys: map[string]string{"inference": "inference-key"},
+	sys.Router = &ModelRouter{Catalog: sys.Models, Token: sys.Cfg.ServiceToken, Keys: map[string]string{},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), TTL: time.Nanosecond}
 	sys.Model = sys.Router.For("persona-turn", model.Chain{{BaseURL: h.URL, Model: "static", HTTP: &http.Client{}}})
 	return sys, client, as, cat
@@ -581,14 +580,13 @@ func TestModelChoiceOnlyForPersonaTurns(t *testing.T) {
 	t.Cleanup(h.Close)
 	cat := &choiceCatalog{base: h.URL}
 	cat.add("glm-5.3", true, h.URL)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	cs := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(cs.Close)
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok), Keys: map[string]string{"inference": "k"},
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	static := model.Chain{{BaseURL: h.URL, Model: "static", HTTP: &http.Client{}}}
 	ctx, _ := withModelChoices(context.Background(), modelChoice{Model: "glm-5.3", Thinking: "medium"})
@@ -627,14 +625,13 @@ func TestModelChoiceThinkingOverEndpoint(t *testing.T) {
 	m.Endpoint.ReasoningEffort = ptr("low")
 	cat.models["gemini-4-neon"] = m
 	cat.mu.Unlock()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	cs := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(cs.Close)
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok), Keys: map[string]string{"inference": "k"},
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(cs.URL, nil)), Token: tokens.Static(tok),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	msgs := []model.Message{{Role: "user", Content: "hi"}}
 	for _, tc := range []struct {

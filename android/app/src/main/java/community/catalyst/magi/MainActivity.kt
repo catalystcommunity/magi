@@ -34,7 +34,6 @@ import android.widget.ImageView
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import community.catalyst.magi.Ui.Kind
-import community.catalyst.magi.client.identity.RefreshRequest
 import community.catalyst.magi.client.magi.ActivityRequest
 import community.catalyst.magi.client.magi.CancelTaskRequest
 import community.catalyst.magi.client.magi.ConfirmHeldCallRequest
@@ -275,7 +274,6 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
-        val left = settings.tokenExpiresMs - System.currentTimeMillis()
         when {
             !settings.signedIn -> {
                 showLogin(if (settings.signInEnded) "Your sign in ended. Sign in again." else "")
@@ -283,19 +281,9 @@ class MainActivity : Activity() {
             }
             // The first call gets a token by exchange (Linkchain.token).
             settings.credential != null -> showLast()
-            left < 2 * 3600_000 -> {
-                showLogin("Refreshing the sign in...")
-                background(null) {
-                    try {
-                        val t = client().identity.refresh(RefreshRequest())
-                        settings.saveToken(t.token, t.subject, t.expiresMs.toLong())
-                        runOnUiThread { showLast() }
-                    } catch (e: Exception) {
-                        runOnUiThread { signOut("Sign in again.") }
-                    }
-                }
-            }
-            else -> showLast()
+            // A token with no credential is from the old sign-in. Magi
+            // refuses it, and it cannot renew.
+            else -> signOut("Sign in again.")
         }
     }
 

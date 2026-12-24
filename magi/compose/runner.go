@@ -628,8 +628,14 @@ func postModel(ctx context.Context, hc *http.Client, m *runnerModel, base string
 		return nil, err
 	}
 	out.Header.Set("Content-Type", "application/json")
-	if m.APIKey != "" {
-		out.Header.Set("Authorization", "Bearer "+m.APIKey)
+	key := m.APIKey
+	if m.Token != nil {
+		if key, err = m.Token(ctx); err != nil {
+			return nil, fmt.Errorf("model token: %w", err)
+		}
+	}
+	if key != "" {
+		out.Header.Set("Authorization", "Bearer "+key)
 	}
 	// A catalog model has the client of the router (its transport reaches
 	// inference hosts that connect out); the fixed model uses the client
@@ -701,6 +707,9 @@ type runnerModel struct {
 	BaseURL string
 	Model   string
 	APIKey  string
+	// Token gives the key of each call in place of APIKey (model.Client
+	// Token): the own token of Magi for the inference hosts.
+	Token func(context.Context) (string, error)
 	// HTTP is the client of the endpoint: the transport of the router
 	// (it reaches inference hosts that connect out), or nil for the
 	// client of the proxy.
@@ -788,7 +797,7 @@ func RunnerModelLimits(ver *authn.Verifier, c *model.Client, router *ModelRouter
 // name of the request body: "coder" when the run has no model var.
 func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, name string) ([]*runnerModel, error) {
 	fixed := func() []*runnerModel {
-		return []*runnerModel{{BaseURL: c.BaseURL, Model: c.Model, APIKey: c.APIKey}}
+		return []*runnerModel{{BaseURL: c.BaseURL, Model: c.Model, APIKey: c.APIKey, Token: c.Token}}
 	}
 	if router == nil || router.Catalog == nil {
 		// No catalog: only the fixed model, as before.
@@ -818,7 +827,7 @@ func runnerModels(ctx context.Context, c *model.Client, router *ModelRouter, nam
 			}
 			continue
 		}
-		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, HTTP: cl.HTTP, Attributes: m.Attributes,
+		out = append(out, &runnerModel{Name: m.Name, BaseURL: cl.BaseURL, Model: cl.Model, APIKey: cl.APIKey, Token: cl.Token, HTTP: cl.HTTP, Attributes: m.Attributes,
 			Cost: m.Cost, ReasoningEffort: cl.ReasoningEffort, Placed: placedOf(m)})
 	}
 	if len(out) == 0 {

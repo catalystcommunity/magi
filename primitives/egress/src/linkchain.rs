@@ -19,9 +19,9 @@
 //! The exchange has no bearer token: the credential is the proof. Only the
 //! token of the audience magi goes to Magi.
 //!
-//! Unlike tokensource, the proxy does not do the legacy renewal of a magi1
-//! token: a magi1 token in the credential file stops the start, so a magi1
-//! token never goes to linkchain.
+//! The magi1 tokens are removed (lib/authn/README.md): a magi1 token in the
+//! credential file stops the start, so a magi1 token never goes to
+//! linkchain.
 
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};

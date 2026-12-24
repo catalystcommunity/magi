@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -18,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	"github.com/catalystcommunity/magi/primitives/knowledge/store"
@@ -96,9 +95,8 @@ const (
 
 func newEnv(t *testing.T, setup ...string) env {
 	st := testDB(t, setup...)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	iss := authntest.New(t)
+	s := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	Register(s, &Service{Store: st})
 	ts := httptest.NewServer(rpc.Mux(s, nil))
 	t.Cleanup(ts.Close)

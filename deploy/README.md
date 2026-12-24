@@ -38,14 +38,31 @@ mode with localhost NodePorts (the default).
 
 ## Credentials
 
-Make the issuer key and the service tokens with the identity command:
+Each service verifies the linkchain access tokens of the audience `magi`
+(`lib/authn/README.md`). Magi, the egress proxy, and the apprentice get
+their own tokens from linkchain with a service credential. Magi has no
+token issuer of its own: the magi1 tokens, the issuer key, and
+`identity mint` are removed.
 
-```sh
-identity keygen --issuer magi --out issuer.json --public issuer-public.json
-identity mint --key issuer.json --subject service:magi --ttl 2160h --out token-magi \
-  --scopes conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,knowledge:undo,knowledge:promote,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,credentials:act-as,credentials:read,models:measure
-identity mint --key issuer.json --subject service:apprentice --ttl 2160h --out token-apprentice \
-  --scopes workflow:worker,execution:act-as,artifacts:act-as
+In linkchain, give each service subject a role. In the audience `magi`,
+map the role to the scopes of the service (`set-subject-roles` and
+`set-role-scopes`). A linkchain token gets its scopes from this map:
+
+| Subject | Example role | Secret of the credential |
+| --- | --- | --- |
+| `service:magi` | `svc.magi` | `magi-linkchain-magi` |
+| `service:egress` | `svc.egress` | `magi-linkchain-egress` |
+| `service:apprentice` | `svc.apprentice` | `magi-linkchain-apprentice` |
+
+The scopes of each role in the audience `magi`:
+
+```text
+role svc.magi, audience magi, scopes:
+conversation:act-as,conversation:admin,knowledge:act-as,knowledge:read-all,knowledge:undo,knowledge:promote,artifacts:act-as,workflow:act-as,workflow:worker,execution:act-as,source:act-as,release:operate,release:read,speech:lexicon,egress:review,egress:read,identity:act-as,identity:present,identity:roles,credentials:act-as,credentials:read,models:measure,inference:use
+role svc.egress, audience magi, scopes:
+magi:egress
+role svc.apprentice, audience magi, scopes:
+workflow:worker,execution:act-as,artifacts:act-as
 ```
 
 The scopes of `service:magi` are the list `serviceScopes` in
@@ -55,35 +72,36 @@ test keeps the two lists equal: when Magi needs a new scope, change both.
 The scope `models:measure` lets Magi record the GPU memory of the models
 of the inference hosts in the model catalog (`docs/models.md`, "Placement
 controller"). A token with no such scope makes each measure fail with a
-warning in the log, and the catalog learns no need. Mint the token again
-with the scope.
+warning in the log, and the catalog learns no need.
+
+The scope `inference:use` lets Magi call the inference hosts
+(`primitives/inference/README.md`). An inference host refuses a token of
+Magi with no such scope (403). Give the scope to the role of
+`service:magi` before you set `PERSONA_LOCAL_URL`.
+
+Linkchain reads the role map when it issues a token. Thus a new scope
+comes into the next token of the service. A restart is not necessary.
 
 Create these Secrets in namespace `magi`:
 
 | Secret | Key | Content |
 | --- | --- | --- |
-| `magi-auth-public` | `issuer.json` | Public issuer key; every service mounts it |
-| `magi-issuer` | `issuer.json` | Private issuer key; only identity mounts it |
-| `magi-token-magi` | `token` | Service token of `magi` |
-| `magi-token-apprentice` | `token` | Service token of the apprentice worker |
+| `magi-linkchain-magi` | `credential` | The linkchain service credential of `service:magi` (see "Linkchain credentials") |
+| `magi-linkchain-apprentice` | `credential` | The linkchain service credential of `service:apprentice` |
+| `magi-linkchain-egress` | `credential` | With `EGRESS=true`: the linkchain service credential of `service:egress` |
 | `magi-model` | `api-key` | Model API key |
-| `magi-speech-engine` | `token` | Speech engine token |
-| `magi-inference-token` | `token` | With `PERSONA_LOCAL_URL`: a token with the scope `inference:use`, signed by an issuer key in the `auth_keys` of the inference host |
+| `magi-speech-engine` | `token` | Speech engine token. It is a shared secret of the speech engine host, not a token of linkchain |
 | `magi-linkkeys` | `runtime.json` | With `GRANTS=true`: LinkKeys relying-party runtime file of the act-as grants (see `primitives/identity/README.md`) |
-| `magi-linkchain-magi` | `credential` | The linkchain service credential of `service:magi` (see "Linkchain credential of magi") |
-| `magi-linkchain-apprentice` | `credential` | Optional (`APPRENTICE_LINKCHAIN_SECRET`): the linkchain service credential of `service:apprentice` (see "Linkchain credentials of the egress proxy and the apprentice") |
 
-## Linkchain credential of magi
+## Linkchain credentials
 
-Magi gets its own tokens from linkchain (`lib/authn/README.md`, "Own
-tokens"). Then magi does not use the token in `magi-token-magi`. Keep that
-Secret: `render.py` still mounts it (`MAGI_SERVICE_TOKEN_FILE`).
+Magi, the egress proxy, and the apprentice get their own tokens from
+linkchain (`lib/authn/README.md`, "Own tokens"). Do these steps for each
+subject of the table in "Credentials":
 
-1. In linkchain, give the subject `service:magi` a role, for example
-   `svc.magi` (`set-subject-roles`). In the audience `magi`, map the role
-   to the scopes of `service:magi` in "Credentials" (`set-role-scopes`).
-   A linkchain token gets its scopes from this map.
-2. Mint the service credential of `service:magi` in linkchain. Use the
+1. In linkchain, give the subject its role, and map the role to its
+   scopes (see "Credentials").
+2. Mint the service credential of the subject in linkchain. Use the
    operation `mint` of `AdminService` with a token that has the scope
    `linkchain:admin`. Refer to the linkchain README ("Move from Magi",
    step 5) and to linkchain `docs/design.md` (section 5.1 and the
@@ -91,22 +109,30 @@ Secret: `render.py` still mounts it (`MAGI_SERVICE_TOKEN_FILE`).
    most, and it does not renew.
 3. Write the credential to a file with the name `credential`, with mode
    600.
-4. Create the Secret:
+4. Create the Secret, for example:
 
    ```sh
    kubectl -n magi create secret generic magi-linkchain-magi --from-file=credential=./credential
    ```
 
 5. Delete the local file `credential`.
-6. Set `LINKCHAIN_URL` to the public URL of linkchain in the values file
-   (see "Values file"). Render and apply.
 
-`render.py` mounts the Secret at `/etc/magi/linkchain`. It sets
-`MAGI_LINKCHAIN_URL` and `MAGI_LINKCHAIN_CREDENTIAL_FILE` for magi. It
-does not make the Secret. When the Secret is not there, the release
-controller stops the release before it changes an object.
+Then set `LINKCHAIN_URL`, `LINKCHAIN_ISSUER`, and `LINKCHAIN_JWKS` in the
+values file (see "Values file"). Render and apply.
 
-Before the credential expires, mint a new one and replace the Secret:
+`render.py` mounts each Secret at `/etc/magi/linkchain` in its program.
+It sets `MAGI_LINKCHAIN_URL` (from `LINKCHAIN_URL`) and
+`MAGI_LINKCHAIN_CREDENTIAL_FILE`. It does not make the Secrets. When a
+Secret is not there, the release controller stops the release before it
+changes an object. Each program stops at start when it has no
+credential.
+
+`render.py` also sets `MAGI_LINKCHAIN_ISSUER` and `MAGI_LINKCHAIN_JWKS`
+(from `LINKCHAIN_ISSUER` and `LINKCHAIN_JWKS`) for each service that
+verifies tokens. The render stops when one of the three values is not
+there.
+
+Before a credential expires, mint a new one and replace the Secret:
 
 ```sh
 kubectl -n magi create secret generic magi-linkchain-magi --from-file=credential=./credential \
@@ -114,60 +140,27 @@ kubectl -n magi create secret generic magi-linkchain-magi --from-file=credential
 kubectl -n magi rollout restart deployment/magi
 ```
 
-Magi reads the credential file only when it starts, so restart it.
+A program reads the credential file only when it starts, so restart it.
 
 The runners and the inference hosts get their own linkchain credentials
 in their configuration files (`magi/README.md`, "Runners", and
 `primitives/inference/README.md`).
 
-## Linkchain credentials of the egress proxy and the apprentice
+### Update from the magi1 tokens
 
-The egress proxy and the apprentice can get their own tokens from
-linkchain, as magi does (`primitives/egress/README.md`, "Token for Magi",
-and `primitives/apprentice/README.md`, "Own token for Magi"). Two values
-select this:
+An installation that has the Secrets of the magi1 tokens changes in this
+order:
 
-| Value | Program | Example Secret | Subject |
-| --- | --- | --- | --- |
-| `EGRESS_LINKCHAIN_SECRET` | the egress proxy | `magi-linkchain-egress` | `service:egress` |
-| `APPRENTICE_LINKCHAIN_SECRET` | the apprentice | `magi-linkchain-apprentice` | `service:apprentice` |
-
-1. In linkchain, give the subject a role, and map the role to its scopes
-   in the audience `magi`, as in step 1 of "Linkchain credential of
-   magi". Use the scopes of the token of the subject in
-   `magi-token-egress` or `magi-token-apprentice`.
-2. Mint the service credential of the subject, as in step 2 of
-   "Linkchain credential of magi".
-3. Write the credential to a file with the name `credential`, with mode
-   600.
-4. Create the Secret, for example:
-
-   ```sh
-   kubectl -n magi create secret generic magi-linkchain-egress --from-file=credential=./credential
-   ```
-
-5. Delete the local file `credential`.
-6. Set the value to the name of the Secret in the values file, for
-   example `EGRESS_LINKCHAIN_SECRET=magi-linkchain-egress`. Render and
-   apply.
-
-With the value, `render.py` mounts the Secret at `/etc/magi/linkchain` in
-the program. It sets `MAGI_LINKCHAIN_URL` (from `LINKCHAIN_URL`) and
-`MAGI_LINKCHAIN_CREDENTIAL_FILE`. It does not make the Secret. When the
-Secret is not there, the release controller stops the release before it
-changes an object.
-
-- A value needs `LINKCHAIN_URL`. Without it, the render stops.
-- Keep the Secrets `magi-token-egress` and `magi-token-apprentice`.
-  `render.py` still mounts them. The program uses its token file again
-  when you remove the value.
-- Without the value, the program uses its token file, and the render is
-  the same as before.
-
-Before the credential expires, mint a new one, and replace the Secret as
-for magi. Then restart the program, for example
-`kubectl -n magi rollout restart deployment/egress`. A service credential
-does not renew.
+1. Create the three Secrets of "Credentials", and give the roles their
+   scopes. Give `svc.magi` the scope `inference:use`.
+2. Set `LINKCHAIN_ISSUER` and `LINKCHAIN_JWKS`. Remove
+   `EGRESS_LINKCHAIN_SECRET`, `APPRENTICE_LINKCHAIN_SECRET`, and
+   `SESSION_IDLE` from the values file. `render.py` does not read them.
+3. Release the change, or render and apply.
+4. After the rollout, delete the Secrets that no Deployment mounts:
+   `magi-auth-public`, `magi-issuer`, `magi-token-magi`,
+   `magi-token-egress`, `magi-token-apprentice`, and
+   `magi-inference-token`.
 
 ## Sign-in through linkchain
 
@@ -176,8 +169,8 @@ identity service of Magi has no sign-in.
 
 1. Set `LINKCHAIN_URL` to the public URL of linkchain. `render.py` sets
    `MAGI_LINKCHAIN_PUBLIC_URL` for magi. The page of Magi gives this URL
-   to the clients. `LINKCHAIN_URL` also needs the Secret
-   `magi-linkchain-magi` (see "Linkchain credential of magi").
+   to the clients. `LINKCHAIN_URL` also needs the Secrets of
+   "Linkchain credentials".
 2. In linkchain, make sure that the audience `magi` has these
    `redirect_uris`:
    - the origin of Magi, for example `https://magi.example.local`. The
@@ -206,7 +199,7 @@ GATEWAY_NAMESPACE=projectcontour
 GATEWAY_SECTION=http
 MODEL_BASE_URL=http://model.example.local:8091/v1
 MODEL_NAME=magi-coder
-PERSONA_LOCAL_URL=            # optional: an inference host (primitives/inference) that the persona tries first; Secret magi-inference-token
+PERSONA_LOCAL_URL=            # optional: an inference host (primitives/inference) that the persona tries first; Magi calls it with its own linkchain token (scope inference:use)
 PERSONA_LOCAL_MODEL=          # optional: the model name on that host (default "local")
 PERSONA_PROVIDER_FIRST=       # optional: true puts MODEL_* before the local hosts for the persona (a model comparison); the librarian keeps the local hosts
 LIBRARIAN_PROVIDER=           # optional: true puts MODEL_* first for the librarian and the note taker (a model comparison of the knowledge import)
@@ -216,7 +209,6 @@ SPEECH_STT_URL=http://speech.example.local:8092
 SPEECH_TTS_URL=http://speech.example.local:8093
 SPEECH_TURN_URL=              # optional: speech detection and turn classifier engine (speech engine host, port 8095)
 SPEECH_SPEAKER_URL=           # optional: voice print and extraction engine (speech engine host, port 8096)
-SESSION_IDLE=                 # optional: identity: a login session of the old sign-in ends after this time with no refresh (Go duration, for example 24h or 72h); empty: 24h
 ENV_IMAGE=localhost:30500/magi/dev-env:TAG
 RUNNER=                       # optional: default runner for code changes
 PUBLISHER=                    # optional: runner that pushes merged changes upstream; its token needs the scope magi:publish
@@ -231,9 +223,9 @@ GEMINI_KEY=                   # optional: the key of the catalog models with key
 DETECTOR_URL=                 # optional: the prompt injection detector engine (speech engine host, port 8094; Secret magi-speech-engine)
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
-LINKCHAIN_URL=https://linkchain.example.local   # the public URL of linkchain: people sign in there (see "Sign-in through linkchain"), and magi gets its own tokens there (Secret magi-linkchain-magi, see "Linkchain credential of magi")
-EGRESS_LINKCHAIN_SECRET=      # optional: the Secret with the linkchain credential of the egress proxy, for example magi-linkchain-egress; empty: the token file (see "Linkchain credentials of the egress proxy and the apprentice")
-APPRENTICE_LINKCHAIN_SECRET=  # optional: the Secret with the linkchain credential of the apprentice, for example magi-linkchain-apprentice; empty: the token file
+LINKCHAIN_URL=https://linkchain.example.local   # the public URL of linkchain: people sign in there (see "Sign-in through linkchain"), and magi, egress, and the apprentice get their own tokens there (see "Linkchain credentials")
+LINKCHAIN_ISSUER=https://linkchain.example.local   # the issuer of the linkchain access tokens; each service verifies it
+LINKCHAIN_JWKS=https://linkchain.example.local/jwks/magi.json   # the public keys of linkchain for the audience magi
 ```
 
 The PostgreSQL cluster has two instances. When the primary fails, the
@@ -262,13 +254,13 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
    ```sh
    magi-egress ca --out DIR          # DIR/ca.crt, DIR/ca.key (mode 600)
    magi-egress key --out DIR/env.key # mode 600
-   identity mint --key issuer.json --subject service:egress --ttl 2160h --out token-egress --scopes magi:egress
    ```
 
-2. Make sure that the `service:magi` token has `egress:read` and
-   `egress:review` (see "Credentials"). Mint it again if it does not.
-   Magi keeps egress reviews in the artifacts service, so the token needs
-   `artifacts:act-as` too.
+2. Make sure that the role of `service:magi` has `egress:read` and
+   `egress:review` (see "Credentials"). Magi keeps egress reviews in the
+   artifacts service, so the role needs `artifacts:act-as` too. Make the
+   Secret `magi-linkchain-egress` of `service:egress` (see "Linkchain
+   credentials").
 3. Create these objects in namespace `magi`:
 
    | Object | Key | Content |
@@ -276,8 +268,7 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
    | Secret `magi-egress-ca-key` | `ca.key` | CA private key; only the proxy mounts it |
    | ConfigMap `magi-egress-ca` | `ca.crt` | CA certificate; the proxy, execution, and Magi mount it |
    | Secret `magi-egress-env-key` | `key` | Environment key; the proxy, execution, and Magi mount it |
-   | Secret `magi-token-egress` | `token` | Token of `service:egress` |
-   | Secret `magi-linkchain-egress` | `credential` | Optional (`EGRESS_LINKCHAIN_SECRET`): the linkchain service credential of `service:egress`; with it, the proxy does not use `magi-token-egress` (see "Linkchain credentials of the egress proxy and the apprentice") |
+   | Secret `magi-linkchain-egress` | `credential` | The linkchain service credential of `service:egress` (see "Linkchain credentials") |
    | Secret `magi-egress-secrets` | one key for each secret | The secret values. The key is the secret id. It can be empty. |
    | ConfigMap `magi-egress-policy` | `policy.json` | Destinations, secret hosts, and plugin grants (`primitives/egress/README.md`) |
    | ConfigMap `magi-egress-rules` | `rules.json` | Optional (`EGRESS_RULES=true`): placeholder rules and review rules for Magi (`magi/README.md`) |
@@ -623,6 +614,7 @@ because Magi is their client. The release controller goes last:
 | `source` | The new binary on the image that source runs now: the base with git and the user 10001 stays |
 | `release` (the release controller) | The static Rust binary on the static base; it rolls out last |
 | `egress` (with `EGRESS=true`) | The static proxy binary, and the plugins of the image that egress runs now |
+| `apprentice` | The Python files of `primitives/apprentice/Dockerfile` on the image that the apprentice runs now: Python, the user, and the environment stay |
 
 `render.py` gives each of them a release target in the ConfigMap
 `release-targets`. The release takes the targets from the render of the
@@ -637,6 +629,18 @@ a change touches `primitives/execution`, `primitives/source`,
 `lib/authn-rs`). A release does not change the base of the image of
 source. To change that base, build and deploy source by hand (the steps
 below).
+
+`tools/build-images.sh` also builds the first image of the apprentice.
+After that, a release rolls it out when a change touches the Python
+files that its Dockerfile copies: `primitives/apprentice/magi_apprentice/`,
+and the clients `magi_workflow`, `magi_execution`, `magi_artifacts`,
+`magi_linkchain`, and `magi_rpc.py` of `clients/python/`. The tests of the
+apprentice do not go into the image. The release removes from the image
+each file that the change removes. The target of the apprentice has no
+health check, because the apprentice has no HTTP port: the rollout of its
+Deployment is its check. A release does not change the base of the image
+of the apprentice. To change that base (for example a new Python), build
+and deploy the apprentice by hand.
 
 The release does not roll out these parts:
 

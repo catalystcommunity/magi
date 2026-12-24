@@ -594,7 +594,7 @@ same `usage`.
 | `MAGI_WORKFLOW_URL` | none | WorkflowService base URL (worker mode) |
 | `MAGI_EXECUTION_URL` | none | ExecutionService base URL |
 | `MAGI_ARTIFACTS_URL` | none | ArtifactService base URL. If not set, no upload |
-| `MAGI_TOKEN_FILE` | none | Bearer token file (a magi1 token). The apprentice reads it again for each call. The linkchain form wins over it |
+| `MAGI_TOKEN_FILE` | none | `run` on a runner: the file with the bearer secret of the execution API of the runner on loopback (`magi/runner/local.go`). The apprentice reads it again for each call. The worker does not use it |
 | `MAGI_LINKCHAIN_URL` | none | The public URL of linkchain, for the own token of the apprentice (see "Own token for Magi") |
 | `MAGI_LINKCHAIN_CREDENTIAL_FILE` | none | The file with the linkchain credential of the apprentice (see "Own token for Magi") |
 | `MAGI_APPRENTICE_QUEUE` | `apprentice` | Workflow queue |
@@ -616,20 +616,25 @@ same `usage`.
 ### Own token for Magi
 
 The apprentice sends a bearer token with each call to Magi (workflow,
-execution, artifacts). The token has one of two forms:
+execution, artifacts). The worker gets the token from a linkchain
+credential (`MAGI_LINKCHAIN_URL` and `MAGI_LINKCHAIN_CREDENTIAL_FILE`).
+This is the behavior of the Go programs (`lib/authn/README.md`, "Own
+tokens").
 
-- A linkchain credential (`MAGI_LINKCHAIN_URL` and
-  `MAGI_LINKCHAIN_CREDENTIAL_FILE`). This is the behavior of the Go
-  programs (`lib/authn/README.md`, "Own tokens").
-- A magi1 token file (`MAGI_TOKEN_FILE`). The apprentice reads the file
-  again for each call.
+`run` on a runner calls only the execution API of the runner on
+loopback. It sends the bearer secret of `MAGI_TOKEN_FILE`, which the
+runner writes. The secret is not a token of linkchain, and it never goes
+to Magi.
 
 The rules of the configuration:
 
+- The worker needs the two linkchain values. Without them, the worker
+  does not start. The message names the two variables.
 - Set the two linkchain values together. When only one is set, the
   apprentice does not start. The message names the two variables.
 - With the two values, the linkchain form wins over `MAGI_TOKEN_FILE`.
-- Without them, the apprentice uses `MAGI_TOKEN_FILE` as before.
+- A magi1 token in `MAGI_TOKEN_FILE` is no token: the apprentice logs
+  that magi1 tokens are removed, and sends no bearer token.
 - The URL must be `https`. Only a test can use `http` with a loopback
   host.
 - A credential file that is not there, or that has no credential, stops
@@ -654,16 +659,15 @@ The linkchain form (`magi_apprentice/linkchain.py`) does these steps:
    apprentice starts again.
 
 Only the token of the audience `magi` goes to Magi. The credential goes
-only to linkchain. The apprentice does not do the legacy renewal of a
-magi1 token: a magi1 token in the credential file stops the start, so a
-magi1 token never goes to linkchain.
+only to linkchain. A magi1 token in the credential file stops the start,
+so a magi1 token never goes to linkchain.
 
 When the apprentice gets no token, the call to Magi has no bearer token
 and fails with 401. The log tells the error of linkchain.
 
-`deploy/render.py` sets the two variables when the values give
-`APPRENTICE_LINKCHAIN_SECRET` (`deploy/README.md`, "Linkchain credentials
-of the egress proxy and the apprentice").
+`deploy/render.py` sets the two variables, and mounts the credential from
+the Secret `magi-linkchain-apprentice` (`deploy/README.md`, "Linkchain
+credentials").
 
 ### Known follow-up
 
@@ -701,6 +705,18 @@ docker build -f primitives/apprentice/Dockerfile -t magi-apprentice .
 Build from the repository root. The image copies the generated clients from
 `clients/python`. It runs as user 10001. The default command is `worker`.
 
+`tools/build-images.sh` builds the first image. After that, the release of
+a change rolls out the apprentice when the change touches a file that the
+Dockerfile copies (`apprenticeService` in `magi/compose/release.go`). The
+build of the release is an archive of these Python files. The release
+puts the files on the image that the apprentice runs now, and hides each
+file that the change removes. Python, the user, and the environment of
+that image stay. When you change the Dockerfile in a different way (for
+example a new Python), build and deploy the image by hand, and change
+`apprenticeCopies` in `magi/compose/release.go`. A test of
+`magi/compose` keeps `apprenticeCopies` equal to the COPY lines of the
+Dockerfile.
+
 ## Tests
 
 ```sh
@@ -718,8 +734,9 @@ with the generated codec of the linkchain contract, as
 `lib/authn/tokens/tokenstest` does for Go. A fixture of the Go codec of
 linkchain checks the bytes of the request and of the answer. The tests
 cover the exchange, the kept token, the renewal of the file, a refused
-exchange, a refused renewal, a magi1 token in the credential file, and a
-configuration with only one of the two values.
+exchange, a refused renewal, a magi1 token in the credential file or in
+`MAGI_TOKEN_FILE`, a worker with no credential, and a configuration with
+only one of the two values.
 
 Live test with a real model. The tools run as local subprocesses in a
 temporary directory:

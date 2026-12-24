@@ -58,7 +58,7 @@ func TestLoadConfigRefusesAGateThatIsNotPossible(t *testing.T) {
 		`{"gate":"task","pull_requests":true,"checks":["CI"]}`: "",
 	} {
 		path := filepath.Join(t.TempDir(), "config.json")
-		data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":` + repo + `}}`
+		data := `{"server":"https://magi.example.local","name":"n","linkchain_url":"https://linkchain.example.local","credential_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":` + repo + `}}`
 		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}

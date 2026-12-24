@@ -41,11 +41,13 @@ code rules of Magi to the answer (`compose.HealthRule`). It does not call
 the release controller.
 
 Run a model of the catalog through Magi. The program calls the model proxy
-of Magi (`/runner/v1/chat/completions`) with a runner token:
+of Magi (`/runner/v1/chat/completions`) with the linkchain token of a
+runner:
 
 ```sh
-MAGI_TOKEN_FILE=runner.token go run ./magi/cmd/health-eval \
-  -url https://magi.example.local -model glm-5.3 -samples 3 \
+go run ./magi/cmd/health-eval \
+  -url https://magi.example.local -linkchain-url https://linkchain.example.local \
+  -credential-file runner.credential -model glm-5.3 -samples 3 \
   -label glm-5.3 -out health-glm.jsonl > health-glm-summary.json
 ```
 
@@ -54,7 +56,13 @@ MAGI_TOKEN_FILE=runner.token go run ./magi/cmd/health-eval \
 - Magi gives the health check the models of the task `persona-turn`. To
   measure the model of the installation, give the name of the first model
   of that task.
-- `-token-file` replaces `MAGI_TOKEN_FILE`.
+- `-linkchain-url` and `-credential-file` (defaults: `MAGI_LINKCHAIN_URL`
+  and `MAGI_LINKCHAIN_CREDENTIAL_FILE`) give the credential of a runner.
+  The program gets its tokens from linkchain with it.
+- Without a credential, `-token-file` (default `MAGI_TOKEN_FILE`) is a
+  file with a linkchain access token of a runner. The token does not
+  renew, so a long run can fail with 401. A magi1 token stops the run
+  before the first case.
 
 Run a local llama-server:
 

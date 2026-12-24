@@ -4,14 +4,18 @@
 // and the fence of Magi (compose.HealthAsk), and it applies the code rules
 // of Magi to the answer (compose.HealthRule).
 //
-//	health-eval -url https://magi.example.local -model NAME [-token-file F]
+//	health-eval -url https://magi.example.local -model NAME
+//	            [-linkchain-url URL -credential-file F | -token-file F]
 //	health-eval -base-url http://127.0.0.1:8080/v1 [-model NAME] [-key-file F]
 //	            [-cases evals/health/cases.jsonl] [-samples N] [-workers N]
 //	            [-out FILE] [-label L]
 //
 // -url is Magi: the program calls the model proxy of Magi
-// (/runner/v1/chat/completions) with a runner token from -token-file or
-// MAGI_TOKEN_FILE. The proxy selects the model from the model catalog:
+// (/runner/v1/chat/completions) with a linkchain token of a runner. The
+// token comes from the linkchain credential of the runner (-linkchain-url
+// and -credential-file, default MAGI_LINKCHAIN_URL and
+// MAGI_LINKCHAIN_CREDENTIAL_FILE), or from a file with a linkchain access
+// token (-token-file, default MAGI_TOKEN_FILE). The proxy selects the model from the model catalog:
 // "coder" (the models of the task step.code-change.work) or the name of a
 // catalog model. -base-url is an OpenAI-compatible endpoint, for example a
 // local llama-server. The results go to -out as JSON lines; the summary
@@ -33,6 +37,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/magi/compose"
 	"github.com/catalystcommunity/magi/magi/model"
 	releaseapi "github.com/catalystcommunity/magi/primitives/release/goapi"
@@ -168,7 +173,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	magiURL := fs.String("url", "", "URL of Magi (https://magi.example.local): the model proxy /runner/v1 with a runner token")
 	baseURL := fs.String("base-url", "", "OpenAI-compatible base URL (…/v1), for example a local llama-server")
 	name := fs.String("model", "", `with -url: "coder" or the name of a catalog model; with -base-url: the model name of the server (default "local")`)
-	tokenFile := fs.String("token-file", os.Getenv("MAGI_TOKEN_FILE"), "with -url: file with the runner token (default $MAGI_TOKEN_FILE)")
+	var own tokens.Config
+	fs.StringVar(&own.LinkchainURL, "linkchain-url", os.Getenv(tokens.EnvLinkchainURL), "with -url: public URL of linkchain (default $"+tokens.EnvLinkchainURL+")")
+	fs.StringVar(&own.CredentialFile, "credential-file", os.Getenv(tokens.EnvLinkchainCredentialFile), "with -url: linkchain credential file of a runner (default $"+tokens.EnvLinkchainCredentialFile+")")
+	fs.StringVar(&own.TokenFile, "token-file", os.Getenv("MAGI_TOKEN_FILE"), "with -url and no credential: file with a linkchain access token of a runner (default $MAGI_TOKEN_FILE)")
 	keyFile := fs.String("key-file", "", "with -base-url: file with the API key (optional)")
 	samples := fs.Int("samples", 1, "answers for each case")
 	workers := fs.Int("workers", 2, "parallel requests")
@@ -180,7 +188,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *samples < 1 {
 		return errors.New("-samples must be 1 or more")
 	}
-	c, err := client(*magiURL, *baseURL, *name, *tokenFile, *keyFile)
+	c, err := client(*magiURL, *baseURL, *name, own, *keyFile)
 	if err != nil {
 		return err
 	}
@@ -202,8 +210,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return enc.Encode(sum)
 }
 
-// client is the model client of the run.
-func client(magiURL, baseURL, name, tokenFile, keyFile string) (*model.Client, error) {
+// client is the model client of the run. With -url, own selects the token
+// of the runner. The client gets the token at each attempt, so a token
+// that linkchain renews, or a new token in the file, is used at once.
+func client(magiURL, baseURL, name string, own tokens.Config, keyFile string) (*model.Client, error) {
 	hc := &http.Client{Timeout: 10 * time.Minute}
 	switch {
 	case (magiURL == "") == (baseURL == ""):
@@ -212,15 +222,21 @@ func client(magiURL, baseURL, name, tokenFile, keyFile string) (*model.Client, e
 		if name == "" {
 			return nil, errors.New(`-url needs -model: "coder" or the name of a catalog model`)
 		}
-		if tokenFile == "" {
-			return nil, errors.New("-url needs a runner token: -token-file or MAGI_TOKEN_FILE")
+		src, err := tokens.Load(own)
+		switch {
+		case errors.Is(err, tokens.ErrNone):
+			return nil, errors.New("-url needs a runner token: -linkchain-url and -credential-file, or -token-file")
+		case errors.Is(err, tokens.ErrHalf):
+			return nil, errors.New("set both -linkchain-url and -credential-file, or neither")
+		case err != nil:
+			return nil, err
 		}
-		tok, err := readSecret(tokenFile)
-		if err != nil {
+		// A missing, empty, or magi1 token stops the run before the first case.
+		if _, err := src.Token(context.Background()); err != nil {
 			return nil, err
 		}
 		base := strings.TrimSuffix(strings.TrimRight(magiURL, "/"), "/runner/v1") + "/runner/v1"
-		return &model.Client{BaseURL: base, Model: name, APIKey: tok, HTTP: hc, Attempts: 2}, nil
+		return &model.Client{BaseURL: base, Model: name, Token: src.Token, HTTP: hc, Attempts: 2}, nil
 	default:
 		if name == "" {
 			name = "local"

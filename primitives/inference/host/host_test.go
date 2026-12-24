@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"github.com/catalystcommunity/magi/lib/rpc"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 )
 
 // The test binary is also the fake engine.
@@ -111,6 +111,7 @@ type env struct {
 	s         *fakeSampler
 	srv       *httptest.Server
 	tok       func(scopes ...string) string
+	iss       *authntest.Issuer
 	now       time.Time
 	mu        sync.Mutex
 	stop      context.CancelFunc
@@ -120,13 +121,12 @@ type env struct {
 }
 
 func setup(t *testing.T, startWait time.Duration, opts ...func(*Config)) *env {
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	port := freePort(t)
 	os.Setenv("FAKE_ENGINE_PORT", fmt.Sprint(port))
 	t.Cleanup(func() { os.Unsetenv("FAKE_ENGINE_PORT") })
-	e := &env{s: &fakeSampler{s: Sample{GPUUtil: 0, GPUUsedMiB: 1000, GPUTotalMiB: 16000}}, now: time.Now()}
+	e := &env{s: &fakeSampler{s: Sample{GPUUtil: 0, GPUUsedMiB: 1000, GPUTotalMiB: 16000}}, now: time.Now(), iss: iss}
 	rules := DefaultRules()
 	rules.QuietFor = Duration(30 * time.Second)
 	cfg := Config{
@@ -237,16 +237,55 @@ func waitState(t *testing.T, e *env, want string) {
 	t.Fatalf("state %s, want %s", e.state(), want)
 }
 
+// The host serves only Magi: a linkchain token of service:magi with
+// inference:use. No token and a magi1 token get 401. A token of another
+// subject, also with the scope, and a token without the scope get 403. The
+// same holds for the OpenAI API and for InferenceService through the HTTP
+// transport.
 func TestAuth(t *testing.T) {
 	e := setup(t, 0)
-	if code, _, _ := e.chat(t, ""); code != 401 {
-		t.Fatalf("no token: %d", code)
-	}
-	if code, _, _ := e.chat(t, e.tok("other:scope")); code != 403 {
-		t.Fatalf("no scope: %d", code)
+	other := e.iss.Token(t, "service:other", Scope)
+	runner := e.iss.Token(t, "runner:box", Scope)
+	magi1 := authntest.Magi1("service:magi", Scope)
+	for name, c := range map[string]struct {
+		tok  string
+		want int
+	}{
+		"no token":      {"", 401},
+		"magi1 token":   {magi1, 401},
+		"no scope":      {e.tok("other:scope"), 403},
+		"other service": {other, 403},
+		"a runner":      {runner, 403},
+	} {
+		if code, _, _ := e.chat(t, c.tok); code != c.want {
+			t.Errorf("%s: %d, want %d", name, code, c.want)
+		}
 	}
 	if e.state() != "off" {
 		t.Fatalf("refused requests must not start the engine: %s", e.state())
+	}
+	rs := &rpc.Server{Verifier: e.h.ver}
+	rs.Register("InferenceService", api.InferenceServiceOps(e.h))
+	hs := httptest.NewServer(rpc.Mux(rs, nil))
+	t.Cleanup(hs.Close)
+	status := func(tok string) error {
+		_, err := api.NewInferenceClient(rpc.NewClient(hs.URL, rpc.StaticToken(tok))).Status(context.Background(), api.StatusRequest{})
+		return err
+	}
+	if err := status(e.tok(Scope)); err != nil {
+		t.Fatalf("the token of Magi: %v", err)
+	}
+	for name, c := range map[string]struct {
+		tok  string
+		want int
+	}{
+		"magi1 token":   {magi1, 401},
+		"other service": {other, 403},
+		"no scope":      {e.tok("other:scope"), 403},
+	} {
+		if err := status(c.tok); rpc.CodeOf(err) != c.want {
+			t.Errorf("status, %s: %v, want %d", name, err, c.want)
+		}
 	}
 }
 

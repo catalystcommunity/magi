@@ -18,28 +18,6 @@ data class WhoAmIResponse(
     val expiresMs: ULong
 )
 
-/** IssueServiceTokenRequest record. */
-data class IssueServiceTokenRequest(
-    val subject: String,
-    val scopes: List<String>,
-    // wire key: ttl_seconds
-    val ttlSeconds: ULong
-)
-
-/** RefreshRequest record. */
-data class RefreshRequest(
-    // wire key: ttl_seconds
-    val ttlSeconds: ULong? = null
-)
-
-/** TokenResponse record. */
-data class TokenResponse(
-    val token: String,
-    val subject: String,
-    // wire key: expires_ms
-    val expiresMs: ULong
-)
-
 /** AppRef record. */
 data class AppRef(
     val domain: String,

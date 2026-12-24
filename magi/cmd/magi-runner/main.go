@@ -5,12 +5,12 @@
 //	magi-runner -config FILE             run the runner (the supervisor starts this)
 //	magi-runner selftest -config FILE    test this release on this machine
 //	magi-runner install -config FILE -version V PACKAGE   install a first release
-//	magi-runner new-config -config FILE -host H -name N -upstream URL [-publish]
+//	magi-runner new-config -config FILE -host H -name N -upstream URL -linkchain-url URL [-publish]
 //	                                     write the configuration of a new runner
 //	magi-runner rust-targets             print the Rust targets that the runner tools need
 //
 // Run one runner for each installation (dev, production), each with its
-// own configuration, token, and state directory. Started as
+// own configuration, linkchain credential, and state directory. Started as
 // "magi-runner envd ...", it is the envd inside a sandbox.
 package main
 
@@ -130,10 +130,11 @@ func setup(mode string, args []string) error {
 	fs.StringVar(&n.Host, "host", "", "Magi host")
 	fs.StringVar(&n.Name, "name", "", "runner name")
 	fs.StringVar(&n.Upstream, "upstream", "", "upstream of the magi repository")
+	fs.StringVar(&n.LinkchainURL, "linkchain-url", "", "public URL of linkchain")
 	fs.BoolVar(&n.Publish, "publish", false, "the runner pushes merged changes")
 	fs.Parse(args)
-	if *path == "" || n.Host == "" || n.Name == "" {
-		return errors.New("new-config -config FILE -host H -name N -upstream URL [-publish]")
+	if *path == "" || n.Host == "" || n.Name == "" || n.LinkchainURL == "" {
+		return errors.New("new-config -config FILE -host H -name N -upstream URL -linkchain-url URL [-publish]")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -189,8 +190,8 @@ func build(path string, cfg runner.Config, log *slog.Logger) (*runner.Runner, er
 			return nil, err
 		}
 	}
-	// The token of each call comes from the token file or from linkchain
-	// (runner.TokenSource), so a renewed token is used at once.
+	// The token of each call comes from linkchain (runner.TokenSource), so
+	// a renewed token is used at once.
 	src, err := runner.TokenSource(cfg, log)
 	if err != nil {
 		return nil, err

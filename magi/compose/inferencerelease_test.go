@@ -3,7 +3,6 @@ package compose
 import (
 	"bufio"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
@@ -42,9 +42,8 @@ func releaseEnv(t *testing.T) (*System, *fakeArtifacts, func(subject string, sco
 // of more than 64 MiB, as primitives/artifacts does.
 func releaseServer(t *testing.T) (*System, *fakeArtifacts, func(subject string, scopes ...string) *rpc.Client) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	// A request larger than the body limit of limitedArtifacts reaches it.
@@ -461,7 +460,7 @@ func TestAdminInferenceHostsVersion(t *testing.T) {
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}},
 		map[string]map[string]func(context.Context, []byte) ([]byte, error){"ArtifactService": artifactsapi.ArtifactServiceOps(mergingArtifacts{fa})})
-	sys.InferenceHosts = &InferenceHosts{Pool: pool, Key: key}
+	sys.InferenceHosts = &InferenceHosts{Pool: pool, Token: tokens.Static(key)}
 	admin := as("user:admin@example.local")
 	r, err := mc.AdminInferenceHosts(admin, magiapi.AdminInferenceHostsRequest{})
 	if err != nil {
@@ -493,8 +492,8 @@ func TestAdminInferenceHostsVersion(t *testing.T) {
 }
 
 // The merge step builds the inference host packages when the change
-// touches the inference host program: its module, a module of lib/ that
-// it uses, or the generated client that its command uses.
+// touches the inference host program: its module, or a module of lib/
+// that it uses. The host uses no client of identity.
 func TestInferenceChanged(t *testing.T) {
 	vars := func(paths ...string) map[string]string {
 		var files []map[string]string
@@ -512,7 +511,7 @@ func TestInferenceChanged(t *testing.T) {
 		{[]string{"magi/compose/x.go", "lib/selfupdate/dir.go"}, true},
 		{[]string{"lib/revconn/revconn.go"}, true},
 		{[]string{"contracts/inference.csil"}, true},
-		{[]string{"primitives/identity/api/types.gen.go"}, true},
+		{[]string{"primitives/identity/api/types.gen.go", "contracts/identity.csil"}, false},
 		{[]string{"primitives/identity/server/server.go"}, false},
 		{[]string{"primitives/inference-other/x.go"}, false},
 		{[]string{"magi/compose/inferencehosts.go", "docs/models.md"}, false},

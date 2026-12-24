@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"maps"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -20,12 +19,11 @@ import (
 
 // startTaskSystem starts a System with a MagiService on the real HTTP
 // transport. The workflow service records the starts.
-func startTaskSystem(t *testing.T) (*System, *startWorkflow, *magiapi.MagiClient, *authn.Issuer) {
+func startTaskSystem(t *testing.T) (*System, *startWorkflow, *magiapi.MagiClient, *authntest.Issuer) {
 	t.Helper()
 	s, wf := startSystem(t)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}},
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
@@ -34,7 +32,7 @@ func startTaskSystem(t *testing.T) (*System, *startWorkflow, *magiapi.MagiClient
 }
 
 // startTaskCtx is the context of one caller.
-func startTaskCtx(t *testing.T, iss *authn.Issuer, sub, kind string, scopes ...string) context.Context {
+func startTaskCtx(t *testing.T, iss *authntest.Issuer, sub, kind string, scopes ...string) context.Context {
 	t.Helper()
 	tok, err := iss.Issue(authn.Principal{Subject: sub, Kind: kind, Scopes: scopes}, time.Hour)
 	if err != nil {

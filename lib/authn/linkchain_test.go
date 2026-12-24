@@ -9,8 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -105,29 +103,34 @@ func (f *fakeIssuer) token(claims map[string]any) string {
 	return signJWS(f.t, atHeader("ML-DSA-44", f.key.kid), claims, mldsaSign(f.t, f.key))
 }
 
-// magi1Verifier gives a Verifier with one magi1 key and the linkchain
-// verifier of f, both on the clock now.
-func magi1Verifier(t *testing.T, f *fakeIssuer, now *time.Time) (*Verifier, *Issuer) {
+// lcVerifier gives a Verifier with the linkchain verifier of f on the
+// clock now.
+func lcVerifier(t *testing.T, f *fakeIssuer, now *time.Time) *Verifier {
 	t.Helper()
-	kf, err := GenerateKeyFile("magi-test")
+	lc, err := NewLinkchain(lcIssuer, f.url, verify.WithClock(func() time.Time { return *now }))
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, _ := base64.StdEncoding.DecodeString(kf.PrivateKey)
-	pub, _ := base64.StdEncoding.DecodeString(kf.PublicKey)
-	clock := func() time.Time { return *now }
-	lc, err := NewLinkchain(lcIssuer, f.url, verify.WithClock(clock))
+	return &Verifier{Linkchain: lc}
+}
+
+// magi1Token gives a token in the removed magi1 format with a valid
+// Ed25519 signature of key.
+func magi1Token(t *testing.T, key ed25519.PrivateKey, sub string, exp time.Time) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"sub": sub, "kind": "user", "iss": "magi-test", "kid": "k1",
+		"iat": exp.Add(-time.Hour).Unix(), "exp": exp.Unix(), "scopes": []string{"*"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := &Verifier{Issuer: kf.Issuer, Keys: map[string]ed25519.PublicKey{kf.KeyID: pub}, Linkchain: lc, Now: clock}
-	return v, &Issuer{Name: kf.Issuer, KeyID: kf.KeyID, Key: priv, Now: clock}
+	signed := "magi1." + b64.EncodeToString(body)
+	return signed + "." + b64.EncodeToString(ed25519.Sign(key, []byte(signed)))
 }
 
 func TestLinkchainAccept(t *testing.T) {
 	f := newFakeIssuer(t)
 	now := time.Unix(1_800_000_000, 0)
-	v, _ := magi1Verifier(t, f, &now)
+	v := lcVerifier(t, f, &now)
 	exp := now.Add(time.Minute)
 	tok := f.token(lcClaims("user:alice@example.local", "models:* workflow:decide", exp))
 	p, err := v.Verify(tok)
@@ -141,8 +144,7 @@ func TestLinkchainAccept(t *testing.T) {
 	if strings.Join(p.Scopes, " ") != "models:* workflow:decide" || !p.Has("models:admin") || !p.Has("workflow:decide") || p.Has("artifacts:read") {
 		t.Fatalf("scopes: %v", p.Scopes)
 	}
-	// Each subject kind of linkchain has the Kind that a magi1 token of
-	// that subject has.
+	// Each subject kind of linkchain has its Kind.
 	kinds := map[string]string{"service:magi": KindService, "runner:box": KindService,
 		"inference:gpu1": KindService, "bridge:mail": KindService}
 	for sub, kind := range kinds {
@@ -159,7 +161,7 @@ func TestLinkchainAccept(t *testing.T) {
 func TestLinkchainRefuse(t *testing.T) {
 	f := newFakeIssuer(t)
 	now := time.Unix(1_800_000_000, 0)
-	v, magi1 := magi1Verifier(t, f, &now)
+	v := lcVerifier(t, f, &now)
 	exp := now.Add(time.Minute)
 	valid := func() map[string]any { return lcClaims("user:alice@example.local", "models:*", exp) }
 	with := func(k string, val any) map[string]any {
@@ -170,10 +172,7 @@ func TestLinkchainRefuse(t *testing.T) {
 	// The token must be refused by its signature, not by an unknown kid,
 	// so the other key signs with the kid of the published key.
 	other := newLCKey(t)
-	magi1Tok, err := magi1.Issue(Principal{Subject: "user:alice@example.local", Kind: KindUser}, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, edKey, _ := ed25519.GenerateKey(nil)
 	head := atHeader("ML-DSA-44", f.key.kid)
 
 	// lc is the reason of linkchain/verify for the refusal, so that each
@@ -191,14 +190,16 @@ func TestLinkchainRefuse(t *testing.T) {
 		"alg none":             {signJWS(t, atHeader("none", f.key.kid), valid(), nil), ErrInvalid, verify.ErrAlg},
 		"alg none, ML-DSA sig": {signJWS(t, atHeader("none", f.key.kid), valid(), mldsaSign(t, f.key)), ErrInvalid, verify.ErrAlg},
 		// A magi1 key (Ed25519) signs a JWT with the linkchain header.
-		"magi1 signature":         {signJWS(t, head, valid(), func(b []byte) []byte { return ed25519.Sign(magi1.Key, b) }), ErrInvalid, verify.ErrSignature},
+		"magi1 signature":         {signJWS(t, head, valid(), func(b []byte) []byte { return ed25519.Sign(edKey, b) }), ErrInvalid, verify.ErrSignature},
 		"subject without kind":    {f.token(with("sub", "alice")), ErrInvalid, nil},
 		"subject of unknown kind": {f.token(with("sub", "robot:x")), ErrInvalid, nil},
 		"subject machine:box":     {f.token(with("sub", "machine:box")), ErrInvalid, nil},
 		"subject without name":    {f.token(with("sub", "runner:")), ErrInvalid, nil},
 		"changed claims": {strings.Join([]string{strings.Split(f.token(valid()), ".")[0],
 			strings.Split(f.token(with("scope", "*")), ".")[1], strings.Split(f.token(valid()), ".")[2]}, "."), ErrInvalid, verify.ErrSignature},
-		"magi1 token unchanged": {magi1Tok, nil, nil},
+		// The magi1 format is removed: a magi1 token with a valid
+		// Ed25519 signature is invalid.
+		"magi1 token": {magi1Token(t, edKey, "user:alice@example.local", exp), ErrInvalid, nil},
 	} {
 		if _, err := v.Verify(c.tok); err != c.want {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
@@ -222,27 +223,33 @@ func TestLinkchainRefuse(t *testing.T) {
 	}
 }
 
-// A linkchain token goes to the linkchain verifier only, also when it
-// fails there.
-func TestLinkchainNoFallback(t *testing.T) {
+// Only a token with the linkchain header goes to linkchain/verify. A magi1
+// token and a JWT with alg none are invalid at once.
+func TestOnlyLinkchainTokens(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	f := newFakeIssuer(t)
-	v, magi1 := magi1Verifier(t, f, &now)
+	v := lcVerifier(t, f, &now)
 	calls := 0
 	inner := v.Linkchain
 	v.Linkchain = linkchainFunc(func(tok string) (Principal, error) {
 		calls++
 		return inner.Verify(tok)
 	})
+	_, edKey, _ := ed25519.GenerateKey(nil)
 	claims := lcClaims("user:alice@example.local", "", now.Add(time.Minute))
-	bad := signJWS(t, atHeader("ML-DSA-44", f.key.kid), claims, func(b []byte) []byte { return ed25519.Sign(magi1.Key, b) })
+	bad := signJWS(t, atHeader("ML-DSA-44", f.key.kid), claims, func(b []byte) []byte { return ed25519.Sign(edKey, b) })
 	if _, err := v.Verify(bad); err != ErrInvalid || calls != 1 {
 		t.Fatalf("bad linkchain token: %v, calls %d", err, calls)
 	}
-	// alg none is not a linkchain token: the magi1 verifier refuses it.
 	none := signJWS(t, atHeader("none", f.key.kid), claims, nil)
 	if _, err := v.Verify(none); err != ErrInvalid || calls != 1 {
 		t.Fatalf("alg none: %v, calls %d", err, calls)
+	}
+	if _, err := v.Verify(magi1Token(t, edKey, "service:magi", now.Add(time.Hour))); err != ErrInvalid || calls != 1 {
+		t.Fatalf("magi1 token: %v, calls %d", err, calls)
+	}
+	if _, err := (*Verifier)(nil).Verify(f.token(claims)); err != ErrInvalid {
+		t.Fatalf("nil verifier: %v", err)
 	}
 }
 
@@ -264,38 +271,26 @@ func TestNewLinkchainConfig(t *testing.T) {
 }
 
 func TestLoadVerifierLinkchainEnv(t *testing.T) {
-	kf, err := GenerateKeyFile("magi-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "issuer.json")
-	b, _ := json.Marshal(kf)
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(EnvLinkchainIssuer, "")
-	t.Setenv(EnvLinkchainJWKS, "")
-	if v, err := LoadVerifier(path); err != nil || v.Linkchain != nil || v.Issuer != "magi-test" {
-		t.Fatalf("both empty: %+v %v", v, err)
-	}
-	for _, c := range [][2]string{{lcIssuer, ""}, {"", lcIssuer + "/jwks/magi.json"}} {
+	// The two variables are required: one alone, or none, stops the
+	// service. The message names the two.
+	for _, c := range [][2]string{{"", ""}, {lcIssuer, ""}, {"", lcIssuer + "/jwks/magi.json"}} {
 		t.Setenv(EnvLinkchainIssuer, c[0])
 		t.Setenv(EnvLinkchainJWKS, c[1])
-		_, err := LoadVerifier(path)
-		if err == nil || !strings.Contains(err.Error(), EnvLinkchainIssuer) || !strings.Contains(err.Error(), EnvLinkchainJWKS) {
-			t.Fatalf("one of two set %q: %v", c, err)
+		_, err := LoadVerifier()
+		if err == nil || !strings.Contains(err.Error(), EnvLinkchainIssuer+" and "+EnvLinkchainJWKS+" are required") {
+			t.Fatalf("set %q: %v", c, err)
 		}
 	}
 	t.Setenv(EnvLinkchainIssuer, lcIssuer)
 	t.Setenv(EnvLinkchainJWKS, "not a URL")
-	if _, err := LoadVerifier(path); err == nil || !strings.Contains(err.Error(), EnvLinkchainJWKS) {
+	if _, err := LoadVerifier(); err == nil || !strings.Contains(err.Error(), EnvLinkchainJWKS) {
 		t.Fatalf("bad JWKS URL: %v", err)
 	}
 	// The JWKS is not reachable at the start: the service does not start.
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	t.Setenv(EnvLinkchainJWKS, down.URL+"/jwks/magi.json")
-	if _, err := LoadVerifier(path); err == nil || !strings.Contains(err.Error(), EnvLinkchainJWKS) {
+	if _, err := LoadVerifier(); err == nil || !strings.Contains(err.Error(), EnvLinkchainJWKS) {
 		t.Fatalf("JWKS not reachable: %v", err)
 	}
 
@@ -303,7 +298,7 @@ func TestLoadVerifierLinkchainEnv(t *testing.T) {
 	// audience magi.
 	f := newFakeIssuer(t)
 	t.Setenv(EnvLinkchainJWKS, f.url)
-	v, err := LoadVerifier(path)
+	v, err := LoadVerifier()
 	if err != nil || v.Linkchain == nil {
 		t.Fatalf("both set: %+v %v", v, err)
 	}

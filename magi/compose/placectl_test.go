@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -166,22 +165,20 @@ func ctlEnv(t *testing.T, hosts map[string]*engineHost, cat *roleCatalog) *ctlTe
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := &ctlTest{cat: cat, hosts: hosts, now: time.UnixMilli(1_800_000_000_000)}
 	cat.now = c.clock
-	pool, key, _ := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	iss := authntest.New(t)
+	pool, key, _ := connectHosts(t, iss, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		rs := &rpc.Server{Verifier: ver, Log: quiet}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(hosts[name]))
 		return rpc.Mux(rs, nil)
 	})
-	c.ih = &InferenceHosts{Pool: pool, Key: key, Now: c.clock, place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
-	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"models:measure"}}, time.Hour)
-	cs := &rpc.Server{Verifier: ver, Log: quiet}
+	c.ih = &InferenceHosts{Pool: pool, Token: tokens.Static(key), Now: c.clock, place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
+	// The one token of Magi: for the catalog and for the hosts.
+	cs := &rpc.Server{Verifier: iss.Verifier(t), Log: quiet}
 	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	srv := httptest.NewServer(rpc.Mux(cs, nil))
 	t.Cleanup(srv.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: c.ih, Log: quiet}
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(srv.URL, rpc.StaticToken(key))), Token: tokens.Static(key),
+		Transport: pool.Transport(nil), Hosts: c.ih, Log: quiet}
 	// A release controller for the lookup of the health.
 	rel := &healthRelease{workloads: []releaseapi.Workload{{Name: "web", Kind: "service", Ready: true}}}
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, map[string]map[string]func(context.Context, []byte) ([]byte, error){

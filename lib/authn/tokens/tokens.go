@@ -1,20 +1,18 @@
 // Package tokens gives a Go program of Magi its own bearer token for the
 // calls to Magi and to the primitives. A Source has one of two forms:
 //
-//   - A magi1 token file (File). The Source reads the file at each call.
-//     A machine (runner:<name>, inference:<name>) renews the token in the
-//     file through the identity primitive (lib/authn/renew).
 //   - A linkchain credential (Linkchain). The Source gets tokens of the
 //     audience "magi" from linkchain through
 //     github.com/catalystcommunity/linkchain/tokensource (linkchain
 //     docs/design.md sections 5.4 and 7.4). tokensource renews the token
-//     before it expires, and renews a machine credential in its file. A
-//     magi1 token in the credential file renews at the first call (the
-//     legacy renewal of linkchain), so that a machine moves to linkchain
-//     with a copy of its token file.
+//     before it expires, and renews a machine credential in its file.
+//   - A token file (File) with a linkchain access token that a person
+//     got for one run of a tool (magi-world and health-eval -token-file).
+//     The token does not renew.
 //
-// The linkchain form needs the URL of linkchain and the credential file
-// together. With them, the linkchain form wins over the token file.
+// The magi1 tokens are removed. A magi1 token in a credential file or in
+// a token file is an error, so a magi1 token never goes to linkchain or to
+// Magi.
 package tokens
 
 import (
@@ -27,8 +25,6 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/linkchain/tokensource"
-
-	"github.com/catalystcommunity/magi/lib/authn/renew"
 )
 
 // Audience is the audience of the linkchain tokens of Magi.
@@ -59,17 +55,23 @@ type Static string
 // Token gives the fixed token.
 func (s Static) Token(context.Context) (string, error) { return string(s), nil }
 
-// File is a magi1 token file.
+// Keep does nothing: a fixed token has no renewal.
+func (Static) Keep(context.Context) {}
+
+// magi1Prefix starts a token of the removed magi1 format.
+const magi1Prefix = "magi1."
+
+// ErrMagi1: a file has a token of the removed magi1 format.
+var ErrMagi1 = errors.New("has a magi1 token; magi1 tokens are removed: use a linkchain credential (lib/authn/README.md)")
+
+// File is a token file with a static token, for example a linkchain access
+// token for one run of a tool. The Source reads the file at each call, so
+// a new token in the file is used without a restart.
 type File struct {
 	Path string
-	// Refresh gets a new token for the current one (the refresh call of
-	// the identity primitive). Nil: Keep does not renew the file.
-	Refresh func(ctx context.Context, current string) (renew.Token, error)
-	Log     *slog.Logger
 }
 
-// Token reads the file. A file that another process renewed gives the new
-// token at the next call.
+// Token reads the file.
 func (f *File) Token(context.Context) (string, error) {
 	b, err := os.ReadFile(f.Path)
 	if err != nil {
@@ -79,17 +81,14 @@ func (f *File) Token(context.Context) (string, error) {
 	if tok == "" {
 		return "", fmt.Errorf("token file %s is empty", f.Path)
 	}
+	if strings.HasPrefix(tok, magi1Prefix) {
+		return "", fmt.Errorf("token file %s %w", f.Path, ErrMagi1)
+	}
 	return tok, nil
 }
 
-// Keep renews the token in the file when 2/3 of its life has passed
-// (lib/authn/renew), until ctx ends. Without Refresh it returns at once.
-func (f *File) Keep(ctx context.Context) {
-	if f.Refresh == nil {
-		return
-	}
-	(&renew.Renewer{File: f.Path, Refresh: f.Refresh, Log: f.Log}).Run(ctx)
-}
+// Keep returns at once: a static token does not renew.
+func (f *File) Keep(context.Context) {}
 
 // KeepEvery is the time between two renewal checks of Keep for a linkchain
 // credential. tokensource renews at 2/3 of the life of the credential (20
@@ -107,9 +106,13 @@ type Linkchain struct {
 
 // NewLinkchain gives the linkchain form for the linkchain at baseURL (its
 // public URL) and the credential in the file credentialFile. It reads the
-// credential file now: a file that is not there or that has no credential
-// is an error.
+// credential file now: a file that is not there, that has no credential,
+// or that has a magi1 token is an error. tokensource would send a magi1
+// token to linkchain (its legacy renewal), and Magi has no magi1 tokens.
 func NewLinkchain(baseURL, credentialFile string, log *slog.Logger, opts ...tokensource.Option) (*Linkchain, error) {
+	if b, err := os.ReadFile(credentialFile); err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), magi1Prefix) {
+		return nil, fmt.Errorf("credential file %s %w", credentialFile, ErrMagi1)
+	}
 	src, err := tokensource.New(baseURL, credentialFile, opts...)
 	if err != nil {
 		return nil, err
@@ -161,26 +164,28 @@ func (l *Linkchain) Credential(ctx context.Context) (string, error) {
 }
 
 // ErrHalf: only one of the two values of the linkchain form is set.
-var ErrHalf = errors.New("set both the linkchain URL and the credential file, or neither")
+var ErrHalf = errors.New("set both the linkchain URL and the credential file")
+
+// ErrNone: no value of a Source is set.
+var ErrNone = errors.New("the linkchain URL and the credential file are required")
 
 // Config selects the form of a Source.
 type Config struct {
 	// LinkchainURL and CredentialFile select the linkchain form.
 	LinkchainURL, CredentialFile string
-	// TokenFile is the magi1 token file, when the linkchain form is not
-	// set.
+	// TokenFile is a file with a static token, when the linkchain form is
+	// not set. Only a tool that runs for a short time sets it (magi-world
+	// and health-eval -token-file): a machine and a service always use the
+	// linkchain form.
 	TokenFile string
-	// Refresh renews the magi1 token of a machine (File.Refresh).
-	Refresh func(ctx context.Context, current string) (renew.Token, error)
-	Log     *slog.Logger
+	Log       *slog.Logger
 	// Options go to tokensource.New (tests: a clock, an HTTP client).
 	Options []tokensource.Option
 }
 
 // Load gives the Source of c: the linkchain form when LinkchainURL and
 // CredentialFile are set, else the token file. Only one of the two
-// linkchain values is ErrHalf. With no value at all, Load gives nil: the
-// program has no token.
+// linkchain values is ErrHalf, and no value at all is ErrNone.
 func Load(c Config) (Machine, error) {
 	switch {
 	case c.LinkchainURL != "" && c.CredentialFile != "":
@@ -193,32 +198,23 @@ func Load(c Config) (Machine, error) {
 	case c.LinkchainURL != "" || c.CredentialFile != "":
 		return nil, ErrHalf
 	case c.TokenFile != "":
-		return &File{Path: c.TokenFile, Refresh: c.Refresh, Log: c.Log}, nil
+		return &File{Path: c.TokenFile}, nil
 	}
-	return nil, nil
+	return nil, ErrNone
 }
 
 // FromEnv gives the Source of a service: the linkchain form from
-// MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE, else the token
-// file tokenFile. It reads the token file now, so that a file that is not
-// there stops the start, as before. With no value at all, it gives nil.
-func FromEnv(tokenFile string, log *slog.Logger) (Source, error) {
+// MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE. The two variables
+// are required.
+func FromEnv(log *slog.Logger) (Source, error) {
 	u, f := os.Getenv(EnvLinkchainURL), os.Getenv(EnvLinkchainCredentialFile)
-	m, err := Load(Config{LinkchainURL: u, CredentialFile: f, TokenFile: tokenFile, Log: log})
-	if errors.Is(err, ErrHalf) {
-		return nil, fmt.Errorf("linkchain credential: set both %s and %s, or neither (%s=%q, %s=%q)",
+	if u == "" || f == "" {
+		return nil, fmt.Errorf("linkchain credential: %s and %s are required (%s=%q, %s=%q)",
 			EnvLinkchainURL, EnvLinkchainCredentialFile, EnvLinkchainURL, u, EnvLinkchainCredentialFile, f)
 	}
+	m, err := Load(Config{LinkchainURL: u, CredentialFile: f, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("linkchain credential (%s, %s): %w", EnvLinkchainURL, EnvLinkchainCredentialFile, err)
-	}
-	if m == nil {
-		return nil, nil
-	}
-	if fs, ok := m.(*File); ok {
-		if _, err := fs.Token(context.Background()); err != nil {
-			return nil, err
-		}
 	}
 	return m, nil
 }

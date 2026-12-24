@@ -218,10 +218,9 @@ returns `ok`.
 
 `egress:admin` permits all operations.
 
-Every call needs a bearer token: a magi1 token of `lib/authn`, or a
-linkchain token for the audience `magi`. The crate `lib/authn-rs`
-verifies the two types of token with the rules of `lib/authn`. Refer to
-`lib/authn-rs/README.md`.
+Every call needs a bearer token: a linkchain token for the audience
+`magi`. The crate `lib/authn-rs` verifies it with the rules of
+`lib/authn` (`lib/authn-rs/README.md`). A magi1 token gets 401.
 
 ## Configuration
 
@@ -229,15 +228,13 @@ verifies the two types of token with the rules of `lib/authn`. Refer to
 | --- | --- | --- |
 | `--listen` | `MAGI_LISTEN` | `:8080` (API) |
 | `--proxy-listen` | `MAGI_EGRESS_PROXY_LISTEN` | `:3128` |
-| `--auth-keys` | `MAGI_AUTH_KEYS` | none: the API rejects every magi1 token |
-| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | none: the API rejects every linkchain token. Set the two together, or the proxy does not start. With no keys and no linkchain, the API rejects every call. |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | required: the proxy does not start without the two |
 | `--policy` | `MAGI_EGRESS_POLICY` | required |
 | `--ca-cert`, `--ca-key` | `MAGI_EGRESS_CA_CERT`, `MAGI_EGRESS_CA_KEY` | required |
 | `--env-key` | `MAGI_EGRESS_ENV_KEY` | required (at least 32 bytes) |
 | `--secrets-dir` | `MAGI_EGRESS_SECRETS_DIR` | none |
 | `--upstream-ca` | `MAGI_EGRESS_UPSTREAM_CA` | none: the public web roots only |
 | `--magi-url` | `MAGI_URL` | none: plugins cannot call Magi, and flows have no owner |
-| `--magi-token` | `MAGI_EGRESS_TOKEN_FILE` | with `MAGI_URL`: a magi1 token file. The linkchain form wins over it |
 | `--linkchain-url` | `MAGI_LINKCHAIN_URL` | none: the public URL of linkchain, for the token for Magi (see "Token for Magi") |
 | `--credential-file` | `MAGI_LINKCHAIN_CREDENTIAL_FILE` | none: the file with the linkchain credential of the proxy (see "Token for Magi") |
 | `--ssh-host-key` | `MAGI_EGRESS_SSH_HOST_KEY` | none: SSH is not ended, and stops |
@@ -246,21 +243,14 @@ verifies the two types of token with the rules of `lib/authn`. Refer to
 ### Token for Magi
 
 The proxy and its plugins call Magi with a bearer token. `MAGI_URL` needs
-one of two forms of the token:
-
-- A linkchain credential (`MAGI_LINKCHAIN_URL` and
-  `MAGI_LINKCHAIN_CREDENTIAL_FILE`). This is the behavior of the Go
-  programs (`lib/authn/README.md`, "Own tokens").
-- A magi1 token file (`MAGI_EGRESS_TOKEN_FILE`, Secret
-  `magi-token-egress`). The proxy reads the file at each call.
+a linkchain credential (`MAGI_LINKCHAIN_URL` and
+`MAGI_LINKCHAIN_CREDENTIAL_FILE`). This is the behavior of the Go
+programs (`lib/authn/README.md`, "Own tokens").
 
 The rules of the configuration:
 
-- Set the two linkchain values together. When only one is set, the proxy
-  does not start. The message names the two values.
-- With the two values, the linkchain form wins over the token file.
-- Without them, the proxy uses the token file as before.
-- `MAGI_URL` and a form of the token go together.
+- `MAGI_URL` and the two linkchain values go together. When one of them
+  is not set, the proxy does not start. The message names the values.
 - The URL must be `https`. Only a test can use `http` with a loopback
   host.
 - A credential file that is not there, or that has no credential, stops
@@ -285,16 +275,15 @@ The linkchain form (`src/linkchain.rs`) does these steps:
    proxy starts again.
 
 Only the token of the audience `magi` goes to Magi. The credential goes
-only to linkchain. The proxy does not do the legacy renewal of a magi1
-token: a magi1 token in the credential file stops the start, so a magi1
-token never goes to linkchain.
+only to linkchain. A magi1 token in the credential file stops the start,
+so a magi1 token never goes to linkchain.
 
 When the proxy gets no token, the call to Magi fails. A destination check
 is then "not permitted" (fail closed).
 
-`deploy/render.py` sets the two variables when the values give
-`EGRESS_LINKCHAIN_SECRET` (`deploy/README.md`, "Linkchain credentials of
-the egress proxy and the apprentice").
+`deploy/render.py` sets the two variables, and mounts the credential
+from the Secret `magi-linkchain-egress` (`deploy/README.md`, "Linkchain
+credentials").
 
 ### Files
 
@@ -330,8 +319,8 @@ Go. A fixture of the Go codec of linkchain checks the bytes of the request
 and of the answer. The tests cover the exchange, the kept token, the
 renewal of the file, a refused exchange, a refused renewal, and a magi1
 token in the credential file. `src/config.rs` tests a configuration with
-only one of the two values. `src/magi.rs` tests that Magi gets only the
-token of the audience `magi`.
+only one of the values, and that a token file is not a token.
+`src/magi.rs` tests that Magi gets only the token of the audience `magi`.
 The tests of the token rules are in `lib/authn-rs`.
 
 ## Known limits

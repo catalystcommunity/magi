@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,7 +12,7 @@ import (
 	"time"
 
 	corndogs "github.com/CatalystCommunity/corndogs/clients/corndogs"
-	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
@@ -52,11 +51,12 @@ func TestWaitQueueRetriesUntilTheQueueAnswers(t *testing.T) {
 	var logs syncBuffer
 	g := &gate{}
 	svc := &Service{Queue: &MemQueue{}, Log: slog.New(slog.NewTextHandler(&logs, nil)), QueueCheck: g.check, QueueRetry: time.Millisecond}
-	rs := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": testPub}}}
+	iss := authntest.New(t)
+	rs := &rpc.Server{Verifier: iss.Verifier(t)}
 	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
 	hs := httptest.NewServer(rpc.Mux(rs, svc.QueueReady))
 	t.Cleanup(hs.Close)
-	e := &env{url: hs.URL, issuer: &authn.Issuer{Name: "test", KeyID: "k1", Key: testPriv}}
+	e := &env{url: hs.URL, issuer: iss}
 	w := e.as(t, "service:apprentice", ScopeWorker)
 
 	done := make(chan error, 1)

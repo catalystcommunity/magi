@@ -317,7 +317,7 @@ class OwnTokenTest(unittest.TestCase):
         self.dir = d.name
         self.token_file = os.path.join(self.dir, "token")
         with open(self.token_file, "w") as f:
-            f.write("magi1.payload.sig\n")
+            f.write("loopback-secret\n")
 
     def test_magi_gets_only_the_access_token(self):
         fake = FakeLinkchain(self)
@@ -331,7 +331,7 @@ class OwnTokenTest(unittest.TestCase):
         t.call("WorkflowService", "claim", b"\xa0")
         self.assertEqual(len(fake.issued), 1, "the second call uses the kept token")
         self.assertEqual(magi.auth, ["Bearer " + fake.issued[0]] * 2)
-        # linkchain gets only the credential, never the magi1 token of the file.
+        # linkchain gets only the credential, never the secret of the file.
         self.assertEqual(fake.seen, [(cred, AUDIENCE, None)])
         self.assertEqual(tok.secrets(), (fake.issued[0], cred))
 
@@ -343,11 +343,29 @@ class OwnTokenTest(unittest.TestCase):
         self.assertIsNone(tok.token_file)
 
     def test_token_file_without_linkchain(self):
+        # On a runner, the file has the loopback secret of the runner.
         tok = own_token(self.token_file)
         self.assertIsNone(tok.linkchain)
-        self.assertEqual(tok(), "magi1.payload.sig")
-        self.assertEqual(tok.secrets(), ("magi1.payload.sig",))
+        self.assertEqual(tok(), "loopback-secret")
+        self.assertEqual(tok.secrets(), ("loopback-secret",))
         self.assertIsNone(own_token(None)())
+
+    def test_a_magi1_token_file_is_no_token(self):
+        with open(self.token_file, "w") as f:
+            f.write("magi1.payload.sig\n")
+        with self.assertLogs(level="ERROR") as logs:
+            self.assertIsNone(own_token(self.token_file)())
+        self.assertIn("magi1 tokens are removed", logs.output[0])
+
+    def test_the_worker_needs_linkchain(self):
+        env = {"MAGI_LINKCHAIN_URL": "", "MAGI_LINKCHAIN_CREDENTIAL_FILE": "",
+               "MAGI_TOKEN_FILE": self.token_file, "MAGI_WORKFLOW_URL": "http://workflow.example.local",
+               "MAGI_EXECUTION_URL": "http://execution.example.local"}
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as e:
+                cli.cmd_worker(argparse.Namespace(queue=None, max_tasks=0))
+        self.assertEqual(e.exception.code, "magi_apprentice: the worker needs a linkchain credential: "
+                         "set MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE")
 
     def test_no_token_from_linkchain_is_no_bearer(self):
         fake = FakeLinkchain(self)

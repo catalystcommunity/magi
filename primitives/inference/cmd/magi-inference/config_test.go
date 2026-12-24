@@ -9,18 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/primitives/inference/host"
 )
 
-// The hash cache is in state_dir, else next to the token of connect, else
-// the host has no cache file.
+// The hash cache is in state_dir, else next to the credential of connect,
+// else the host has no cache file.
 func TestHashCache(t *testing.T) {
 	for _, c := range []struct {
 		cfg  config
 		want string
 	}{
-		{config{StateDir: "/srv/state", Connect: &connect{TokenFile: "/etc/magi/host-token"}}, filepath.Join("/srv/state", "model-files.json")},
-		{config{Connect: &connect{TokenFile: "/etc/magi/host-token"}}, filepath.Join("/etc/magi", "model-files.json")},
+		{config{StateDir: "/srv/state", Connect: &connect{CredentialFile: "/etc/magi/host-credential"}}, filepath.Join("/srv/state", "model-files.json")},
+		{config{Connect: &connect{CredentialFile: "/etc/magi/host-credential"}}, filepath.Join("/etc/magi", "model-files.json")},
 		{config{}, ""},
 	} {
 		if got := c.cfg.hashCache(); got != c.want {
@@ -30,14 +31,14 @@ func TestHashCache(t *testing.T) {
 }
 
 // The releases of the host are in host/ of the state directory, apart
-// from the cache and the token.
+// from the cache and the credential.
 func TestReleasesDir(t *testing.T) {
 	for _, c := range []struct {
 		cfg  config
 		want string
 	}{
-		{config{StateDir: "/srv/state", Connect: &connect{TokenFile: "/etc/magi/host-token"}}, filepath.Join("/srv/state", "host")},
-		{config{Connect: &connect{TokenFile: "/etc/magi/host-token"}}, filepath.Join("/etc/magi", "host")},
+		{config{StateDir: "/srv/state", Connect: &connect{CredentialFile: "/etc/magi/host-credential"}}, filepath.Join("/srv/state", "host")},
+		{config{Connect: &connect{CredentialFile: "/etc/magi/host-credential"}}, filepath.Join("/etc/magi", "host")},
 		{config{}, ""},
 	} {
 		d := c.cfg.releases()
@@ -73,7 +74,8 @@ func TestServiceUnitStop(t *testing.T) {
 }
 
 // The self-test of a release fails when the host could not start with the
-// configuration: a missing key file, or a configuration with no engine.
+// configuration: a JWKS URL that the verifier refuses, a configuration
+// with no linkchain issuer, or a configuration with no engine.
 func TestSelfTestConfig(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -83,14 +85,26 @@ func TestSelfTestConfig(t *testing.T) {
 		}
 		return p
 	}
-	cfg := func(key string) string {
-		return `{"auth_keys": [` + strconv.Quote(key) + `], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}}`
+	cfg := func(issuer, jwks string) string {
+		return `{"linkchain_issuer": ` + strconv.Quote(issuer) + `, "linkchain_jwks": ` + strconv.Quote(jwks) +
+			`, "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}}`
 	}
-	if err := selfTestConfig(write("a.json", cfg(filepath.Join(dir, "missing.json")))); err == nil || !strings.Contains(err.Error(), "missing.json") {
-		t.Fatalf("a missing key file: %v", err)
+	// The verifier gets the keys at the start, as the services do.
+	iss := authntest.New(t)
+	if err := selfTestConfig(write("ok.json", cfg(iss.URL, iss.JWKS))); err != nil {
+		t.Fatalf("a good configuration: %v", err)
 	}
-	if err := selfTestConfig(write("b.json", `{"auth_keys": ["k"]}`)); err == nil || !strings.Contains(err.Error(), "engine.command") {
-		t.Fatalf("no engine: %v", err)
+	if err := selfTestConfig(write("a.json", cfg("https://linkchain.example.local", "http://linkchain.example.local/jwks/magi.json"))); err == nil || !strings.Contains(err.Error(), "linkchain_jwks") {
+		t.Fatalf("a JWKS URL with no TLS: %v", err)
+	}
+	for name, body := range map[string]string{
+		"no linkchain": `{"engine": {"command": ["llama-server"], "port": 18091, "model": "m"}}`,
+		"auth_keys":    `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}}`,
+		"no engine":    `{"linkchain_issuer": "https://linkchain.example.local", "linkchain_jwks": "https://linkchain.example.local/jwks/magi.json"}`,
+	} {
+		if err := selfTestConfig(write("b.json", body)); err == nil || !strings.Contains(err.Error(), "linkchain_issuer, linkchain_jwks, engine.command") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -108,7 +122,7 @@ func TestNoKeepWarm(t *testing.T) {
 		}
 	}
 	p := filepath.Join(t.TempDir(), "host.json")
-	body := `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}, "keep_warm": true}`
+	body := `{"linkchain_issuer": "https://linkchain.example.local", "linkchain_jwks": "https://linkchain.example.local/jwks/magi.json", "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}, "keep_warm": true}`
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +149,7 @@ func TestIgnoreUnits(t *testing.T) {
 		{`, "ignore_units": ["magi-runner@[.service"]`, nil, `ignore_units: "magi-runner@[.service": syntax error in pattern`},
 	} {
 		p := filepath.Join(t.TempDir(), "host.json")
-		body := `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}` + c.units + `}`
+		body := `{"linkchain_issuer": "https://linkchain.example.local", "linkchain_jwks": "https://linkchain.example.local/jwks/magi.json", "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}` + c.units + `}`
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

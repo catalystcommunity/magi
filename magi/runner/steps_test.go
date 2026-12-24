@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
@@ -122,10 +121,9 @@ func workStepConfig(t *testing.T, result string, vars map[string]string, cfg Con
 func apprenticeStep(t *testing.T, step, result string, vars map[string]string, cfg Config) (Result, *fakeMagi, string, string) {
 	t.Helper()
 	python, path := fakeApprentice(t, result)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	defer ts.Close()
@@ -810,7 +808,7 @@ func TestRepoCheckCommandCheckStep(t *testing.T) {
 func TestLoadConfigRepoCheckCommand(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"check_command":"make test"}}}`
+	data := `{"server":"https://magi.example.local","name":"n","linkchain_url":"https://linkchain.example.local","credential_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"check_command":"make test"}}}`
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -830,7 +828,7 @@ func TestLoadConfigRepoCheckCommand(t *testing.T) {
 // expanded, not only the first one.
 func TestLoadConfigExpandsEachHomePathOfTheSandbox(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s",
+	data := `{"server":"https://magi.example.local","name":"n","linkchain_url":"https://linkchain.example.local","credential_file":"/tmp/t","state_dir":"/tmp/s",
 		"sandbox":{"env":{"PATH":"~/a/bin:~/b/bin:/usr/bin","GOTOOLCHAIN":"local"}}}`
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)

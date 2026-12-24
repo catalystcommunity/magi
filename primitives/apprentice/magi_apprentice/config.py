@@ -145,9 +145,11 @@ class ServiceConfig:
     workflow_url: str = ""
     execution_url: str = ""
     artifacts_url: str = ""
+    # The bearer secret of the loopback execution API of a runner
+    # (MAGI_TOKEN_FILE of magi/runner). The worker does not use it.
     token_file: str | None = None
     # The linkchain form of the own token (magi_apprentice/linkchain.py).
-    # With the two values, it wins over token_file.
+    # The worker needs it. With the two values, it wins over token_file.
     linkchain_url: str = ""
     credential_file: str = ""
     queue: str = "apprentice"

@@ -15,7 +15,7 @@
 # The launcher supervises the release: Magi updates the release later, and
 # the launcher rolls back a failed update. The configuration must exist and
 # have connect (Magi sends the releases), and state_dir or
-# connect.token_file (the releases go there). The script does not write a
+# connect.credential_file (the releases go there). The script does not write a
 # configuration.
 set -euo pipefail
 usage() { sed -n 2,19p "$0" | sed 's/^# \{0,1\}//'; exit 2; }

@@ -3,28 +3,25 @@ package runner
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
 
-// The runner reads the scopes of its own token: a magi1 token with
-// magi:publish in its scopes, or a linkchain token with magi:publish in its
-// scope claim, approves it. A token without it, an empty token, and a
-// token of another form do not.
+// The runner reads the scopes of its own token: a linkchain token with
+// magi:publish in its scope claim approves it. A token without it, an
+// empty token, a magi1 token, and a token of another form do not.
 func TestTokenHas(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	magi1 := func(scopes ...string) string {
+	iss := authntest.New(t)
+	signed := func(scopes ...string) string {
 		tok, err := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: scopes}, time.Hour)
 		if err != nil {
 			t.Fatal(err)
@@ -38,9 +35,10 @@ func TestTokenHas(t *testing.T) {
 		tok  string
 		want bool
 	}{
-		"magi1 both":             {magi1("magi:runner", "magi:publish"), true},
-		"magi1 runner":           {magi1("magi:runner"), false},
-		"magi1 none":             {magi1(), false},
+		"signed both":            {signed("magi:runner", "magi:publish"), true},
+		"signed runner":          {signed("magi:runner"), false},
+		"signed none":            {signed(), false},
+		"magi1 both":             {authntest.Magi1("runner:test", "magi:runner", "magi:publish"), false},
 		"magi1 junk":             {"magi1.not-base64!.sig", false},
 		"empty":                  {"", false},
 		"linkchain both":         {jwt(lcHead, `{"sub":"runner:test","scope":"magi:runner magi:publish"}`), true},
@@ -78,8 +76,7 @@ func (s *syncBuffer) String() string {
 // and it does not claim the publish step: Magi refuses that claim. It
 // claims each other step.
 func TestRunnerWithoutPublishScope(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
 	var log syncBuffer
 	want := map[string]int{}
@@ -89,9 +86,7 @@ func TestRunnerWithoutPublishScope(t *testing.T) {
 		}
 	}
 	got := openClaims(t, nil, false, len(want), func(r *Runner) {
-		if err := os.WriteFile(r.Cfg.TokenFile, []byte(tok), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		r.Tokens = tokens.Static(tok)
 		r.Log = slog.New(slog.NewTextHandler(&log, nil))
 	})
 	if len(got) != len(want) || got["runner.test.publish"] != 0 {
@@ -112,13 +107,10 @@ func TestRunnerWithoutPublishScope(t *testing.T) {
 // default branch for a repository with builds: the step is skipped, and
 // the note tells why. The step does not reach the repository.
 func TestRebuildWithoutPublishScope(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "runner:test", Kind: authn.KindService, Scopes: []string{"magi:runner"}}, time.Hour)
 	r, fake := restartRunner(t)
-	if err := os.WriteFile(r.Cfg.TokenFile, []byte(tok), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	r.Tokens = tokens.Static(tok)
 	r.Cfg.Repos = map[string]Repo{"magi": {DefaultBranch: "main", Build: true, Publish: true}}
 	st := magiapi.RunnerStep{Run: "run_1", Step: "rebuild", Claim: "c"}
 	res, err := r.rebuild(context.Background(), magiapi.RunnerAssignment{Run: "run_1", Step: "rebuild", Claim: "c", Vars: map[string]string{"repo": "magi"}}, st)

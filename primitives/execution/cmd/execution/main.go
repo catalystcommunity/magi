@@ -40,7 +40,7 @@ func envDuration(name string, def time.Duration) time.Duration {
 }
 
 type config struct {
-	listen, keys, dbURL              string
+	listen, dbURL                    string
 	backends, envdDir, localRoot     string
 	namespace, controlNS, publicURL  string
 	egressProxy, egressNS            string
@@ -58,7 +58,6 @@ func main() {
 	}
 	var c config
 	flag.StringVar(&c.listen, "listen", env("MAGI_LISTEN", ":8080"), "listen address")
-	flag.StringVar(&c.keys, "auth-keys", env("MAGI_AUTH_KEYS", ""), "comma-separated issuer key files")
 	flag.StringVar(&c.dbURL, "database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
 	flag.StringVar(&c.backends, "backend", env("MAGI_EXEC_BACKEND", "kubernetes"), "comma-separated backends (kubernetes, local); the first is the default")
 	flag.StringVar(&c.envdDir, "envd-dir", env("MAGI_EXEC_ENVD_DIR", "/usr/local/lib/magi/envd"), "directory with envd-linux-amd64 and envd-linux-arm64")
@@ -93,10 +92,10 @@ func main() {
 func run(c config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if c.keys == "" || c.dbURL == "" {
-		return errors.New("MAGI_AUTH_KEYS and MAGI_DATABASE_URL are required")
+	if c.dbURL == "" {
+		return errors.New("MAGI_DATABASE_URL is required")
 	}
-	v, err := authn.LoadVerifier(strings.Split(c.keys, ",")...)
+	v, err := authn.LoadVerifier()
 	if err != nil {
 		return err
 	}

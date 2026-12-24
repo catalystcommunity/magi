@@ -101,7 +101,7 @@ inference hosts). Magi skips a model whose key it does not have.
 | Variable | Meaning |
 | --- | --- |
 | `MAGI_LISTEN` | Listen address (default `:8080`) |
-| `MAGI_AUTH_KEYS` | Comma-separated issuer key files |
+| `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | The issuer of the linkchain tokens and its JWKS (required; `lib/authn/README.md`) |
 | `MAGI_DATABASE_URL` | PostgreSQL (database `models`) |
 
 ## Tests

@@ -29,6 +29,11 @@ import (
 // Scope is needed for every request.
 const Scope = "inference:use"
 
+// Caller is the only subject that the host serves: Magi. Magi selects the
+// models and sends the requests of the people, the runners, and the
+// apprentice, so no other token gets to the engines.
+const Caller = "service:magi"
+
 // Engine is the model server that the host starts. Command must serve the
 // OpenAI API on 127.0.0.1:Port, with GET /health.
 type Engine struct {
@@ -1167,6 +1172,9 @@ func (h *Host) allowed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if p.Subject != Caller {
+		return rpc.Denied("only %s calls the host", Caller)
+	}
 	if !p.Has(Scope) {
 		return rpc.Denied("%s is required", Scope)
 	}
@@ -1180,7 +1188,11 @@ func (h *Host) OpenAI() http.Handler {
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		p, err := h.ver.Verify(tok)
 		if !ok || err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "a valid Magi token is required")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "a valid linkchain token of Magi is required")
+			return
+		}
+		if p.Subject != Caller {
+			writeError(w, http.StatusForbidden, "forbidden", "only "+Caller+" calls the host")
 			return
 		}
 		if !p.Has(Scope) {

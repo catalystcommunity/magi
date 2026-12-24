@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -24,9 +23,8 @@ const lessonAdmin = "user:admin@example.local"
 // HTTP transport. as gives the context of a caller with the scopes.
 func lessonsEnv(t *testing.T, ents ...knowledgeapi.Entity) (*System, *magiapi.MagiClient, func(sub string, scopes ...string) context.Context) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tok, err := iss.Issue(authn.Principal{Subject: lessonOwner, Kind: authn.KindService, Scopes: []string{"knowledge:act-as"}}, time.Hour)
 	if err != nil {

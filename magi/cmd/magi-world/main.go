@@ -2,10 +2,12 @@
 // and Longhouse, through Magi's connections (the act-as grants and the
 // Longhouse session of each person). It is a test tool for a development
 // installation: it needs Magi's service token (identity:present,
-// credentials:read, credentials:act-as): a magi1 token file (-token-file),
-// or a linkchain credential (-linkchain-url and -credential-file, default
-// MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE). The linkchain
-// credential wins over the token file.
+// credentials:read, credentials:act-as): a linkchain credential
+// (-linkchain-url and -credential-file, default MAGI_LINKCHAIN_URL and
+// MAGI_LINKCHAIN_CREDENTIAL_FILE), or a file with a linkchain access token
+// of service:magi (-token-file). The access token expires soon, so the
+// credential is better for a long run. The credential wins over the token
+// file. A magi1 token stops the tool.
 //
 //	magi-world -world evals/world/world-v1 -identity https://magi.example.local \
 //	  -token-file token-magi -me user:<uuid>@example.local -alex user:<uuid>@example.local \
@@ -75,10 +77,10 @@ func serviceToken(lcURL, lcCred, tokenFile string, log *slog.Logger) (tokens.Sou
 	switch {
 	case errors.Is(err, tokens.ErrHalf):
 		return nil, errors.New("set both -linkchain-url and -credential-file, or neither")
+	case errors.Is(err, tokens.ErrNone):
+		return nil, errors.New("-linkchain-url and -credential-file, or -token-file, is required")
 	case err != nil:
 		return nil, err
-	case src == nil:
-		return nil, errors.New("-token-file, or -linkchain-url and -credential-file, is required")
 	}
 	if _, err := src.Token(context.Background()); err != nil {
 		return nil, err
@@ -90,7 +92,7 @@ func main() {
 	world := flag.String("world", "", "world directory (calendar.json, longhouse.json)")
 	identity := flag.String("identity", "", "Magi base URL (identity service)")
 	credentials := flag.String("credentials", "", "Magi base URL (credentials service); default: the identity URL")
-	tokenFile := flag.String("token-file", "", "Magi service token file (identity:present, credentials:read, credentials:act-as)")
+	tokenFile := flag.String("token-file", "", "file with a linkchain access token of service:magi (identity:present, credentials:read, credentials:act-as)")
 	lcURL := flag.String("linkchain-url", os.Getenv(tokens.EnvLinkchainURL), "public URL of linkchain, with -credential-file (default $"+tokens.EnvLinkchainURL+")")
 	lcCred := flag.String("credential-file", os.Getenv(tokens.EnvLinkchainCredentialFile), "linkchain credential file of the service, with -linkchain-url (default $"+tokens.EnvLinkchainCredentialFile+")")
 	me := flag.String("me", "", "subject of the person")

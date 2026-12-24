@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -11,6 +9,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -194,9 +193,8 @@ func TestPRWaitEndsTheHoldOfAChangeThatDoesNotRunInMagi(t *testing.T) {
 		"WorkflowService":     safeOps(workflowapi.WorkflowServiceOps(prWaitWorkflow{wf})),
 	})
 	sys.Cfg.Repo = "magi"
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: sys}))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)

@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/source/api"
 )
@@ -77,9 +76,8 @@ func newEnv(t *testing.T) *env {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: MaxRequest}
+	iss := authntest.New(t)
+	s := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: MaxRequest}
 	e := &env{dir: t.TempDir(), tokens: map[string]string{}, logs: &syncBuffer{}}
 	ts := httptest.NewServer(Handler(s, &Service{Dir: e.dir, AllowFileUpstream: true, Log: slog.New(slog.NewTextHandler(e.logs, nil))}))
 	t.Cleanup(ts.Close)
@@ -318,9 +316,18 @@ func TestAccess(t *testing.T) {
 		t.Fatal("bob lists alice's repository")
 	}
 
-	// Git HTTP: no credentials, a bad token, and another user are refused.
+	// Git HTTP: no credentials, a bad token, a magi1 token of the owner,
+	// and another user are refused.
 	work := t.TempDir()
-	for _, u := range []string{e.cloneURL(repo, ""), strings.Replace(e.cloneURL(repo, alice), "magi1.", "magi1.x", 1), e.cloneURL(repo, bob)} {
+	tok := e.tokens[alice]
+	i := strings.LastIndexByte(tok, '.') + 20
+	c := byte('A')
+	if tok[i] == 'A' {
+		c = 'B'
+	}
+	e.tokens["tampered"] = tok[:i] + string(c) + tok[i+1:]
+	e.tokens["magi1"] = authntest.Magi1(alice)
+	for _, u := range []string{e.cloneURL(repo, ""), e.cloneURL(repo, "tampered"), e.cloneURL(repo, "magi1"), e.cloneURL(repo, bob)} {
 		if out, err := sh(t, work, "clone", "-q", u, "denied"); err == nil {
 			t.Fatalf("clone allowed: %s", out)
 		}

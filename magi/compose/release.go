@@ -65,6 +65,29 @@ const controllerService = "release"
 // the release leaves it out.
 const egressService = "egress"
 
+// apprenticeService is the coding harness (primitives/apprentice), a
+// Python program. Its build is an archive of its Python files
+// (apprenticeCopies), and its image is the image that it runs now with
+// these files in place of the old ones (apprenticeImage). Of lib/ it uses
+// nothing, so "all services" does not name it.
+const apprenticeService = "apprentice"
+
+// apprenticeCopies are the COPY lines of primitives/apprentice/Dockerfile:
+// a path of the repository, and its path in the image.
+// TestApprenticeImageFollowsTheDockerfile keeps the two equal.
+var apprenticeCopies = []struct{ from, to string }{
+	{"clients/python/magi_workflow", "/app/clients/magi_workflow"},
+	{"clients/python/magi_execution", "/app/clients/magi_execution"},
+	{"clients/python/magi_artifacts", "/app/clients/magi_artifacts"},
+	{"clients/python/magi_linkchain", "/app/clients/magi_linkchain"},
+	{"clients/python/magi_rpc.py", "/app/clients/magi_rpc.py"},
+	{"primitives/apprentice/magi_apprentice", "/app/magi_apprentice"},
+}
+
+// apprenticeMain is the module that the entrypoint of the image runs
+// (python -m magi_apprentice). A build without it would not start.
+const apprenticeMain = "/app/magi_apprentice/__main__.py"
+
 // egressPluginInputs are the inputs of the plugins of the egress proxy.
 // The policy grants each plugin by the SHA-256 of its file, and the proxy
 // does not start with a plugin of another digest. Thus a release keeps the
@@ -260,8 +283,9 @@ cd magi && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -
 
 // ChangedServices gives the services that the change of a run touches
 // (the run variable patch.files): the names of primitives/<name>, "all
-// services" for a change of lib/, and release and egress for a change of
-// lib/authn-rs. Magi itself is not in the list.
+// services" for a change of lib/, release and egress for a change of
+// lib/authn-rs, and the apprentice for a change of its Python files.
+// Magi itself is not in the list.
 func ChangedServices(vars map[string]string) []string {
 	return undeployedServices(patchPaths(vars))
 }
@@ -271,7 +295,8 @@ func ChangedServices(vars map[string]string) []string {
 // (deploy/render.py). Most are one static binary on the static base.
 // execution and source have their own image layout (executionImage,
 // sourceImage). The release also rolls out the release controller
-// (controllerService) and the egress proxy (egressService).
+// (controllerService), the egress proxy (egressService), and the
+// apprentice (apprenticeService).
 var autoServices = []string{"artifacts", "conversation", "credentials", "execution", "identity", "knowledge", "models", "source", "speech", "workflow"}
 
 // concreteServices replaces "all services" (a change of lib/) with the
@@ -367,15 +392,14 @@ func renderTargets(b []byte) (map[string]bool, error) {
 }
 
 // requiredServices are the services of the change that the release must
-// roll out with Magi. The release controller and the egress proxy are two
-// of them: of lib/ they use only lib/authn-rs, so "all services" does not
-// name them. A
+// roll out with Magi. The release controller, the egress proxy, and the
+// apprentice are three of them: "all services" does not name them. A
 // change of the plugins of the egress proxy leaves egress to a person
 // (egressPluginInputs).
 func requiredServices(vars map[string]string) []string {
 	var out []string
 	for _, n := range concreteServices(ChangedServices(vars)) {
-		if slices.Contains(autoServices, n) || n == controllerService || (n == egressService && !egressPluginsChanged(vars)) {
+		if slices.Contains(autoServices, n) || n == controllerService || n == apprenticeService || (n == egressService && !egressPluginsChanged(vars)) {
 			out = append(out, n)
 		}
 	}
@@ -467,7 +491,9 @@ rust_ok=true
 // (egressImage). The build of execution is a gzip tar archive of the files
 // of its image (executionFiles): the service and envd for each of
 // executionArches. The artifact limit of 64 MiB is too small for the three
-// binaries without compression.
+// binaries without compression. The build of the apprentice is a gzip tar
+// archive of its Python files at their paths in the image
+// (apprenticeCopies), with no __pycache__.
 func ServiceBuildScript(work string, names []string) string {
 	var list []string
 	for _, n := range names {
@@ -496,6 +522,17 @@ for n in $rust; do
     && cp "${CARGO_TARGET_DIR:-target}/$musl/release/$bin" "$work/out/svc-$n")
   echo "BUILT $n"
 done
+# "all services" does not name the apprentice: it uses nothing of lib/.
+case " $names " in *" apprentice "*)
+  if [ -d primitives/apprentice/magi_apprentice ]; then
+    img="$work/out/img-apprentice"
+    rm -rf "$img" && mkdir -p "$img"
+%[9]s    find "$img" -name __pycache__ -prune -exec rm -rf {} +
+    tar -C "$img" -czf "$work/out/svc-apprentice" app
+    rm -rf "$img"
+    echo "BUILT apprentice"
+  fi ;;
+esac
 case " $names " in *" ALL "*) names=$(cd primitives && for d in */; do echo "${d%%/}"; done) ;; esac
 gobuild() {
   arch=$1; shift
@@ -516,7 +553,18 @@ for n in $names; do
   fi
   echo "BUILT $n"
 done`, shellQuote(work), strings.Join(list, " "), muslTarget, RustTargetCheck(rustTarget(muslTarget)),
-		shellQuote(path.Dir(executionBinary)), shellQuote(executionEnvd), shellQuote(executionBinary), strings.Join(executionArches, " "))
+		shellQuote(path.Dir(executionBinary)), shellQuote(executionEnvd), shellQuote(executionBinary), strings.Join(executionArches, " "),
+		apprenticeCopyScript())
+}
+
+// apprenticeCopyScript copies each path of apprenticeCopies to its path
+// in the image below "$img".
+func apprenticeCopyScript() string {
+	var b strings.Builder
+	for _, c := range apprenticeCopies {
+		fmt.Fprintf(&b, "    mkdir -p \"$img\"%s && cp -R %s \"$img\"%s\n", shellQuote(path.Dir(c.to)), shellQuote(c.from), shellQuote(c.to))
+	}
+	return b.String()
 }
 
 // RenderScript renders the deploy manifests of the repository in the
@@ -651,6 +699,16 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 			return nil, "the image of source must have the base of the image that source runs now, but " + why + ".", nil
 		}
 	}
+	var apprenticeFrom string
+	if slices.Contains(names, apprenticeService) {
+		var why string
+		if apprenticeFrom, why, err = s.runningImage(ctx, rc, apprenticeService); err != nil {
+			return nil, "", err
+		}
+		if why != "" {
+			return nil, "the image of the apprentice must have the base of the image that the apprentice runs now (Python), but " + why + ".", nil
+		}
+	}
 	isChecked := func(n string) bool { return slices.Contains(checkedBuilds, n) }
 	push := slices.Clone(names)
 	if i := slices.IndexFunc(push, isChecked); i > 0 {
@@ -700,6 +758,8 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 			})
 		case sourceService:
 			digest, err = sourceImage(ctx, rc, sourceFrom, tag, got.Body)
+		case apprenticeService:
+			digest, err = apprenticeImage(ctx, rc, apprenticeFrom, tag, got.Body)
 		default:
 			digest, err = pushImage(ctx, rc, rc.BaseImage, "magi/"+n, tag, got.Body)
 		}
@@ -718,7 +778,7 @@ func (s *System) serviceImages(ctx context.Context, rc ReleaseConfig, a workflow
 
 // checkedBuilds are the services with a check of the bytes of their build
 // (buildCheck).
-var checkedBuilds = []string{controllerService, egressService, executionService}
+var checkedBuilds = []string{controllerService, egressService, executionService, apprenticeService}
 
 // buildCheck tells why the build b of the service n must not be released,
 // or "" when it can be. The other services are Go programs that the build
@@ -738,6 +798,10 @@ func buildCheck(n string, b []byte) string {
 	case executionService:
 		if err := executionFiles(b, nil); err != nil {
 			return "the build of execution " + err.Error() + "."
+		}
+	case apprenticeService:
+		if err := apprenticeFiles(b, nil); err != nil {
+			return "the build of the apprentice " + err.Error() + "."
 		}
 	}
 	return ""
@@ -849,14 +913,29 @@ func sourceImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 	if err != nil {
 		return "", fmt.Errorf("the image that source runs: %w", err)
 	}
-	layers, err := img.Layers()
+	base, err := runningBase(img, from, func(l v1.Layer) (bool, error) { return onlyFile(l, sourceBinary) })
 	if err != nil {
 		return "", err
 	}
+	return pushOn(ctx, rc, base, "magi/"+sourceService, tag, filesOf([]layerFile{{path: sourceBinary, mode: 0o755, body: binary}}), func(c *v1.Config) {
+		c.Entrypoint, c.Cmd = []string{sourceBinary}, nil
+	})
+}
+
+// runningBase gives the running image img (at from) as the base of a new
+// image: its layers and its configuration, without its top layer when
+// release says that an earlier release made that layer. Then each release
+// replaces that layer, and the image does not get one more layer with
+// each release.
+func runningBase(img v1.Image, from string, release func(v1.Layer) (bool, error)) (v1.Image, error) {
+	layers, err := img.Layers()
+	if err != nil {
+		return nil, err
+	}
 	if n := len(layers); n > 1 {
-		only, err := onlyFile(layers[n-1], sourceBinary)
+		only, err := release(layers[n-1])
 		if err != nil {
-			return "", fmt.Errorf("the top layer of %s: %w", from, err)
+			return nil, fmt.Errorf("the top layer of %s: %w", from, err)
 		}
 		if only {
 			layers = layers[:n-1]
@@ -864,11 +943,11 @@ func sourceImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 	}
 	cf, err := img.ConfigFile()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	mt, err := img.MediaType()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// The layers keep their media types: the manifest keeps its own too.
 	base := mutate.MediaType(empty.Image, mt)
@@ -876,20 +955,147 @@ func sourceImage(ctx context.Context, rc ReleaseConfig, from, tag string, binary
 		base = mutate.ConfigMediaType(base, types.OCIConfigJSON)
 	}
 	if base, err = mutate.AppendLayers(base, layers...); err != nil {
-		return "", err
+		return nil, err
 	}
 	bc, err := base.ConfigFile()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	bc = bc.DeepCopy()
 	bc.Config, bc.OS, bc.Architecture, bc.Variant = cf.Config, cf.OS, cf.Architecture, cf.Variant
-	if base, err = mutate.ConfigFile(base, bc); err != nil {
+	return mutate.ConfigFile(base, bc)
+}
+
+// apprenticeImage pushes an image of the apprentice: the image at from
+// (the image that the apprentice runs now) with the Python files of the
+// build in place of the old ones. The static base has no Python, so the
+// release keeps the base of the running image, its user, and its
+// environment (primitives/apprentice/Dockerfile). A whiteout hides each
+// old file that the build does not have, so that a module that the change
+// removes is not in the image. The layer of an earlier release is
+// replaced (runningBase).
+func apprenticeImage(ctx context.Context, rc ReleaseConfig, from, tag string, archive []byte) (string, error) {
+	img, err := pullRunning(ctx, rc, from)
+	if err != nil {
+		return "", fmt.Errorf("the image that the apprentice runs: %w", err)
+	}
+	base, err := runningBase(img, from, onlyApprentice)
+	if err != nil {
 		return "", err
 	}
-	return pushOn(ctx, rc, base, "magi/"+sourceService, tag, filesOf([]layerFile{{path: sourceBinary, mode: 0o755, body: binary}}), func(c *v1.Config) {
-		c.Entrypoint, c.Cmd = []string{sourceBinary}, nil
+	fresh := map[string]bool{}
+	if err := apprenticeFiles(archive, func(p string, _, _ int64, _ io.Reader) error { fresh[p] = true; return nil }); err != nil {
+		return "", err
+	}
+	old, err := imageFiles(base, "/app/")
+	if err != nil {
+		return "", fmt.Errorf("the files of %s: %w", from, err)
+	}
+	var gone []string
+	for _, f := range old {
+		if inApprentice(f.path) && !fresh[f.path] {
+			gone = append(gone, path.Join(path.Dir(f.path), whiteoutPrefix+path.Base(f.path)))
+		}
+	}
+	files := func(add addFile) error {
+		for _, g := range gone {
+			if err := add(g, 0o644, 0, bytes.NewReader(nil)); err != nil {
+				return err
+			}
+		}
+		return apprenticeFiles(archive, add)
+	}
+	return pushOn(ctx, rc, base, "magi/"+apprenticeService, tag, files, func(*v1.Config) {})
+}
+
+// whiteoutPrefix starts the name of a file of a layer that hides the file
+// of the rest of the name in the lower layers (OCI image layer
+// specification).
+const whiteoutPrefix = ".wh."
+
+// inApprentice reports whether p is a path of apprenticeCopies in the
+// image.
+func inApprentice(p string) bool {
+	return slices.ContainsFunc(apprenticeCopies, func(c struct{ from, to string }) bool {
+		return p == c.to || strings.HasPrefix(p, c.to+"/")
 	})
+}
+
+// apprenticeFiles gives the files of the image of the apprentice from its
+// build (svc-apprentice of ServiceBuildScript) to add: a gzip tar archive
+// with only files below the paths of apprenticeCopies, and with
+// apprenticeMain. With a nil add, it only checks the archive.
+func apprenticeFiles(archive []byte, add addFile) error {
+	zr, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return fmt.Errorf("is not a gzip archive: %v", err)
+	}
+	tr := tar.NewReader(zr)
+	found := false
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("is not a valid tar archive: %v", err)
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		p := "/" + strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/")
+		if h.Typeflag != tar.TypeReg || !inApprentice(p) || path.Clean(p) != p {
+			return fmt.Errorf("has %s, which is not a file of the image", p)
+		}
+		found = found || p == apprenticeMain
+		if add == nil {
+			continue
+		}
+		if err := add(p, 0o644, h.Size, tr); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return fmt.Errorf("has no %s", apprenticeMain)
+	}
+	return nil
+}
+
+// apprenticeSource reports whether the file p of the repository goes into
+// the image of the apprentice (apprenticeCopies).
+func apprenticeSource(p string) bool {
+	return slices.ContainsFunc(apprenticeCopies, func(c struct{ from, to string }) bool {
+		return p == c.from || strings.HasPrefix(p, c.from+"/")
+	})
+}
+
+// onlyApprentice reports whether each entry of the layer l that is not a
+// directory is a path of apprenticeCopies: the layer of an earlier
+// release.
+func onlyApprentice(l v1.Layer) (bool, error) {
+	rc, err := l.Uncompressed()
+	if err != nil {
+		return false, err
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	found := false
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return found, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		if h.Typeflag != tar.TypeReg || !inApprentice("/"+strings.TrimPrefix(strings.TrimPrefix(h.Name, "./"), "/")) {
+			return false, nil
+		}
+		found = true
+	}
 }
 
 // onlyFile reports whether the file p is the only entry of the layer l
@@ -1341,13 +1547,11 @@ func patchPaths(vars map[string]string) []string {
 
 // inferenceInputs are the parts of the repository that go into the
 // inference host program (primitives/inference, cmd/magi-inference): its
-// module, the modules of lib/ that it uses, and the generated client of a
-// different primitive that its command uses. A test keeps the list equal
-// to the replace lines of primitives/inference/go.mod.
+// module and the modules of lib/ that it uses. A test keeps the list
+// equal to the replace lines of primitives/inference/go.mod.
 var inferenceInputs = []string{
 	"primitives/inference/", "contracts/inference.csil",
 	"lib/authn/", "lib/revconn/", "lib/rpc/", "lib/selfupdate/",
-	"primitives/identity/api/", "contracts/identity.csil",
 }
 
 // InferenceChanged reports whether the change of a run (patch.files)
@@ -1372,6 +1576,10 @@ func undeployedServices(patchFiles []string) []string {
 	for _, p := range patchFiles {
 		parts := strings.Split(p, "/")
 		switch {
+		// The Python files of the image of the apprentice touch it. Its
+		// tests and its other files do not go into the image.
+		case apprenticeSource(p):
+			set[apprenticeService] = true
 		// primitives/<name>/... touches <name>, except apprentice and inference.
 		case len(parts) >= 3 && parts[0] == "primitives" && parts[1] != "apprentice" && parts[1] != "inference":
 			set[parts[1]] = true
@@ -1390,7 +1598,7 @@ func undeployedServices(patchFiles []string) []string {
 		// lib/ touches all services.
 		case len(parts) >= 2 && parts[0] == "lib":
 			set["all services"] = true
-			// clients/ and magi/ touch nothing.
+			// The other files of clients/ and magi/ touch nothing.
 		}
 	}
 	if len(set) == 0 {

@@ -53,8 +53,9 @@ Magi's own model; the speech host trains it from the code in
 Do the steps in this order. Each step refers to the section with the
 details.
 
-1. **Credentials.** Make the issuer key and the service tokens with the
-   `identity` command (`deploy/README.md`, "Credentials"). Make the LinkKeys
+1. **Credentials.** In linkchain, give the service subjects their roles
+   and scopes, and mint their service credentials (`deploy/README.md`,
+   "Credentials" and "Linkchain credentials"). Make the LinkKeys
    relying-party runtime file (`primitives/identity/README.md`,
    "Configuration"). Create the Secrets of the table in "Credentials".
 2. **Values file.** Copy the values from `deploy/README.md`, "Values
@@ -94,10 +95,10 @@ details.
    8093, 8095, 8094, 8096).
 8. **Local model host** (optional). Make the host with `magi-host-setup`
    (`docs/host-setup.md`) or write the inference configuration by hand
-   (`primitives/inference/README.md`). Run it as a user service. Mint a
-   token with the scope `inference:use` into the Secret
-   `magi-inference-token`, and set `PERSONA_LOCAL_URL` and
-   `PERSONA_LOCAL_MODEL`.
+   (`primitives/inference/README.md`). Run it as a user service. Give the
+   role of `service:magi` in linkchain the scope `inference:use`: Magi
+   calls the host with its own linkchain token. Then set
+   `PERSONA_LOCAL_URL` and `PERSONA_LOCAL_MODEL`.
 9. **Runners** (for code changes). On each runner machine: install the
    toolchains (Go 1.27.0 or later, Rust, Python 3.11 or later, csilgen for
    `tools/gen.sh`, and PostgreSQL for the database tests of

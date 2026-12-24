@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -20,6 +18,8 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/revconn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -71,7 +71,7 @@ func (f *reportHost) seen() (int, []string) {
 func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pool, key, _ := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	pool, key, _ := connectHosts(t, nil, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		h := hosts[name]
 		rs := &rpc.Server{Verifier: ver, Log: log}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(h))
@@ -107,14 +107,17 @@ func hostsEnv(t *testing.T, hosts map[string]*reportHost) (*revconn.Pool, string
 
 // connectHosts connects a host with the handler of serve for each name to
 // a pool, as inference hosts connect out to Magi (lib/revconn). ver checks
-// the token of Magi, which connectHosts gives. later connects one more
-// host and does not wait for it, as a host after a restart of Magi.
-func connectHosts(t *testing.T, names []string, serve func(name string, ver *authn.Verifier) http.Handler) (pool *revconn.Pool, key string, later func(name string)) {
+// the token of Magi, which connectHosts gives: a token of iss (nil: a new
+// issuer) for service:magi with the scopes inference:use and
+// models:measure, as the own token of Magi has them. later connects one
+// more host and does not wait for it, as a host after a restart of Magi.
+func connectHosts(t *testing.T, iss *authntest.Issuer, names []string, serve func(name string, ver *authn.Verifier) http.Handler) (pool *revconn.Pool, key string, later func(name string)) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "hosts", KeyID: "h1", Key: priv}
-	ver := &authn.Verifier{Issuer: "hosts", Keys: map[string]ed25519.PublicKey{"h1": pub}}
-	key, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"inference:use"}}, time.Hour)
+	if iss == nil {
+		iss = authntest.New(t)
+	}
+	ver := iss.Verifier(t)
+	key, err := iss.Issue(authn.Principal{Subject: "service:magi", Scopes: []string{"inference:use", "models:measure"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +186,7 @@ func TestAdminInferenceHosts(t *testing.T) {
 	gamma := &reportHost{silent: make(chan struct{})}
 	pool, key := hostsEnv(t, map[string]*reportHost{"alpha": alpha, "beta": beta, "gamma": gamma})
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
-	sys.InferenceHosts = &InferenceHosts{Pool: pool, Key: key}
+	sys.InferenceHosts = &InferenceHosts{Pool: pool, Token: tokens.Static(key)}
 
 	admin := as("user:admin@example.local")
 	start := time.Now()
@@ -313,7 +316,7 @@ func TestAdminInferenceHostOfAnEarlierProgram(t *testing.T) {
 	})}
 	pool, key := hostsEnv(t, map[string]*reportHost{"old": old})
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
-	sys.InferenceHosts = &InferenceHosts{Pool: pool, Key: key}
+	sys.InferenceHosts = &InferenceHosts{Pool: pool, Token: tokens.Static(key)}
 	r, err := mc.AdminInferenceHosts(as("user:admin@example.local"), magiapi.AdminInferenceHostsRequest{})
 	if err != nil || len(r.Hosts) != 1 {
 		t.Fatalf("report %+v, %v", r, err)
@@ -342,7 +345,7 @@ func TestAdminInferenceHostsDenied(t *testing.T) {
 	alpha := &reportHost{status: inferenceapi.Status{State: "ready", Model: "qwen"}}
 	pool, key := hostsEnv(t, map[string]*reportHost{"alpha": alpha})
 	sys, mc, as := adminEnv(t, Config{Admins: []string{"user:admin@example.local"}}, nil)
-	sys.InferenceHosts = &InferenceHosts{Pool: pool, Key: key}
+	sys.InferenceHosts = &InferenceHosts{Pool: pool, Token: tokens.Static(key)}
 	_, err := mc.AdminInferenceHosts(as("user:a@example.local"), magiapi.AdminInferenceHostsRequest{})
 	if rpc.CodeOf(err) != 403 || !strings.Contains(err.Error(), "operator call needs scope") {
 		t.Fatalf("a non-admin got %v, want 403", err)
@@ -355,5 +358,60 @@ func TestAdminInferenceHostsDenied(t *testing.T) {
 	r, err := mc.AdminInferenceHosts(as("user:a@example.local", ScopeOperate), magiapi.AdminInferenceHostsRequest{})
 	if err != nil || len(r.Hosts) != 1 || r.Hosts[0].Status == nil {
 		t.Fatalf("an operator got %+v, %v", r, err)
+	}
+}
+
+// swapToken is a Source whose token a test changes, as linkchain renews
+// the token of Magi.
+type swapToken struct {
+	mu  sync.Mutex
+	tok string
+}
+
+func (s *swapToken) Token(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tok, nil
+}
+
+func (s *swapToken) set(tok string) {
+	s.mu.Lock()
+	s.tok = tok
+	s.mu.Unlock()
+}
+
+// Magi sends its own linkchain token to the hosts, and asks its Source at
+// each call: a token that linkchain renewed goes to the hosts without a
+// restart. A host refuses a magi1 token, and the call does not reach the
+// operation.
+func TestInferenceHostsGetTheOwnTokenOfMagi(t *testing.T) {
+	iss := authntest.New(t)
+	alpha := &reportHost{status: inferenceapi.Status{State: "ready", Model: "qwen"}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool, first, _ := connectHosts(t, iss, []string{"alpha"}, func(name string, ver *authn.Verifier) http.Handler {
+		rs := &rpc.Server{Verifier: ver, Log: log}
+		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(alpha))
+		return rpc.Mux(rs, nil)
+	})
+	src := &swapToken{tok: first}
+	ih := &InferenceHosts{Pool: pool, Token: src}
+	ctx := context.Background()
+	if _, err := ih.refresh(ctx, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	second := iss.Token(t, "service:magi", "inference:use")
+	src.set(second)
+	if _, err := ih.refresh(ctx, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if n, toks := alpha.seen(); n != 2 || toks[0] != first || toks[1] != second {
+		t.Fatalf("the host saw %d calls with %v, want the first token and then the renewed one", n, toks)
+	}
+	src.set(authntest.Magi1("service:magi", "inference:use"))
+	if _, err := ih.refresh(ctx, "alpha"); err == nil {
+		t.Fatal("a host accepted a magi1 token")
+	}
+	if n, _ := alpha.seen(); n != 2 {
+		t.Fatalf("the call with a magi1 token reached the host: %d calls", n)
 	}
 }

@@ -117,7 +117,7 @@ if [[ -d primitives/apprentice/tests ]]; then
   (cd primitives/apprentice && python3 -m unittest discover -s tests -q) || fail "primitives/apprentice"
 fi
 
-# The token verifier of the Rust services (magi1 and linkchain tokens).
+# The token verifier of the Rust services (linkchain tokens).
 # The release controller and the egress proxy use it by path.
 if [[ -f lib/authn-rs/Cargo.toml ]]; then
   step "rust: lib/authn-rs"

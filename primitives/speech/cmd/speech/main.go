@@ -26,7 +26,6 @@ func env(name, def string) string {
 
 func main() {
 	listen := flag.String("listen", env("MAGI_LISTEN", ":8080"), "listen address")
-	keys := flag.String("auth-keys", env("MAGI_AUTH_KEYS", ""), "comma-separated issuer key files")
 	stt := flag.String("stt-url", env("MAGI_SPEECH_STT_URL", ""), "speech-to-text engine URL")
 	tts := flag.String("tts-url", env("MAGI_SPEECH_TTS_URL", ""), "text-to-speech engine URL")
 	turn := flag.String("turn-url", env("MAGI_SPEECH_TURN_URL", ""), "speech detection and turn classifier engine URL (optional)")
@@ -36,19 +35,19 @@ func main() {
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(*listen, *keys, *stt, *tts, *turn, *speaker, *tokenFile, *dbURL, log); err != nil {
+	if err := run(*listen, *stt, *tts, *turn, *speaker, *tokenFile, *dbURL, log); err != nil {
 		log.Error("speech", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen, keys, stt, tts, turn, speaker, tokenFile, dbURL string, log *slog.Logger) error {
+func run(listen, stt, tts, turn, speaker, tokenFile, dbURL string, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if keys == "" || stt == "" || tts == "" || tokenFile == "" {
-		return errors.New("MAGI_AUTH_KEYS, MAGI_SPEECH_STT_URL, MAGI_SPEECH_TTS_URL, and MAGI_SPEECH_ENGINE_TOKEN_FILE are required")
+	if stt == "" || tts == "" || tokenFile == "" {
+		return errors.New("MAGI_SPEECH_STT_URL, MAGI_SPEECH_TTS_URL, and MAGI_SPEECH_ENGINE_TOKEN_FILE are required")
 	}
-	v, err := authn.LoadVerifier(strings.Split(keys, ",")...)
+	v, err := authn.LoadVerifier()
 	if err != nil {
 		return err
 	}

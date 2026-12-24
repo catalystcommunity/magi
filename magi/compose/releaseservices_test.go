@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"debug/elf"
 	"encoding/json"
 	"io"
@@ -33,6 +31,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -114,9 +113,8 @@ func TestReleaseRollsOutTheServicesOfTheChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	rel := &servicesRelease{targets: []string{"magi", "conversation", "workflow"}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
@@ -232,9 +230,8 @@ func TestReleaseOfALibChangeReadsOneBuildAtATime(t *testing.T) {
 	}
 	pushTree(t, host+"/magi/source:1", map[string]string{sourceBinary: "old source"})
 
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	rel := &servicesRelease{targets: append([]string{"magi", controllerService}, autoServices...),
 		running: map[string]string{sourceService: "pull.example.local/magi/source:1"}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
@@ -364,9 +361,8 @@ func TestAuthnRsChangeNeedsTheRustServices(t *testing.T) {
 // A release that is kept because a newer one runs names the services of
 // the change: the next release of Magi does not build them.
 func TestKeptReleaseNamesTheServices(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	rel := &servicesRelease{targets: []string{"magi", "conversation"}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
@@ -416,7 +412,13 @@ func TestServiceBuildScript(t *testing.T) {
 	for _, n := range []string{"source", "execution"} {
 		os.WriteFile(filepath.Join(repo, "primitives", n, "Dockerfile"), []byte("FROM scratch\n"), 0o644)
 	}
-	os.MkdirAll(filepath.Join(repo, "primitives", "apprentice"), 0o755)
+	for _, f := range []string{"primitives/apprentice/magi_apprentice/__main__.py", "primitives/apprentice/magi_apprentice/sub/loop.py",
+		"primitives/apprentice/magi_apprentice/__pycache__/loop.cpython-313.pyc", "primitives/apprentice/tests/test_loop.py",
+		"clients/python/magi_workflow/__init__.py", "clients/python/magi_execution/__init__.py", "clients/python/magi_artifacts/__init__.py",
+		"clients/python/magi_linkchain/__init__.py", "clients/python/magi_rpc.py", "clients/python/magi_conversation/__init__.py"} {
+		os.MkdirAll(filepath.Join(repo, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(repo, f), []byte("# "+f+"\n"), 0o644)
+	}
 	run := func(names ...string) string {
 		c := exec.Command("sh", "-c", ServiceBuildScript(out, names))
 		c.Dir = repo
@@ -476,9 +478,70 @@ func TestServiceBuildScript(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(out, "out", "img-execution")); !os.IsNotExist(err) {
 		t.Fatalf("the files of the archive stay: %v", err)
 	}
+	// "all services" (a change of lib/) does not name the apprentice: it
+	// uses nothing of lib/.
+	os.Remove(filepath.Join(out, "out", "svc-apprentice"))
 	if got := run("all services"); got != "BUILT conversation\nBUILT execution\nBUILT source\nBUILT workflow" {
 		t.Fatalf("all services: %q", got)
 	}
+	if _, err := os.Stat(filepath.Join(out, "out", "svc-apprentice")); !os.IsNotExist(err) {
+		t.Fatalf("all services built the apprentice: %v", err)
+	}
+
+	// The build of the apprentice has its Python files at their paths in
+	// the image, with no __pycache__, no tests, and no other client.
+	if got := run("apprentice", "conversation"); got != "BUILT apprentice\nBUILT conversation" {
+		t.Fatalf("the apprentice: %q", got)
+	}
+	archive, err = os.ReadFile(filepath.Join(out, "out", "svc-apprentice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	if err := apprenticeFiles(archive, func(p string, mode, size int64, body io.Reader) error {
+		b, err := io.ReadAll(body)
+		got[p] = string(b)
+		return err
+	}); err != nil {
+		t.Fatalf("the build of the apprentice: %v", err)
+	}
+	want := map[string]string{
+		apprenticeMain:                            "# primitives/apprentice/magi_apprentice/__main__.py\n",
+		"/app/magi_apprentice/sub/loop.py":        "# primitives/apprentice/magi_apprentice/sub/loop.py\n",
+		"/app/clients/magi_workflow/__init__.py":  "# clients/python/magi_workflow/__init__.py\n",
+		"/app/clients/magi_execution/__init__.py": "# clients/python/magi_execution/__init__.py\n",
+		"/app/clients/magi_artifacts/__init__.py": "# clients/python/magi_artifacts/__init__.py\n",
+		"/app/clients/magi_linkchain/__init__.py": "# clients/python/magi_linkchain/__init__.py\n",
+		"/app/clients/magi_rpc.py":                "# clients/python/magi_rpc.py\n",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("the files of the apprentice: %v", slices.Sorted(maps.Keys(got)))
+	}
+	if _, err := os.Stat(filepath.Join(out, "out", "img-apprentice")); !os.IsNotExist(err) {
+		t.Fatalf("the files of the archive stay: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "primitives/apprentice/magi_apprentice/__pycache__")); err != nil {
+		t.Fatalf("the build changed the tree: %v", err)
+	}
+}
+
+// apprenticeArchive is a build of the apprentice (svc-apprentice of
+// ServiceBuildScript, tar -C DIR -czf ARCHIVE app) with the files of tree.
+func apprenticeArchive(t *testing.T, tree map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "app/", Mode: 0o755})
+	for _, p := range slices.Sorted(maps.Keys(tree)) {
+		tw.WriteHeader(&tar.Header{Name: strings.TrimPrefix(p, "/"), Mode: 0o644, Size: int64(len(tree[p]))})
+		tw.Write([]byte(tree[p]))
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zw.Close()
+	return buf.Bytes()
 }
 
 // releaseWorld is a registry with a static base image, and a release
@@ -513,9 +576,8 @@ func newReleaseWorld(t *testing.T, rel *servicesRelease) *releaseWorld {
 	if err := remote.Write(base, baseImg); err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	conv := &noticeConv{}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}))
 	srv.Register("ReleaseService", releaseapi.ReleaseServiceOps(rel))
@@ -1126,9 +1188,8 @@ func TestReleaseOfANewPrimitiveTakesTheTargetsOfTheRender(t *testing.T) {
 	if err := remote.Write(baseRef, base); err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	// The live targets: no notary.
 	rel := &servicesRelease{targets: []string{"magi", "conversation", "release"},
@@ -1232,12 +1293,14 @@ func TestRenderTargets(t *testing.T) {
 // renderValues is a values file of deploy/render.py.
 const renderValues = "NAMESPACE=magi\nENV_NAMESPACE=magi-envs\nPUBLIC_HOST=magi.example.local\nMODEL_BASE_URL=http://model.example.local/v1\nMODEL_NAME=m\n" +
 	"SPEECH_STT_URL=http://speech.example.local:1\nSPEECH_TTS_URL=http://speech.example.local:2\nLINKCHAIN_URL=https://linkchain.example.local\n" +
+	"LINKCHAIN_ISSUER=https://linkchain.example.local\nLINKCHAIN_JWKS=https://linkchain.example.local/jwks/magi.json\n" +
 	"GATEWAY_NAME=gw\nGATEWAY_NAMESPACE=gw\nGATEWAY_SECTION=http\nENV_IMAGE=registry.example.local/dev-env:1\nGRANTS=true\n"
 
 // The release targets of deploy/render.py are Magi, the release
-// controller, and autoServices: the list of the release step and the list
-// of the render are equal. Each Go service has its health check at
-// /healthz on port 8080.
+// controller, the apprentice, and autoServices: the list of the release
+// step and the list of the render are equal. Each Go service has its
+// health check at /healthz on port 8080. The apprentice has no HTTP port,
+// so its target has no health check.
 func TestRenderTargetsAreTheAutoServices(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3")
@@ -1275,14 +1338,25 @@ func TestRenderTargetsAreTheAutoServices(t *testing.T) {
 		t.Fatal("the render has no release targets")
 	}
 	var services []string
+	apprentice := false
 	for _, tg := range ts.Targets {
 		if tg.Name == "magi" || tg.Name == controllerService {
+			continue
+		}
+		if tg.Name == apprenticeService {
+			apprentice = true
+			if tg.HealthPath != "" || tg.HealthPort != 0 {
+				t.Errorf("the health check of the apprentice: %s on %d", tg.HealthPath, tg.HealthPort)
+			}
 			continue
 		}
 		services = append(services, tg.Name)
 		if tg.HealthPath != "/healthz" || tg.HealthPort != 8080 {
 			t.Errorf("the health check of %s: %s on %d", tg.Name, tg.HealthPath, tg.HealthPort)
 		}
+	}
+	if !apprentice {
+		t.Error("the render has no release target for the apprentice")
 	}
 	slices.Sort(services)
 	if !slices.Equal(services, autoServices) {
@@ -1337,5 +1411,204 @@ func TestRenderScript(t *testing.T) {
 	os.Remove(filepath.Join(work, "out/render.json"))
 	if out := run(); strings.Contains(out, "RENDERED") {
 		t.Fatalf("an older render.py: %q", out)
+	}
+}
+
+// A change of the Python files of the apprentice rolls it out before
+// Magi. The image is the image that the apprentice runs now (Python, the
+// user 10001, its environment, and its entrypoint), with the files of the
+// build in place of the old ones: a module that the change removes is not
+// in the image, and a second release replaces the layer of the first one.
+// A build with no entrypoint module, a build with a file outside the
+// paths of the image, and an apprentice that runs no image that the
+// release can read stop the release before any push.
+func TestReleaseRollsOutTheApprentice(t *testing.T) {
+	rel := &servicesRelease{targets: []string{"magi", "apprentice"}}
+	w := newReleaseWorld(t, rel)
+	ctx := w.sys.AsService(context.Background())
+
+	// The image that the apprentice runs, as primitives/apprentice/Dockerfile
+	// makes it: Python, the COPY of the files, then the RUN of useradd.
+	python, _ := random.Image(64, 1)
+	oldFiles := map[string]string{
+		apprenticeMain:                           "old main",
+		"/app/magi_apprentice/loop.py":           "old loop",
+		"/app/magi_apprentice/removed.py":        "a module that the change removes",
+		"/app/clients/magi_workflow/__init__.py": "old workflow client",
+		"/app/clients/magi_rpc.py":               "old rpc",
+	}
+	running, err := mutate.AppendLayers(python, tarLayer(t, map[string]string{"/usr/local/bin/python3": "python"}),
+		tarLayer(t, oldFiles), tarLayer(t, map[string]string{"/etc/passwd": "magi:x:10001:10001::/home/magi:/usr/sbin/nologin"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf, _ := running.ConfigFile()
+	cf = cf.DeepCopy()
+	cf.Config.User, cf.Config.Entrypoint, cf.Config.Cmd = "10001", []string{"python", "-m", "magi_apprentice"}, []string{"worker"}
+	cf.Config.Env = []string{"PATH=/usr/local/bin", "PYTHONPATH=/app:/app/clients", "PYTHONDONTWRITEBYTECODE=1"}
+	if running, err = mutate.ConfigFile(running, cf); err != nil {
+		t.Fatal(err)
+	}
+	runningTag, _ := name.NewTag(w.host+"/magi/apprentice:20261220", name.Insecure)
+	if err := remote.Write(runningTag, running); err != nil {
+		t.Fatal(err)
+	}
+	runningLayers, _ := running.Layers()
+	pushed := func() bool {
+		r, _ := name.NewRepository(w.host+"/magi/apprentice", name.Insecure)
+		tags, _ := remote.List(r)
+		return slices.ContainsFunc(tags, func(tag string) bool { return tag != runningTag.TagStr() })
+	}
+
+	patch := `[{"path":"primitives/apprentice/magi_apprentice/loop.py"},{"path":"primitives/apprentice/magi_apprentice/removed.py"},{"path":"magi/compose/x.go"}]`
+	newFiles := map[string]string{
+		apprenticeMain:                           "new main",
+		"/app/magi_apprentice/loop.py":           "new loop",
+		"/app/magi_apprentice/added.py":          "a new module",
+		"/app/clients/magi_workflow/__init__.py": "new workflow client",
+		"/app/clients/magi_rpc.py":               "new rpc",
+	}
+	rel.running = map[string]string{"apprentice": "pull.example.local/magi/apprentice:20261220"}
+	noMain := maps.Clone(newFiles)
+	delete(noMain, apprenticeMain)
+	outside := maps.Clone(newFiles)
+	outside["/app/tests/test_loop.py"] = "a test"
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"no main", noMain, "the build of the apprentice has no " + apprenticeMain + "."},
+		{"a file outside", outside, "the build of the apprentice has /app/tests/test_loop.py, which is not a file of the image."},
+	} {
+		res, err := w.sys.release(ctx, w.assignment("run_ap", patch, map[string][]byte{"apprentice": apprenticeArchive(t, c.files)}), func(string) {})
+		if err != nil || res.Outcome != "build-failed" || rel.created != nil || !strings.Contains(res.Outputs["release.output"], c.want) {
+			t.Fatalf("%s: %+v, %v, %+v", c.name, res, err, rel.created)
+		}
+	}
+	rel.running = nil
+	res, err := w.sys.release(ctx, w.assignment("run_ap", patch, map[string][]byte{"apprentice": apprenticeArchive(t, newFiles)}), func(string) {})
+	if err != nil || res.Outcome != "build-failed" || rel.created != nil ||
+		!strings.Contains(res.Outputs["release.output"], "the image of the apprentice must have the base of the image that the apprentice runs now (Python), but the release controller does not tell the image that apprentice runs now.") {
+		t.Fatalf("no running image: %+v, %v, %+v", res, err, rel.created)
+	}
+	if pushed() {
+		t.Fatal("a release that did not start pushed an image")
+	}
+
+	rel.running = map[string]string{"apprentice": "pull.example.local/magi/apprentice:20261220"}
+	res, err = w.sys.release(ctx, w.assignment("run_ap", patch, map[string][]byte{"apprentice": apprenticeArchive(t, newFiles)}), func(string) {})
+	if err != nil || res.Outcome != "done" || res.Outputs["release.undeployed"] != "" {
+		t.Fatalf("release: %+v, %v", res, err)
+	}
+	for _, n := range w.conv.sent() {
+		if w.conv.fromFeed(n) {
+			t.Fatalf("a health event: %+v", n)
+		}
+	}
+	got := rel.created
+	if got == nil || len(got.Images) != 2 || got.Images[0].Target != "apprentice" || got.Images[1].Target != "magi" {
+		t.Fatalf("the release: %+v", got)
+	}
+	image := func(ref string) v1.Image {
+		t.Helper()
+		rest, ok := strings.CutPrefix(ref, "pull.example.local/")
+		if !ok || !strings.Contains(rest, "magi/apprentice:run-ap") || !strings.Contains(rest, "@sha256:") {
+			t.Fatalf("the image of the apprentice: %s", ref)
+		}
+		r, err := name.ParseReference(w.host+"/"+rest, name.Insecure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := remote.Image(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	// check checks an image of a release: the layers of the running image,
+	// then one layer, the files of the build in /app, and the
+	// configuration of the running image.
+	check := func(img v1.Image, files map[string]string) {
+		t.Helper()
+		ls, _ := img.Layers()
+		if len(ls) != len(runningLayers)+1 {
+			t.Fatalf("%d layers, the running image has %d", len(ls), len(runningLayers))
+		}
+		for i := range runningLayers {
+			a, _ := ls[i].Digest()
+			b, _ := runningLayers[i].Digest()
+			if a != b {
+				t.Fatalf("layer %d is %s, the running image has %s", i, a, b)
+			}
+		}
+		tree := treeOf(t, img)
+		if tree["/usr/local/bin/python3"] != "python" || tree["/etc/passwd"] == "" {
+			t.Fatalf("the image lost the files of its base: %v", slices.Sorted(maps.Keys(tree)))
+		}
+		maps.DeleteFunc(tree, func(p, _ string) bool { return !strings.HasPrefix(p, "/app/") })
+		if !maps.Equal(tree, files) {
+			t.Fatalf("the files of the apprentice: %v", tree)
+		}
+		c, _ := img.ConfigFile()
+		if c.Config.User != "10001" || !slices.Equal(c.Config.Entrypoint, cf.Config.Entrypoint) || !slices.Equal(c.Config.Cmd, []string{"worker"}) ||
+			!slices.Equal(c.Config.Env, cf.Config.Env) || c.Architecture != cf.Architecture || c.OS != cf.OS {
+			t.Fatalf("the configuration: %+v", c.Config)
+		}
+	}
+	check(image(got.Images[0].Image), newFiles)
+
+	// The next release starts from the image of this release. A change
+	// of a client only gives the same paths: the old layer goes, so the
+	// image keeps its number of layers, and removed.py stays hidden.
+	newer := maps.Clone(newFiles)
+	newer["/app/clients/magi_workflow/__init__.py"] = "newer workflow client"
+	delete(newer, "/app/magi_apprentice/added.py")
+	rel.running["apprentice"] = got.Images[0].Image
+	rel.releases, rel.created = nil, nil
+	res, err = w.sys.release(ctx, w.assignment("run_ap2", `[{"path":"clients/python/magi_workflow/__init__.py"}]`,
+		map[string][]byte{"apprentice": apprenticeArchive(t, newer)}), func(string) {})
+	if err != nil || res.Outcome != "done" {
+		t.Fatalf("the second release: %+v, %v", res, err)
+	}
+	if got = rel.created; got == nil || len(got.Images) != 2 || got.Images[0].Target != "apprentice" {
+		t.Fatalf("the second release: %+v", got)
+	}
+	check(image(got.Images[0].Image), newer)
+}
+
+// The image of the apprentice that the release makes follows
+// primitives/apprentice/Dockerfile, which tools/build-images.sh builds for
+// the first install: apprenticeCopies are its COPY lines, the entrypoint
+// runs apprenticeMain, and the files are below /app, which the release
+// keeps the user and the environment for. The last step is not a COPY, so
+// the release does not take the layer of the Dockerfile for its own.
+func TestApprenticeImageFollowsTheDockerfile(t *testing.T) {
+	st := lastStage(t, "apprentice")
+	var copies []struct{ from, to string }
+	for _, l := range strings.Split(st.text, "\n") {
+		if f := strings.Fields(l); len(f) == 3 && f[0] == "COPY" {
+			copies = append(copies, struct{ from, to string }{f[1], f[2]})
+		}
+	}
+	if len(copies) == 0 || !slices.Equal(copies, apprenticeCopies) {
+		t.Errorf("the COPY lines %v, apprenticeCopies %v", copies, apprenticeCopies)
+	}
+	if st.entry != `["python", "-m", "magi_apprentice"]` || apprenticeMain != "/app/magi_apprentice/__main__.py" {
+		t.Errorf("ENTRYPOINT %s, apprenticeMain %s", st.entry, apprenticeMain)
+	}
+	if !slices.Contains(st.env, "PYTHONPATH=/app:/app/clients") || st.user == "" {
+		t.Errorf("ENV %v USER %q", st.env, st.user)
+	}
+	if f := strings.Fields(st.topStep); len(f) == 0 || f[0] != "RUN" {
+		t.Errorf("the last step is %q, want a RUN", st.topStep)
+	}
+	for _, c := range apprenticeCopies {
+		if _, err := os.Stat(filepath.Join("..", "..", c.from)); err != nil {
+			t.Errorf("COPY %s: %v", c.from, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "primitives/apprentice", strings.TrimPrefix(apprenticeMain, "/app/"))); err != nil {
+		t.Errorf("apprenticeMain: %v", err)
 	}
 }

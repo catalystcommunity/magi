@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 
 	"github.com/catalystcommunity/magi/magi/model"
@@ -157,9 +156,8 @@ var testToken string
 // conversationClient serves fake behind the rpc server, and sets testCtx to
 // a context with a service token.
 func conversationClient(t *testing.T, fake conversationapi.ConversationService) *conversationapi.ConversationClient {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ConversationService", conversationapi.ConversationServiceOps(fake))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)

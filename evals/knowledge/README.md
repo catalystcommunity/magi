@@ -25,8 +25,11 @@ A reply passes when it has all the words of `all` and none of `none`. An
 
 ## Run
 
+Write a linkchain access token of the audience `magi` for the test
+subject (for example `user:kg-eval-1@example.local`) to the file `token`.
+Linkchain issues the token. A magi1 token does not work.
+
 ```sh
-identity mint --key issuer.json --subject user:kg-eval-1@example.local --ttl 24h --out token
 python3 -I evals/knowledge/run.py evals/knowledge/round0.json --magi ./magi \
   --server https://magi.example.local --token-file token --label try-1
 ```

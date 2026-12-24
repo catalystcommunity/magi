@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -74,9 +73,8 @@ func (w *approvalWorkflow) completed() int {
 // artifacts. ListRunners tells which runner can publish, and the choice of
 // the publisher skips a runner that cannot.
 func TestReleaseNeedsPublishScope(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	serve := func(name string, ops map[string]func(context.Context, []byte) ([]byte, error)) string {
 		srv := &rpc.Server{Verifier: ver, Log: log}
@@ -194,9 +192,8 @@ func TestReleaseNeedsPublishScope(t *testing.T) {
 // The release step checks the build again: a build.binary that is not a
 // release artifact of an approved runner is not released.
 func TestReleaseRefusesAnUnapprovedBuild(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	rel := &servicesRelease{targets: []string{"magi", "conversation"}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))
@@ -243,9 +240,8 @@ func TestReleaseRefusesAnUnapprovedBuild(t *testing.T) {
 // released commit with it. A runner with no magi:publish, and the other
 // steps, do not get it. With no file, the claim goes on with no values.
 func TestRenderValuesGoOnlyToAReleaseBuild(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ws := &rpc.Server{Verifier: ver, Log: log}
 	ws.Register("WorkflowService", workflowapi.WorkflowServiceOps(&approvalWorkflow{}))

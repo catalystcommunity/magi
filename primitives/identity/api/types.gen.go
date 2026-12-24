@@ -17,25 +17,6 @@ type WhoAmIResponse struct {
 	ExpiresMs uint64   `json:"expires_ms" yaml:"expires_ms"`
 }
 
-// IssueServiceTokenRequest represents a structured data type
-type IssueServiceTokenRequest struct {
-	Subject    string   `json:"subject" yaml:"subject"`
-	Scopes     []string `json:"scopes" yaml:"scopes"`
-	TtlSeconds uint64   `json:"ttl_seconds" yaml:"ttl_seconds"`
-}
-
-// RefreshRequest represents a structured data type
-type RefreshRequest struct {
-	TtlSeconds *uint64 `json:"ttl_seconds,omitempty" yaml:"ttl_seconds,omitempty"`
-}
-
-// TokenResponse represents a structured data type
-type TokenResponse struct {
-	Token     string `json:"token" yaml:"token"`
-	Subject   string `json:"subject" yaml:"subject"`
-	ExpiresMs uint64 `json:"expires_ms" yaml:"expires_ms"`
-}
-
 // AppRef represents a structured data type
 type AppRef struct {
 	Domain string `json:"domain" yaml:"domain"`

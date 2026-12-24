@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 
 	rpctransport "github.com/catalystcommunity/csilgen/transports/go"
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
@@ -216,10 +215,9 @@ func starRunner(t *testing.T) (*Runner, *fakeStar, *fakeMagi, vcsRepo) {
 	if err := os.WriteFile(tok, []byte("vsk_test_token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ms := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(ms.Close)

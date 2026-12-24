@@ -3,8 +3,6 @@ package tokens_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -159,91 +157,21 @@ func TestServiceCredentialDoesNotRenew(t *testing.T) {
 	}
 }
 
-// claims decodes the claims part of a token.
-func claims(t *testing.T, tok string) map[string]any {
-	t.Helper()
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		t.Fatalf("token %q has %d parts, want 3", tok, len(parts))
-	}
-	b, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var c map[string]any
-	if err := json.Unmarshal(b, &c); err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
-
-// A machine moves to linkchain with a copy of its magi1 token file as the
-// credential file. The first Token renews the magi1 token at linkchain (the
-// legacy renewal), writes the new credential to the file, and gives a token
-// of the audience magi, although 2/3 of the magi1 life has not passed. The
-// token file stays as it was, for a rollback.
-func TestMagi1TokenConverts(t *testing.T) {
-	t0 := time.Unix(1_800_000_000, 0)
-	c := &clock{t: t0}
+// A magi1 token in the credential file stops the start: tokensource would
+// send it to linkchain (its legacy renewal), and Magi has no magi1 tokens.
+// Nothing goes to linkchain.
+func TestMagi1CredentialRefused(t *testing.T) {
 	lc := tokenstest.Start(t, "runner:r1", true)
-	lc.Now = c.Now
-	magi1 := lc.Magi1(t0.Add(-time.Hour), t0.Add(30*day-time.Hour))
-	dir := t.TempDir()
-	tokenFile, credFile := filepath.Join(dir, "token"), filepath.Join(dir, "credential")
-	for _, p := range []string{tokenFile, credFile} {
-		if err := os.WriteFile(p, []byte(magi1+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	src, err := tokens.Load(tokens.Config{LinkchainURL: lc.URL, CredentialFile: credFile, TokenFile: tokenFile,
-		Options: []tokensource.Option{tokensource.WithClock(c.Now)}})
-	if err != nil {
+	path := filepath.Join(t.TempDir(), "credential")
+	if err := os.WriteFile(path, []byte("magi1.eyJzdWIiOiJydW5uZXI6cjEifQ.c2ln\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l, ok := src.(*tokens.Linkchain)
-	if !ok {
-		t.Fatalf("Load gave %T, want the linkchain form", src)
+	_, err := tokens.Load(tokens.Config{LinkchainURL: lc.URL, CredentialFile: path})
+	if !errors.Is(err, tokens.ErrMagi1) || !strings.Contains(err.Error(), path) {
+		t.Fatalf("Load: %v, want ErrMagi1 with the path", err)
 	}
-	ctx := context.Background()
-	tok, err := src.Token(ctx)
-	if err != nil {
-		t.Fatalf("Token with a magi1 token in the credential file: %v", err)
-	}
-	if n, m := lc.LegacyRenewals(), lc.Renewals(); n != 1 || m != 0 {
-		t.Fatalf("%d legacy renewals and %d renewals, want 1 and 0", n, m)
-	}
-	if got := lc.Issued(); len(got) != 1 || got[0] != tok {
-		t.Fatalf("Token gave %q, linkchain issued %q", tok, got)
-	}
-	if cl := claims(t, tok); cl["aud"] != tokens.Audience || cl["sub"] != "runner:r1" {
-		t.Fatalf("token claims %v, want the audience magi and the subject runner:r1", cl)
-	}
-	cred := read(t, credFile)
-	if strings.HasPrefix(cred, "magi1.") {
-		t.Fatalf("the credential file has %q, want the new linkchain credential", cred)
-	}
-	cl := claims(t, cred)
-	if cl["aud"] != tokensource.Audience || cl["sub"] != "runner:r1" ||
-		cl["iat"] != float64(t0.Unix()) || cl["exp"] != float64(t0.Add(30*day).Unix()) {
-		t.Fatalf("credential claims %v, want a linkchain credential of runner:r1 from now for 30 days", cl)
-	}
-	if st, err := os.Stat(credFile); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("credential file mode: %v, %v; want 600", st.Mode().Perm(), err)
-	}
-	if got := read(t, tokenFile); got != magi1 {
-		t.Fatalf("the token file has %q, want the magi1 token", got)
-	}
-	// Then the normal rules apply: the new credential is not due, and the
-	// token of the audience magi is kept.
-	c.Set(t0.Add(time.Minute))
-	if got, err := l.Credential(ctx); err != nil || got != cred {
-		t.Fatalf("Credential after the legacy renewal: %v", err)
-	}
-	if got, err := src.Token(ctx); err != nil || got != tok {
-		t.Fatalf("Token after the legacy renewal: %q, %v; want the kept token", got, err)
-	}
-	if n, m := lc.LegacyRenewals(), lc.Renewals(); n != 1 || m != 0 {
-		t.Fatalf("%d legacy renewals and %d renewals, want still 1 and 0", n, m)
+	if n := len(lc.Issued()) + lc.Renewals(); n != 0 {
+		t.Fatalf("%d calls went to linkchain", n)
 	}
 }
 
@@ -264,11 +192,12 @@ func (s *syncWriter) String() string {
 	return s.w.String()
 }
 
-// The token file form reads the file at each call: a renewed file gives
-// the new token without a new Source.
+// The token file form reads the file at each call: a new token in the
+// file is used without a new Source. A magi1 token in the file is an
+// error. Keep returns at once: a static token does not renew.
 func TestFileReadsEachCall(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(path, []byte("magi1.a.sig\n"), 0o600)
+	os.WriteFile(path, []byte("access-a\n"), 0o600)
 	src, err := tokens.Load(tokens.Config{TokenFile: path})
 	if err != nil {
 		t.Fatal(err)
@@ -277,24 +206,27 @@ func TestFileReadsEachCall(t *testing.T) {
 		t.Fatalf("Load gave %T, want the token file", src)
 	}
 	ctx := context.Background()
-	if tok, err := src.Token(ctx); err != nil || tok != "magi1.a.sig" {
+	if tok, err := src.Token(ctx); err != nil || tok != "access-a" {
 		t.Fatalf("token %q, %v", tok, err)
 	}
-	os.WriteFile(path, []byte("magi1.b.sig\n"), 0o600)
-	if tok, err := src.Token(ctx); err != nil || tok != "magi1.b.sig" {
-		t.Fatalf("after the renewal: %q, %v", tok, err)
+	os.WriteFile(path, []byte("access-b\n"), 0o600)
+	if tok, err := src.Token(ctx); err != nil || tok != "access-b" {
+		t.Fatalf("after a new token: %q, %v", tok, err)
 	}
 	os.WriteFile(path, nil, 0o600)
 	if _, err := src.Token(ctx); err == nil || !strings.Contains(err.Error(), "is empty") {
 		t.Fatalf("empty file: %v", err)
 	}
-	// Without Refresh, Keep has nothing to renew and returns.
+	os.WriteFile(path, []byte("magi1.a.sig\n"), 0o600)
+	if tok, err := src.Token(ctx); !errors.Is(err, tokens.ErrMagi1) || tok != "" {
+		t.Fatalf("magi1 token: %q, %v; want ErrMagi1", tok, err)
+	}
 	done := make(chan struct{})
 	go func() { src.Keep(ctx); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Keep without Refresh did not return")
+		t.Fatal("Keep of a token file did not return")
 	}
 }
 
@@ -304,7 +236,7 @@ func TestLinkchainWinsOverTokenFile(t *testing.T) {
 	now := time.Now()
 	cred := lc.WriteCredential(t, now, now.Add(90*day))
 	file := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(file, []byte("magi1.file.sig\n"), 0o600)
+	os.WriteFile(file, []byte("access-file\n"), 0o600)
 	src, err := tokens.Load(tokens.Config{LinkchainURL: lc.URL, CredentialFile: cred, TokenFile: file})
 	if err != nil {
 		t.Fatal(err)
@@ -313,52 +245,54 @@ func TestLinkchainWinsOverTokenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tok == "magi1.file.sig" || len(lc.Issued()) != 1 || lc.Issued()[0] != tok {
+	if tok == "access-file" || len(lc.Issued()) != 1 || lc.Issued()[0] != tok {
 		t.Fatalf("token %q, want the linkchain token", tok)
 	}
 }
 
-// One of the two linkchain values alone refuses to start, with a message
-// that names both variables.
-func TestFromEnvRefusesHalf(t *testing.T) {
+// Only one of the two linkchain values is ErrHalf, and no value is
+// ErrNone, also with a token file for Load.
+func TestLoadNeedsBothValues(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(file, []byte("magi1.file.sig\n"), 0o600)
+	os.WriteFile(file, []byte("access-file\n"), 0o600)
 	for name, env := range map[string][2]string{
+		"url only":        {"https://linkchain.example.local", ""},
+		"credential only": {"", "/etc/magi/linkchain/credential"},
+	} {
+		if _, err := tokens.Load(tokens.Config{LinkchainURL: env[0], CredentialFile: env[1], TokenFile: file}); !errors.Is(err, tokens.ErrHalf) {
+			t.Errorf("%s: Load: %v, want ErrHalf", name, err)
+		}
+	}
+	if src, err := tokens.Load(tokens.Config{}); !errors.Is(err, tokens.ErrNone) || src != nil {
+		t.Fatalf("no values: %v, %v; want ErrNone", src, err)
+	}
+}
+
+// FromEnv needs the two linkchain variables. One of them alone, or none,
+// stops the start, with a message that names both.
+func TestFromEnvNeedsLinkchain(t *testing.T) {
+	for name, env := range map[string][2]string{
+		"none":            {"", ""},
 		"url only":        {"https://linkchain.example.local", ""},
 		"credential only": {"", "/etc/magi/linkchain/credential"},
 	} {
 		t.Setenv(tokens.EnvLinkchainURL, env[0])
 		t.Setenv(tokens.EnvLinkchainCredentialFile, env[1])
-		_, err := tokens.FromEnv(file, nil)
-		if err == nil || !strings.Contains(err.Error(), "set both MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE, or neither") {
+		_, err := tokens.FromEnv(nil)
+		if err == nil || !strings.Contains(err.Error(), "MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE are required") {
 			t.Errorf("%s: %v", name, err)
 		}
-		if _, err := tokens.Load(tokens.Config{LinkchainURL: env[0], CredentialFile: env[1], TokenFile: file}); !errors.Is(err, tokens.ErrHalf) {
-			t.Errorf("%s: Load: %v, want ErrHalf", name, err)
-		}
 	}
-}
-
-// Without the linkchain values, FromEnv gives the token file as before: it
-// reads the file at the start, and a file that is not there stops the
-// start. With no token file, there is no token.
-func TestFromEnvWithoutLinkchain(t *testing.T) {
-	t.Setenv(tokens.EnvLinkchainURL, "")
-	t.Setenv(tokens.EnvLinkchainCredentialFile, "")
-	file := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(file, []byte("magi1.file.sig\n"), 0o600)
-	src, err := tokens.FromEnv(file, nil)
+	lc := tokenstest.Start(t, "service:magi", false)
+	now := time.Now()
+	t.Setenv(tokens.EnvLinkchainURL, lc.URL)
+	t.Setenv(tokens.EnvLinkchainCredentialFile, lc.WriteCredential(t, now, now.Add(90*day)))
+	src, err := tokens.FromEnv(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tok, err := src.Token(context.Background()); err != nil || tok != "magi1.file.sig" {
-		t.Fatalf("token %q, %v", tok, err)
-	}
-	if _, err := tokens.FromEnv(filepath.Join(t.TempDir(), "none"), nil); err == nil || !strings.Contains(err.Error(), "token file: open") {
-		t.Fatalf("missing token file: %v", err)
-	}
-	if src, err := tokens.FromEnv("", nil); err != nil || src != nil {
-		t.Fatalf("no values: %v, %v; want no Source", src, err)
+	if tok, err := src.Token(context.Background()); err != nil || len(lc.Issued()) != 1 || tok != lc.Issued()[0] {
+		t.Fatalf("token %q, %v; want the linkchain token", tok, err)
 	}
 }
 
@@ -367,7 +301,7 @@ func TestFromEnvWithoutLinkchain(t *testing.T) {
 func TestFromEnvLinkchainNeedsCredentialFile(t *testing.T) {
 	t.Setenv(tokens.EnvLinkchainURL, "https://linkchain.example.local")
 	t.Setenv(tokens.EnvLinkchainCredentialFile, filepath.Join(t.TempDir(), "none"))
-	if _, err := tokens.FromEnv("", nil); err == nil || !strings.Contains(err.Error(), "credential file: open") {
+	if _, err := tokens.FromEnv(nil); err == nil || !strings.Contains(err.Error(), "credential file: open") {
 		t.Fatalf("missing credential file: %v", err)
 	}
 }

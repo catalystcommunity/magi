@@ -19,12 +19,6 @@ class IdentityAsyncClient(private val transport: AsyncTransport) {
     suspend fun whoAmI(request: WhoAmIRequest): WhoAmIResponse {
         return decode<WhoAmIResponse>(transport.call("IdentityService", "who-am-i", encode(request)))
     }
-    suspend fun issueServiceToken(request: IssueServiceTokenRequest): TokenResponse {
-        return decode<TokenResponse>(transport.call("IdentityService", "issue-service-token", encode(request)))
-    }
-    suspend fun refresh(request: RefreshRequest): TokenResponse {
-        return decode<TokenResponse>(transport.call("IdentityService", "refresh", encode(request)))
-    }
     suspend fun application(request: ApplicationRequest): AppRef {
         return decode<AppRef>(transport.call("IdentityService", "application", encode(request)))
     }

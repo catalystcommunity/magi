@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,48 +26,45 @@ const day = 24 * time.Hour
 func writeHostConfig(t *testing.T, connect string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "host.json")
-	body := `{"auth_keys": ["k"], "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}, "connect": ` + connect + `}`
+	body := `{"linkchain_issuer": "https://linkchain.example.local", "linkchain_jwks": "https://linkchain.example.local/jwks/magi.json", "engine": {"command": ["llama-server"], "port": 18091, "model": "m"}, "connect": ` + connect + `}`
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
-// connect.linkchain_url and connect.credential_file replace token_file.
-// One of the two alone stops the start with a message that names both. The
-// state directory is then next to the credential: the host can write
-// there.
+// connect needs url, linkchain_url, and credential_file. One of the two
+// linkchain values alone, or a token_file, stops the start with a message
+// that names all three. The state directory is next to the credential:
+// the host can write there.
 func TestLoadConnectLinkchain(t *testing.T) {
 	cfg, err := load(writeHostConfig(t, `{"url": "https://magi.example.local/inference/connect", "linkchain_url": "https://linkchain.example.local", "credential_file": "/etc/magi/linkchain/credential"}`))
 	if err != nil {
-		t.Fatalf("linkchain without token_file: %v", err)
+		t.Fatalf("linkchain: %v", err)
 	}
 	if got := cfg.stateDir(); got != filepath.Clean("/etc/magi/linkchain") {
 		t.Fatalf("state directory %s, want the directory of the credential", got)
 	}
-	for _, half := range []string{`"linkchain_url": "https://linkchain.example.local"`, `"credential_file": "/etc/magi/linkchain/credential"`} {
-		_, err := load(writeHostConfig(t, `{"url": "https://magi.example.local/inference/connect", "token_file": "/etc/magi/host-token", `+half+`}`))
-		if err == nil || !strings.Contains(err.Error(), "linkchain_url and credential_file: set both, or neither") {
-			t.Errorf("%s: %v", half, err)
+	for _, fields := range []string{
+		`"linkchain_url": "https://linkchain.example.local"`,
+		`"credential_file": "/etc/magi/linkchain/credential"`,
+		`"token_file": "/etc/magi/host-token"`,
+	} {
+		_, err := load(writeHostConfig(t, `{"url": "https://magi.example.local/inference/connect", `+fields+`}`))
+		if err == nil || !strings.Contains(err.Error(), "connect needs url, linkchain_url, and credential_file") {
+			t.Errorf("%s: %v", fields, err)
 		}
-	}
-	if _, err := load(writeHostConfig(t, `{"url": "https://magi.example.local/inference/connect"}`)); err == nil || !strings.Contains(err.Error(), "connect needs url and token_file") {
-		t.Errorf("no token: %v", err)
 	}
 }
 
-// Without linkchain, the host uses token_file and renews it through Magi,
-// as before; no_renew turns the renewal off.
-func TestConnectSourceFile(t *testing.T) {
-	for _, noRenew := range []bool{false, true} {
-		c := &connect{URL: "https://magi.example.local/inference/connect", TokenFile: "/etc/magi/host-token", NoRenew: noRenew}
-		src, err := c.source("https://magi.example.local", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f, ok := src.(*tokens.File); !ok || f.Path != c.TokenFile || (f.Refresh == nil) != noRenew {
-			t.Fatalf("no_renew %v: %T %+v", noRenew, src, src)
-		}
+// A magi1 token in the credential file stops the host: it never goes to
+// linkchain.
+func TestConnectRefusesMagi1(t *testing.T) {
+	cred := filepath.Join(t.TempDir(), "credential")
+	os.WriteFile(cred, []byte("magi1.a.sig\n"), 0o600)
+	c := &connect{URL: "https://magi.example.local/inference/connect", LinkchainURL: "https://linkchain.example.local", CredentialFile: cred}
+	if _, err := c.source(nil); !errors.Is(err, tokens.ErrMagi1) {
+		t.Fatalf("magi1 credential: %v, want ErrMagi1", err)
 	}
 }
 
@@ -90,9 +88,9 @@ func TestConnectLinkchain(t *testing.T) {
 		io.WriteString(w, `{"code":404,"message":"no release"}`)
 	}))
 	t.Cleanup(magi.Close)
-	c := &connect{URL: magi.URL + "/inference/connect", LinkchainURL: lc.URL, CredentialFile: cred, TokenFile: "/etc/magi/not-used"}
+	c := &connect{URL: magi.URL + "/inference/connect", LinkchainURL: lc.URL, CredentialFile: cred}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	src, err := c.source(magi.URL, log)
+	src, err := c.source(log)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -437,7 +437,7 @@ func (p *placer) load(ctx context.Context, ih *InferenceHosts, host string, pm p
 	}
 	c := ih.client(host)
 	// The key of the hosts, never a token of the context.
-	ctx = rpc.WithToken(ctx, ih.Key)
+	ctx = rpc.WithToken(ctx, ih.key(ctx))
 	req, err := inferenceapi.EncodeLoadRequest(inferenceapi.LoadRequest{Model: pm.Model, HoldSeconds: ptr(uint64(p.Hold.Seconds())), File: pm.File})
 	if err != nil {
 		return wrap(err)

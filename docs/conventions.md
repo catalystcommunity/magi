@@ -61,7 +61,8 @@ Run `tools/gen.sh` after a contract change. It regenerates Go code,
 - Configuration comes from flags with environment variable defaults,
   prefixed `MAGI_`. Common settings:
   - `MAGI_LISTEN` (default `:8080`)
-  - `MAGI_AUTH_KEYS` (comma-separated issuer key files; public keys are read)
+  - `MAGI_LINKCHAIN_ISSUER` and `MAGI_LINKCHAIN_JWKS` (the verifier of the
+    linkchain tokens; `authn.LoadVerifier`)
   - `MAGI_DATABASE_URL` (PostgreSQL)
 - Serve `/healthz` with `rpc.Mux`. Log with `log/slog` JSON to stdout.
 

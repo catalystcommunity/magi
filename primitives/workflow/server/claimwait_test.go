@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
@@ -239,11 +238,12 @@ func TestIdleClaimPollsWithBackoff(t *testing.T) {
 	t.Parallel()
 	q := &countQueue{}
 	svc := &Service{Queue: q}
-	rs := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": testPub}}}
+	iss := authntest.New(t)
+	rs := &rpc.Server{Verifier: iss.Verifier(t)}
 	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
 	hs := httptest.NewServer(rpc.Mux(rs, nil))
 	t.Cleanup(hs.Close)
-	e := &env{url: hs.URL, issuer: &authn.Issuer{Name: "test", KeyID: "k1", Key: testPriv}}
+	e := &env{url: hs.URL, issuer: iss}
 	w := e.as(t, "service:apprentice", ScopeWorker)
 	start := time.Now()
 	got := receive(t, claimAsync(w, "w1", 10_000))

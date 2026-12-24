@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/speech/api"
 )
@@ -152,9 +152,8 @@ func TestTurn(t *testing.T) {
 // generated client with a valid user token.
 func harness(t *testing.T, svc *Service) *api.SpeechClient {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok, err := iss.Issue(authn.Principal{Subject: "user:ada@example.local", Kind: authn.KindUser}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -290,13 +289,18 @@ func TestEngineDown(t *testing.T) {
 func TestNeedsToken(t *testing.T) {
 	eng := fakeEngine(t)
 	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken)}
-	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test"}}
+	s := &rpc.Server{Verifier: authntest.New(t).Verifier(t)}
 	Register(s, svc)
 	hs := httptest.NewServer(rpc.Mux(s, nil))
 	defer hs.Close()
 	_, err := api.NewSpeechClient(rpc.NewClient(hs.URL, nil)).ListVoices(context.Background(), api.ListVoicesRequest{})
 	if rpc.CodeOf(err) != 401 {
 		t.Fatalf("anonymous call: %v", err)
+	}
+	// A magi1 token gets 401: the format is removed.
+	_, err = api.NewSpeechClient(rpc.NewClient(hs.URL, rpc.StaticToken(authntest.Magi1("user:ada@example.local", "speech:read")))).ListVoices(context.Background(), api.ListVoicesRequest{})
+	if rpc.CodeOf(err) != 401 {
+		t.Fatalf("magi1 token: %v", err)
 	}
 }
 
@@ -331,8 +335,7 @@ func linkchainIssuer(t *testing.T) (jwksURL string, sign func(key *mldsa.Private
 }
 
 // A linkchain token authenticates a call through the real transport, its
-// scopes decide as the scopes of a magi1 token do, and a linkchain token of
-// another key gives 401.
+// scopes decide, and a linkchain token of another key gives 401.
 func TestLinkchainToken(t *testing.T) {
 	eng := fakeEngine(t)
 	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken)}
@@ -341,7 +344,7 @@ func TestLinkchainToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Linkchain: lc}}
+	s := &rpc.Server{Verifier: &authn.Verifier{Linkchain: lc}}
 	Register(s, svc)
 	hs := httptest.NewServer(rpc.Mux(s, nil))
 	defer hs.Close()

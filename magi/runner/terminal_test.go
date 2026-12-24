@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -44,9 +43,8 @@ func TestTerminalInSandbox(t *testing.T) {
 	if err != nil {
 		t.Skip("bubblewrap is not installed")
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok := func(sub, kind string, scopes ...string) string {
 		s, _ := iss.Issue(authn.Principal{Subject: sub, Kind: kind, Scopes: scopes}, time.Hour)
 		return s
@@ -68,10 +66,9 @@ func TestTerminalInSandbox(t *testing.T) {
 
 	state := t.TempDir()
 	rtok := tok("runner:test", authn.KindService, compose.ScopeRunner)
-	os.WriteFile(filepath.Join(state, "token"), []byte(rtok), 0o600)
 	self, _ := os.Executable()
 	box := sandbox.Config{Root: filepath.Join(state, "envs"), Envd: self, EnvdArgs: []string{"envd"}, Bwrap: bwrap}
-	r := &Runner{Cfg: Config{Server: ts.URL, Name: "test", StateDir: state, TokenFile: filepath.Join(state, "token")}, Log: log,
+	r := &Runner{Cfg: Config{Server: ts.URL, Name: "test", StateDir: state}, Log: log, Tokens: tokens.Static(rtok),
 		Magi: magiapi.NewRunnerClient(rpc.NewClient(ts.URL, rpc.StaticToken(rtok))), Boxes: &sandbox.Sandboxes{Cfg: box}}
 	if err := r.Boxes.Start("run_t", "0123456789abcdef0123456789abcdef", r.sandboxEnv(), nil); err != nil {
 		t.Fatal(err)
