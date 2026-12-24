@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
@@ -28,6 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -93,9 +92,8 @@ func awayEnv(t *testing.T, rel *awayRelease, away time.Duration) (*System, *turn
 	releaseAway, releasePoll = away, 10*time.Millisecond
 	t.Cleanup(func() { releaseAway, releasePoll = oldAway, oldPoll })
 	w := &turnWorld{keys: map[string]string{}, runs: map[string]workflowapi.Run{}}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	srv.Register("ReleaseService", safeOps(releaseapi.ReleaseServiceOps(rel)))
 	srv.Register("ConversationService", safeOps(conversationapi.ConversationServiceOps(w)))
 	mux := rpc.Mux(srv, nil)
@@ -235,9 +233,8 @@ func TestReleaseRollsOutTheController(t *testing.T) {
 	}
 	static := push("static:1")
 
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	fa := &fakeArtifacts{body: map[string][]byte{}}
 	rel := &servicesRelease{targets: []string{"magi", "release"}}
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(fa))

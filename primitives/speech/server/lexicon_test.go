@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/speech/api"
 	"github.com/catalystcommunity/magi/primitives/speech/internal/testenv"
@@ -25,9 +25,8 @@ func TestLexicon(t *testing.T) {
 	eng := fakeEngine(t)
 	svc := &Service{STT: NewEngine(eng.URL, engineToken), TTS: NewEngine(eng.URL, engineToken), Lexicon: db}
 
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	s := &rpc.Server{Verifier: ver, MaxBody: MaxRequest}
 	Register(s, svc)
 	hs := httptest.NewServer(rpc.Mux(s, nil))

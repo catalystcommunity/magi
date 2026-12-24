@@ -328,7 +328,7 @@ def main(argv=None, client=None, sleep=time.sleep):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--url", required=True)
-    ap.add_argument("--token-file", required=True)
+    ap.add_argument("--token-file", required=True, help="file with a linkchain access token of an operator")
     ap.add_argument("--model", default="",
                     help='the model field of StartTask, for example \'{"name": "qwen3.6-35b-a3b"}\'; '
                          'max_cost_usd stops all work rounds of a task on a paid model at that many dollars, '

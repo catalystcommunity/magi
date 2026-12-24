@@ -1,5 +1,5 @@
-//! The bearer tokens of lib/authn: magi1 tokens and linkchain tokens for
-//! the audience magi. The verifier is the shared crate lib/authn-rs. This
+//! The bearer tokens of lib/authn: linkchain access tokens for the
+//! audience magi. The verifier is the shared crate lib/authn-rs. This
 //! module gives it the HTTP client of the controller for the JWKS.
 
 pub use magi_authn::*;

@@ -1107,7 +1107,7 @@ func (ih *InferenceHosts) placeCall(ctx context.Context, host, op string, req []
 	ctx, cancel := context.WithTimeout(ctx, ih.wait())
 	defer cancel()
 	// The key of the hosts, never a token of the context.
-	st, err := hostCall(rpc.WithToken(ctx, ih.Key), ih.client(host), op, req)
+	st, err := hostCall(rpc.WithToken(ctx, ih.key(ctx)), ih.client(host), op, req)
 	if err != nil {
 		return err
 	}

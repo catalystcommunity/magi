@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,41 +32,38 @@ func writeRunnerConfig(t *testing.T, fields string) string {
 	return path
 }
 
-// linkchain_url and credential_file replace token_file. One of the two
-// alone stops the start with a message that names both.
+// linkchain_url and credential_file are required. One of the two alone,
+// or neither, stops the start with a message that names both. A
+// token_file is not a known field any more.
 func TestLoadConfigLinkchain(t *testing.T) {
 	c, err := LoadConfig(writeRunnerConfig(t, `,"linkchain_url":"https://linkchain.example.local","credential_file":"/etc/magi/credential"`))
 	if err != nil {
-		t.Fatalf("linkchain without token_file: %v", err)
+		t.Fatalf("linkchain: %v", err)
 	}
 	if c.LinkchainURL != "https://linkchain.example.local" || c.CredentialFile != "/etc/magi/credential" {
 		t.Fatalf("config %+v", c)
 	}
-	for _, half := range []string{`,"linkchain_url":"https://linkchain.example.local"`, `,"credential_file":"/etc/magi/credential"`} {
-		_, err := LoadConfig(writeRunnerConfig(t, `,"token_file":"/tmp/t"`+half))
-		if err == nil || !strings.Contains(err.Error(), "linkchain_url and credential_file: set both, or neither") {
-			t.Errorf("%s: %v", half, err)
+	for _, fields := range []string{
+		`,"linkchain_url":"https://linkchain.example.local"`,
+		`,"credential_file":"/etc/magi/credential"`,
+		`,"token_file":"/tmp/t"`,
+		"",
+	} {
+		_, err := LoadConfig(writeRunnerConfig(t, fields))
+		if err == nil || !strings.Contains(err.Error(), "linkchain_url, credential_file") {
+			t.Errorf("%q: %v", fields, err)
 		}
-	}
-	if _, err := LoadConfig(writeRunnerConfig(t, "")); err == nil || !strings.Contains(err.Error(), "token_file (or linkchain_url and credential_file)") {
-		t.Errorf("no token: %v", err)
 	}
 }
 
-// Without linkchain, the runner uses its token file and renews it through
-// Magi, as before; no_renew turns the renewal off.
-func TestTokenSourceFile(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "token")
+// A credential file with a magi1 token stops the runner: only a linkchain
+// credential gives the runner its token.
+func TestTokenSourceRefusesMagi1(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "credential")
 	os.WriteFile(file, []byte("magi1.a.sig\n"), 0o600)
-	for _, noRenew := range []bool{false, true} {
-		src, err := TokenSource(Config{Server: "https://magi.example.local", TokenFile: file, NoRenew: noRenew}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, ok := src.(*tokens.File)
-		if !ok || f.Path != file || (f.Refresh == nil) != noRenew {
-			t.Fatalf("no_renew %v: %T %+v", noRenew, src, src)
-		}
+	_, err := TokenSource(Config{Server: "https://magi.example.local", LinkchainURL: "https://linkchain.example.local", CredentialFile: file}, nil)
+	if !errors.Is(err, tokens.ErrMagi1) {
+		t.Fatalf("magi1 credential: %v, want ErrMagi1", err)
 	}
 }
 
@@ -107,8 +105,7 @@ func TestRunnerSendsLinkchainToken(t *testing.T) {
 	var magi bearers
 	url := magi.start(t)
 	state := t.TempDir()
-	cfg := Config{Server: url, Name: "r1", StateDir: state, LinkchainURL: lc.URL, CredentialFile: lc.WriteCredential(t, now, now.Add(30*day)),
-		TokenFile: filepath.Join(state, "not-used")}
+	cfg := Config{Server: url, Name: "r1", StateDir: state, LinkchainURL: lc.URL, CredentialFile: lc.WriteCredential(t, now, now.Add(30*day))}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	src, err := TokenSource(cfg, log)
 	if err != nil {

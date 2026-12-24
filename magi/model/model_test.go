@@ -318,3 +318,69 @@ func TestToolCallExtraGoesBack(t *testing.T) {
 		t.Fatalf("reasoning_effort sent with no effort: %v", bodies[len(bodies)-1])
 	}
 }
+
+// Token gives the bearer of each attempt in place of APIKey, so a token
+// that renews is used at the next call. An error of Token ends the call
+// with no request and no retry.
+func TestClientToken(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	tok, fail := "t1", error(nil)
+	c := &Client{BaseURL: srv.URL, Model: "m", APIKey: "static", HTTP: srv.Client(),
+		Token: func(context.Context) (string, error) { return tok, fail }}
+	ctx := context.Background()
+	for _, want := range []string{"t1", "t2"} {
+		tok = want
+		if _, err := c.Chat(ctx, []Message{{Role: "user", Content: "hi"}}, nil, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail = errors.New("linkchain did not answer")
+	if _, err := c.Chat(ctx, []Message{{Role: "user", Content: "hi"}}, nil, 10); err == nil || !strings.Contains(err.Error(), "linkchain did not answer") {
+		t.Fatalf("a failed token: %v", err)
+	}
+	if fmt.Sprint(seen) != "[Bearer t1 Bearer t2]" {
+		t.Fatalf("the endpoint got %v", seen)
+	}
+}
+
+// An endpoint with magi_token is an inference host: each request has the
+// own token of Magi, through the HTTP transport. magi_token with a key, or
+// with no own token, is an error at the start.
+func TestChainMagiToken(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	own := func(context.Context) (string, error) { return "magi-own-token", nil }
+	t.Setenv("TEST_MODELS", `[{"base_url": "`+srv.URL+`", "model": "local", "magi_token": true}]`)
+	chain, err := ChainFromEnv("TEST_MODELS", nil, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chain.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil, 10); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(seen) != "[Bearer magi-own-token]" {
+		t.Fatalf("the host got %v", seen)
+	}
+	for name, c := range map[string]struct {
+		env string
+		own func(context.Context) (string, error)
+	}{
+		"no own token": {`[{"base_url": "http://h.example.local/v1", "model": "local", "magi_token": true}]`, nil},
+		"and a key":    {`[{"base_url": "http://h.example.local/v1", "model": "local", "magi_token": true, "key": "magi-secret-x"}]`, own},
+		"and a file":   {`[{"base_url": "http://h.example.local/v1", "model": "local", "magi_token": true, "key_file": "/k"}]`, own},
+	} {
+		t.Setenv("TEST_MODELS", c.env)
+		if _, err := ChainFromEnv("TEST_MODELS", nil, c.own); err == nil || !strings.Contains(err.Error(), "magi_token needs") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

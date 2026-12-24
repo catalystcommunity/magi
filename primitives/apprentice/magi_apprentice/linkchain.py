@@ -21,9 +21,8 @@ CBOR transport of the calls to Magi (magi_rpc.HttpTransport). The exchange
 has no bearer token: the credential is the proof. Only the token of the
 audience magi goes to Magi.
 
-Unlike tokensource, the apprentice does not do the legacy renewal of a
-magi1 token: a magi1 token in the credential file stops the start, so a
-magi1 token never goes to linkchain.
+The magi1 tokens are removed (lib/authn/README.md): a magi1 token in the
+credential file stops the start, so a magi1 token never goes to linkchain.
 """
 from __future__ import annotations
 
@@ -236,8 +235,10 @@ class Linkchain:
 class OwnToken:
     """The bearer token of the apprentice for Magi. Call it at each call to
     Magi, so that a renewed token is used without a restart. It has one of
-    two forms: a linkchain credential (linkchain), or a magi1 token file
-    (token_file) that it reads at each call."""
+    two forms: a linkchain credential (linkchain; the worker of a cluster),
+    or a file with the bearer secret of the loopback execution API of a
+    runner (token_file; `run` on a runner), which it reads at each call. A
+    magi1 token in the file is no token: magi1 tokens are removed."""
 
     def __init__(self, token_file: str | None = None, linkchain: Linkchain | None = None):
         self.token_file = token_file
@@ -256,9 +257,13 @@ class OwnToken:
             return None
         try:
             with open(self.token_file) as f:
-                return f.read().strip() or None
+                tok = f.read().strip() or None
         except OSError:
             return None
+        if tok and tok.startswith(MAGI1_PREFIX):
+            logging.error("own token: %s has a magi1 token; magi1 tokens are removed", self.token_file)
+            return None
+        return tok
 
     def secrets(self) -> tuple[str | None, ...]:
         """The values that a transcript must not show: the token, and the
@@ -271,9 +276,10 @@ class OwnToken:
 def own_token(token_file: str | None, linkchain_url: str = "", credential_file: str = "",
               **opts) -> OwnToken:
     """The linkchain form when linkchain_url and credential_file are set,
-    else the token file. Only one of the two linkchain values, or a
-    credential file that cannot be read, is a LinkchainError: the
-    apprentice does not start. opts go to Linkchain (tests: a clock)."""
+    else the token file (the loopback secret of a runner). Only one of the
+    two linkchain values, or a credential file that cannot be read, is a
+    LinkchainError: the apprentice does not start. opts go to Linkchain
+    (tests: a clock)."""
     if linkchain_url and credential_file:
         try:
             return OwnToken(linkchain=Linkchain(linkchain_url, credential_file, **opts))

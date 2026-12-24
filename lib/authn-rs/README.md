@@ -7,16 +7,11 @@ path dependency. The rules are the rules of `lib/authn` (Go). Refer to
 
 ## Tokens
 
-A `Verifier` accepts two types of token:
-
-- A magi1 token: `magi1.<payload>.<signature>`. The issuer keys of Magi
-  sign it with Ed25519.
-- A linkchain token: a JWT with the header `alg` ML-DSA-44 and `typ`
-  `at+jwt`, for the audience `magi`.
-
-The JWT header selects the verifier (`is_linkchain`). A token goes to one
-verifier only. A linkchain token that fails its verification is not tried
-as a magi1 token.
+A `Verifier` accepts one type of token: a linkchain access token. It is a
+JWT with the header `alg` ML-DSA-44 and `typ` `at+jwt`, for the audience
+`magi`. Any other token is invalid, also a validly signed token of the
+removed magi1 format (`lib/authn/README.md`, "Removal of the magi1
+tokens").
 
 The subject kind of a linkchain token gives the `kind` of the principal:
 
@@ -67,16 +62,15 @@ Each service gets the JWKS with its own HTTP client (`Fetch`, in the
 
 ## Configuration
 
-`Verifier::load_env` reads two environment variables:
+`Verifier::load_env` reads two environment variables. The two are
+required:
 
 | Variable | Value |
 | --- | --- |
 | `MAGI_LINKCHAIN_ISSUER` | The issuer of the linkchain tokens. |
 | `MAGI_LINKCHAIN_JWKS` | The URL of the JWKS of that issuer. |
 
-- Keep the two variables empty to accept only magi1 tokens.
-- Set the two variables together. When only one is set, the service does
-  not start.
+- When one of the two is not set, the service does not start.
 
 `deploy/render.py` sets the two variables for egress and release from the
 values `LINKCHAIN_ISSUER` and `LINKCHAIN_JWKS`.
@@ -88,8 +82,10 @@ cd lib/authn-rs
 cargo test --offline
 ```
 
-- `testdata/authn-vector.json` has magi1 tokens of Go `lib/authn`.
-  `primitives/release/testdata/gen` makes this file.
+- `testdata/authn-vector.json` has linkchain tokens and a JWKS that Go
+  signs with ML-DSA-44 from a fixed seed, and one magi1 token that the
+  verifier must refuse. `primitives/release/testdata/gen` makes this
+  file. The tests use the clock 1790000200.
 - `testdata/linkchain-tokens.json` is `testdata/interop/tokens.json` of
   linkchain, commit b8069d9. The token package of linkchain made it. The
   tests use the clock 1797400000.

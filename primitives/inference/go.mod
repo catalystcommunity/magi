@@ -16,7 +16,6 @@ require (
 	github.com/catalystcommunity/magi/lib/revconn v0.0.0
 	github.com/catalystcommunity/magi/lib/rpc v0.0.0
 	github.com/catalystcommunity/magi/lib/selfupdate v0.0.0
-	github.com/catalystcommunity/magi/primitives/identity v0.0.0
 	golang.org/x/sys v0.49.0
 )
 
@@ -24,6 +23,5 @@ require (
 	github.com/catalystcommunity/linkchain v0.0.0-20261216170844-ffcb0ad3addd // indirect
 	github.com/catalystcommunity/linkchain/tokensource v0.0.0-20261216170844-ffcb0ad3addd // indirect
 	github.com/catalystcommunity/linkchain/verify v0.0.0-20261216170844-ffcb0ad3addd // indirect
+	golang.org/x/text v0.40.0 // indirect
 )
-
-replace github.com/catalystcommunity/magi/primitives/identity => ../identity

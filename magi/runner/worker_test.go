@@ -1411,7 +1411,7 @@ func TestLoadConfigWorkers(t *testing.T) {
 		}
 		return p
 	}
-	base := `"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s"`
+	base := `"server": "https://magi.example.local", "name": "r", "linkchain_url": "https://linkchain.example.local", "credential_file": "/t", "state_dir": "/s"`
 	c, err := LoadConfig(write(`{` + base + `, "apprentice": {"workers": ["a"]},
 		"workers": {"a": {"command": ["claude"], "public_only": true, "env_files": {"T": "~/tok"}, "read_only": ["~/bin"]}}}`))
 	if err != nil {
@@ -1433,7 +1433,7 @@ func TestLoadConfigWorkers(t *testing.T) {
 // an outside worker does not wait for a long work step of an eval.
 func TestWorkLoops(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "runner.json")
-	body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "loops": {"work": 2}}`
+	body := `{"server": "https://magi.example.local", "name": "r", "linkchain_url": "https://linkchain.example.local", "credential_file": "/t", "state_dir": "/s", "loops": {"work": 2}}`
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1457,7 +1457,7 @@ func TestWorkLoops(t *testing.T) {
 func TestCheckLoops(t *testing.T) {
 	write := func(loops string) string {
 		p := filepath.Join(t.TempDir(), "runner.json")
-		body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "loops": ` + loops + `}`
+		body := `{"server": "https://magi.example.local", "name": "r", "linkchain_url": "https://linkchain.example.local", "credential_file": "/t", "state_dir": "/s", "loops": ` + loops + `}`
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

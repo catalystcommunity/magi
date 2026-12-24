@@ -1,10 +1,9 @@
 // Command identity serves IdentityService and the act-as grant callback.
 // People sign in to Magi with linkchain, not here.
 //
+// It issues no tokens: linkchain issues them (lib/authn/README.md).
+//
 //	identity [serve]                    run the service
-//	identity keygen --issuer magi --out key.json [--public key.pub.json]
-//	identity mint --key key.json --subject service:x --scopes a,b --ttl 720h --out token.txt [--allow-wildcard]
-//	identity stop-machine --subject inference:x  refuse renewal to its current tokens
 //	identity app-keys generate --file keys.json --domain d --user-id u --app-id magi --instance-id i
 //	identity app-keys enroll --file keys.json --linkkeys-runtime rt.json   (uses the runtime API key)
 //	identity app-keys renew --file keys.json --linkkeys-runtime rt.json
@@ -13,7 +12,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,16 +48,10 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = serve(args)
-	case "keygen":
-		err = keygen(args)
-	case "mint":
-		err = mint(args)
-	case "stop-machine":
-		err = stopMachine(args)
 	case "app-keys":
 		err = appKeys(args)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, keygen, mint, stop-machine, app-keys)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, app-keys)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "identity:", err)
@@ -67,124 +59,18 @@ func main() {
 	}
 }
 
-func writePrivate(path string, b []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
-}
-
-func keygen(args []string) error {
-	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
-	issuer := fs.String("issuer", "magi", "issuer name")
-	out := fs.String("out", "", "private key file to create (mode 600)")
-	pub := fs.String("public", "", "optional public key file to create")
-	fs.Parse(args)
-	if *out == "" {
-		return errors.New("--out is required")
-	}
-	kf, err := authn.GenerateKeyFile(*issuer)
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(kf, "", "  ")
-	if err := writePrivate(*out, append(b, '\n')); err != nil {
-		return err
-	}
-	if *pub != "" {
-		kf.PrivateKey = ""
-		b, _ = json.MarshalIndent(kf, "", "  ")
-		if err := os.WriteFile(*pub, append(b, '\n'), 0o644); err != nil {
-			return err
-		}
-	}
-	fmt.Printf("issuer %s key %s written to %s\n", kf.Issuer, kf.KeyID, *out)
-	return nil
-}
-
-func mint(args []string) error {
-	fs := flag.NewFlagSet("mint", flag.ExitOnError)
-	key := fs.String("key", env("MAGI_ISSUER_KEY", ""), "issuer key file")
-	subject := fs.String("subject", "", "service:<name>, runner:<name>, inference:<name>, or user:<name>@<domain>")
-	scopes := fs.String("scopes", "", "comma-separated scopes")
-	ttl := fs.Duration("ttl", 720*time.Hour, "token lifetime")
-	out := fs.String("out", "", "token file to create (mode 600)")
-	name := fs.String("name", "", "display name of a user (not an identifier)")
-	wildcard := fs.Bool("allow-wildcard", false, "allow the scope * and scopes x:* (each is all the scopes of x)")
-	fs.Parse(args)
-	if *key == "" || *subject == "" || *out == "" {
-		return errors.New("--key, --subject, and --out are required")
-	}
-	kind := authn.KindService
-	if strings.HasPrefix(*subject, "user:") {
-		kind = authn.KindUser
-	} else if !strings.HasPrefix(*subject, "service:") && !strings.HasPrefix(*subject, "runner:") && !strings.HasPrefix(*subject, "inference:") {
-		// A runner or inference host token is a service token for one
-		// machine (see the RunnerService in contracts/magi.csil and
-		// primitives/inference, "Connect out").
-		return errors.New("subject must start with service:, runner:, inference:, or user:")
-	}
-	var sc []string
-	for _, s := range strings.Split(*scopes, ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			sc = append(sc, s)
-		}
-	}
-	if err := checkMint(*subject, sc, *ttl, *wildcard); err != nil {
-		return err
-	}
-	iss, err := authn.LoadIssuer(*key)
-	if err != nil {
-		return err
-	}
-	tok, err := iss.Issue(authn.Principal{Subject: *subject, Kind: kind, Scopes: sc, Name: *name}, *ttl)
-	if err != nil {
-		return err
-	}
-	if err := writePrivate(*out, []byte(tok+"\n")); err != nil {
-		return err
-	}
-	fmt.Printf("token for %s written to %s (expires %s)\n", *subject, *out, time.Now().Add(*ttl).UTC().Format(time.RFC3339))
-	return nil
-}
-
-// checkMint refuses a lifetime outside 0 < ttl <= server.MintCap and,
-// without allowWildcard, the scope * and each scope x:*. Principal.Has
-// accepts x:* for every scope of x, so magi:* is as strong as * for that
-// primitive. The cap is the cap of IssueServiceToken, so the command makes
-// no token that the admin RPC refuses.
-func checkMint(subject string, scopes []string, ttl time.Duration, allowWildcard bool) error {
-	if limit, why := server.MintCap(subject, scopes); ttl <= 0 || ttl > limit {
-		return fmt.Errorf("--ttl must be more than 0 and at most %s (%s) for %s", limit, server.CapDays(limit), why)
-	}
-	for _, s := range scopes {
-		if !allowWildcard && (s == "*" || strings.HasSuffix(s, ":*")) {
-			return fmt.Errorf("scope %q is a wildcard: give --allow-wildcard to mint it", s)
-		}
-	}
-	return nil
-}
-
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", env("MAGI_LISTEN", ":8080"), "listen address")
-	keys := fs.String("auth-keys", env("MAGI_AUTH_KEYS", ""), "comma-separated issuer key files to accept (the issuer key is always accepted)")
-	issuerKey := fs.String("issuer-key", env("MAGI_ISSUER_KEY", ""), "issuer private key file")
 	publicURL := fs.String("public-url", env("MAGI_PUBLIC_URL", ""), "public base URL, such as https://magi.example.local")
 	runtime := fs.String("linkkeys-runtime", env("MAGI_LINKKEYS_RUNTIME", ""), "private LinkKeys RP runtime JSON file (act-as grants)")
 	dbURL := fs.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
-	sessionIdle := fs.Duration("session-idle", durEnv("MAGI_SESSION_IDLE", server.DefaultSessionIdle), "a login session ends after this time with no token issue or refresh")
 	appKeysFile := fs.String("app-keys", env("MAGI_APP_KEYS", ""), "optional LinkKeys application key file (act-as grants)")
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if *issuerKey == "" || *publicURL == "" || *dbURL == "" {
-		return errors.New("MAGI_ISSUER_KEY, MAGI_PUBLIC_URL, and MAGI_DATABASE_URL are required")
+	if *publicURL == "" || *dbURL == "" {
+		return errors.New("MAGI_PUBLIC_URL and MAGI_DATABASE_URL are required")
 	}
 	if *appKeysFile != "" && *runtime == "" {
 		return errors.New("MAGI_APP_KEYS needs MAGI_LINKKEYS_RUNTIME")
@@ -193,17 +79,7 @@ func serve(args []string) error {
 	if !strings.HasPrefix(pub, "https://") && !strings.HasPrefix(pub, "http://localhost") && !strings.HasPrefix(pub, "http://127.0.0.1") {
 		return errors.New("MAGI_PUBLIC_URL must use https")
 	}
-	iss, err := authn.LoadIssuer(*issuerKey)
-	if err != nil {
-		return err
-	}
-	paths := []string{*issuerKey}
-	for _, p := range strings.Split(*keys, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			paths = append(paths, p)
-		}
-	}
-	v, err := authn.LoadVerifier(paths...)
+	v, err := authn.LoadVerifier()
 	if err != nil {
 		return err
 	}
@@ -226,7 +102,7 @@ func serve(args []string) error {
 			}
 		}
 	}()
-	svc := &server.Service{DB: db, Issuer: iss, PublicURL: pub, SessionIdle: *sessionIdle, Log: log}
+	svc := &server.Service{DB: db, PublicURL: pub, Log: log}
 	if *appKeysFile != "" {
 		rt, err := server.LoadRuntime(*runtime)
 		if err != nil {
@@ -273,36 +149,6 @@ func serve(args []string) error {
 	svc.Routes(mux)
 	log.Info("identity listening", "addr", *listen, "public_url", pub, "grants", svc.Grantee != nil)
 	return rpc.ListenAndServe(ctx, *listen, http.Handler(mux))
-}
-
-func durEnv(name string, def time.Duration) time.Duration {
-	if d, err := time.ParseDuration(os.Getenv(name)); err == nil {
-		return d
-	}
-	return def
-}
-
-// stopMachine refuses renewal to every current token of a machine subject.
-// The tokens stay valid until they expire (at most server.MachineTokenTTL).
-func stopMachine(args []string) error {
-	fs := flag.NewFlagSet("stop-machine", flag.ExitOnError)
-	subject := fs.String("subject", "", "inference:<name> or runner:<name>")
-	dbURL := fs.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
-	fs.Parse(args)
-	if !strings.HasPrefix(*subject, "inference:") && !strings.HasPrefix(*subject, "runner:") {
-		return errors.New("subject must start with inference: or runner:")
-	}
-	ctx := context.Background()
-	db, err := store.Open(ctx, *dbURL)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := db.StopMachine(ctx, *subject, time.Now().UnixMilli()); err != nil {
-		return err
-	}
-	fmt.Printf("renewal stopped for %s; its tokens expire in at most %s\n", *subject, server.MachineTokenTTL)
-	return nil
 }
 
 // grantee makes the act-as grantee from the key file and the RP runtime.

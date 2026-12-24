@@ -191,7 +191,7 @@ without a token.
 | Variable | Default | Use |
 | --- | --- | --- |
 | `MAGI_LISTEN` | `:8080` | Listen address |
-| `MAGI_AUTH_KEYS` | (required) | Comma-separated issuer key files |
+| `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | (required) | The issuer of the linkchain tokens and its JWKS (`lib/authn/README.md`) |
 | `MAGI_DATABASE_URL` | (required) | PostgreSQL URL |
 | `MAGI_EXEC_BACKEND` | `kubernetes` | Comma-separated backends: `kubernetes`, `local`. The first is the default |
 | `MAGI_EXEC_NAMESPACE` | `magi-envs` | Namespace for environments |

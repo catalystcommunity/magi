@@ -25,12 +25,10 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
-	"github.com/catalystcommunity/magi/lib/authn/renew"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/revconn"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
-	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
 	api "github.com/catalystcommunity/magi/primitives/inference/api"
 	"github.com/catalystcommunity/magi/primitives/inference/host"
 	"github.com/catalystcommunity/magi/primitives/inference/update"
@@ -39,10 +37,14 @@ import (
 type config struct {
 	// Listen is the address for callers that connect in. Default
 	// 127.0.0.1:8095; with connect and no listen, the host does not listen.
-	Listen   *string     `json:"listen"`
-	Connect  *connect    `json:"connect"`
-	AuthKeys []string    `json:"auth_keys"`
-	Engine   host.Engine `json:"engine"`
+	Listen  *string  `json:"listen"`
+	Connect *connect `json:"connect"`
+	// LinkchainIssuer and LinkchainJWKS verify the calls of Magi: linkchain
+	// access tokens of service:magi with the scope inference:use, as the
+	// services of Magi verify tokens (lib/authn).
+	LinkchainIssuer string      `json:"linkchain_issuer"`
+	LinkchainJWKS   string      `json:"linkchain_jwks"`
+	Engine          host.Engine `json:"engine"`
 	// Engines are more engines; a load starts one next to the engines that
 	// run (README, "More than one engine").
 	Engines []host.Engine `json:"engines"`
@@ -66,40 +68,28 @@ type config struct {
 	ModelDirs []string `json:"model_dirs"`
 	// StateDir is a directory that the host can write: the cache of the
 	// model file hashes and the releases of the host (README, "Updates")
-	// are there. Default: the directory of connect.token_file, or of
-	// connect.credential_file.
+	// are there. Default: the directory of connect.credential_file.
 	StateDir string `json:"state_dir"`
 }
 
 // connect: the host connects out to Magi and serves the same API on those
 // connections (lib/revconn). Then it needs no open port.
 type connect struct {
-	URL       string `json:"url"`        // https://<magi>/inference/connect
-	TokenFile string `json:"token_file"` // token: subject inference:<name>, scope inference:host
+	URL string `json:"url"` // https://<magi>/inference/connect
 	// LinkchainURL (the public URL of linkchain) and CredentialFile (the
-	// linkchain credential of inference:<name>) replace token_file
-	// (lib/authn/tokens). Set the two together. The host renews the
-	// credential in its file, so the service account needs write access
-	// to its directory.
+	// linkchain credential of inference:<name>, scope inference:host) give
+	// the token of the host (lib/authn/tokens). The two are required. The
+	// host renews the credential in its file, so the service account
+	// needs write access to its directory.
 	LinkchainURL   string `json:"linkchain_url"`
 	CredentialFile string `json:"credential_file"`
 	Idle           int    `json:"idle"` // idle connections; default 2
-	// NoRenew: do not renew token_file. By default the host replaces
-	// token_file with a renewed token (lib/authn/renew), so the
-	// service account needs write access to its directory. A linkchain
-	// credential always renews.
-	NoRenew bool `json:"no_renew"`
 }
 
-// source gives the token of the host for the calls to Magi at origin: the
-// linkchain credential, else token_file, which renews through Magi unless
-// no_renew is set.
-func (c *connect) source(origin string, log *slog.Logger) (tokens.Machine, error) {
-	tc := tokens.Config{LinkchainURL: c.LinkchainURL, CredentialFile: c.CredentialFile, TokenFile: c.TokenFile, Log: log}
-	if !c.NoRenew {
-		tc.Refresh = refreshAt(origin)
-	}
-	src, err := tokens.Load(tc)
+// source gives the token of the host for the calls to Magi: the linkchain
+// credential.
+func (c *connect) source(log *slog.Logger) (tokens.Machine, error) {
+	src, err := tokens.Load(tokens.Config{LinkchainURL: c.LinkchainURL, CredentialFile: c.CredentialFile, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -174,8 +164,8 @@ func load(path string) (config, error) {
 			return config{}, fmt.Errorf("ignore_units: %q: %w", u, err)
 		}
 	}
-	if len(cfg.AuthKeys) == 0 || len(cfg.Engine.Command) == 0 || cfg.Engine.Port == 0 {
-		return config{}, errors.New("auth_keys, engine.command, and engine.port are required")
+	if cfg.LinkchainIssuer == "" || cfg.LinkchainJWKS == "" || len(cfg.Engine.Command) == 0 || cfg.Engine.Port == 0 {
+		return config{}, errors.New("linkchain_issuer, linkchain_jwks, engine.command, and engine.port are required")
 	}
 	if err := host.CheckEngines(cfg.Engine, cfg.Engines); err != nil {
 		return config{}, err
@@ -184,11 +174,8 @@ func load(path string) (config, error) {
 		return config{}, err
 	}
 	if c := cfg.Connect; c != nil {
-		if (c.LinkchainURL == "") != (c.CredentialFile == "") {
-			return config{}, errors.New("connect: linkchain_url and credential_file: set both, or neither")
-		}
-		if c.URL == "" || (c.TokenFile == "" && c.LinkchainURL == "") {
-			return config{}, errors.New("connect needs url and token_file (or linkchain_url and credential_file)")
+		if c.URL == "" || c.LinkchainURL == "" || c.CredentialFile == "" {
+			return config{}, errors.New("connect needs url, linkchain_url, and credential_file")
 		}
 	}
 	return cfg, nil
@@ -209,7 +196,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 	if cfg.Rules != nil {
 		rules = *cfg.Rules
 	}
-	ver, err := authn.LoadVerifier(cfg.AuthKeys...)
+	ver, err := cfg.verifier()
 	if err != nil {
 		return err
 	}
@@ -232,7 +219,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		hcfg.UpdateError = releases.UpdateError
 	}
 	// Magi gives the releases of the host and the model files of its loads,
-	// at the origin of connect.url, for the host token.
+	// at the origin of connect.url, for the linkchain token of the host.
 	var magi *api.InferenceReleaseClient
 	var token func() string
 	var src tokens.Machine
@@ -243,7 +230,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		}
 		origin := u.Scheme + "://" + u.Host
 		// Each call asks the source, so a renewed token is used at once.
-		if src, err = cfg.Connect.source(origin, log); err != nil {
+		if src, err = cfg.Connect.source(log); err != nil {
 			return err
 		}
 		token = tokens.Func(src, log)
@@ -269,8 +256,7 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 		log.Info("inference connecting out", "url", cfg.Connect.URL, "model", cfg.Engine.Model, "version", version)
 		go func() { a.Serve(ctx, mux) }()
 		go up.Run(ctx)
-		// The token file renews through Magi, a linkchain credential
-		// through linkchain.
+		// linkchain renews the credential.
 		go src.Keep(ctx)
 	}
 	end := func(err error) error {
@@ -295,14 +281,25 @@ func run(ctx context.Context, path string, log *slog.Logger) error {
 }
 
 // selfTestConfig is the self-test of a release: it reads and checks the
-// configuration and the issuer keys, as a start does.
+// configuration and the linkchain verifier, as a start does.
 func selfTestConfig(path string) error {
 	cfg, err := load(path)
 	if err != nil {
 		return err
 	}
-	_, err = authn.LoadVerifier(cfg.AuthKeys...)
+	_, err = cfg.verifier()
 	return err
+}
+
+// verifier checks the tokens of the calls: linkchain access tokens of the
+// audience magi from linkchain_issuer, signed with a key of linkchain_jwks.
+// The host (host.Caller) accepts only those of Magi.
+func (c config) verifier() (*authn.Verifier, error) {
+	lc, err := authn.NewLinkchain(c.LinkchainIssuer, c.LinkchainJWKS)
+	if err != nil {
+		return nil, fmt.Errorf("linkchain_issuer, linkchain_jwks: %w", err)
+	}
+	return &authn.Verifier{Linkchain: lc}, nil
 }
 
 // selfTest runs the self-test of the program file of a new release with
@@ -332,7 +329,7 @@ func supervise(ctx context.Context, path, logFile string, out io.Writer, log *sl
 	}
 	releases := cfg.releases()
 	if releases.State == "" {
-		return errors.New("supervise needs state_dir, connect.token_file, or connect.credential_file: the releases are there")
+		return errors.New("supervise needs state_dir or connect.credential_file: the releases are there")
 	}
 	args := []string{"-config", path}
 	if logFile != "" {
@@ -354,7 +351,7 @@ func install(path, version string, args []string) error {
 	}
 	releases := cfg.releases()
 	if releases.State == "" {
-		return errors.New("install needs state_dir, connect.token_file, or connect.credential_file: the releases are there")
+		return errors.New("install needs state_dir or connect.credential_file: the releases are there")
 	}
 	b, err := os.ReadFile(args[0])
 	if err != nil {
@@ -371,17 +368,14 @@ func install(path, version string, args []string) error {
 }
 
 // stateDir is the directory that the host writes: state_dir, else the
-// directory of connect.credential_file or connect.token_file (the host
-// writes the renewed credential or token there, so it can write there),
-// else "".
+// directory of connect.credential_file (the host writes the renewed
+// credential there, so it can write there), else "".
 func (c config) stateDir() string {
 	switch {
 	case c.StateDir != "":
 		return c.StateDir
-	case c.Connect != nil && c.Connect.LinkchainURL != "":
-		return filepath.Dir(c.Connect.CredentialFile)
 	case c.Connect != nil:
-		return filepath.Dir(c.Connect.TokenFile)
+		return filepath.Dir(c.Connect.CredentialFile)
 	}
 	return ""
 }
@@ -423,16 +417,4 @@ func (c config) hashCache() string {
 		return ""
 	}
 	return filepath.Join(dir, "model-files.json")
-}
-
-// refreshAt returns the refresh call of the Magi at origin for the token
-// renewer. A cmd/ package can use the generated client of other primitives.
-func refreshAt(origin string) func(context.Context, string) (renew.Token, error) {
-	return func(ctx context.Context, current string) (renew.Token, error) {
-		res, err := identityapi.NewIdentityClient(rpc.NewClient(origin, rpc.StaticToken(current))).Refresh(ctx, identityapi.RefreshRequest{})
-		if err != nil {
-			return renew.Token{}, err
-		}
-		return renew.Token{Token: res.Token, Subject: res.Subject, Expires: time.UnixMilli(int64(res.ExpiresMs))}, nil
-	}
 }

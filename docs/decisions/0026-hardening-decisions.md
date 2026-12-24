@@ -17,7 +17,10 @@ Reason: A list must be checked by each service and kept current. A
 machine renews its own token, so a short lifetime costs nothing.
 
 State: the mint limits are done in commit 5705805. The 30-day limit for
-machine subjects is done in commit 36e6bf4.
+machine subjects is done in commit 36e6bf4. The magi1 tokens, `identity
+mint`, and `stop-machine` are removed (`lib/authn/README.md`, "Removal of
+the magi1 tokens"). Linkchain issues the tokens now, and its lifetimes
+and `stop-subject` apply. The rule stays: Magi has no revocation list.
 
 ### 2. Strong scopes
 
@@ -37,7 +40,8 @@ stronger way for services can come later.
 
 State: the mint limits and the flag for a wildcard scope are done in
 commit 5705805. The 7-day limit and the exemption for `service:*` are
-done in commit 36e6bf4.
+done in commit 36e6bf4. `identity mint` is removed with the magi1 tokens.
+Linkchain mints the tokens and the credentials now, with its own limits.
 
 ### 3. Error text
 

@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -48,7 +47,7 @@ func (f *evalWorkflow) Decide(_ context.Context, r workflowapi.DecideRequest) (w
 // evalRunSystem starts a System with a MagiService on the real HTTP
 // transport. The workflow service serves the given run. The returned issuer
 // signs the tokens of the callers.
-func evalRunSystem(t *testing.T, run workflowapi.Run) (*magiapi.MagiClient, *authn.Issuer, *evalWorkflow) {
+func evalRunSystem(t *testing.T, run workflowapi.Run) (*magiapi.MagiClient, *authntest.Issuer, *evalWorkflow) {
 	t.Helper()
 	url, iss, wf := evalRunServer(t, run, &fakeArtifacts{body: map[string][]byte{}})
 	return magiapi.NewMagiClient(rpc.NewClient(url, nil)), iss, wf
@@ -58,17 +57,16 @@ func evalRunSystem(t *testing.T, run workflowapi.Run) (*magiapi.MagiClient, *aut
 // on the real HTTP transport, with the workflow service of evalRunSystem
 // and the artifacts of arts. The System has no execution service: what it
 // serves does not come from an environment.
-func evalRunServer(t *testing.T, run workflowapi.Run, arts *fakeArtifacts) (string, *authn.Issuer, *evalWorkflow) {
+func evalRunServer(t *testing.T, run workflowapi.Run, arts *fakeArtifacts) (string, *authntest.Issuer, *evalWorkflow) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService,
 		Scopes: []string{"workflow:admin", "artifacts:act-as"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wf := &evalWorkflow{run: run}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}},
+	srv := &rpc.Server{Verifier: iss.Verifier(t),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("WorkflowService", workflowapi.WorkflowServiceOps(wf))
 	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(arts))
@@ -78,7 +76,7 @@ func evalRunServer(t *testing.T, run workflowapi.Run, arts *fakeArtifacts) (stri
 		Cfg:       Config{ServiceToken: tokens.Static(tok), Repo: "magi"},
 		Workflow:  workflowapi.NewWorkflowClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))),
 		Artifacts: artifactsapi.NewArtifactClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))}
-	magi := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}},
+	magi := &rpc.Server{Verifier: iss.Verifier(t),
 		Log: s.Log}
 	magi.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))
 	magi.Register("RunnerService", magiapi.RunnerServiceOps(&Runners{S: s}))
@@ -88,7 +86,7 @@ func evalRunServer(t *testing.T, run workflowapi.Run, arts *fakeArtifacts) (stri
 }
 
 // evalRunCtx is the context of the operator that decides.
-func evalRunCtx(t *testing.T, iss *authn.Issuer, sub string) context.Context {
+func evalRunCtx(t *testing.T, iss *authntest.Issuer, sub string) context.Context {
 	t.Helper()
 	tok, err := iss.Issue(authn.Principal{Subject: sub, Kind: authn.KindUser, Scopes: []string{ScopeOperate}}, time.Hour)
 	if err != nil {

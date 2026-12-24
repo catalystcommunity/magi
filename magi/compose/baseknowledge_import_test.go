@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -108,13 +107,12 @@ func (f *fakeKnowledge) Search(_ context.Context, r knowledgeapi.SearchRequest) 
 // import.
 func lessonRepoSystem(t *testing.T, f knowledgeapi.KnowledgeService, buf *strings.Builder) *System {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, err := iss.Issue(authn.Principal{Subject: lessonOwner, Kind: authn.KindService, Scopes: []string{"knowledge:act-as"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("KnowledgeService", knowledgeapi.KnowledgeServiceOps(f))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)

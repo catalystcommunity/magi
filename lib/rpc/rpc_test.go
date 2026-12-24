@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 )
 
 func TestRoundTrip(t *testing.T) {
-	kf, _ := authn.GenerateKeyFile("test")
-	iss, ver := keys(t, kf)
-	s := &Server{Verifier: ver}
+	iss := authntest.New(t)
+	s := &Server{Verifier: iss.Verifier(t)}
 	s.Register("EchoService", map[string]func(context.Context, []byte) ([]byte, error){
 		"echo": func(ctx context.Context, b []byte) ([]byte, error) {
 			p, err := Caller(ctx)
@@ -42,6 +42,11 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if _, err := NewClient(srv.URL, nil).Call(context.Background(), "EchoService", "echo", nil); CodeOf(err) != 401 {
 		t.Fatalf("anon: %v", err)
+	}
+	// The magi1 format is removed: a magi1 token with a valid signature
+	// gets 401.
+	if _, err := NewClient(srv.URL, StaticToken(authntest.Magi1("user:a@x", "*"))).Call(context.Background(), "EchoService", "echo", nil); CodeOf(err) != 401 {
+		t.Fatalf("magi1 token: %v", err)
 	}
 	if _, err := c.Call(context.Background(), "EchoService", "nope", nil); CodeOf(err) != 404 {
 		t.Fatalf("unknown: %v", err)
@@ -74,21 +79,6 @@ func TestHealthzHidesReason(t *testing.T) {
 	if code, body := get(); code != 200 || body != "ok\n" {
 		t.Fatalf("ready healthz = %d %q", code, body)
 	}
-}
-
-func keys(t *testing.T, kf authn.KeyFile) (*authn.Issuer, *authn.Verifier) {
-	dir := t.TempDir()
-	path := dir + "/k.json"
-	writeJSON(t, path, kf)
-	iss, err := authn.LoadIssuer(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ver, err := authn.LoadVerifier(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return iss, ver
 }
 
 // A context of WithTokenFunc asks the function at each request, so a

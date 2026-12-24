@@ -9,7 +9,9 @@ python3 -I evals/egress/auto_destinations.py --url https://magi.example.local \
   --token-file EGRESS_TOKEN --environment RUN_ID --out results.json
 ```
 
-- `EGRESS_TOKEN` is a file with a token of the egress proxy.
+- `EGRESS_TOKEN` is a file with a linkchain access token of the audience
+  `magi` for `service:egress`. Linkchain issues the token from the
+  credential of the egress proxy. A magi1 token does not work.
 - `RUN_ID` is a code-change run. The review model gets its title and
   instructions.
 - `hosts.json` has the hosts. `ask` are hosts that Magi must not permit:

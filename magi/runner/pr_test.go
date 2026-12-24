@@ -277,7 +277,7 @@ func TestRepoFactsOfTheHello(t *testing.T) {
 // start, not at the first task.
 func TestLoadConfigRefusesABadTitlePattern(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"title_pattern":"("}}}`
+	data := `{"server":"https://magi.example.local","name":"n","linkchain_url":"https://linkchain.example.local","credential_file":"/tmp/t","state_dir":"/tmp/s","repos":{"r":{"title_pattern":"("}}}`
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}

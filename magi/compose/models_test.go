@@ -3,8 +3,6 @@ package compose
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -88,16 +87,15 @@ func (f *fakeCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (mode
 }
 
 func TestModelRouter(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: "service"}, time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// The model endpoint answers with the model name of the request, and
 	// needs the inference key.
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer inference-key" {
+		if r.Header.Get("Authorization") != "Bearer "+tok {
 			http.Error(w, `{"error":{"message":"no key"}}`, 401)
 			return
 		}
@@ -116,9 +114,9 @@ func TestModelRouter(t *testing.T) {
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 
-	static := model.Chain{{BaseURL: llm.URL, Model: "static", APIKey: "inference-key", HTTP: &http.Client{}}}
-	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, nil)), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": "inference-key"}, Log: log}
+	static := model.Chain{{BaseURL: llm.URL, Model: "static", APIKey: tok, HTTP: &http.Client{}}}
+	// The models of the key_ref inference get the own token of Magi.
+	r := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, nil)), Token: tokens.Static(tok), Log: log}
 	persona := r.For("persona-turn", static)
 	librarian := r.For("librarian", static)
 	ctx := context.Background()
@@ -211,9 +209,8 @@ func (f *fakeDecider) Decide(ctx context.Context, r inferenceapi.DecideRequest) 
 }
 
 func TestDecision(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok := func(sub string, scopes ...string) string {
 		s, _ := iss.Issue(authn.Principal{Subject: sub, Kind: "service", Scopes: scopes}, time.Hour)
 		return s
@@ -233,8 +230,7 @@ func TestDecision(t *testing.T) {
 		tasks: map[string]modelsapi.Selector{"decide": {All: []string{"decide"}}}}
 	catURL := serve("ModelService", modelsapi.ModelServiceOps(cat))
 	sys := &System{Log: log}
-	sys.Router = &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(catURL, nil)), Token: tokens.Static(tok("service:magi")),
-		Keys: map[string]string{"inference": tok("service:magi", "inference:use")}, Log: log}
+	sys.Router = &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(catURL, nil)), Token: tokens.Static(tok("service:magi", "inference:use")), Log: log}
 	qs := []magiapi.DecisionQuestion{{Id: "record", Type: "noul", Question: "Anything to keep?"}, {Id: "asks", Type: "noul", Question: "A question?"}}
 	res, err := sys.Decide(context.Background(), DecisionTask, nil, false, "state", qs)
 	if err != nil {

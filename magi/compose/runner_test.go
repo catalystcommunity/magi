@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -56,9 +55,8 @@ func TestModelProxy(t *testing.T) {
 		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
 	}))
 	defer provider.Close()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: provider.URL, Model: "coder-model", APIKey: "provider-key"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	defer proxy.Close()
 	call := func(tok string) int {
@@ -98,9 +96,8 @@ func TestModelProxyStreams(t *testing.T) {
 	}))
 	defer provider.Close()
 	defer close(release)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: provider.URL, Model: "m"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	defer proxy.Close()
 	runner, _ := iss.Issue(authn.Principal{Subject: "runner:ht0", Kind: authn.KindService, Scopes: []string{ScopeRunner}}, time.Hour)
@@ -219,10 +216,12 @@ func (f *proxyCatalog) Select(_ context.Context, r modelsapi.SelectRequest) (mod
 func proxyTest(t *testing.T, def *modelsapi.Selector, chain ...string) (string, string, *proxyCatalog) {
 	t.Helper()
 	bases := map[string]string{}
+	// The models of the key_ref inference get the own token of Magi.
+	var magiTok string
 	for _, n := range chain {
 		n := n
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer inference-key" {
+			if r.Header.Get("Authorization") != "Bearer "+magiTok {
 				http.Error(w, `{"error":{"message":"no key"}}`, 401)
 				return
 			}
@@ -261,16 +260,16 @@ func proxyTest(t *testing.T, def *modelsapi.Selector, chain ...string) (string, 
 	if def != nil {
 		cat.tasks = map[string]modelsapi.Selector{"step." + CodeChange + ".work": *def}
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	srv := &rpc.Server{Verifier: ver, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
+	magiTok = tok
 	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": "inference-key"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: fixed.URL, Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(proxy.Close)
@@ -400,16 +399,15 @@ func TestModelProxyRouterTransport(t *testing.T) {
 	// Only the transport of the router reaches the endpoint of the catalog.
 	cat := &proxyCatalog{bases: map[string]string{"local-coder": "http://models.example.local/v1"}, chain: []string{"local-coder"},
 		tasks: map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr("local-coder")}}}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	srv := &rpc.Server{Verifier: ver, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": "inference-key"}, Transport: hosts, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Transport: hosts, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(proxy.Close)
@@ -450,16 +448,15 @@ func TestModelProxyStreamsCatalog(t *testing.T) {
 	}
 	cat := &proxyCatalog{bases: bases, chain: []string{"busy", "local-coder"},
 		tasks: map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr("busy")}}}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	srv := &rpc.Server{Verifier: ver, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	h := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(h.Close)
 	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": "inference-key"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	proxy := httptest.NewServer(ModelProxy(ver, &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"},
 		router, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(proxy.Close)
@@ -578,9 +575,8 @@ func hiddenUpstream(t *testing.T, what, answer string, logs *logBuffer) {
 // A catalog that does not answer is a bad gateway for the runner. The
 // error of the call goes to the log, not into the answer.
 func TestRunnerModelsHideTheCatalogError(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	logs := &logBuffer{}
 	cat := rpc.NewClient("http://"+upstreamAddr, rpc.StaticToken("t"))
 	cat.HTTP.Transport = upstreamDown{}
@@ -666,9 +662,8 @@ func (w *costWorkflow) Complete(_ context.Context, r workflowapi.CompleteRequest
 // "local". It gives the generated runner client.
 func costEnv(t *testing.T, model string) (*magiapi.RunnerClient, *costWorkflow) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	wf := &costWorkflow{model: model, run: workflowapi.Run{Id: "run_c", Definition: CodeChange, Owner: "user:a@example.local", Status: "running"}}
 	wsrv := &rpc.Server{Verifier: ver, Log: log}

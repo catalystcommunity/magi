@@ -14,7 +14,7 @@ Optional: DB_INSTANCES is the number of PostgreSQL instances (default 2:
 a primary and a standby).
 Optional: PERSONA_LOCAL_URL and PERSONA_LOCAL_MODEL (inference hosts that
 the persona tries first, comma-separated in order, one model for each URL;
-they need the secret magi-inference-token). http://<name>.revconn/v1 is a
+Magi sends its own linkchain token to them). http://<name>.revconn/v1 is a
 host that connects out to Magi.
 Optional: EGRESS=true adds the egress proxy (primitives/egress) and the
 "proxy" network for task environments; see deploy/README.md for its secrets
@@ -33,21 +33,18 @@ Optional: SPEECH_TURN_URL is the speech detection and turn classifier engine
 (the engine "turn"), for detect-speech and classify-turn.
 Optional: SPEECH_SPEAKER_URL is the voice print and extraction engine (the
 engine "speaker"), for verify-speaker.
-Optional: LINKCHAIN_ISSUER and LINKCHAIN_JWKS (set both or neither) let
-the Go services, magi, egress, and release accept linkchain tokens
+LINKCHAIN_ISSUER and LINKCHAIN_JWKS are required: the Go services, magi,
+egress, and release accept only linkchain access tokens
 (MAGI_LINKCHAIN_ISSUER, MAGI_LINKCHAIN_JWKS; see lib/authn/README.md and
 lib/authn-rs/README.md).
 LINKCHAIN_URL is the public URL of linkchain. People sign in there: Magi
 gives the URL to the web client, the CLI, and the Android app
-(MAGI_LINKCHAIN_PUBLIC_URL). Magi also gets its own tokens from linkchain
-(MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE; see
-lib/authn/README.md). It needs the Secret magi-linkchain-magi with the
-service credential (deploy/README.md, "Linkchain credential of magi").
-Optional: EGRESS_LINKCHAIN_SECRET and APPRENTICE_LINKCHAIN_SECRET name the
-Secrets with the linkchain credentials of the egress proxy and of the
-apprentice (for example magi-linkchain-egress, magi-linkchain-apprentice).
-With a value, that program gets its own tokens from linkchain, as magi
-does. Without it, the program keeps its token file.
+(MAGI_LINKCHAIN_PUBLIC_URL). Magi, the egress proxy, and the apprentice
+also get their own tokens from linkchain (MAGI_LINKCHAIN_URL,
+MAGI_LINKCHAIN_CREDENTIAL_FILE; see lib/authn/README.md). They need the
+Secrets magi-linkchain-magi, magi-linkchain-egress (with EGRESS), and
+magi-linkchain-apprentice with their service credentials (deploy/README.md,
+"Linkchain credentials").
 Secrets are created separately (see deploy/README.md).
 
     deploy/render.py --release --values PRIVATE.env > out.json
@@ -119,50 +116,35 @@ TOKEN_SERVICES = {"artifacts", "conversation", "credentials", "execution", "iden
 
 
 def linkchain_env(v):
-    """MAGI_LINKCHAIN_ISSUER and MAGI_LINKCHAIN_JWKS of lib/authn and lib/authn-rs; absent when not in the values."""
-    return [{"name": f"MAGI_{k}", "value": v[k]} for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS") if v.get(k)]
+    """MAGI_LINKCHAIN_ISSUER and MAGI_LINKCHAIN_JWKS of lib/authn and
+    lib/authn-rs. They are required: a service without them accepts no
+    token, so it does not start."""
+    for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS"):
+        if not v.get(k):
+            sys.exit(f"{k} is required: the services accept only linkchain access tokens (lib/authn/README.md)")
+    return [{"name": f"MAGI_{k}", "value": v[k]} for k in ("LINKCHAIN_ISSUER", "LINKCHAIN_JWKS")]
 
 
-# The Secret with the linkchain credential of magi (service:magi), and where
-# magi mounts it. A person creates the Secret (deploy/README.md); render
+# The Secret with the linkchain credential of each program that gets its own
+# tokens from linkchain (magi as service:magi, the egress proxy as
+# service:egress, the apprentice as service:apprentice), and where the
+# program mounts it. A person creates each Secret (deploy/README.md); render
 # only references it. The release controller stops a release whose objects
 # need a Secret that is not there.
-LINKCHAIN_SECRET = "magi-linkchain-magi"
+LINKCHAIN_SECRETS = {"magi": "magi-linkchain-magi", "egress": "magi-linkchain-egress", "apprentice": "magi-linkchain-apprentice"}
 LINKCHAIN_DIR = "/etc/magi/linkchain"
 
 
-def linkchain_credential(v, secret=LINKCHAIN_SECRET):
-    """The env and the Secret mount of a linkchain credential (lib/authn/tokens);
-    empty without LINKCHAIN_URL. With them, the program gets its tokens from
-    linkchain and not from its token file."""
+def linkchain_credential(v, name):
+    """The env and the Secret mount of the linkchain credential of the
+    program `name` (lib/authn/tokens, primitives/egress/src/linkchain.rs,
+    primitives/apprentice/magi_apprentice/linkchain.py). The program gets
+    its tokens only from linkchain."""
     if not v.get("LINKCHAIN_URL"):
-        return [], []
+        sys.exit("LINKCHAIN_URL is required: magi, egress, and the apprentice get their tokens from linkchain at this public URL")
     return ([{"name": "MAGI_LINKCHAIN_URL", "value": v["LINKCHAIN_URL"]},
              {"name": "MAGI_LINKCHAIN_CREDENTIAL_FILE", "value": f"{LINKCHAIN_DIR}/credential"}],
-            [(secret, LINKCHAIN_DIR)])
-
-
-# The values that name the Secret with the linkchain credential of the egress
-# proxy (service:egress) and of the apprentice (service:apprentice), for
-# example magi-linkchain-egress and magi-linkchain-apprentice. The Secret has
-# the same form as magi-linkchain-magi. Without the value, the program keeps
-# its token file.
-OWN_LINKCHAIN_SECRETS = {"egress": "EGRESS_LINKCHAIN_SECRET", "apprentice": "APPRENTICE_LINKCHAIN_SECRET"}
-
-
-def own_linkchain_credential(v, name):
-    """The env and the Secret mount of the linkchain credential of the egress
-    proxy or the apprentice (primitives/egress/src/linkchain.rs,
-    primitives/apprentice/magi_apprentice/linkchain.py); empty without its
-    value. The token file stays: the program uses it again when the value is
-    removed."""
-    key = OWN_LINKCHAIN_SECRETS[name]
-    secret = v.get(key)
-    if not secret:
-        return [], []
-    if not v.get("LINKCHAIN_URL"):
-        sys.exit(f"{key} needs LINKCHAIN_URL: {name} gets its tokens from linkchain at this URL")
-    return linkchain_credential(v, secret)
+            [(LINKCHAIN_SECRETS[name], LINKCHAIN_DIR)])
 
 
 def signin_env(v):
@@ -176,8 +158,7 @@ def signin_env(v):
 
 def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, port=8080, cpu="500m", mem="256Mi", extra_ports=(), mem_request="32Mi"):
     """A Deployment and Service for one Magi process."""
-    mounts = [{"name": "auth-public", "mountPath": "/etc/magi/auth", "readOnly": True}]
-    vols = [{"name": "auth-public", "secret": {"secretName": "magi-auth-public"}}]
+    mounts, vols = [], []
     for sname, path in secrets:
         mounts.append({"name": sname, "mountPath": path, "readOnly": True})
         vols.append({"name": sname, "secret": {"secretName": sname, "defaultMode": 0o440}})
@@ -187,8 +168,7 @@ def service(v, name, image, env=(), secrets=(), volumes=(), args=None, sa=None, 
     labels = {**LABELS, "app.kubernetes.io/name": name}
     container = {
         "name": name, "image": image,
-        "env": [{"name": "MAGI_LISTEN", "value": f":{port}"}, {"name": "MAGI_AUTH_KEYS", "value": "/etc/magi/auth/issuer.json"},
-                *(linkchain_env(v) if name in TOKEN_SERVICES else []), *env],
+        "env": [{"name": "MAGI_LISTEN", "value": f":{port}"}, *(linkchain_env(v) if name in TOKEN_SERVICES else []), *env],
         "ports": [{"name": "http", "containerPort": port}, *extra_ports],
         "readinessProbe": {"httpGet": {"path": "/healthz", "port": "http"}, "periodSeconds": 10},
         "resources": {"requests": {"cpu": "20m", "memory": mem_request}, "limits": {"cpu": cpu, "memory": mem}},
@@ -238,7 +218,7 @@ def configmap(objs, name, path):
 def egress_proxy(img, v):
     """The egress proxy: API on 8080 (Magi), proxy on 3128 (environments)."""
     ns = v["NAMESPACE"]
-    lc_env, lc_secrets = own_linkchain_credential(v, "egress")
+    lc_env, lc_secrets = linkchain_credential(v, "egress")
     objs = service(v, "egress", img["IMAGE_EGRESS"], [
         *lc_env,
         {"name": "MAGI_EGRESS_POLICY", "value": "/etc/magi/egress-policy/policy.json"},
@@ -246,10 +226,9 @@ def egress_proxy(img, v):
         {"name": "MAGI_EGRESS_CA_KEY", "value": "/etc/magi/egress-ca-key/ca.key"},
         {"name": "MAGI_EGRESS_ENV_KEY", "value": "/etc/magi/egress-key/key"},
         {"name": "MAGI_EGRESS_SECRETS_DIR", "value": "/etc/magi/egress-secrets"},
-        {"name": "MAGI_URL", "value": f"http://magi.{ns}.svc:8080"},
-        {"name": "MAGI_EGRESS_TOKEN_FILE", "value": "/etc/magi/token/token"}],
+        {"name": "MAGI_URL", "value": f"http://magi.{ns}.svc:8080"}],
         secrets=[("magi-egress-ca-key", "/etc/magi/egress-ca-key"), ("magi-egress-env-key", "/etc/magi/egress-key"),
-                 ("magi-egress-secrets", "/etc/magi/egress-secrets"), ("magi-token-egress", "/etc/magi/token"), *lc_secrets],
+                 ("magi-egress-secrets", "/etc/magi/egress-secrets"), *lc_secrets],
         extra_ports=[{"name": "proxy", "containerPort": 3128}], mem="512Mi")
     if v.get("EGRESS_SSH") == "true":
         # The proxy ends SSH with this host key (Secret magi-egress-ssh-key).
@@ -462,13 +441,10 @@ def render(img, v):
     # linkchain, so identity needs LinkKeys only for the grants.
     grants = v.get("GRANTS") == "true"
     out += service(v, "identity", img["IMAGE_IDENTITY"], db_env("identity") + [
-        {"name": "MAGI_ISSUER_KEY", "value": "/etc/magi/issuer/issuer.json"},
         {"name": "MAGI_PUBLIC_URL", "value": f"https://{v['PUBLIC_HOST']}"},
-        *([{"name": "MAGI_SESSION_IDLE", "value": v["SESSION_IDLE"]}] if v.get("SESSION_IDLE") else []),
         *([{"name": "MAGI_LINKKEYS_RUNTIME", "value": "/etc/magi/linkkeys/runtime.json"},
            {"name": "MAGI_APP_KEYS", "value": "/etc/magi/grants/app-keys.json"}] if grants else [])],
-        secrets=[("magi-issuer", "/etc/magi/issuer"),
-                 *([("magi-linkkeys", "/etc/magi/linkkeys"), ("magi-grants", "/etc/magi/grants")] if grants else [])])
+        secrets=[*([("magi-linkkeys", "/etc/magi/linkkeys"), ("magi-grants", "/etc/magi/grants")] if grants else [])])
     # The credentials primitive uses the database of identity: its copy
     # migration reads identity_credentials there (primitives/credentials/README.md).
     # Only it mounts the credential key.
@@ -498,6 +474,10 @@ def render(img, v):
     if egress:
         targets["targets"].append({"name": "egress", "namespace": ns, "deployment": "egress", "container": "egress",
                                    "health_path": "/healthz", "health_port": 8080})
+    # The apprentice (apprenticeService in magi/compose/release.go): a
+    # release rolls out its Python files on the image that it runs now. It
+    # has no HTTP port, so the rollout of its Deployment is its health.
+    targets["targets"].append({"name": "apprentice", "namespace": ns, "deployment": "apprentice", "container": "apprentice"})
     # The release controller itself: a release rolls it out last, and the
     # new process finishes the release (primitives/release/README.md).
     targets["targets"].append({"name": "release", "namespace": ns, "deployment": "release", "container": "release",
@@ -528,10 +508,9 @@ def render(img, v):
     pod["containers"][0]["volumeMounts"].append({"name": "targets", "mountPath": "/etc/magi/release", "readOnly": True})
     pod["volumes"].append({"name": "targets", "configMap": {"name": "release-targets"}})
     out += rel
-    svc_token = [{"name": "MAGI_SERVICE_TOKEN_FILE", "value": "/etc/magi/token/token"}]
     # Optional local inference host for the persona. The provider in
     # MODEL_* is the fallback when the host is busy, starting, or down.
-    persona, persona_secrets = [], []
+    persona = []
     if v.get("PERSONA_LOCAL_URL"):
         # Comma-separated, in order of preference, with one model name for
         # each URL. http://<name>.revconn/v1 is a host that connects out to
@@ -540,7 +519,9 @@ def render(img, v):
         names = [m.strip() for m in v.get("PERSONA_LOCAL_MODEL", "local").split(",")]
         if len(names) != len(urls_l):
             sys.exit("PERSONA_LOCAL_MODEL needs one model name for each URL of PERSONA_LOCAL_URL")
-        local = [{"base_url": u, "model": m, "key_file": "/etc/magi/inference/token", "attempts": 1, "timeout_s": 120}
+        # An inference host accepts only the linkchain token of Magi
+        # (magi_token, magi/model Endpoint).
+        local = [{"base_url": u, "model": m, "magi_token": True, "attempts": 1, "timeout_s": 120}
                  for u, m in zip(urls_l, names)]
         provider = {"base_url": v["MODEL_BASE_URL"], "model": v["MODEL_NAME"],
                     **({"key": MODEL_PLACEHOLDER} if model_egress else {"key_file": "/etc/magi/model/api-key"})}
@@ -554,9 +535,6 @@ def render(img, v):
         librarian = [provider, *local] if v.get("LIBRARIAN_PROVIDER") == "true" else local
         persona = [{"name": "MAGI_PERSONA_MODELS", "value": json.dumps(chain)},
                    {"name": "MAGI_LIBRARIAN_MODELS", "value": json.dumps(librarian)}]
-        persona_secrets = [("magi-inference-token", "/etc/magi/inference")]
-        # The key of catalog models with key_ref "inference" (compose/models.go).
-        persona.append({"name": "MAGI_INFERENCE_KEY_FILE", "value": "/etc/magi/inference/token"})
     egress_env = []
     if egress:
         # EGRESS_RULES=true: the ConfigMap magi-egress-rules has rules.json.
@@ -590,9 +568,9 @@ def render(img, v):
     watch_env = []
     if v.get("WATCHES") == "true":
         watch_env = [{"name": "MAGI_WATCHES", "value": "/etc/magi/watches/watches.json"}]
-    lc_env, lc_secrets = linkchain_credential(v)
+    lc_env, lc_secrets = linkchain_credential(v, "magi")
     mg = service(v, "magi", img["IMAGE_MAGI"], [
-        *model, *model_keys, *svc_token, *lc_env, *signin_env(v), *persona, *egress_env, *detector_env, *search_env, *watch_env,
+        *model, *model_keys, *lc_env, *signin_env(v), *persona, *egress_env, *detector_env, *search_env, *watch_env,
         # MAGI_MODELS_URL is in this loop: a name that comes twice fails
         # the server-side apply of the release.
         *[{"name": f"MAGI_{k.upper()}_URL", "value": u} for k, u in urls.items()],
@@ -621,7 +599,7 @@ def render(img, v):
         {"name": "MAGI_RENDER_VALUES", "value": f"{VALUES_DIR}/values.env"},
         {"name": "MAGI_IMAGE_REGISTRY", "value": f"registry.{ns}.svc:5000"},
         {"name": "MAGI_IMAGE_CREDENTIALS_FILE", "value": "/etc/magi/registry/registry.json"}],
-        secrets=[*model_secret, ("magi-token-magi", "/etc/magi/token"), *lc_secrets, ("magi-registry-push", "/etc/magi/registry"), *persona_secrets, *detector_secrets,
+        secrets=[*model_secret, *lc_secrets, ("magi-registry-push", "/etc/magi/registry"), *detector_secrets,
                  *([("magi-egress-env-key", "/etc/magi/egress-key")] if egress else [])],
         # The release step holds the build of one service at a time, and
         # makes and pushes its image: the limit has room for the largest
@@ -646,15 +624,15 @@ def render(img, v):
         proxy_env = [{"name": "HTTPS_PROXY", **url}, {"name": "HTTP_PROXY", **url},
                      {"name": "NO_PROXY", "value": ".svc,.svc.cluster.local,localhost,127.0.0.1"},
                      {"name": "SSL_CERT_FILE", "value": "/etc/magi/egress-ca/ca.crt"}]
-    app_lc_env, app_lc_secrets = own_linkchain_credential(v, "apprentice")
+    app_lc_env, app_lc_secrets = linkchain_credential(v, "apprentice")
     apprentice = service(v, "apprentice", img["IMAGE_APPRENTICE"], [
-        *model, *proxy_env, {"name": "MAGI_TOKEN_FILE", "value": "/etc/magi/token/token"}, *app_lc_env,
+        *model, *proxy_env, *app_lc_env,
         {"name": "MAGI_WORKFLOW_URL", "value": urls["workflow"]}, {"name": "MAGI_EXECUTION_URL", "value": urls["execution"]},
         {"name": "MAGI_ARTIFACTS_URL", "value": urls["artifacts"]},
         # The provider model has a large context; see magi/runner/steps.go.
         {"name": "MAGI_APPRENTICE_CONTEXT_TOKENS", "value": "100000"}, {"name": "MAGI_MODEL_MAX_TOKENS", "value": "16384"},
         {"name": "MAGI_APPRENTICE_TOOL_OUTPUT_CHARS", "value": "16000"}, {"name": "MAGI_APPRENTICE_MAX_SECONDS", "value": "3600"}],
-        secrets=[*model_secret, ("magi-token-apprentice", "/etc/magi/token"), *app_lc_secrets], mem="512Mi")
+        secrets=[*model_secret, *app_lc_secrets], mem="512Mi")
     if model_egress:
         configmap(apprentice, "magi-egress-ca", "/etc/magi/egress-ca")
     apprentice = apprentice[0]

@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
@@ -85,11 +84,10 @@ func TestStopRequestEndsTheApprenticeAndCompletesTheStep(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			python, path := hungApprentice(t)
-			pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-			iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+			iss := authntest.New(t)
 			fake := &stopMagi{fakeMagi: &fakeMagi{artifacts: map[string][]byte{}},
 				why: "the last 6 status lines of the apprentice have the same actions: bash go test ./... (failed)", done: make(chan magiapi.RunnerCompleteRequest, 1)}
-			srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, MaxBody: 64 << 20}
+			srv := &rpc.Server{Verifier: iss.Verifier(t), MaxBody: 64 << 20}
 			srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 			ts := httptest.NewServer(rpc.Mux(srv, nil))
 			defer ts.Close()

@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -337,7 +336,8 @@ func freeModel(name string, need uint64) modelsapi.Model {
 func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...modelsapi.Model) *placeTest {
 	t.Helper()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pool, key, later := connectHosts(t, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
+	iss := authntest.New(t)
+	pool, key, later := connectHosts(t, iss, slices.Collect(maps.Keys(hosts)), func(name string, ver *authn.Verifier) http.Handler {
 		f := hosts[name]
 		rs := &rpc.Server{Verifier: ver, Log: quiet}
 		rs.Register("InferenceService", inferenceapi.InferenceServiceOps(f))
@@ -354,7 +354,7 @@ func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...
 			mux.ServeHTTP(w, r)
 		})
 	})
-	ih := &InferenceHosts{Pool: pool, Key: key, place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
+	ih := &InferenceHosts{Pool: pool, Token: tokens.Static(key), place: &placer{Hold: 20 * time.Minute, Wait: 5 * time.Second, Poll: 5 * time.Millisecond}}
 	cat := &proxyCatalog{models: map[string]modelsapi.Model{}}
 	for _, m := range models {
 		cat.models[m.Name] = m
@@ -363,16 +363,14 @@ func placeEnv(t *testing.T, hosts map[string]*engineHost, def string, models ...
 	if def != "" {
 		cat.tasks = map[string]modelsapi.Selector{"step." + CodeChange + ".work": {Name: ptr(def)}}
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
-	tok, _ := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
+	// The one token of Magi: for the catalog and for the hosts.
+	ver := iss.Verifier(t)
 	cs := &rpc.Server{Verifier: ver, Log: quiet}
 	cs.Register("ModelService", modelsapi.ModelServiceOps(cat))
 	ch := httptest.NewServer(rpc.Mux(cs, nil))
 	t.Cleanup(ch.Close)
-	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(ch.URL, rpc.StaticToken(tok))), Token: tokens.Static(tok),
-		Keys: map[string]string{"inference": key}, Transport: pool.Transport(nil), Hosts: ih, Log: quiet}
+	router := &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(ch.URL, rpc.StaticToken(key))), Token: tokens.Static(key),
+		Transport: pool.Transport(nil), Hosts: ih, Log: quiet}
 	fixed := &model.Client{BaseURL: "http://fixed.invalid", Model: "fixed-model", APIKey: "provider-key"}
 	pm := http.NewServeMux()
 	pm.Handle("/runner/v1/chat/completions", ModelProxy(ver, fixed, router, quiet))

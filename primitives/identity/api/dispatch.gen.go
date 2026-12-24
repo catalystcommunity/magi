@@ -18,28 +18,6 @@ func IdentityServiceOps(impl IdentityService) map[string]func(context.Context, [
 			}
 			return EncodeWhoAmIResponse(resp)
 		},
-		"issue-service-token": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeIssueServiceTokenRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.IssueServiceToken(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeTokenResponse(resp)
-		},
-		"refresh": func(ctx context.Context, b []byte) ([]byte, error) {
-			req, err := DecodeRefreshRequest(b)
-			if err != nil {
-				return nil, &DecodeError{Err: err}
-			}
-			resp, err := impl.Refresh(ctx, req)
-			if err != nil {
-				return nil, err
-			}
-			return EncodeTokenResponse(resp)
-		},
 		"application": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeApplicationRequest(b)
 			if err != nil {

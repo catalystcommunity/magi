@@ -29,12 +29,6 @@ class IdentityClient(private val transport: Transport) {
     fun whoAmI(request: WhoAmIRequest): WhoAmIResponse {
         return decode<WhoAmIResponse>(transport.call("IdentityService", "who-am-i", encode(request)))
     }
-    fun issueServiceToken(request: IssueServiceTokenRequest): TokenResponse {
-        return decode<TokenResponse>(transport.call("IdentityService", "issue-service-token", encode(request)))
-    }
-    fun refresh(request: RefreshRequest): TokenResponse {
-        return decode<TokenResponse>(transport.call("IdentityService", "refresh", encode(request)))
-    }
     fun application(request: ApplicationRequest): AppRef {
         return decode<AppRef>(transport.call("IdentityService", "application", encode(request)))
     }

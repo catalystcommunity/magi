@@ -5,12 +5,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/identity/api"
 	"github.com/catalystcommunity/magi/primitives/identity/internal/testenv"
@@ -38,7 +38,7 @@ func setup(t *testing.T) env {
 	keys := testenv.NewKeys(t)
 	var off atomic.Int64
 	svc := &server.Service{
-		DB: db, Issuer: keys.Issuer, PublicURL: public,
+		DB: db, PublicURL: public,
 		Now: func() time.Time { return time.Now().Add(time.Duration(off.Load()) * time.Millisecond) },
 	}
 	s := &rpc.Server{Verifier: keys.Verifier(t)}
@@ -99,191 +99,55 @@ func TestNoSignIn(t *testing.T) {
 	}
 }
 
-// A login session of the old sign-in still refreshes user tokens until its
-// idle end. Each refresh moves the end of the session.
-func TestUserRefresh(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	const subject = "user:uid-alice@example.local"
-	now := time.Now()
-	if err := e.svc.DB.CreateSession(ctx, store.Session{ID: "ses_1", Subject: subject, UserID: "uid-alice", Domain: "example.local", Name: "Alice",
-		AuthenticatedMs: now.Add(-time.Second).UnixMilli(), ExpiresMs: now.Add(server.DefaultSessionIdle).UnixMilli()}); err != nil {
-		t.Fatal(err)
-	}
-	tok := e.keys.Token(t, subject)
-	ttl := uint64(3600)
-	nt, err := e.client(tok).Refresh(ctx, api.RefreshRequest{TtlSeconds: &ttl})
-	if err != nil || nt.Subject != subject {
-		t.Fatalf("refresh = %+v, %v", nt, err)
-	}
-	if left := time.Until(time.UnixMilli(int64(nt.ExpiresMs))); left > time.Hour+time.Minute {
-		t.Fatalf("a shorter ttl gave %v", left)
-	}
-	who, err := e.client(nt.Token).WhoAmI(ctx, api.WhoAmIRequest{})
-	if err != nil || who.Subject != subject || str(who.Name) != "Alice" || who.Kind != "user" {
-		t.Fatalf("who-am-i = %+v, %v", who, err)
-	}
-	// Each use moves the end of the session: 20 and 40 hours after the
-	// sign in, it is there. The first token is still valid for the
-	// verifier, which reads the real clock.
-	for _, h := range []time.Duration{20, 40} {
-		e.offset.Store((h * time.Hour).Milliseconds())
-		if _, err := e.client(tok).Refresh(ctx, api.RefreshRequest{}); err != nil {
-			t.Fatalf("refresh %v hours after the sign in: %v", h, err)
+// The identity service issues no tokens: refresh and issue-service-token
+// are gone, also for an admin (404 through the real transport).
+func TestNoTokenOperations(t *testing.T) {
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	server.Register(s, &server.Service{})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	admin := rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:ops", server.ScopeAdmin, "*")))
+	ops := []string{"refresh", "issue-service-token"}
+	for _, op := range ops {
+		if _, err := admin.Call(context.Background(), "IdentityService", op, []byte{0xa0}); rpc.CodeOf(err) != http.StatusNotFound {
+			t.Errorf("%s: %v, want 404", op, err)
 		}
 	}
-	// 24 hours with no use end the session.
-	e.offset.Store((64*time.Hour + time.Minute).Milliseconds())
-	if _, err := e.client(tok).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("refresh after 24 hours with no use err = %v", err)
+	if len(ops) != 2 {
+		t.Fatal("no operations")
 	}
 }
 
-func TestTokens(t *testing.T) {
-	e := setup(t)
+// who-am-i tells the principal of a linkchain token through the real
+// transport and the generated client. A magi1 token and no token get 401.
+func TestWhoAmI(t *testing.T) {
+	keys := testenv.NewKeys(t)
+	s := &rpc.Server{Verifier: keys.Verifier(t)}
+	server.Register(s, &server.Service{})
+	hs := httptest.NewServer(rpc.Mux(s, nil))
+	t.Cleanup(hs.Close)
+	client := func(tok string) *api.IdentityClient {
+		return api.NewIdentityClient(rpc.NewClient(hs.URL, rpc.StaticToken(tok)))
+	}
 	ctx := context.Background()
-	user := e.client(e.keys.Token(t, "user:alice@example.local"))
-	admin := e.client(e.keys.Token(t, "service:ops", server.ScopeAdmin))
-	req := api.IssueServiceTokenRequest{Subject: "service:worker", Scopes: []string{"workflow:act-as"}, TtlSeconds: 3600}
-	if _, err := user.IssueServiceToken(ctx, req); rpc.CodeOf(err) != 403 {
-		t.Fatalf("non-admin err = %v", err)
-	}
-	if _, err := admin.IssueServiceToken(ctx, api.IssueServiceTokenRequest{Subject: "user:x@example.local", TtlSeconds: 60}); rpc.CodeOf(err) != 400 {
-		t.Fatalf("user subject err = %v", err)
-	}
-	tok, err := admin.IssueServiceToken(ctx, req)
+	exp := time.Now().Add(time.Hour)
+	tok, err := keys.Issuer.Issue(authn.Principal{Subject: "user:alice@example.local", Name: "Alice", Scopes: []string{"magi:use"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	who, err := e.client(tok.Token).WhoAmI(ctx, api.WhoAmIRequest{})
-	if err != nil || who.Kind != "service" || who.Subject != "service:worker" || len(who.Scopes) != 1 {
+	who, err := client(tok).WhoAmI(ctx, api.WhoAmIRequest{})
+	if err != nil || who.Subject != "user:alice@example.local" || str(who.Name) != "Alice" || who.Kind != "user" ||
+		len(who.Scopes) != 1 || who.Scopes[0] != "magi:use" || who.ExpiresMs/1000 < uint64(exp.Unix()-5) {
 		t.Fatalf("who-am-i = %+v, %v", who, err)
 	}
-	if _, err := e.client(tok.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("service refresh err = %v", err)
+	if who, err := client(keys.Token(t, "runner:box", "magi:runner")).WhoAmI(ctx, api.WhoAmIRequest{}); err != nil || who.Kind != "service" || who.Subject != "runner:box" {
+		t.Fatalf("runner who-am-i = %+v, %v", who, err)
 	}
-	// A user token without a login session cannot be refreshed.
-	if _, err := user.Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("sessionless refresh err = %v", err)
-	}
-	if _, err := e.client("").WhoAmI(ctx, api.WhoAmIRequest{}); rpc.CodeOf(err) != 401 {
+	if _, err := client("").WhoAmI(ctx, api.WhoAmIRequest{}); rpc.CodeOf(err) != 401 {
 		t.Fatalf("anonymous who-am-i err = %v", err)
 	}
-}
-
-func TestMachineRenewal(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	host := e.client(e.keys.Token(t, "inference:box", "inference:host"))
-	nt, err := host.Refresh(ctx, api.RefreshRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	who, err := e.client(nt.Token).WhoAmI(ctx, api.WhoAmIRequest{})
-	if err != nil || who.Subject != "inference:box" || who.Kind != "service" || len(who.Scopes) != 1 || who.Scopes[0] != "inference:host" {
-		t.Fatalf("renewed = %+v, %v", who, err)
-	}
-	if left := time.Until(time.UnixMilli(int64(nt.ExpiresMs))); left < server.MachineTokenTTL-time.Minute {
-		t.Fatalf("ttl %v", left)
-	}
-	// The renewed token renews again.
-	if _, err := e.client(nt.Token).Refresh(ctx, api.RefreshRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	// After stop, no current token renews; a token minted later does.
-	e.offset.Store(2000)
-	if err := e.svc.DB.StopMachine(ctx, "inference:box", e.svc.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.client(nt.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("stopped renewal err = %v", err)
-	}
-	later := *e.keys.Issuer
-	later.Now = func() time.Time { return time.Now().Add(5 * time.Second) }
-	tok, err := later.Issue(authn.Principal{Subject: "inference:box", Kind: authn.KindService, Scopes: []string{"inference:host"}}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.client(tok).Refresh(ctx, api.RefreshRequest{}); err != nil {
-		t.Fatalf("new token after stop: %v", err)
-	}
-	// Other service tokens still cannot refresh.
-	if _, err := e.client(e.keys.Token(t, "service:worker")).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("service refresh err = %v", err)
-	}
-}
-
-// A runner is a machine too: stop-machine stops the renewal of one runner,
-// and a different runner still renews.
-func TestRunnerStop(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	a := e.client(e.keys.Token(t, "runner:box-a", "magi:runner"))
-	b := e.client(e.keys.Token(t, "runner:box-b", "magi:runner"))
-	nt, err := a.Refresh(ctx, api.RefreshRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if who, err := e.client(nt.Token).WhoAmI(ctx, api.WhoAmIRequest{}); err != nil || who.Subject != "runner:box-a" || len(who.Scopes) != 1 || who.Scopes[0] != "magi:runner" {
-		t.Fatalf("renewed = %+v, %v", who, err)
-	}
-	e.offset.Store(2000)
-	if err := e.svc.DB.StopMachine(ctx, "runner:box-a", e.svc.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.client(nt.Token).Refresh(ctx, api.RefreshRequest{}); rpc.CodeOf(err) != 403 {
-		t.Fatalf("stopped runner renewal err = %v", err)
-	}
-	if _, err := b.Refresh(ctx, api.RefreshRequest{}); err != nil {
-		t.Fatalf("other runner renewal: %v", err)
-	}
-}
-
-// MintCap gives each class of minted token its cap: 30 days for a machine
-// subject, 7 days for a strong scope, 365 days for the others. The
-// shortest cap that applies wins, and the reason names the class. A
-// service subject keeps 365 days with any scopes.
-func TestMintCap(t *testing.T) {
-	day := 24 * time.Hour
-	for _, c := range []struct {
-		subject string
-		scopes  []string
-		ttl     time.Duration
-		ok      bool
-		why     string
-	}{
-		{"runner:x", []string{"magi:runner"}, 720 * time.Hour, true, "the machine subject runner:x"},
-		{"runner:x", []string{"magi:runner"}, 721 * time.Hour, false, "the machine subject runner:x"},
-		{"inference:y", []string{"inference:host"}, 720 * time.Hour, true, "the machine subject inference:y"},
-		{"inference:y", []string{"inference:host"}, 721 * time.Hour, false, "the machine subject inference:y"},
-		{"user:a@example.local", []string{"a", "magi:operate"}, 168 * time.Hour, true, `the strong scope "magi:operate"`},
-		{"user:a@example.local", []string{"a", "magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
-		{"operator:b", []string{"magi:operate"}, 169 * time.Hour, false, `the strong scope "magi:operate"`},
-		{"user:a@example.local", []string{"x:admin"}, 168 * time.Hour, true, `the strong scope "x:admin"`},
-		{"user:a@example.local", []string{"x:admin"}, 169 * time.Hour, false, `the strong scope "x:admin"`},
-		{"user:a@example.local", []string{"*"}, 168 * time.Hour, true, `the strong scope "*"`},
-		{"user:a@example.local", []string{"*"}, 169 * time.Hour, false, `the strong scope "*"`},
-		{"user:a@example.local", []string{"magi:*"}, 169 * time.Hour, false, `the strong scope "magi:*"`},
-		{"runner:x", []string{"magi:runner", "magi:admin"}, 169 * time.Hour, false, `the strong scope "magi:admin"`},
-		{"inference:y", []string{"inference:host", "x:operate"}, 169 * time.Hour, false, `the strong scope "x:operate"`},
-		{"user:a@example.local", []string{"a"}, 8760 * time.Hour, true, "a minted token"},
-		{"user:a@example.local", []string{"a"}, 8761 * time.Hour, false, "a minted token"},
-		{"user:a@example.local", []string{"x:administer", "x:operator"}, 8760 * time.Hour, true, "a minted token"},
-		{"service:x", []string{"a"}, 8760 * time.Hour, true, "the service subject service:x"},
-		{"service:x", []string{"a"}, 8761 * time.Hour, false, "the service subject service:x"},
-		{"service:magi", []string{"conversation:admin"}, 8760 * time.Hour, true, "the service subject service:magi"},
-		{"service:magi", []string{"conversation:admin", "release:operate"}, 8761 * time.Hour, false, "the service subject service:magi"},
-		{"service:x", []string{"*"}, 8760 * time.Hour, true, "the service subject service:x"},
-	} {
-		limit, why := server.MintCap(c.subject, c.scopes)
-		if ok := c.ttl <= limit; ok != c.ok || !strings.Contains(why, c.why) {
-			t.Errorf("MintCap(%s, %v) = %s, %q; ttl %s ok %v, want %v, %q", c.subject, c.scopes, limit, why, c.ttl, ok, c.ok, c.why)
-		}
-	}
-	if got := server.CapDays(server.StrongScopeTTL); got != "7 days" {
-		t.Errorf("CapDays(StrongScopeTTL) = %q", got)
-	}
-	if server.MaxMintTTL != 365*day || server.MachineTokenTTL != 30*day {
-		t.Errorf("caps = %s, %s", server.MaxMintTTL, server.MachineTokenTTL)
+	if _, err := client(authntest.Magi1("user:alice@example.local", "*")).WhoAmI(ctx, api.WhoAmIRequest{}); rpc.CodeOf(err) != 401 {
+		t.Fatalf("magi1 who-am-i err = %v", err)
 	}
 }

@@ -88,9 +88,10 @@ type ModelRouter struct {
 	// Token authenticates the catalog calls (Magi's service token). The
 	// router asks it at each call; nil: no token.
 	Token tokens.Source
-	// Keys maps the key_ref of an endpoint to the key ("provider",
-	// "inference", and the named keys of MAGI_MODEL_KEY_<REF>, for example
-	// "gemini"). A model whose key_ref is not here is skipped.
+	// Keys maps the key_ref of an endpoint to the key ("provider", and
+	// the named keys of MAGI_MODEL_KEY_<REF>, for example "gemini"). A
+	// model whose key_ref is not here is skipped. The key_ref
+	// InferenceKeyRef has no key here: its key is Token.
 	Keys      map[string]string
 	Transport http.RoundTripper
 	// Hosts place the models of the inference hosts (placement.go). A
@@ -247,12 +248,38 @@ func (r *ModelRouter) chain(ctx context.Context, task string) model.Chain {
 	return ch
 }
 
+// InferenceKeyRef is the key_ref of the models of the inference hosts.
+// Its key is the own linkchain token of Magi (ModelRouter.Token): an
+// inference host accepts the token of service:magi with the scope
+// inference:use (primitives/inference/README.md).
+const InferenceKeyRef = "inference"
+
+// keyOf gives the key of the key_ref ref for one call: "" for no key_ref,
+// the current token of Magi for InferenceKeyRef, else the key of Keys.
+func (r *ModelRouter) keyOf(ctx context.Context, ref string) (string, error) {
+	switch {
+	case ref == "":
+		return "", nil
+	case ref == InferenceKeyRef && r.Token != nil:
+		return r.Token.Token(ctx)
+	}
+	k, ok := r.Keys[ref]
+	if !ok || ref == InferenceKeyRef {
+		return "", fmt.Errorf("no key %s", ref)
+	}
+	return k, nil
+}
+
 func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 	key := ""
-	if m.Endpoint.KeyRef != nil && *m.Endpoint.KeyRef != "" {
-		k, ok := r.Keys[*m.Endpoint.KeyRef]
-		if !ok {
-			r.log().Warn("model catalog: no key", "model", m.Name, "key_ref", *m.Endpoint.KeyRef)
+	var token func(context.Context) (string, error)
+	switch ref := deref(m.Endpoint.KeyRef); {
+	case ref == InferenceKeyRef && r.Token != nil:
+		token = r.Token.Token
+	case ref != "":
+		k, ok := r.Keys[ref]
+		if !ok || ref == InferenceKeyRef {
+			r.log().Warn("model catalog: no key", "model", m.Name, "key_ref", ref)
 			return nil, false
 		}
 		key = k
@@ -273,7 +300,7 @@ func (r *ModelRouter) client(m modelsapi.Model) (*model.Client, bool) {
 		r.log().Warn("model catalog: sampling", "model", m.Name, "err", err)
 		return nil, false
 	}
-	c := &model.Client{BaseURL: strings.TrimRight(deref(m.Endpoint.BaseUrl), "/"), Model: m.Endpoint.Model, APIKey: key,
+	c := &model.Client{BaseURL: strings.TrimRight(deref(m.Endpoint.BaseUrl), "/"), Model: m.Endpoint.Model, APIKey: key, Token: token,
 		Attempts: att, HTTP: &http.Client{Timeout: t, Transport: r.Transport}, Sampling: sampling, KeepReasoning: keep,
 		ReasoningEffort: deref(m.Endpoint.ReasoningEffort)}
 	if pm := placedOf(m); pm != nil {

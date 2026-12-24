@@ -26,13 +26,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/catalystcommunity/magi/lib/authn/renew"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	"github.com/catalystcommunity/magi/lib/selfupdate"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
-	identityapi "github.com/catalystcommunity/magi/primitives/identity/api"
 	sourceserver "github.com/catalystcommunity/magi/primitives/source/server"
 )
 
@@ -111,21 +109,15 @@ type Config struct {
 	Server string `json:"server"`
 	// Name is the runner name; the token subject is runner:<name>.
 	Name string `json:"name"`
-	// TokenFile has the magi1 token of the runner. LinkchainURL and
-	// CredentialFile replace it with a linkchain credential
-	// (lib/authn/tokens): the public URL of linkchain and the credential
-	// file of runner:<name>. Set the two together. With them, the runner
-	// gets its tokens from linkchain, renews the credential in its file,
-	// and does not read token_file.
-	TokenFile      string `json:"token_file"`
-	LinkchainURL   string `json:"linkchain_url"`
-	CredentialFile string `json:"credential_file"`
-	// NoRenew: do not renew token_file. By default the runner replaces
-	// token_file with a renewed token before it expires
-	// (lib/authn/renew). A linkchain credential always renews.
-	NoRenew  bool            `json:"no_renew"`
-	StateDir string          `json:"state_dir"`
-	Repos    map[string]Repo `json:"repos"`
+	// LinkchainURL and CredentialFile give the tokens of the runner
+	// (lib/authn/tokens): the public URL of linkchain and the linkchain
+	// credential file of runner:<name>. The two are required. The runner
+	// gets its tokens from linkchain and renews the credential in its
+	// file.
+	LinkchainURL   string          `json:"linkchain_url"`
+	CredentialFile string          `json:"credential_file"`
+	StateDir       string          `json:"state_dir"`
+	Repos          map[string]Repo `json:"repos"`
 	// Forges are the forges of this runner that are not GitHub, by host
 	// name (for example "vcsstar.example.local"). A repository whose
 	// upstream is on such a host has its pull requests there.
@@ -244,7 +236,6 @@ func LoadConfig(path string) (Config, error) {
 			*p = filepath.Join(home, rest)
 		}
 	}
-	fix(&c.TokenFile)
 	fix(&c.CredentialFile)
 	fix(&c.StateDir)
 	fix(&c.Apprentice.Path)
@@ -323,11 +314,8 @@ func LoadConfig(path string) (Config, error) {
 	shareRust(&c)
 	testBrowser(&c)
 	shareBrowser(&c)
-	if (c.LinkchainURL == "") != (c.CredentialFile == "") {
-		return c, fmt.Errorf("%s: linkchain_url and credential_file: set both, or neither", path)
-	}
-	if c.Server == "" || c.Name == "" || (c.TokenFile == "" && c.LinkchainURL == "") || c.StateDir == "" {
-		return c, fmt.Errorf("%s: server, name, token_file (or linkchain_url and credential_file), and state_dir are required", path)
+	if c.Server == "" || c.Name == "" || c.LinkchainURL == "" || c.CredentialFile == "" || c.StateDir == "" {
+		return c, fmt.Errorf("%s: server, name, linkchain_url, credential_file, and state_dir are required", path)
 	}
 	if c.Author.Name == "" {
 		c.Author.Name = "Magi"
@@ -510,7 +498,7 @@ type Runner struct {
 	Boxes  *sandbox.Sandboxes
 	Source *sourceserver.Service
 	// Tokens gives the token of the runner for the calls to Magi
-	// (TokenSource). Nil: the token file of Cfg.
+	// (TokenSource). Nil: the runner has no token.
 	Tokens tokens.Machine
 	// exec is the loopback execution API for the apprentice.
 	execURL, execTokenFile string
@@ -626,9 +614,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	ctx, stopAll := context.WithCancel(ctx)
 	defer stopAll()
-	// The token file renews through the identity primitive, a linkchain
-	// credential through linkchain (TokenSource).
-	go r.source().Keep(ctx)
+	// The credential renews through linkchain (TokenSource).
+	if r.Tokens != nil {
+		go r.Tokens.Keep(ctx)
+	}
 	restart := make(chan struct{})
 	go r.helloLoop(ctx, func() { close(restart) })
 	stopExec, err := r.startExec()
@@ -1235,42 +1224,17 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// TokenSource gives the token of the runner: the linkchain credential of
-// cfg, else its token file. The token file renews through Magi unless
-// no_renew is set.
+// TokenSource gives the token of the runner from its linkchain credential.
 func TokenSource(cfg Config, log *slog.Logger) (tokens.Machine, error) {
-	c := tokens.Config{LinkchainURL: cfg.LinkchainURL, CredentialFile: cfg.CredentialFile, TokenFile: cfg.TokenFile, Log: log}
-	if !cfg.NoRenew {
-		c.Refresh = refreshAt(cfg.Server)
-	}
-	src, err := tokens.Load(c)
+	src, err := tokens.Load(tokens.Config{LinkchainURL: cfg.LinkchainURL, CredentialFile: cfg.CredentialFile, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("runner token: %w", err)
 	}
 	return src, nil
 }
 
-// source gives Tokens, or the token file of Cfg without renewal.
-func (r *Runner) source() tokens.Machine {
-	if r.Tokens != nil {
-		return r.Tokens
-	}
-	return &tokens.File{Path: r.Cfg.TokenFile, Log: r.Log}
-}
-
 // token gives the current token of the runner, or "" with a log line.
+// Without Tokens the runner has no token.
 func (r *Runner) token() string {
-	return tokens.Func(r.source(), r.Log)()
-}
-
-// refreshAt returns the refresh call of the Magi at origin for the token
-// renewer.
-func refreshAt(origin string) func(context.Context, string) (renew.Token, error) {
-	return func(ctx context.Context, current string) (renew.Token, error) {
-		res, err := identityapi.NewIdentityClient(rpc.NewClient(origin, rpc.StaticToken(current))).Refresh(ctx, identityapi.RefreshRequest{})
-		if err != nil {
-			return renew.Token{}, err
-		}
-		return renew.Token{Token: res.Token, Subject: res.Subject, Expires: time.UnixMilli(int64(res.ExpiresMs))}, nil
-	}
+	return tokens.Func(r.Tokens, r.Log)()
 }

@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,18 +18,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/workflow/api"
 	"github.com/catalystcommunity/magi/primitives/workflow/store"
 )
 
-var testPub, testPriv, _ = ed25519.GenerateKey(rand.Reader)
-
 type env struct {
 	svc     *Service
 	st      *store.Store
 	url     string
-	issuer  *authn.Issuer
+	issuer  *authntest.Issuer
 	clients map[string]*api.WorkflowClient
 }
 
@@ -85,9 +82,9 @@ func newEnv(t *testing.T, dbURL string, q Queue) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: testPriv}
+	iss := authntest.New(t)
 	svc := &Service{Store: st, Queue: q, ClaimPoll: 50 * time.Millisecond, WatchPoll: 50 * time.Millisecond}
-	rs := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": testPub}}}
+	rs := &rpc.Server{Verifier: iss.Verifier(t)}
 	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
 	hs := httptest.NewServer(rpc.Mux(rs, nil))
 	t.Cleanup(hs.Close)
@@ -866,11 +863,12 @@ func (s *syncBuffer) String() string {
 func TestClaimHidesTheQueueError(t *testing.T) {
 	var logs syncBuffer
 	svc := &Service{Queue: &claimFails{}, Log: slog.New(slog.NewTextHandler(&logs, nil))}
-	rs := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": testPub}}}
+	iss := authntest.New(t)
+	rs := &rpc.Server{Verifier: iss.Verifier(t)}
 	rs.Register("WorkflowService", api.WorkflowServiceOps(svc))
 	hs := httptest.NewServer(rpc.Mux(rs, nil))
 	t.Cleanup(hs.Close)
-	e := &env{url: hs.URL, issuer: &authn.Issuer{Name: "test", KeyID: "k1", Key: testPriv}}
+	e := &env{url: hs.URL, issuer: iss}
 	w := e.as(t, "service:apprentice", ScopeWorker)
 	_, err := w.Claim(context.Background(), api.ClaimRequest{Queue: "builds", Worker: "w1"})
 	var re *rpc.Error

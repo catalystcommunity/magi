@@ -23,30 +23,6 @@ export interface WhoAmIResponse {
 }
 
 /**
- * Requires the "identity:admin" scope.
- */
-export interface IssueServiceTokenRequest {
-  subject: string;
-  scopes: string[];
-  ttlSeconds: number;
-}
-
-/**
- * Issues a new token for the caller. A user token needs an active login
- * session of the old sign-in (until its idle end). A machine token
- * (runner:<name>, inference:<name>) renews with the same scopes.
- */
-export interface RefreshRequest {
-  ttlSeconds?: number;
-}
-
-export interface TokenResponse {
-  token: string;
-  subject: string;
-  expiresMs: number;
-}
-
-/**
  * An application on a LinkKeys domain: the account user id, the domain,
  * and the application id.
  */
@@ -186,14 +162,14 @@ export interface SetRoleSubjectsRequest {
 }
 
 /**
- * The subjects that signed in (identity_sessions), newest first, so an editor can pick a person. limit default 100, at most 1000.
+ * The people that signed in with the old sign-in (identity_known_users), newest first, so an editor can pick a person. limit default 100, at most 1000.
  */
 export interface ListUsersRequest {
   limit?: number;
 }
 
 /**
- * The name is the display name of the newest session that has one.
+ * The name is the display name of the newest session of the old sign-in that has one.
  */
 export interface KnownUser {
   subject: string;

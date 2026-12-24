@@ -2,8 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,6 +17,7 @@ import (
 	"github.com/catalystcommunity/linkchain/tokensource"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/authn/tokens/tokenstest"
 	"github.com/catalystcommunity/magi/lib/rpc"
@@ -62,21 +61,16 @@ func (b *bearerRecorder) call(t *testing.T, s *System) string {
 func clearLinkchainEnv(t *testing.T) {
 	t.Setenv(tokens.EnvLinkchainURL, "")
 	t.Setenv(tokens.EnvLinkchainCredentialFile, "")
-	t.Setenv("MAGI_SERVICE_TOKEN_FILE", "")
 }
 
 // With MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE, Magi sends
-// the token of the audience magi that linkchain issued, also when
-// MAGI_SERVICE_TOKEN_FILE is set.
+// the token of the audience magi that linkchain issued.
 func TestServiceTokenFromLinkchain(t *testing.T) {
 	clearLinkchainEnv(t)
 	lc := tokenstest.Start(t, "service:magi", false)
 	now := time.Now()
 	t.Setenv(tokens.EnvLinkchainURL, lc.URL)
 	t.Setenv(tokens.EnvLinkchainCredentialFile, lc.WriteCredential(t, now, now.Add(90*24*time.Hour)))
-	file := filepath.Join(t.TempDir(), "token")
-	os.WriteFile(file, []byte("magi1.file.sig\n"), 0o600)
-	t.Setenv("MAGI_SERVICE_TOKEN_FILE", file)
 	var rec bearerRecorder
 	t.Setenv("MAGI_WORKFLOW_URL", rec.start(t))
 	cfg, err := ConfigFromEnv()
@@ -119,44 +113,22 @@ func TestServiceTokenRenewedWithoutRestart(t *testing.T) {
 	}
 }
 
-// One of the two linkchain variables alone stops the start, with a message
-// that names both.
-func TestServiceTokenHalfLinkchainRefused(t *testing.T) {
-	for _, v := range []string{tokens.EnvLinkchainURL, tokens.EnvLinkchainCredentialFile} {
-		clearLinkchainEnv(t)
-		t.Setenv(v, "https://linkchain.example.local")
-		_, err := ConfigFromEnv()
-		if err == nil || !strings.Contains(err.Error(), "set both MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE, or neither") {
-			t.Errorf("only %s: %v", v, err)
-		}
-	}
-}
-
-// Without the linkchain variables, Magi sends the token of
-// MAGI_SERVICE_TOKEN_FILE as before. It reads the file at each call, so a
-// new token in the file is used without a restart.
-func TestServiceTokenFile(t *testing.T) {
-	clearLinkchainEnv(t)
+// Magi needs the two linkchain variables: none, or one of them alone,
+// stops the start, with a message that names both. The removed variable
+// MAGI_SERVICE_TOKEN_FILE gives no token.
+func TestServiceTokenNeedsLinkchain(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(file, []byte("magi1.a.sig\n"), 0o600)
-	t.Setenv("MAGI_SERVICE_TOKEN_FILE", file)
-	var rec bearerRecorder
-	t.Setenv("MAGI_WORKFLOW_URL", rec.start(t))
-	cfg, err := ConfigFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if got := rec.call(t, s); got != "magi1.a.sig" {
-		t.Fatalf("Magi sent %q", got)
-	}
-	os.WriteFile(file, []byte("magi1.b.sig\n"), 0o600)
-	if got := rec.call(t, s); got != "magi1.b.sig" {
-		t.Fatalf("after a new file: Magi sent %q", got)
-	}
-	t.Setenv("MAGI_SERVICE_TOKEN_FILE", filepath.Join(t.TempDir(), "none"))
-	if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "token file: open") {
-		t.Fatalf("a missing token file: %v", err)
+	for _, v := range []string{"", tokens.EnvLinkchainURL, tokens.EnvLinkchainCredentialFile} {
+		clearLinkchainEnv(t)
+		t.Setenv("MAGI_SERVICE_TOKEN_FILE", file)
+		if v != "" {
+			t.Setenv(v, "https://linkchain.example.local")
+		}
+		_, err := ConfigFromEnv()
+		if err == nil || !strings.Contains(err.Error(), "MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE are required") {
+			t.Errorf("only %q: %v", v, err)
+		}
 	}
 }
 
@@ -208,18 +180,17 @@ type bearerKey struct{}
 func bearerOf(ctx context.Context) string { s, _ := ctx.Value(bearerKey{}).(string); return s }
 
 // serveStepWorkflow serves w through the generated workflow server. The
-// bearer token that the call brings (a linkchain token, which the magi1
-// verifier does not take) goes to the operation in its context, and the
-// call goes on with a magi1 token of the test.
+// bearer token that the call brings (an unsigned token of the fake
+// linkchain, which the verifier does not take) goes to the operation in
+// its context, and the call goes on with a signed token of the test.
 func serveStepWorkflow(t *testing.T, w *stepWorkflow) string {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	ok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}},
+	srv := &rpc.Server{Verifier: iss.Verifier(t),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv.Register("WorkflowService", workflowapi.WorkflowServiceOps(w))
 	mux := rpc.Mux(srv, nil)

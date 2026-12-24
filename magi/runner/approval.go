@@ -19,43 +19,31 @@ const notApprovedLine = "the runner token has no scope " + compose.ScopePublish 
 // approved reports whether the token of the runner has the scope
 // compose.ScopePublish (decision record 0026, decision 10). Only an
 // approved runner does release builds and the publish step: Magi refuses
-// them to a runner without it. The renewal of a token keeps its scopes.
+// them to a runner without it. linkchain gives the scopes of the token.
 func (r *Runner) approved() bool {
 	return tokenHas(r.token(), compose.ScopePublish)
 }
 
-// tokenHas reports whether the token has scope: a magi1 token in its
-// scopes claim, a linkchain token in its scope claim (scopes with spaces
-// between them). It reads the claims without a signature check: the result
-// only keeps the runner from work that Magi refuses. Magi checks the token
-// at each call. An empty token, or a token of another form, has no scope.
+// tokenHas reports whether the linkchain token tok has scope in its scope
+// claim (scopes with spaces between them). It reads the claims without a
+// signature check: the result only keeps the runner from work that Magi
+// refuses. Magi checks the token at each call. An empty token, or a token
+// of another form (a magi1 token), has no scope.
 func tokenHas(tok, scope string) bool {
-	var body string
-	linkchain := authn.IsLinkchain(tok)
-	if linkchain {
-		_, rest, _ := strings.Cut(tok, ".")
-		body, _, _ = strings.Cut(rest, ".")
-	} else if rest, ok := strings.CutPrefix(tok, "magi1."); ok {
-		body, _, ok = strings.Cut(rest, ".")
-		if !ok {
-			return false
-		}
-	} else {
+	if !authn.IsLinkchain(tok) {
 		return false
 	}
+	_, rest, _ := strings.Cut(tok, ".")
+	body, _, _ := strings.Cut(rest, ".")
 	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
 		return false
 	}
 	var claims struct {
-		Scopes []string `json:"scopes"`
-		Scope  string   `json:"scope"`
+		Scope string `json:"scope"`
 	}
 	if json.Unmarshal(raw, &claims) != nil {
 		return false
 	}
-	if linkchain {
-		return slices.Contains(strings.Fields(claims.Scope), scope)
-	}
-	return slices.Contains(claims.Scopes, scope)
+	return slices.Contains(strings.Fields(claims.Scope), scope)
 }

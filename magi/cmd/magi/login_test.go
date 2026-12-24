@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/ed25519"
 	"crypto/mlkem"
 	"crypto/rand"
 	"encoding/base64"
@@ -25,6 +24,7 @@ import (
 	linkchainapi "github.com/catalystcommunity/linkchain/api"
 	"github.com/catalystcommunity/linkchain/tokensource"
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/web"
@@ -37,7 +37,7 @@ import (
 // wrong server: it gives the credential in plain text and ignores the key.
 type loginFakeLinkchain struct {
 	mu        sync.Mutex
-	iss       *authn.Issuer
+	iss       *authntest.Issuer
 	plain     bool
 	begins    []linkchainapi.BeginLoginRequest
 	exchanges []linkchainapi.ExchangeRequest
@@ -135,8 +135,8 @@ func (f *loginFakeLinkchain) Exchange(_ context.Context, r linkchainapi.Exchange
 	if r.Audience != "magi" {
 		return linkchainapi.ExchangeResponse{}, rpc.Errorf(404, "unknown_audience")
 	}
-	// A magi1 token has no jti: two tokens of one person in one second are
-	// the same. Another display name makes each token new.
+	// Another display name makes each token new, also for a test that
+	// compares the tokens by their text.
 	tok, err := f.iss.Issue(authn.Principal{Subject: "user:ada@example.local", Kind: authn.KindUser, Name: strings.Repeat("a", len(f.issued)+1)}, time.Hour)
 	if err != nil {
 		return linkchainapi.ExchangeResponse{}, err
@@ -159,11 +159,7 @@ func (f *loginFakeLinkchain) EndSession(context.Context, linkchainapi.EndSession
 // transport.
 func loginServers(t *testing.T) (magiURL, linkchainURL string, lc *loginFakeLinkchain, pages *fakePages) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lc = &loginFakeLinkchain{iss: iss}
 	lsrv := &rpc.Server{Log: quiet, Anonymous: map[string]bool{"TokenService/begin-login": true, "TokenService/poll-login": true, "TokenService/exchange": true}}
@@ -172,7 +168,7 @@ func loginServers(t *testing.T) (magiURL, linkchainURL string, lc *loginFakeLink
 	t.Cleanup(lh.Close)
 
 	pages = &fakePages{pages: []magiapi.Page{{Id: "sha256:1", Title: "Trip plan", Persona: "magi", CreatedMs: 1770000000000}}}
-	msrv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: quiet}
+	msrv := &rpc.Server{Verifier: iss.Verifier(t), Log: quiet}
 	msrv.Register("MagiService", magiapi.MagiServiceOps(pages))
 	s, err := web.ParseSignIn(lh.URL)
 	if err != nil {
@@ -434,8 +430,9 @@ func TestLinkchainRefusedCredential(t *testing.T) {
 	}
 }
 
-// MAGI_TOKEN_FILE gives the token as before: no exchange, also with a
-// credential in the profile.
+// MAGI_TOKEN_FILE gives a linkchain access token: no exchange, also with
+// a credential in the profile. A magi1 token in the file or in the profile
+// stops the CLI before a call, except for magi login.
 func TestTokenFileWinsOverTheCredential(t *testing.T) {
 	magiURL, linkchainURL, lc, _ := loginServers(t)
 	loginEnv(t, "")
@@ -451,6 +448,17 @@ func TestTokenFileWinsOverTheCredential(t *testing.T) {
 	}
 	if c.p.Token != "file-token" || len(lc.exchanges) != 0 {
 		t.Fatalf("token %q, %d exchanges", c.p.Token, len(lc.exchanges))
+	}
+	os.WriteFile(f, []byte("magi1.payload.sig\n"), 0o600)
+	if _, err := newCLI(loadProfile(), "pages"); err == nil || !strings.Contains(err.Error(), "magi1 tokens are removed") {
+		t.Fatalf("magi1 token file: %v", err)
+	}
+	t.Setenv("MAGI_TOKEN_FILE", "")
+	if _, err := newCLI(profile{Server: magiURL, Token: "magi1.payload.sig"}, "pages"); err == nil || !strings.Contains(err.Error(), "magi1 tokens are removed") {
+		t.Fatalf("magi1 token in the profile: %v", err)
+	}
+	if _, err := newCLI(profile{Server: magiURL, Token: "magi1.payload.sig"}, "login"); err != nil {
+		t.Fatalf("login with an old magi1 profile: %v", err)
 	}
 }
 

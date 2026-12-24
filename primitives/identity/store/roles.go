@@ -13,9 +13,9 @@ type RoleAssignment struct {
 	GrantedMs                int64
 }
 
-// KnownUser is a subject that signed in, with its newest sign-in time and
-// the display name of its newest session that has one. Name is nil when no
-// session of the subject has a name.
+// KnownUser is a person that signed in with the old sign-in, with the
+// time of the newest sign-in and the display name of its newest session
+// that has one. Name is nil when no session of the subject has a name.
 type KnownUser struct {
 	Subject    string
 	LastSeenMs int64
@@ -100,13 +100,12 @@ func (db *DB) setRoles(ctx context.Context, fixedCol, fixedVal, listCol string, 
 	return out, err
 }
 
-// KnownUsers lists the subjects that signed in, newest sign-in first. A
-// subject with several sessions counts once, at its newest sign-in. name is
-// the display name of the newest session of the subject that has one.
+// KnownUsers lists the people of the old sign-in, newest sign-in first.
+// The migration of schema.sql copied them from the sessions of the old
+// sign-in (identity_sessions) before it dropped that table.
 func (db *DB) KnownUsers(ctx context.Context, limit int) ([]KnownUser, error) {
-	rows, err := db.pool.Query(ctx, `SELECT subject, max(authenticated_ms),
-	  (array_agg(name ORDER BY authenticated_ms DESC) FILTER (WHERE name <> ''))[1] FROM identity_sessions
-	  GROUP BY subject ORDER BY max(authenticated_ms) DESC LIMIT $1`, limit)
+	rows, err := db.pool.Query(ctx, `SELECT subject, last_seen_ms, NULLIF(name, '') FROM identity_known_users
+	  ORDER BY last_seen_ms DESC, subject LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

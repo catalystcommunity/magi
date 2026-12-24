@@ -547,71 +547,6 @@ fun whoAmIResponseFromCborValue(cbor: CborValue): WhoAmIResponse {
 /** Decode CSIL CBOR bytes into a WhoAmIResponse. */
 fun whoAmIResponseFromCbor(bytes: ByteArray): WhoAmIResponse = whoAmIResponseFromCborValue(CsilCbor.decode(bytes))
 
-/** The CBOR value tree for a IssueServiceTokenRequest (deep, canonical key order). */
-fun IssueServiceTokenRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("scopes") to CborValue.CArray((this.scopes).map { csilE -> CborValue.CText(csilE) }))
-    csilEntries.add(CborValue.CText("subject") to CborValue.CText(this.subject))
-    csilEntries.add(CborValue.CText("ttl_seconds") to CborValue.CUint(this.ttlSeconds))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a IssueServiceTokenRequest to canonical CSIL CBOR bytes. */
-fun IssueServiceTokenRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a IssueServiceTokenRequest from a decoded CBOR value tree. */
-fun issueServiceTokenRequestFromCborValue(cbor: CborValue): IssueServiceTokenRequest {
-    val subject = CsilCbor.asText(CsilCbor.require(cbor, "subject"))
-    val scopes = CsilCbor.asArray(CsilCbor.require(cbor, "scopes")).map { csilE -> CsilCbor.asText(csilE) }
-    val ttlSeconds = CsilCbor.asULong(CsilCbor.require(cbor, "ttl_seconds"))
-    return IssueServiceTokenRequest(subject = subject, scopes = scopes, ttlSeconds = ttlSeconds)
-}
-
-/** Decode CSIL CBOR bytes into a IssueServiceTokenRequest. */
-fun issueServiceTokenRequestFromCbor(bytes: ByteArray): IssueServiceTokenRequest = issueServiceTokenRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a RefreshRequest (deep, canonical key order). */
-fun RefreshRequest.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    this.ttlSeconds?.let { csilV -> csilEntries.add(CborValue.CText("ttl_seconds") to CborValue.CUint(csilV)) }
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a RefreshRequest to canonical CSIL CBOR bytes. */
-fun RefreshRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a RefreshRequest from a decoded CBOR value tree. */
-fun refreshRequestFromCborValue(cbor: CborValue): RefreshRequest {
-    val ttlSeconds = CsilCbor.mapGet(cbor, "ttl_seconds")?.let { csilV -> CsilCbor.asULong(csilV) }
-    return RefreshRequest(ttlSeconds = ttlSeconds)
-}
-
-/** Decode CSIL CBOR bytes into a RefreshRequest. */
-fun refreshRequestFromCbor(bytes: ByteArray): RefreshRequest = refreshRequestFromCborValue(CsilCbor.decode(bytes))
-
-/** The CBOR value tree for a TokenResponse (deep, canonical key order). */
-fun TokenResponse.toCborValue(): CborValue {
-    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
-    csilEntries.add(CborValue.CText("token") to CborValue.CText(this.token))
-    csilEntries.add(CborValue.CText("subject") to CborValue.CText(this.subject))
-    csilEntries.add(CborValue.CText("expires_ms") to CborValue.CUint(this.expiresMs))
-    return CborValue.CMap(csilEntries)
-}
-
-/** Encode a TokenResponse to canonical CSIL CBOR bytes. */
-fun TokenResponse.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
-
-/** Reconstruct a TokenResponse from a decoded CBOR value tree. */
-fun tokenResponseFromCborValue(cbor: CborValue): TokenResponse {
-    val token = CsilCbor.asText(CsilCbor.require(cbor, "token"))
-    val subject = CsilCbor.asText(CsilCbor.require(cbor, "subject"))
-    val expiresMs = CsilCbor.asULong(CsilCbor.require(cbor, "expires_ms"))
-    return TokenResponse(token = token, subject = subject, expiresMs = expiresMs)
-}
-
-/** Decode CSIL CBOR bytes into a TokenResponse. */
-fun tokenResponseFromCbor(bytes: ByteArray): TokenResponse = tokenResponseFromCborValue(CsilCbor.decode(bytes))
-
 /** The CBOR value tree for a AppRef (deep, canonical key order). */
 fun AppRef.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -1057,9 +992,6 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     null -> CborValue.CNull
     is WhoAmIRequest -> value.toCborValue()
     is WhoAmIResponse -> value.toCborValue()
-    is IssueServiceTokenRequest -> value.toCborValue()
-    is RefreshRequest -> value.toCborValue()
-    is TokenResponse -> value.toCborValue()
     is AppRef -> value.toCborValue()
     is ApplicationRequest -> value.toCborValue()
     is BeginGrantRequest -> value.toCborValue()
@@ -1090,9 +1022,6 @@ inline fun <reified T> decode(bytes: ByteArray): T =
 fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = when (type) {
     WhoAmIRequest::class -> whoAmIRequestFromCborValue(cbor)
     WhoAmIResponse::class -> whoAmIResponseFromCborValue(cbor)
-    IssueServiceTokenRequest::class -> issueServiceTokenRequestFromCborValue(cbor)
-    RefreshRequest::class -> refreshRequestFromCborValue(cbor)
-    TokenResponse::class -> tokenResponseFromCborValue(cbor)
     AppRef::class -> appRefFromCborValue(cbor)
     ApplicationRequest::class -> applicationRequestFromCborValue(cbor)
     BeginGrantRequest::class -> beginGrantRequestFromCborValue(cbor)

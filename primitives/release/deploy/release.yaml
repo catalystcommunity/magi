@@ -1,6 +1,6 @@
 # Example release controller install. Apply deploy/rbac.yaml first.
-# Replace <tag>, the targets, and the issuer key Secret name.
-# The Secret "magi-auth-public" must hold "issuer.json" with only the public key.
+# Replace <tag>, the targets, and the two linkchain URLs.
+# The controller accepts only linkchain access tokens of the audience magi.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -56,7 +56,8 @@ spec:
         - name: release
           image: localhost:30500/magi/release:<tag>
           env:
-            - {name: MAGI_AUTH_KEYS, value: /etc/magi/auth/issuer.json}
+            - {name: MAGI_LINKCHAIN_ISSUER, value: https://linkchain.example.local}
+            - {name: MAGI_LINKCHAIN_JWKS, value: https://linkchain.example.local/jwks/magi.json}
             - {name: MAGI_RELEASE_TARGETS, value: /etc/magi/release/targets.yaml}
             - {name: MAGI_RELEASE_DATA, value: /var/lib/magi-release}
           ports: [{name: http, containerPort: 8080}]
@@ -70,12 +71,9 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           volumeMounts:
-            - {name: auth, mountPath: /etc/magi/auth, readOnly: true}
             - {name: targets, mountPath: /etc/magi/release, readOnly: true}
             - {name: data, mountPath: /var/lib/magi-release}
       volumes:
-        - name: auth
-          secret: {secretName: magi-auth-public}
         - name: targets
           configMap: {name: release-targets}
         - name: data

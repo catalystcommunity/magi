@@ -64,6 +64,7 @@ var serviceScopes = []string{
 	"credentials:act-as", // stores and forgets the credentials of a person (Longhouse)
 	"credentials:read",   // reads the credential values of a person (Longhouse)
 	"models:measure",     // records the GPU memory of the models (placement)
+	"inference:use",      // the models, the status, and the loads of the inference hosts
 }
 
 // Config selects the primitive endpoints and the service credential.
@@ -72,10 +73,11 @@ type Config struct {
 	// Models is the model catalog (MAGI_MODELS_URL); "" turns the catalog
 	// off, and each task uses its static chain.
 	Models string
-	// ServiceToken gives the token of background work: a magi1 token file
-	// (MAGI_SERVICE_TOKEN_FILE) or a linkchain credential
-	// (MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE; lib/authn/tokens).
-	// It needs the scopes of serviceScopes. Nil: no token.
+	// ServiceToken gives the token of background work, from the linkchain
+	// credential of service:magi (MAGI_LINKCHAIN_URL,
+	// MAGI_LINKCHAIN_CREDENTIAL_FILE; lib/authn/tokens). It needs the
+	// scopes of serviceScopes. Magi also sends it to the inference hosts.
+	// Nil: no token.
 	ServiceToken tokens.Source
 	// Repo is the default repository for code changes.
 	Repo string
@@ -301,7 +303,7 @@ func ConfigFromEnv() (Config, error) {
 		}
 		c.ReleaseCfg.Username, c.ReleaseCfg.Password = cred.Username, cred.Password
 	}
-	src, err := tokens.FromEnv(os.Getenv("MAGI_SERVICE_TOKEN_FILE"), slog.Default())
+	src, err := tokens.FromEnv(slog.Default())
 	if err != nil {
 		return c, err
 	}

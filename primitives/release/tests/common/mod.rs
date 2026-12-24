@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use magi_release::api;
-use magi_release::auth::Verifier;
+use magi_release::auth::{Fetch, FetchFuture, Linkchain, Verifier};
 use magi_release::config::TargetConfig;
 use magi_release::controller::{App, Cluster, ClusterImages, Worker, is_terminal};
 use magi_release::server::{Server, router};
@@ -24,11 +24,24 @@ pub fn linkchain_token(name: &str) -> String {
     linkchain_fixture()["tokens"][name].as_str().unwrap().to_string()
 }
 
-/// The magi1 key of the vector.
-pub fn magi1_verifier() -> Verifier {
-    let mut v = Verifier::default();
-    v.add(serde_json::from_value(vector()["key"].clone()).unwrap()).unwrap();
-    v
+/// Gives the JWKS of the vector, as linkchain gives it.
+struct VectorJwks(Vec<u8>);
+
+impl Fetch for VectorJwks {
+    fn get<'a>(&'a self, _url: &'a str) -> FetchFuture<'a> {
+        let body = self.0.clone();
+        Box::pin(async move { Ok(body) })
+    }
+}
+
+/// The verifier of the linkchain tokens of the vector
+/// (primitives/release/testdata/gen).
+pub async fn vector_verifier() -> Verifier {
+    let v = vector();
+    let fetch = Arc::new(VectorJwks(v["jwks"].to_string().into_bytes()));
+    let now = (magi_release::now_ms() / 1000) as i64;
+    let l = Linkchain::new(v["issuer"].as_str().unwrap(), "https://linkchain.example.local/jwks/magi.json", fetch, now).await.unwrap();
+    Verifier { linkchain: Some(Arc::new(l)) }
 }
 
 /// Serves the JWKS of the linkchain fixture over HTTP on a loopback port.
@@ -78,7 +91,7 @@ pub async fn start_with<C: Cluster + Clone>(cluster: C, targets: Vec<TargetConfi
 /// `start_with` on a store that the test made in `dir`, for example a store
 /// on a slow disk.
 pub async fn start_on<C: Cluster + Clone>(dir: tempfile::TempDir, store: Store, cluster: C, targets: Vec<TargetConfig>, timeout: u64, stabilize: u64, operator: Option<Arc<dyn magi_release::watch::Operator>>, image: &str) -> Running {
-    start_full(dir, store, cluster, targets, timeout, stabilize, operator, image, magi1_verifier()).await
+    start_full(dir, store, cluster, targets, timeout, stabilize, operator, image, vector_verifier().await).await
 }
 
 /// `start` with the verifier `v`.

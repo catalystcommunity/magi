@@ -755,15 +755,11 @@ func (r *Runner) apprenticeEnv(home string) []string {
 	}
 }
 
-// modelKeyFile is the key file of the model route for the apprentice: the
-// token file of the runner. With a linkchain credential the runner has no
-// token file, so it writes its current token to a file in the state
+// modelKeyFile is the key file of the model route for the apprentice. The
+// runner writes its current linkchain token to a file in the state
 // directory before each apprentice starts. The apprentice reads its key
 // once at its start (primitives/apprentice/README.md, "Known follow-up").
 func (r *Runner) modelKeyFile() string {
-	if r.Cfg.LinkchainURL == "" {
-		return r.Cfg.TokenFile
-	}
 	p := filepath.Join(r.Cfg.StateDir, "magi-token")
 	if err := writeSecret(p, r.token()+"\n"); err != nil {
 		r.Log.Error("model key file of the apprentice", "err", err)

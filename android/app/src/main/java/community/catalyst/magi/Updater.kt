@@ -16,7 +16,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
-import community.catalyst.magi.client.identity.RefreshRequest
 import community.catalyst.magi.client.magi.GetAppPackageRequest
 import community.catalyst.magi.client.magi.GetAppReleaseRequest
 import java.io.File
@@ -82,10 +81,6 @@ object Updater {
         val settings = Settings(context)
         if (settings.server.isEmpty() || !settings.signedIn) return "not signed in"
         val rpc = HttpCarrier(settings)
-        if (settings.credential == null && settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
-            runCatching { rpc.identity.refresh(RefreshRequest()) }
-                .onSuccess { settings.saveToken(it.token, it.subject, it.expiresMs.toLong()) }
-        }
         val rel = rpc.magi.getAppRelease(GetAppReleaseRequest()).release ?: return "no release"
         val installed = installedVersion(context)
         val code = rel.versionCode.toLong()

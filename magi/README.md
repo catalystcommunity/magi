@@ -440,24 +440,17 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     release builds and does not claim the `publish` step. Its merge
     step merges with no release build. The steps `pr-check` and
     `pr-merge` need no other scope.
-  - Mint a token with both scopes for a runner that builds releases or
-    publishes:
-
-    ```sh
-    identity mint --key key.json --subject runner:NAME --scopes magi:runner,magi:publish \
-      --ttl 720h --out runner-NAME.token
-    ```
-
-    Put the token in the token file of the runner (`token_file`), and
-    restart the runner. The runner renews its token, and the renewed
-    token keeps its scopes.
-- A runner can get its tokens from linkchain in place of `token_file`
-  (`lib/authn/README.md`, "Own tokens"). Set `linkchain_url` and
-  `credential_file` together in the runner configuration:
+  - Give `runner:<name>` the scope `magi:publish` in linkchain for a
+    runner that builds releases or publishes (a role of the subject in
+    the audience `magi`). The next token of the runner has the scope. A
+    restart is not necessary.
+- A runner gets its tokens from linkchain (`lib/authn/README.md`, "Own
+  tokens"). `linkchain_url` and `credential_file` are required in the
+  runner configuration:
 
   ```json
-  "linkchain_url": "https://linkchain.example.com",
-  "credential_file": "~/.config/magi-runner/magi.example.com.credential"
+  "linkchain_url": "https://linkchain.example.local",
+  "credential_file": "~/.config/magi-runner/magi.example.local.credential"
   ```
 
   - `linkchain_url` is the public URL of linkchain. The runner is outside
@@ -468,28 +461,24 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     600). The account of the runner must be able to write the directory
     of the file.
   - The runner sends a token of the audience `magi` to Magi. The scopes
-    come from the roles of `runner:<name>` in linkchain. Give it the
-    scope `magi:publish` there for release builds and publish steps.
-  - With the two values, the runner does not read `token_file`. One of
-    the two values alone is an error, and the runner does not start.
-  - To move a runner that has a magi1 token to linkchain, do these
-    steps:
-    1. Copy the token file of the runner to the credential file. Give
-       the copy mode 600:
-       `install -m 600 runner.token runner.credential`.
-    2. Add `linkchain_url` and `credential_file` to the runner
-       configuration. Keep `token_file` as it is.
-    3. Restart the runner. At the first start, the runner sends the
-       magi1 token to linkchain (the legacy renewal) and writes the
-       linkchain credential to the credential file. linkchain must know
-       `runner:<name>` from the import of Magi.
-    4. To roll back, remove `linkchain_url` and `credential_file`. The
-       runner then uses `token_file` again.
-    5. Remove `token_file` from the configuration only when the move is
-       done.
-  - The apprentice still reads a token file. The runner writes its
-    current token to `<state_dir>/magi-token` before each apprentice
-    starts (`primitives/apprentice/README.md`, "Known follow-up").
+    come from the roles of `runner:<name>` in linkchain.
+  - When one of the two values is not set, the runner does not start. A
+    magi1 token in the credential file also stops the start. The runner
+    does not read `token_file` and `no_renew`: remove them. To move a
+    runner that had a magi1 token, mint a machine credential of
+    `runner:<name>` in linkchain, and put it in the credential file.
+  - The apprentice on the runner calls the model proxy of Magi with the
+    current token of the runner. The runner writes it to
+    `<state_dir>/magi-token` before each apprentice starts
+    (`primitives/apprentice/README.md`, "Known follow-up").
+  - The apprentice calls the execution API of the runner on loopback
+    with a random bearer secret of 32 bytes. The runner makes a new
+    secret each time that it starts the loopback server. It writes the
+    secret to `apprentice-token-<hex>` (mode 600), and gives the
+    apprentice the file in `MAGI_TOKEN_FILE`. The loopback server
+    compares the secret in constant time and refuses each other token
+    with 401, also a token of linkchain. The secret never leaves the
+    machine.
 - Each step has claim loops. A loop claims one step, runs it, and then
   claims the next one. The default is one loop for each step, so the
   runner runs one step of each kind at a time. `loops` in the runner
@@ -772,21 +761,26 @@ host, so dev and production runners on one machine do not share files.
    bubblewrap must be installed (`apt install bubblewrap`). The script also
    installs PostgreSQL for the database tests of `tools/test-db.sh`, Cloud
    Hypervisor, and virtiofsd when the system has none, for task VMs.
-2. Make a runner token: `identity mint --subject runner:NAME --scopes
-   magi:runner --ttl 720h --out runner-NAME.token`. For a runner that
-   builds releases or publishes, use `--scopes magi:runner,magi:publish`
-   (see the scope `magi:publish` above).
+2. Make the machine credential of the runner in linkchain: the subject
+   `runner:NAME`, with a role that has the scope `magi:runner` in the
+   audience `magi`. For a runner that builds releases or publishes, the
+   role also has `magi:publish` (see the scope `magi:publish` above). Use
+   the operation `mint` of linkchain (`deploy/README.md`, "Linkchain
+   credentials"). Write the credential to a file with mode 600.
 3. Install the runner:
 
    ```sh
-   tools/install-runner.sh magi.example.com --ssh USER@HOST --token runner-NAME.token \
+   tools/install-runner.sh magi.example.local --ssh USER@HOST \
+     --linkchain https://linkchain.example.local --credential runner-NAME.credential \
      [--upstream URL] [--publish] [--service]
    ```
 
-   Without `--ssh` it installs on this machine. `--publish` is only for a
-   machine whose Git credentials can push to the upstream. Such a runner
-   also needs a token with the scope `magi:publish`. A machine
-   without them can fetch a public upstream over HTTPS.
+   Without `--ssh` it installs on this machine. The script copies the
+   credential to `~/.config/magi-runner/<host>.credential` on the target
+   when the target has none. Delete the local file after that.
+   `--publish` is only for a machine whose Git credentials can push to
+   the upstream. Such a runner also needs the scope `magi:publish`. A
+   machine without them can fetch a public upstream over HTTPS.
 4. Start the service. `--service` does it; or by hand:
    - Linux: copy `deploy/runner/magi-runner@.service` to
      `~/.config/systemd/user/`, then `systemctl --user enable --now
@@ -1500,13 +1494,8 @@ the Android app). See `deploy/README.md`, "Sign-in through linkchain".
 Operator calls (`put-runner-package`, `set-runner-release`,
 `put-app-release`, `put-persona`, `put-model-file-part`,
 `put-model-file`, `admin-reset-need`) need the scope `magi:operate`, or a user subject in
-`ADMINS` (`MAGI_ADMINS`). A person holds the operator token. A minted
-token with `magi:operate` for a person lives at most 7 days
-(`primitives/identity/README.md`, "Bootstrap commands"):
-
-```sh
-identity mint --key issuer.json --subject user:NAME@example.local --scopes magi:operate --ttl 168h --out operator.token
-```
+`ADMINS` (`MAGI_ADMINS`). A person gets the scope from a role in the
+audience `magi` of linkchain, and signs in with `magi login`.
 
 Any signed-in person can read the app release and the list of runners. `get-access` tells a client if the caller is an
 operator. Clients use it to show the admin views.
@@ -1558,8 +1547,9 @@ view calls `about` and `neighbors` at the same time.
 The view of the inference hosts (decision record 0016) asks each host for
 its status with detail through its connection (`lib/revconn`). Magi asks
 all hosts at the same time and waits at most 3 s for each. A host that does
-not answer is in the list with its error. Magi sends the token of
-`MAGI_INFERENCE_KEY_FILE` to the hosts, never the token of the caller. The
+not answer is in the list with its error. Magi sends its own linkchain
+token (scope `inference:use`) to the hosts, never the token of the
+caller. The
 command line shows the same report: `magi admin hosts [-json]`.
 
 An operator puts a model file for the loads of the hosts with `magi admin
@@ -2103,7 +2093,9 @@ claims (`compose/depwatch.go`, `docs/decisions/0015-health.md`):
 ## Configuration
 
 `MAGI_LINKCHAIN_PUBLIC_URL` (required; see Sign-in),
-`MAGI_LISTEN`, `MAGI_AUTH_KEYS`, `MAGI_SERVICE_TOKEN_FILE`, the `MAGI_*_URL`
+`MAGI_LISTEN`, `MAGI_LINKCHAIN_ISSUER` and `MAGI_LINKCHAIN_JWKS` (required;
+`lib/authn/README.md`), `MAGI_LINKCHAIN_URL` and
+`MAGI_LINKCHAIN_CREDENTIAL_FILE` (required: the own tokens of Magi), the `MAGI_*_URL`
 endpoints of each primitive, `MAGI_MODEL_BASE_URL`, `MAGI_MODEL_NAME`,
 `MAGI_MODEL_API_KEY_FILE`, `MAGI_NOTE_TAKER`, `MAGI_THING_NOTES`, `MAGI_ADMINS`, `MAGI_LEXICON_EDITORS`, `MAGI_REPO`, `MAGI_ENV_IMAGE`, `MAGI_CHECK_COMMAND`,
 `MAGI_RELEASE_URL`, `MAGI_IMAGE_REGISTRY`, `MAGI_IMAGE_PULL_REGISTRY`,

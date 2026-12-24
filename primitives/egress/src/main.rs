@@ -85,31 +85,19 @@ fn read_key(p: &Path) -> anyhow::Result<Vec<u8>> {
 
 async fn serve(cfg: Settings) -> anyhow::Result<()> {
     let policy = Policy::load(&cfg.policy)?;
-    // Half a linkchain configuration, or a JWKS that cannot be read at
-    // start, stops the proxy (lib/authn LoadVerifier).
+    // No linkchain configuration, or a JWKS that cannot be read at start,
+    // stops the proxy (lib/authn LoadVerifier).
     let jwks = Arc::new(HttpFetch(net::client(net::roots(None)?)?));
-    let verifier = Verifier::load_env(&cfg.auth_keys, jwks, (magi_egress::now_ms() / 1000) as i64).await?;
-    let verifier = if verifier.is_empty() {
-        tracing::warn!("MAGI_AUTH_KEYS and MAGI_LINKCHAIN_ISSUER are empty; every API call is rejected");
-        None
-    } else {
-        Some(verifier)
-    };
+    let verifier = Some(Verifier::load_env(jwks, (magi_egress::now_ms() / 1000) as i64).await?);
     let upstream = net::client(net::roots(cfg.upstream_ca.as_deref())?)?;
     let magi = match (&cfg.magi_url, &cfg.magi_token) {
-        (Some(u), Some(t)) => {
+        (Some(u), Some(OwnToken { url, credential_file })) => {
             let client = net::client(net::roots(None)?)?;
-            let token = match t {
-                OwnToken::File(p) => Token::File(p.clone()),
-                // A credential file that is not there or that has no
-                // credential stops the start (lib/authn/tokens).
-                OwnToken::Linkchain { url, credential_file } => {
-                    let l = Linkchain::new(url, credential_file.clone(), client.clone())?;
-                    tracing::info!(linkchain = %url, "the tokens for Magi come from a linkchain credential");
-                    Token::Linkchain(Arc::new(l))
-                }
-            };
-            Some(Arc::new(Magi::new(u, token, client)))
+            // A credential file that is not there, that has no credential,
+            // or that has a magi1 token stops the start (lib/authn/tokens).
+            let l = Linkchain::new(url, credential_file.clone(), client.clone())?;
+            tracing::info!(linkchain = %url, "the tokens for Magi come from a linkchain credential");
+            Some(Arc::new(Magi::new(u, Token::Linkchain(Arc::new(l)), client)))
         }
         _ => {
             tracing::warn!("MAGI_URL is not set; plugins cannot call Magi and flows have no owner");

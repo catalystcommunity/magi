@@ -12,7 +12,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import community.catalyst.magi.client.identity.RefreshRequest
 import community.catalyst.magi.client.magi.AckNoticeRequest
 import community.catalyst.magi.client.magi.DeliverNoticeRequest
 import community.catalyst.magi.client.magi.DeviceHealth
@@ -341,10 +340,6 @@ class NoticeService : Service() {
             }
             val client = HttpCarrier(settings)
             try {
-                if (settings.credential == null && settings.tokenExpiresMs - System.currentTimeMillis() < 2 * 3600_000) {
-                    val t = client.identity.refresh(RefreshRequest())
-                    settings.saveToken(t.token, t.subject, t.expiresMs.toLong())
-                }
                 if (System.currentTimeMillis() - lastHello > 60_000) {
                     Attention.hello(this, client)
                     lastHello = System.currentTimeMillis()

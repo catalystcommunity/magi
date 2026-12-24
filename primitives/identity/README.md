@@ -1,13 +1,15 @@
 # identity
 
-The identity primitive issues Magi bearer tokens (`lib/authn`), holds the
-LinkKeys act-as grants of Magi, and keeps the role assignments. It does
-not authorize records. Each primitive authorizes its own records.
+The identity primitive holds the LinkKeys act-as grants of Magi, and
+keeps the role assignments. It does not authorize records. Each
+primitive authorizes its own records.
 
 People do not sign in here. They sign in to Magi through linkchain
-(`magi/README.md`, "Sign-in"). linkchain verifies the magi1 tokens of this
-service until 2027-01-16 (the legacy renewal, `lib/authn/README.md`). So
-the issuer key, `mint`, and the machine tokens stay here.
+(`magi/README.md`, "Sign-in"). The identity primitive issues no tokens:
+linkchain issues all tokens of Magi (`lib/authn/README.md`). The magi1
+tokens, the issuer key, `refresh`, `issue-service-token`, `identity
+mint`, `identity keygen`, and the machine tokens are removed
+(`lib/authn/README.md`, "Removal of the magi1 tokens").
 
 For the act-as grants, Magi is a LinkKeys application and a regular
 relying party (RP). The grants use the LinkKeys regular-RP Go SDK.
@@ -21,8 +23,6 @@ Contract: `contracts/identity.csil`, service `IdentityService`.
 | Operation | Token | Result |
 | --- | --- | --- |
 | `who-am-i` | any | Subject, kind, scopes, and expiry of the caller |
-| `refresh` | user or machine | New token for the same subject. User: a login session of the old sign-in must be active. No new sessions start here. The refresh is a use of the session: its end moves to the idle time after the refresh (`MAGI_SESSION_IDLE`, 24 hours by default). Machine (`inference:<name>`, `runner:<name>`): same scopes, 30 days; see "Machine tokens". |
-| `issue-service-token` | `identity:admin` | Token for `service:<name>`, `runner:<name>`, or `inference:<name>` with the given scopes. The lifetime caps of `mint` apply (see "Bootstrap commands") |
 | `application` | any | Magi's LinkKeys application identity (`MAGI_APP_KEYS`) |
 | `begin-grant` | user, or `identity:act-as` with `owner` | Starts an act-as grant: the owner lets Magi act as them at an audience application. Give the `signed_scope_set` that the audience signed for Magi. Result: the consent `url` at the owner's home domain (15 minutes) |
 | `list-grants` | owner, or `identity:present` | The grants of the owner: audience, scopes, expiry, state (`active`, `expired`, `revoked`) |
@@ -31,7 +31,7 @@ Contract: `contracts/identity.csil`, service `IdentityService`.
 | `list-roles` | `identity:roles`, or own subject | The role assignments: by `subject`, or by `role`. Give exactly one of the two. A caller without the scope can list only its own subject |
 | `set-subject-roles` | `identity:roles` | Replaces the roles of one subject (the editor by user). Result: the new assignments of the subject |
 | `set-role-subjects` | `identity:roles` | Replaces the subjects of one role (the editor by role). Result: the new assignments of the role |
-| `list-users` | `identity:roles` | The subjects that signed in with the old sign-in, newest sign-in first, so an editor can pick a person. `limit` default 100, at most 1000. `name` is the display name of the newest session of the subject that has one |
+| `list-users` | `identity:roles` | The subjects that signed in with the old sign-in, newest sign-in first, so an editor can pick a person. `limit` default 100, at most 1000. `name` is the display name of the newest session of the subject that has one. The list comes from the table `identity_known_users` (see "Removal of the old sign-in") |
 
 The primitive does not know the meaning of a role. Magi defines which role
 names exist and what they permit. A role name is 1 to 64 characters of
@@ -40,11 +40,19 @@ transaction: rows that stay keep `granted_by` and `granted_ms`, and new
 rows name the caller as `granted_by`. Duplicates in the request count
 once. Table `identity_roles` holds the assignments.
 
-A login session of the old sign-in ends when no token of it was refreshed
-for the idle time (`MAGI_SESSION_IDLE`, 24 hours by default). Each refresh
-moves the end of the session. A user token lasts until that end, or
-shorter when the request asks for less. User tokens have no scopes. The
-subject is `user:<user_id>@<domain>`, in lowercase.
+### Removal of the old sign-in
+
+A migration of `store/schema.sql` removes the state of the old sign-in
+and of the magi1 machine tokens: it drops the tables `identity_sessions`
+and `identity_machines`. Before the drop, it copies each subject of the
+sessions, its newest sign-in, and its newest display name to the table
+`identity_known_users`. Thus `list-users` still names the people that
+signed in before. The copy runs only while `identity_sessions` is there,
+so it runs one time. Nothing adds a subject to `identity_known_users`
+after that.
+
+To end the session of a person or to stop a machine, use `end-session`
+and `stop-subject` of linkchain.
 
 HTTP routes on the same server:
 
@@ -60,11 +68,9 @@ Flags have environment defaults.
 | Variable | Default | Use |
 | --- | --- | --- |
 | `MAGI_LISTEN` | `:8080` | Listen address |
-| `MAGI_ISSUER_KEY` | required | Issuer private key file |
-| `MAGI_AUTH_KEYS` | empty | More issuer key files to accept. The issuer key is always accepted |
+| `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | required | The issuer of the linkchain tokens and its JWKS (`lib/authn/README.md`) |
 | `MAGI_PUBLIC_URL` | required | Public base URL, for example `https://magi.example.local`. The grant callback is on it |
 | `MAGI_DATABASE_URL` | required | PostgreSQL URL |
-| `MAGI_SESSION_IDLE` | `24h` | A login session of the old sign-in ends after this time with no refresh |
 | `MAGI_APP_KEYS` | empty | Magi's LinkKeys application key file. Turns on act-as grants. The application account is on the RP domain; renewal of the key attestations runs at start and every 6 hours |
 | `MAGI_LINKKEYS_RUNTIME` | required with `MAGI_APP_KEYS` | Private RP file (below) |
 
@@ -103,38 +109,16 @@ that no grant call fails:
 
 ## Bootstrap commands
 
+The command `identity` has the subcommands `serve` (the default) and
+`app-keys`. Mint the tokens and the credentials of services and machines
+in linkchain (`deploy/README.md`, "Linkchain credentials").
+
 ```sh
-identity keygen --issuer magi --out key.json --public key.pub.json
-identity mint --key key.json --subject service:magi --scopes a,b --ttl 720h --out token.txt
-identity mint --key key.json --subject runner:NAME --scopes magi:runner --ttl 720h --out runner.token
 identity app-keys generate --file app-keys.json --domain DOMAIN --user-id ACCOUNT_UUID --app-id magi --instance-id NAME
 identity app-keys enroll --file app-keys.json --linkkeys-runtime runtime.json [--tcp-addr HOST:4987]
 identity app-keys renew --file app-keys.json --linkkeys-runtime runtime.json
 identity app-keys pq-migrate --file app-keys.json --linkkeys-runtime runtime.json [--tcp-addr HOST:4987]
 ```
-
-`mint` refuses a `--ttl` that is 0 or more than the cap of the token.
-`issue-service-token` has the same caps (`server.MintCap`). The shortest
-cap that applies is the cap:
-
-| Token | Cap |
-| --- | --- |
-| A strong scope: a scope that ends in `:admin` or `:operate`, or a scope with `*` | 7 days (`168h`) |
-| A machine subject: `runner:<name>` or `inference:<name>` | 30 days (`720h`) |
-| Other tokens | 365 days (`8760h`) |
-
-A service subject (`service:<name>`) has no cap of 7 days: its token
-lives at most 365 days with any scopes.
-
-The error names the cap and its reason. There is no revocation list. A
-short lifetime and `stop-machine` limit the use of a leaked token. A
-machine renews its own token before the end (see "Machine tokens"). For
-other tokens, mint a new token before the end.
-
-`mint` refuses the scope `*` and each scope `x:*`, unless you give
-`--allow-wildcard`. A token with `x:*` has every scope of `x`, so
-`magi:*` is as strong as `*` for Magi. `--allow-wildcard` does not change
-the cap.
 
 `app-keys enroll` uses the API key of the runtime file. That key must belong
 to the application account (the account of the RP). `generate` refuses to
@@ -179,31 +163,8 @@ command again with the same file: it continues and does not make other
 keys. A file with no Ed25519 key does not change. After 2027-01-21 the
 command gives an error: then generate new keys and enroll them.
 
-## Machine tokens
-
-An inference host (`inference:<name>`) and a runner (`runner:<name>`)
-renew their own tokens. Package `renew` keeps the token file valid: when
-2/3 of the life of the token has passed, it calls `refresh` with the
-current token and replaces the file (a new file, then a rename). A minted
-machine token lasts at most 30 days (`--ttl 720h`). A token that lasts
-more than 31 days renews at once.
-
-- The new token has the same subject and the same scopes. Renewal cannot
-  add scopes.
-- An expired token cannot renew. Then mint a new token.
-- Table `identity_machines` records each machine and its last renewal.
-- To stop a machine, run `identity stop-machine --subject inference:<name>`
-  (with `MAGI_DATABASE_URL`, for example in the identity pod). No token of
-  that machine issued before that time renews. Its current token stays
-  valid until it expires: at most 30 days. A token that you mint after the
-  stop renews again.
-
-Why: a long token that leaks is valid for a long time, and a token that
-nobody renews stops a host without a clear error. A short token that
-renews has neither problem.
-
-Both commands make files with mode 600 and do not overwrite files. Give
-`key.pub.json` to other services in `MAGI_AUTH_KEYS`.
+The `app-keys` commands make files with mode 600 and do not overwrite
+files.
 
 ## Code
 
@@ -212,7 +173,8 @@ Both commands make files with mode 600 and do not overwrite files. Give
   (`server/grants.go`) use the LinkKeys regular-RP Go SDK and its
   transport.
 - `store/`: PostgreSQL store with an embedded schema.
-- `internal/testenv/`: a disposable database and test tokens.
+- `internal/testenv/`: a disposable database, and test tokens of a fake
+  linkchain issuer (`lib/authn/authntest`).
 
 ## A new LinkKeys version
 
@@ -244,7 +206,5 @@ disposable database.
 
 - Subjects from before 2026-10-28 used the handle. Records owned by those
   subjects are not moved to the new subjects.
-- `refresh` uses the newest active session of the subject. There is no
-  sign-out or session revocation operation.
 - The rate limit of `begin-grant` is per process (burst 10, then 1 each
   second).

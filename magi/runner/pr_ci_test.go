@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
@@ -71,10 +70,9 @@ func (g *fakeGitHub) merges() int {
 // HTTP transport. It has no sandbox: the tests replace githubCall and gh.
 func reportRunner(t *testing.T, repos map[string]Repo) (*Runner, *fakeMagi) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	fake := &fakeMagi{artifacts: map[string][]byte{}}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}}
+	srv := &rpc.Server{Verifier: iss.Verifier(t)}
 	srv.Register("RunnerService", magiapi.RunnerServiceOps(fake))
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(ts.Close)

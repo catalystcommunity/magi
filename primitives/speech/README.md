@@ -274,7 +274,7 @@ Errors:
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `-listen` | `MAGI_LISTEN` | `:8080` |
-| `-auth-keys` | `MAGI_AUTH_KEYS` | required |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | required (`lib/authn/README.md`) |
 | `-stt-url` | `MAGI_SPEECH_STT_URL` | required, such as `http://speech.example.local:8092` |
 | `-tts-url` | `MAGI_SPEECH_TTS_URL` | required, such as `http://speech.example.local:8093` |
 | `-turn-url` | `MAGI_SPEECH_TURN_URL` | optional, such as `http://speech.example.local:8095` |

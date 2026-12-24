@@ -139,7 +139,6 @@ impl Targets {
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub listen: String,
-    pub auth_keys: Vec<PathBuf>,
     pub targets: PathBuf,
     pub data: PathBuf,
     pub timeout: Duration,
@@ -221,9 +220,6 @@ impl Settings {
             database_restart_after: secs("database-restart-after", "MAGI_RELEASE_DATABASE_RESTART_AFTER", 90)?,
             service_restart_after: secs("service-restart-after", "MAGI_RELEASE_SERVICE_RESTART_AFTER", 180)?,
             give_up_after: secs("give-up-after", "MAGI_RELEASE_GIVE_UP_AFTER", 600)?,
-            auth_keys: get("auth-keys", "MAGI_AUTH_KEYS")
-                .map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect())
-                .unwrap_or_default(),
             targets: get("targets", "MAGI_RELEASE_TARGETS").unwrap_or_else(|| "/etc/magi/release/targets.yaml".into()).into(),
             data: get("data", "MAGI_RELEASE_DATA").unwrap_or_else(|| "/var/lib/magi-release".into()).into(),
             timeout: secs("timeout", "MAGI_RELEASE_TIMEOUT", 180)?,

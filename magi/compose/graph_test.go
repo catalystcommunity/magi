@@ -2,7 +2,6 @@ package compose
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -102,9 +102,8 @@ func graphSystem(t *testing.T) *System {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	srv := &rpc.Server{Verifier: &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}, Log: slog.New(slog.DiscardHandler)}
+	iss := authntest.New(t)
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.DiscardHandler)}
 	knowledgeserver.Register(srv, &knowledgeserver.Service{Store: st})
 	ts := httptest.NewServer(rpc.Mux(srv, nil))
 	t.Cleanup(func() {
@@ -123,7 +122,7 @@ func graphSystem(t *testing.T) *System {
 
 // The issuer and verifier of the newest graphSystem, for more services.
 var (
-	testIssuer   *authn.Issuer
+	testIssuer   *authntest.Issuer
 	testVerifier *authn.Verifier
 )
 

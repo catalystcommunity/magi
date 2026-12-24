@@ -16,6 +16,9 @@ type NewConfig struct {
 	Name     string
 	Upstream string
 	Publish  bool
+	// LinkchainURL is the public URL of linkchain. The runner gets its
+	// tokens there with the credential file <host>.credential.
+	LinkchainURL string
 	// Home is the home directory of the user of the runner. The files of
 	// the runner and the runner tools are below it.
 	Home string
@@ -25,6 +28,9 @@ type NewConfig struct {
 // gives true. A configuration that exists stays as it is, and it gives
 // false: magi/README.md tells how to add new settings to it.
 func WriteNewConfig(path string, n NewConfig) (bool, error) {
+	if n.LinkchainURL == "" {
+		return false, errors.New("the linkchain URL is required: the runner gets its tokens from linkchain")
+	}
 	b, err := newConfigJSON(n)
 	if err != nil {
 		return false, err
@@ -69,12 +75,13 @@ func newConfigJSON(n NewConfig) ([]byte, error) {
 		Publish       bool   `json:"publish"`
 	}
 	var c struct {
-		Server    string          `json:"server"`
-		Name      string          `json:"name"`
-		TokenFile string          `json:"token_file"`
-		StateDir  string          `json:"state_dir"`
-		Repos     map[string]repo `json:"repos"`
-		Author    struct {
+		Server         string          `json:"server"`
+		Name           string          `json:"name"`
+		LinkchainURL   string          `json:"linkchain_url"`
+		CredentialFile string          `json:"credential_file"`
+		StateDir       string          `json:"state_dir"`
+		Repos          map[string]repo `json:"repos"`
+		Author         struct {
 			Name  string `json:"name"`
 			Email string `json:"email"`
 		} `json:"author"`
@@ -87,7 +94,8 @@ func newConfigJSON(n NewConfig) ([]byte, error) {
 			Env      map[string]string `json:"env"`
 		} `json:"sandbox"`
 	}
-	c.Server, c.Name, c.TokenFile, c.StateDir = "https://"+n.Host, n.Name, filepath.Join(conf, n.Host+".token"), state
+	c.Server, c.Name, c.StateDir = "https://"+n.Host, n.Name, state
+	c.LinkchainURL, c.CredentialFile = n.LinkchainURL, filepath.Join(conf, n.Host+".credential")
 	c.Repos = map[string]repo{"magi": {Upstream: n.Upstream, DefaultBranch: "main", Build: true, Publish: n.Publish}}
 	c.Author.Name, c.Author.Email = "Magi", "magi@"+n.Host
 	c.Apprentice.Python = "python3"

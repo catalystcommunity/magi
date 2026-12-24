@@ -4,9 +4,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +17,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/inference/api"
 )
@@ -81,13 +79,7 @@ type probe3Engine struct {
 func probe3Config(t *testing.T, more map[string]any, engines ...probe3Engine) (path, base, tok string, ports map[string]int) {
 	t.Helper()
 	dir := t.TempDir()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	key, _ := json.Marshal(authn.KeyFile{Issuer: "probe", KeyID: "k1", PublicKey: base64.StdEncoding.EncodeToString(pub)})
-	keyPath := filepath.Join(dir, "issuer-public.json")
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	iss := &authn.Issuer{Name: "probe", KeyID: "k1", Key: priv}
+	iss := authntest.New(t)
 	tok, err := iss.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService, Scopes: []string{"inference:use"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +103,7 @@ func probe3Config(t *testing.T, more map[string]any, engines ...probe3Engine) (p
 		list = append(list, m)
 	}
 	listen := fmt.Sprintf("127.0.0.1:%d", probe3Port(t))
-	cfg := map[string]any{"listen": listen, "auth_keys": []string{keyPath}, "engine": list[0], "start_wait": "20s",
+	cfg := map[string]any{"listen": listen, "linkchain_issuer": iss.URL, "linkchain_jwks": iss.JWKS, "engine": list[0], "start_wait": "20s",
 		// The load of the test machine must not make the host busy.
 		"rules": map[string]any{"cpu_load": 1000, "gpu_util": 101, "need_mib": 0, "quiet_for": "1s", "processes": []string{}}}
 	if len(list) > 1 {

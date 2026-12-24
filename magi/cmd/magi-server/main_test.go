@@ -30,7 +30,8 @@ func TestModelKeys(t *testing.T) {
 		{[]string{"MAGI_MODEL_KEY_GEMINI=a", "MAGI_MODEL_KEY_GEMINI_FILE=" + f}, "set one"},
 		{[]string{"MAGI_MODEL_KEY_GEMINI_FILE=" + filepath.Join(t.TempDir(), "none")}, "MAGI_MODEL_KEY_GEMINI_FILE"},
 		{[]string{"MAGI_MODEL_KEY_GEMINI= "}, "empty"},
-		{[]string{"MAGI_MODEL_KEY_PROVIDER=a"}, "own variable"},
+		{[]string{"MAGI_MODEL_KEY_PROVIDER=a"}, "own key"},
+		{[]string{"MAGI_MODEL_KEY_INFERENCE=a"}, "own key"},
 		{[]string{"MAGI_MODEL_KEY_=a"}, "no key_ref"},
 	} {
 		if _, err := modelKeys(c.env); err == nil || !strings.Contains(err.Error(), c.want) {

@@ -3,13 +3,17 @@ package server_test
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/identity/api"
+	"github.com/catalystcommunity/magi/primitives/identity/internal/testenv"
 	"github.com/catalystcommunity/magi/primitives/identity/server"
 	"github.com/catalystcommunity/magi/primitives/identity/store"
 )
@@ -155,17 +159,34 @@ func TestRoles(t *testing.T) {
 	}
 }
 
-// ListUsers gives the subjects that signed in, newest first, with the name
-// of the newest session that has one.
-func TestListUsers(t *testing.T) {
-	e := setup(t)
+// oldSchema is the state of the old sign-in in a database of the version
+// before its removal: the login sessions and the renewal state of the
+// machines.
+const oldSchema = `
+CREATE TABLE identity_sessions (
+  session_id text PRIMARY KEY, subject text NOT NULL, user_id text NOT NULL, domain text NOT NULL,
+  authenticated_ms bigint NOT NULL, expires_ms bigint NOT NULL, revoked_ms bigint, name text NOT NULL DEFAULT '');
+CREATE TABLE identity_machines (
+  subject text PRIMARY KEY, first_ms bigint NOT NULL, renewed_ms bigint NOT NULL, not_before_ms bigint NOT NULL DEFAULT 0);
+INSERT INTO identity_machines VALUES ('runner:box', 1, 2, 0);`
+
+// The migration drops identity_sessions and identity_machines. Before
+// that, it copies the people of the sessions, so list-users still gives
+// the subjects that signed in, newest first, with the name of the newest
+// session that has one. A second start keeps the copy.
+func TestListUsersAfterTheMigration(t *testing.T) {
 	ctx := context.Background()
-	admin := e.client(e.keys.Token(t, "service:ops", server.ScopeRoles))
+	url := testenv.Database(t)
+	old, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close(ctx)
+	if _, err := old.Exec(ctx, oldSchema); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UnixMilli()
 	carol := "user:019d6ac9-58bf-7303-8a5a-e60fba633242@example.local"
-	// The session IDs are unique, so an earlier run of this test on the same
-	// database leaves no row with the same key.
-	prefix := "sess_" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// One session per person, newest first.
 	people := []struct {
 		subject, name string
@@ -175,70 +196,71 @@ func TestListUsers(t *testing.T) {
 		{carol, "Carol", now - 60_000},
 		{rolePerson, "Alice", now - 3_600_000},
 	}
-	for i, p := range people {
-		if err := e.svc.DB.CreateSession(ctx, store.Session{ID: prefix + "_" + strconv.Itoa(i),
-			Subject: p.subject, UserID: "uid", Domain: "example.local", Name: p.name,
-			AuthenticatedMs: p.at, ExpiresMs: now + 3_600_000}); err != nil {
+	session := func(id, subject, name string, at int64) {
+		t.Helper()
+		if _, err := old.Exec(ctx, `INSERT INTO identity_sessions (session_id, subject, user_id, domain, name, authenticated_ms, expires_ms)
+		  VALUES ($1, $2, 'uid', 'example.local', $3, $4, $5)`, id, subject, name, at, now+3_600_000); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for i, p := range people {
+		session("ses_"+strconv.Itoa(i), p.subject, p.name, p.at)
 	}
 	// Two more sessions of the last person, both without a name: one newer
 	// than the named one and one older. The newest sign-in time wins, and the
 	// name still comes from the session that has one.
-	for _, s := range []struct {
-		id string
-		at int64
-	}{
-		{prefix + "_new", now - 1_000},
-		{prefix + "_old", now - 10_000_000},
-	} {
-		if err := e.svc.DB.CreateSession(ctx, store.Session{ID: s.id, Subject: rolePerson,
-			UserID: "uid", Domain: "example.local", AuthenticatedMs: s.at, ExpiresMs: now + 3_600_000}); err != nil {
+	session("ses_new", rolePerson, "", now-1_000)
+	session("ses_old", rolePerson, "", now-10_000_000)
+
+	keys := testenv.NewKeys(t)
+	list := func() api.ListUsersResponse {
+		t.Helper()
+		db, err := store.Open(ctx, url)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	r, err := admin.ListUsers(ctx, api.ListUsersRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Each subject counts once, and the three subjects come newest first:
-	// other, then Alice, then Carol. Alice's nameless session at now - 1 s
-	// is newer than Carol's session, so Alice comes before Carol. The rows
-	// of earlier runs do not change this.
-	pos := map[string]int{}
-	for i, u := range r.Users {
-		if _, ok := pos[u.Subject]; ok {
-			t.Fatalf("%s is listed twice: %+v", u.Subject, r.Users)
+		defer db.Close()
+		for _, table := range []string{"identity_sessions", "identity_machines"} {
+			var name *string
+			if err := old.QueryRow(ctx, "SELECT to_regclass($1)::text", table).Scan(&name); err != nil || name != nil {
+				t.Fatalf("%s after the migration: %v, %v; want no table", table, str(name), err)
+			}
 		}
-		pos[u.Subject] = i
-	}
-	for _, p := range people {
-		if _, ok := pos[p.subject]; !ok {
-			t.Fatalf("%s is not in the list: %+v", p.subject, r.Users)
+		s := &rpc.Server{Verifier: keys.Verifier(t)}
+		server.Register(s, &server.Service{DB: db})
+		hs := httptest.NewServer(rpc.Mux(s, nil))
+		defer hs.Close()
+		admin := api.NewIdentityClient(rpc.NewClient(hs.URL, rpc.StaticToken(keys.Token(t, "service:ops", server.ScopeRoles))))
+		r, err := admin.ListUsers(ctx, api.ListUsersRequest{})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !(pos[roleOther] < pos[rolePerson] && pos[rolePerson] < pos[carol]) {
-		t.Fatalf("the subjects are not newest first: %+v", r.Users)
-	}
-	for _, p := range people {
-		u := r.Users[pos[p.subject]]
-		if str(u.Name) != p.name {
-			t.Fatalf("%s name = %q, want %q", p.subject, str(u.Name), p.name)
+		// The limit is applied: the list stops after limit users.
+		two := uint64(2)
+		limited, err := admin.ListUsers(ctx, api.ListUsersRequest{Limit: &two})
+		if err != nil || len(limited.Users) != 2 || limited.Users[0].Subject != r.Users[0].Subject || limited.Users[1].Subject != r.Users[1].Subject {
+			t.Fatalf("limited users: %+v %v", limited.Users, err)
 		}
+		return r
 	}
-	// The newest sign-in of the last person is the nameless session.
-	if got := r.Users[pos[rolePerson]].LastSeenMs; got != uint64(now-1_000) {
-		t.Fatalf("%s last_seen_ms = %d, want %d", rolePerson, got, now-1_000)
-	}
-	// The limit is applied: the list stops after limit users.
-	two := uint64(2)
-	limited, err := admin.ListUsers(ctx, api.ListUsersRequest{Limit: &two})
-	if err != nil || len(limited.Users) != 2 {
-		t.Fatalf("limited users: %+v %v", limited.Users, err)
-	}
-	for i := range limited.Users {
-		if limited.Users[i].Subject != r.Users[i].Subject {
-			t.Fatalf("limited user %d = %s, want %s", i, limited.Users[i].Subject, r.Users[i].Subject)
+	for _, start := range []string{"the migration", "a second start"} {
+		r := list()
+		// Each subject counts once, and the three subjects come newest
+		// first: other, then Alice, then Carol. Alice's nameless session at
+		// now - 1 s is newer than Carol's session.
+		if len(r.Users) != len(people) {
+			t.Fatalf("%s: users %+v, want %d", start, r.Users, len(people))
+		}
+		want := []string{roleOther, rolePerson, carol}
+		names := map[string]string{roleOther: "", rolePerson: "Alice", carol: "Carol"}
+		for i, u := range r.Users {
+			if u.Subject != want[i] || str(u.Name) != names[u.Subject] {
+				t.Fatalf("%s: user %d = %s %q, want %s %q", start, i, u.Subject, str(u.Name), want[i], names[want[i]])
+			}
+		}
+		// The newest sign-in of the last person is the nameless session.
+		if got := r.Users[1].LastSeenMs; got != uint64(now-1_000) {
+			t.Fatalf("%s: %s last_seen_ms = %d, want %d", start, rolePerson, got, now-1_000)
 		}
 	}
 }

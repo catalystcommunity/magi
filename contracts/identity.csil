@@ -2,7 +2,8 @@ options {
   go_package: "identityapi",
 }
 
-;;; People sign in to Magi with linkchain. This service has no sign-in.
+;;; People sign in to Magi with linkchain. This service has no sign-in and
+;;; issues no tokens: linkchain issues them.
 
 WhoAmIRequest = { ? detail: bool }
 WhoAmIResponse = {
@@ -13,19 +14,6 @@ WhoAmIResponse = {
   scopes: [* text],
   expires_ms: uint,
 }
-
-;;; Requires the "identity:admin" scope.
-IssueServiceTokenRequest = {
-  subject: text,
-  scopes: [* text],
-  ttl_seconds: uint,
-}
-
-;;; Issues a new token for the caller. A user token needs an active login
-;;; session of the old sign-in (until its idle end). A machine token
-;;; (runner:<name>, inference:<name>) renews with the same scopes.
-RefreshRequest = { ? ttl_seconds: uint }
-TokenResponse = { token: text, subject: text, expires_ms: uint }
 
 ;;; An application on a LinkKeys domain: the account user id, the domain,
 ;;; and the application id.
@@ -97,16 +85,14 @@ ListRolesResponse = { assignments: [* RoleAssignment] }
 SetSubjectRolesRequest = { subject: text, roles: [* text] }
 ;;; Replaces the subjects of one role (the editor by role).
 SetRoleSubjectsRequest = { role: text, subjects: [* text] }
-;;; The subjects that signed in (identity_sessions), newest first, so an editor can pick a person. limit default 100, at most 1000.
+;;; The people that signed in with the old sign-in (identity_known_users), newest first, so an editor can pick a person. limit default 100, at most 1000.
 ListUsersRequest = { ? limit: uint }
-;;; The name is the display name of the newest session that has one.
+;;; The name is the display name of the newest session of the old sign-in that has one.
 KnownUser = { subject: text, last_seen_ms: uint, ? name: text }
 ListUsersResponse = { users: [* KnownUser] }
 
 service IdentityService {
   who-am-i: WhoAmIRequest -> WhoAmIResponse,
-  issue-service-token: IssueServiceTokenRequest -> TokenResponse,
-  refresh: RefreshRequest -> TokenResponse,
   application: ApplicationRequest -> AppRef,
   begin-grant: BeginGrantRequest -> BeginGrantResponse,
   list-grants: ListGrantsRequest -> ListGrantsResponse,

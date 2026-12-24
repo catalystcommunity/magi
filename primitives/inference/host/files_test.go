@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/inference/api"
 )
@@ -267,9 +267,8 @@ func TestStatusDoesNotWaitForAHash(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "big.gguf")
 	writeGGUF(t, path, "", "twenty gigabytes")
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
-	ver := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	ver := iss.Verifier(t)
 	h := New(Config{Engine: Engine{Command: []string{os.Args[0], "-m", path}, Port: freePort(t), Model: "local"},
 		Rules: DefaultRules(), Interval: time.Hour, HashCache: filepath.Join(dir, "model-files.json")}, &fakeSampler{}, ver, quietLog())
 	started, release := make(chan struct{}), make(chan struct{})

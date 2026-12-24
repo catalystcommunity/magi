@@ -34,7 +34,8 @@ func fakeTools(t *testing.T, home string, rust bool, names ...string) string {
 func newRunnerConfig(t *testing.T, home string) (string, Config) {
 	t.Helper()
 	path := filepath.Join(home, "magi.example.local.json")
-	wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "box", Upstream: "https://example.local/magi.git", Publish: true, Home: home})
+	wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "box", Upstream: "https://example.local/magi.git", Publish: true,
+		LinkchainURL: "https://linkchain.example.local", Home: home})
 	if err != nil || !wrote {
 		t.Fatalf("write: %v %v", wrote, err)
 	}
@@ -81,6 +82,9 @@ func TestNewConfigUsesTheRustOfTheRunnerTools(t *testing.T) {
 	if c.Apprentice.Python != filepath.Join(tools, "python", "bin", "python3") || c.Server != "https://magi.example.local" || c.Name != "box" {
 		t.Fatalf("config %+v", c)
 	}
+	if c.LinkchainURL != "https://linkchain.example.local" || c.CredentialFile != filepath.Join(home, ".config", "magi-runner", "magi.example.local.credential") {
+		t.Fatalf("linkchain_url %q, credential_file %q", c.LinkchainURL, c.CredentialFile)
+	}
 	if r := c.Repos["magi"]; !r.Build || !r.Publish || r.Upstream != "https://example.local/magi.git" || r.DefaultBranch != "main" {
 		t.Fatalf("repo %+v", r)
 	}
@@ -95,11 +99,24 @@ func TestNewConfigUsesTheRustOfTheRunnerTools(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	os.WriteFile(path, append(before[:len(before)-2], []byte(", \"loops\": {\"work\": 2}}\n")...), 0o600)
 	changed, _ := os.ReadFile(path)
-	if wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "other", Home: home}); err != nil || wrote {
+	if wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "other", LinkchainURL: "https://linkchain.example.local", Home: home}); err != nil || wrote {
 		t.Fatalf("second write: %v %v", wrote, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(changed) {
 		t.Fatalf("the second write changed the file:\n%s", after)
+	}
+}
+
+// A new runner gets its tokens from linkchain only: without the linkchain
+// URL, no configuration is written.
+func TestNewConfigNeedsLinkchain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "magi.example.local.json")
+	wrote, err := WriteNewConfig(path, NewConfig{Host: "magi.example.local", Name: "box", Home: t.TempDir()})
+	if err == nil || wrote || !strings.Contains(err.Error(), "linkchain URL") {
+		t.Fatalf("no linkchain URL: %v %v", wrote, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("a configuration was written")
 	}
 }
 
@@ -270,7 +287,7 @@ func TestLoadConfigGivesTheSandboxTheBrowserOfTheRunnerTools(t *testing.T) {
 	load := func(sandbox string) map[string]string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "config.json")
-		data := `{"server":"https://magi.example.local","name":"n","token_file":"/tmp/t","state_dir":"/tmp/s","sandbox":` + sandbox + `}`
+		data := `{"server":"https://magi.example.local","name":"n","linkchain_url":"https://linkchain.example.local","credential_file":"/tmp/t","state_dir":"/tmp/s","sandbox":` + sandbox + `}`
 		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}

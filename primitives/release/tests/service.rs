@@ -284,19 +284,19 @@ async fn validation_and_authorization() {
     assert_eq!(h.status(), 200);
 }
 
-/// The server accepts a linkchain token for the audience magi beside the
-/// magi1 tokens. The verifier gets the JWKS with the HTTP client of the
-/// controller (auth::HttpFetch) from a real HTTP server.
+/// The server accepts the linkchain tokens of the interop fixture for the
+/// audience magi, and refuses a magi1 token with 401. The verifier gets the
+/// JWKS with the HTTP client of the controller (auth::HttpFetch) from a
+/// real HTTP server.
 #[tokio::test]
 async fn linkchain_tokens_through_http() {
-    use magi_release::auth::{HttpFetch, Linkchain};
+    use magi_release::auth::{HttpFetch, Linkchain, Verifier};
     let (jwks, fetched) = serve_jwks().await;
     let issuer = linkchain_fixture()["issuer"].as_str().unwrap().to_string();
     let now = (magi_release::now_ms() / 1000) as i64;
     let lc = Linkchain::new(&issuer, &jwks, Arc::new(HttpFetch::new().unwrap()), now).await.unwrap();
     assert_eq!(fetched.load(std::sync::atomic::Ordering::SeqCst), 1);
-    let mut v = magi1_verifier();
-    v.linkchain = Some(Arc::new(lc));
+    let v = Verifier { linkchain: Some(Arc::new(lc)) };
     let f = Fake::with(&[("web", "web:1"), ("api", "api:1")]);
     let s = start_verifier(f.clone(), targets(), v).await;
 
@@ -307,19 +307,17 @@ async fn linkchain_tokens_through_http() {
     assert_eq!(s.wait(&user, &r.id, LONG).await.status, "succeeded");
     assert_eq!(f.image("web"), "web:2");
     // No scopes: no create, and only its own records. no_scope has the
-    // subject of valid, so it owns the release; a different subject
-    // without scopes does not see it.
+    // subject of valid, so it owns the release.
     let none = linkchain_token("no_scope");
     assert_eq!(s.create(&none, &[("web", "web:3")]).await.unwrap_err().0, 403);
     assert_eq!(s.get(&none, &r.id).await.id, r.id);
-    let e = s.call(&token("noscope"), "get", api::encode_get_release_request(&api::GetReleaseRequest { id: r.id.clone() }).unwrap()).await.unwrap_err();
-    assert_eq!(e.0, 404);
     assert_eq!(s.create(&linkchain_token("expired"), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "token expired"})));
     for name in ["wrong_audience", "wrong_issuer", "other_key", "eddsa_wrong_audience"] {
         assert_eq!(s.create(&linkchain_token(name), &[("web", "web:3")]).await.unwrap_err(), (401, json!({"code": 401, "message": "invalid token"})), "{name}");
     }
-    // A magi1 token still works on the same server.
-    assert_eq!(s.get(&token("operator"), &r.id).await.id, r.id);
+    // A magi1 token, also a validly signed one, is invalid.
+    let get = api::encode_get_release_request(&api::GetReleaseRequest { id: r.id.clone() }).unwrap();
+    assert_eq!(s.call(&token("magi1"), "get", get).await.unwrap_err(), (401, json!({"code": 401, "message": "invalid token"})));
 }
 
 /// list-targets with a name gives the image that the target has now. A
@@ -734,7 +732,7 @@ fn live(mut o: Value, image: &str) -> Value {
 /// release-targets with magi only, and the Secrets.
 fn installation(secrets: &[&str]) -> Fake {
     let f = Fake::with(&[("magi", "magi:1")]);
-    f.put(live(rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}]), &["magi-token-magi"]), "magi:1"));
+    f.put(live(rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}]), &["magi-linkchain-magi"]), "magi:1"));
     f.put(rendered_svc("magi"));
     f.put(rendered_targets(&["magi"]));
     // An object that an earlier release applied and the render no longer
@@ -760,7 +758,7 @@ fn credentials_objects() -> Vec<Value> {
         rendered_targets(&["magi", "credentials"]),
         rendered_dep("credentials", json!([]), &["magi-credentials"]),
         rendered_svc("credentials"),
-        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}, {"name": "MAGI_CREDENTIALS_URL", "value": "http://credentials.magi.svc:8080"}]), &["magi-token-magi"]),
+        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}, {"name": "MAGI_CREDENTIALS_URL", "value": "http://credentials.magi.svc:8080"}]), &["magi-linkchain-magi"]),
         rendered_svc("magi"),
     ]
 }
@@ -781,7 +779,7 @@ fn list_of(items: Vec<Value>) -> String {
 /// applies nothing, and each object is there one time.
 #[tokio::test]
 async fn a_new_service_in_the_render_is_applied_and_rolled_out() {
-    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    let f = installation(&["magi-registry", "magi-linkchain-magi", "magi-credentials"]);
     // A PersistentVolumeClaim of render.py --base that kubectl applied. An
     // object of an other namespace and an object without the label are not
     // part of the installation in the namespaces of the render.
@@ -837,7 +835,7 @@ async fn a_new_service_in_the_render_is_applied_and_rolled_out() {
 /// before any change, with the name of the Secret and the fix.
 #[tokio::test]
 async fn a_missing_secret_fails_the_release_before_any_change() {
-    let f = installation(&["magi-registry", "magi-token-magi"]);
+    let f = installation(&["magi-registry", "magi-linkchain-magi"]);
     let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
     let op = token("operator");
     let r = s.create_with(&op, &[("credentials", "credentials:2"), ("magi", "magi:2")], Some(credentials_render())).await.unwrap();
@@ -860,7 +858,7 @@ async fn a_missing_secret_fails_the_release_before_any_change() {
 /// key. Each Secret exists, so no other check stops the release.
 #[tokio::test]
 async fn an_env_twice_fails_the_release_before_any_change() {
-    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    let f = installation(&["magi-registry", "magi-linkchain-magi", "magi-credentials"]);
     let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
     let op = token("operator");
     let mut objs = credentials_objects();
@@ -886,7 +884,7 @@ async fn an_env_twice_fails_the_release_before_any_change() {
 /// Secret: the release fails before any change with the cause.
 #[tokio::test]
 async fn a_secret_that_cannot_be_read_is_not_a_missing_secret() {
-    let mut f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    let mut f = installation(&["magi-registry", "magi-linkchain-magi", "magi-credentials"]);
     f.secrets_down = true;
     let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
     let op = token("operator");
@@ -920,7 +918,7 @@ async fn a_render_is_checked_at_create() {
 /// release succeeded.
 #[tokio::test]
 async fn a_changed_deployment_of_the_controller_is_applied_last() {
-    let f = installation(&["magi-registry", "magi-token-magi"]);
+    let f = installation(&["magi-registry", "magi-linkchain-magi"]);
     f.images.lock().unwrap().insert("release".into(), "release:1".into());
     f.put(live(rendered_dep("release", json!([]), &[]), "release:1"));
     let mut me = target("release", "magi", "release", "release", None, None);
@@ -931,7 +929,7 @@ async fn a_changed_deployment_of_the_controller_is_applied_last() {
     cm["data"]["targets.json"] = json!(ts.to_string());
     f.put(cm.clone());
     let render = json!([cm, rendered_dep("release", json!([{"name": "MAGI_RELEASE_NEW", "value": "1"}]), &[]),
-        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":9090"}]), &["magi-token-magi"])]).to_string();
+        rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":9090"}]), &["magi-linkchain-magi"])]).to_string();
     let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None), me], 5, 0).await;
     let op = token("operator");
     let r = s.create_with(&op, &[("magi", "magi:2")], Some(render)).await.unwrap();
@@ -982,7 +980,7 @@ fn live_route(rules: &[(&str, &str)]) -> Value {
 /// The installation of `installation` with all Secrets, the public route
 /// to magi, and the NetworkPolicy of corndogs.
 fn guarded_installation() -> Fake {
-    let f = installation(&["magi-registry", "magi-token-magi", "magi-credentials"]);
+    let f = installation(&["magi-registry", "magi-linkchain-magi", "magi-credentials"]);
     f.put(live_route(&[("/", "magi")]));
     f.put(rendered_policy("corndogs", "workflow"));
     f

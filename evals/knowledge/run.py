@@ -68,7 +68,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("set")
     ap.add_argument("--magi", default="magi")
-    ap.add_argument("--token-file", required=True)
+    ap.add_argument("--token-file", required=True, help="file with a linkchain access token of the person (MAGI_TOKEN_FILE of magi)")
     ap.add_argument("--server")
     ap.add_argument("--out", default=str(Path(__file__).parent / "results"))
     ap.add_argument("--label", default="")

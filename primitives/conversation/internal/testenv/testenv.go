@@ -5,14 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"net/url"
 	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -62,52 +60,28 @@ func Database(t testing.TB) string {
 	return u.String()
 }
 
-// Keys is a test token issuer with its key file on disk.
+// Keys is a test token issuer: a fake linkchain that signs linkchain
+// access tokens (lib/authn/authntest).
 type Keys struct {
-	Issuer  *authn.Issuer
-	KeyFile string
+	Issuer *authntest.Issuer
 }
 
-// NewKeys writes a new issuer key file in a temporary directory.
+// NewKeys starts a new fake issuer.
 func NewKeys(t testing.TB) Keys {
 	t.Helper()
-	kf, err := authn.GenerateKeyFile("magi-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "issuer.json")
-	b, _ := json.Marshal(kf)
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	iss, err := authn.LoadIssuer(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Keys{Issuer: iss, KeyFile: path}
+	return Keys{Issuer: authntest.New(t)}
 }
 
-// Verifier loads a verifier from the key file.
+// Verifier gives a verifier of the tokens of the issuer.
 func (k Keys) Verifier(t testing.TB) *authn.Verifier {
 	t.Helper()
-	v, err := authn.LoadVerifier(k.KeyFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
+	return k.Issuer.Verifier(t)
 }
 
-// Token issues a token for subject with scopes. Subjects that start with
-// "service:" get the service kind.
+// Token issues a token of one hour for subject with scopes. The kind of
+// the subject (user:, service:, runner:, ...) gives the kind of the
+// principal.
 func (k Keys) Token(t testing.TB, subject string, scopes ...string) string {
 	t.Helper()
-	kind := authn.KindUser
-	if len(subject) > 8 && subject[:8] == "service:" {
-		kind = authn.KindService
-	}
-	tok, err := k.Issuer.Issue(authn.Principal{Subject: subject, Kind: kind, Scopes: scopes}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tok
+	return k.Issuer.Token(t, subject, scopes...)
 }

@@ -42,6 +42,10 @@ def cmd_worker(args: argparse.Namespace) -> int:
     if args.queue:
         sc.queue = args.queue
     tok = _own_token(sc)
+    # The worker calls the services of the cluster, which accept only
+    # linkchain tokens. A token file is the loopback secret of a runner.
+    if not tok.linkchain:
+        sys.exit("magi_apprentice: the worker needs a linkchain credential: set MAGI_LINKCHAIN_URL and MAGI_LINKCHAIN_CREDENTIAL_FILE")
     worker = Worker(
         workflow=wf.WorkflowClient(transport(_need(sc.workflow_url, "MAGI_WORKFLOW_URL"), tok)),
         execution=ex.ExecutionClient(transport(_need(sc.execution_url, "MAGI_EXECUTION_URL"), tok,

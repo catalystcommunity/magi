@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -23,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/authntest"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	api "github.com/catalystcommunity/magi/primitives/workflow/api"
 	"github.com/catalystcommunity/magi/primitives/workflow/server"
@@ -274,8 +274,8 @@ func TestServeWaitsForTheQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	verifier := &authn.Verifier{Issuer: "test", Keys: map[string]ed25519.PublicKey{"k1": pub}}
+	iss := authntest.New(t)
+	verifier := iss.Verifier(t)
 	cd := newFakeCorndogs(t, corndogs.FeatureSubmissionKeys, corndogs.FeatureTaskGuards)
 	base, logs, result := start(t, st, cd, verifier)
 
@@ -283,7 +283,6 @@ func TestServeWaitsForTheQueue(t *testing.T) {
 	if code := healthz(t, base); code != http.StatusServiceUnavailable {
 		t.Fatalf("/healthz before the queue answered: %d, want 503", code)
 	}
-	iss := &authn.Issuer{Name: "test", KeyID: "k1", Key: priv}
 	tok, err := iss.Issue(authn.Principal{Subject: "service:apprentice", Kind: authn.KindService, Scopes: []string{server.ScopeWorker}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)

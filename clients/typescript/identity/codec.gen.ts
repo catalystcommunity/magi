@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, IssueServiceTokenRequest, KnownUser, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PresentGrantRequest, PresentGrantResponse, RefreshRequest, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, TokenResponse, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
+import type { AppRef, ApplicationRequest, BeginGrantRequest, BeginGrantResponse, EmptyResponse, ExpiringGrantsRequest, ForgetGrantRequest, Grant, KnownUser, ListGrantsRequest, ListGrantsResponse, ListRolesRequest, ListRolesResponse, ListUsersRequest, ListUsersResponse, PresentGrantRequest, PresentGrantResponse, RoleAssignment, SetRoleSubjectsRequest, SetSubjectRolesRequest, WhoAmIRequest, WhoAmIResponse } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -518,74 +518,6 @@ export function toWhoAmIResponseCbor(v: WhoAmIResponse): Uint8Array {
 
 export function fromWhoAmIResponseCbor(bytes: Uint8Array): WhoAmIResponse {
   return fromWhoAmIResponseCborValue(decode(bytes));
-}
-
-export function toIssueServiceTokenRequestCborValue(v: IssueServiceTokenRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("scopes", v.scopes);
-  csilMap.set("subject", v.subject);
-  csilMap.set("ttl_seconds", v.ttlSeconds);
-  return csilMap;
-}
-
-export function fromIssueServiceTokenRequestCborValue(value: CborValue): IssueServiceTokenRequest {
-  return {
-    subject: asString(requireKey(value, "subject")),
-    scopes: asArray(requireKey(value, "scopes")).map((csilE) => asString(csilE)),
-    ttlSeconds: asNumber(requireKey(value, "ttl_seconds")),
-  };
-}
-
-export function toIssueServiceTokenRequestCbor(v: IssueServiceTokenRequest): Uint8Array {
-  return encodeValue(toIssueServiceTokenRequestCborValue(v));
-}
-
-export function fromIssueServiceTokenRequestCbor(bytes: Uint8Array): IssueServiceTokenRequest {
-  return fromIssueServiceTokenRequestCborValue(decode(bytes));
-}
-
-export function toRefreshRequestCborValue(v: RefreshRequest): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  if (v.ttlSeconds !== undefined) csilMap.set("ttl_seconds", v.ttlSeconds);
-  return csilMap;
-}
-
-export function fromRefreshRequestCborValue(value: CborValue): RefreshRequest {
-  return {
-    ttlSeconds: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "ttl_seconds")),
-  };
-}
-
-export function toRefreshRequestCbor(v: RefreshRequest): Uint8Array {
-  return encodeValue(toRefreshRequestCborValue(v));
-}
-
-export function fromRefreshRequestCbor(bytes: Uint8Array): RefreshRequest {
-  return fromRefreshRequestCborValue(decode(bytes));
-}
-
-export function toTokenResponseCborValue(v: TokenResponse): CborValue {
-  const csilMap = new Map<CborValue, CborValue>();
-  csilMap.set("token", v.token);
-  csilMap.set("subject", v.subject);
-  csilMap.set("expires_ms", v.expiresMs);
-  return csilMap;
-}
-
-export function fromTokenResponseCborValue(value: CborValue): TokenResponse {
-  return {
-    token: asString(requireKey(value, "token")),
-    subject: asString(requireKey(value, "subject")),
-    expiresMs: asNumber(requireKey(value, "expires_ms")),
-  };
-}
-
-export function toTokenResponseCbor(v: TokenResponse): Uint8Array {
-  return encodeValue(toTokenResponseCborValue(v));
-}
-
-export function fromTokenResponseCbor(bytes: Uint8Array): TokenResponse {
-  return fromTokenResponseCborValue(decode(bytes));
 }
 
 export function toAppRefCborValue(v: AppRef): CborValue {

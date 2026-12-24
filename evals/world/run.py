@@ -210,7 +210,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("set")
     ap.add_argument("--magi", default="magi")
-    ap.add_argument("--token-file", default="")
+    ap.add_argument("--token-file", default="", help="file with a linkchain access token of the person; default: the login profile of magi")
     ap.add_argument("--server")
     ap.add_argument("--out", default=str(Path(__file__).parent / "results"))
     ap.add_argument("--label", default="")

@@ -117,7 +117,7 @@ release. Thus the service waits for the queue and does not stop.
 | Flag | Variable | Default |
 | --- | --- | --- |
 | `-listen` | `MAGI_LISTEN` | `:8080` |
-| `-auth-keys` | `MAGI_AUTH_KEYS` | required; comma-separated issuer key files |
+| | `MAGI_LINKCHAIN_ISSUER`, `MAGI_LINKCHAIN_JWKS` | required; the issuer of the linkchain tokens and its JWKS (`lib/authn/README.md`) |
 | `-database-url` | `MAGI_DATABASE_URL` | required |
 | `-corndogs-url` | `MAGI_CORNDOGS_URL` | required; comma-separated `host:port` (a `tcp://` prefix is permitted) |
 | `-corndogs-queue-prefix` | `MAGI_CORNDOGS_QUEUE_PREFIX` | `magi.workflow.` |

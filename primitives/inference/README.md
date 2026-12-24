@@ -28,8 +28,17 @@ Contract: `contracts/inference.csil`, service `InferenceService`.
 | `InferenceService/release` | Ends the hold of the load of a model now ("More than one engine"). |
 | `GET /healthz` | Health of the host process |
 
-Every request, except `/healthz`, needs a Magi token with the scope
-`inference:use`. The host does not send the token to the engine.
+Every request, except `/healthz`, needs the linkchain token of Magi: the
+subject `service:magi`, the scope `inference:use`, and the audience
+`magi`. The host verifies it with the JWKS of linkchain
+(`linkchain_issuer`, `linkchain_jwks`). A token that is not valid, for
+example a magi1 token, gets 401. A valid token of a different subject,
+or with no `inference:use`, gets 403. The host does not send the token to
+the engine.
+
+Magi sends its own linkchain token (`magi_token` of an endpoint of the
+model chain, `magi/model`). Give the role of `service:magi` in linkchain
+the scope `inference:use` (`deploy/README.md`, "Credentials").
 
 A refused chat request has status 503, a `Retry-After` header, and a JSON
 error with one of these types:
@@ -140,7 +149,7 @@ The host keeps each hash in `model-files.json` in `state_dir`, with the
 size and the modification time of the file. After a start, the host uses
 the hashes of the files that did not change. It hashes a changed file
 again, also a file that changes while the host hashes it. Without
-`state_dir`, the cache is in the directory of `connect.token_file`. With
+`state_dir`, the cache is in the directory of `connect.credential_file`. With
 neither, the host keeps the hashes in memory only. The host looks at its
 model directories again each minute.
 
@@ -248,7 +257,7 @@ engine.
 - When the file is on the disk with the size of the load, the host uses
   it. When the size, or a sha256 that the host knows, is different, `load`
   fails with status 400. The host does not replace a file of its owner.
-- The host gets the file with its host token
+- The host gets the file with its own linkchain token
   (`InferenceReleaseService/get-model-file`), in parts of 8 MiB. Magi
   gives only an artifact with the label `kind` `model-file`. The host
   needs `connect` for this.
@@ -463,7 +472,8 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
 ```json
 {
   "listen": "0.0.0.0:8095",
-  "auth_keys": ["/path/to/issuer-public.json"],
+  "linkchain_issuer": "https://linkchain.example.local",
+  "linkchain_jwks": "https://linkchain.example.local/jwks/magi.json",
   "engine": {
     "command": ["/path/to/llama-server", "-m", "/path/to/model.gguf", "--jinja",
       "--reasoning-budget", "0", "-ngl", "99", "--host", "127.0.0.1", "--port", "18091"],
@@ -481,6 +491,10 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
 }
 ```
 
+- `linkchain_issuer` and `linkchain_jwks` are required: the issuer of the
+  linkchain tokens and the URL of its JWKS for the audience `magi`. The
+  host reads the JWKS at the start. When it cannot, the host does not
+  start.
 - `engine.command` must serve the OpenAI API and `GET /health` on
   `127.0.0.1:<port>`. The host starts it in its own process group and
   stops the group.
@@ -506,8 +520,7 @@ One JSON file, given with `-config` or `MAGI_INFERENCE_CONFIG`:
 - `state_dir` is a directory that the host can write. The cache of the
   model file hashes is there ("Model files"), and the releases of the
   host are in `state_dir/host` ("Updates"). Without `state_dir`, the host
-  uses the directory of `connect.token_file`, or of
-  `connect.credential_file` ("Connect out").
+  uses the directory of `connect.credential_file` ("Connect out").
 
 ## Run as a user service
 
@@ -528,63 +541,38 @@ the machine needs no open port.
 
 ```json
 "connect": {
-  "url": "https://magi.example.com/inference/connect",
-  "token_file": "/path/to/host-token",
+  "url": "https://magi.example.local/inference/connect",
+  "linkchain_url": "https://linkchain.example.local",
+  "credential_file": "/path/to/credential",
   "idle": 2
 }
 ```
 
-- The token has the subject `inference:<name>` and the scope
-  `inference:host`:
-  `identity mint -subject inference:<name> -scopes inference:host -ttl 720h -out <file>`.
-  The host reads the file for each connection.
-- The host renews the token before it expires (`primitives/identity`,
-  "Machine tokens") and replaces the file. The account of the host must
-  be able to write the directory of the file. `"no_renew": true` turns
-  this off.
-- The host can get its tokens from linkchain in place of `token_file`
-  (`lib/authn/README.md`, "Own tokens"):
-
-  ```json
-  "connect": {
-    "url": "https://magi.example.com/inference/connect",
-    "linkchain_url": "https://linkchain.example.com",
-    "credential_file": "/path/to/credential"
-  }
-  ```
-
-  - `linkchain_url` is the public URL of linkchain. The host is outside
-    the cluster, and it connects out to linkchain.
-  - `credential_file` has the machine credential of `inference:<name>`
-    from the operation `mint` of linkchain. Map a role of the subject to
-    the scope `inference:host` in the audience `magi` of linkchain.
-  - The host renews the credential at 2/3 of its life and writes the new
-    credential to the file (mode 600). The account of the host must be
-    able to write the directory of the file.
-  - The host sends a token of the audience `magi` to Magi. linkchain
-    renews the token before it expires.
-  - Set `linkchain_url` and `credential_file` together. With them, the
-    host does not read `token_file`. One of the two values alone is an
-    error, and the host does not start.
-  - To move a host that has a magi1 token to linkchain, do these steps:
-    1. Copy the token file of the host to the credential file. Give the
-       copy mode 600: `install -m 600 host-token credential`.
-    2. Add `linkchain_url` and `credential_file` to `connect`. Keep
-       `token_file` as it is.
-    3. Restart the host. At the first start, the host sends the magi1
-       token to linkchain (the legacy renewal) and writes the linkchain
-       credential to the credential file. linkchain must know
-       `inference:<name>` from the import of Magi.
-    4. To roll back, remove `linkchain_url` and `credential_file`. The
-       host then uses `token_file` again.
-    5. Remove `token_file` from `connect` only when the move is done.
+- `url`, `linkchain_url`, and `credential_file` are required. When one
+  of them is not set, the host does not start.
+- The host gets its tokens from linkchain (`lib/authn/README.md`, "Own
+  tokens"). `linkchain_url` is the public URL of linkchain. The host is
+  outside the cluster, and it connects out to linkchain.
+- `credential_file` has the machine credential of `inference:<name>`
+  from the operation `mint` of linkchain. Map a role of the subject to
+  the scope `inference:host` in the audience `magi` of linkchain.
+- The host renews the credential at 2/3 of its life and writes the new
+  credential to the file (mode 600). The account of the host must be
+  able to write the directory of the file.
+- The host sends a token of the audience `magi` to Magi. linkchain
+  renews the token before it expires.
+- A magi1 token in the credential file stops the start. To move a host
+  that had a magi1 token, mint a machine credential of
+  `inference:<name>` in linkchain, and put it in the credential file.
+  Remove `token_file` and `no_renew` from `connect`: the host does not
+  read them.
 - The host keeps `idle` (2) idle connections. Each connection carries one
   request. Magi closes an idle connection after 4 minutes, and the host
   opens a new one. When Magi is not available, the host tries again after
   1 s, then up to each 30 s.
 - With `connect` and no `listen`, the host does not listen.
-- Magi still sends its `inference:use` token with each request, and the
-  host checks it as before.
+- Magi sends its own linkchain token with each request, and the host
+  checks it as for a direct request.
 - In Magi, the root of the host is `http://<name>.revconn`. The static
   chain of the environment names it (`PERSONA_LOCAL_URL` in
   `deploy/render.py`); the models of the catalog do not, because Magi
@@ -623,8 +611,8 @@ link needs a privilege.
   The supervisor and the host write to the same file.
 
 First write the configuration in `C:\magi\config\config.json`. Set
-`"state_dir": "C:\\magi\\state"` and `"token_file":
-"C:\\magi\\state\\host-token"` in `connect`. Then install, in
+`"state_dir": "C:\\magi\\state"`, and `"credential_file":
+"C:\\magi\\state\\credential"` in `connect`. Then install, in
 PowerShell as Administrator, with the package in `C:\magi\pkg.tar.gz` and
 its version in `$v` (the first 12 characters of the commit):
 
@@ -635,7 +623,7 @@ sc.exe create magi-inference binPath= "C:\magi\bin\magi-inference.exe supervise 
 sc.exe failure magi-inference reset= 86400 actions= restart/5000/restart/30000/restart/60000
 icacls C:\magi /grant "NT SERVICE\magi-inference:(OI)(CI)RX"
 icacls C:\magi\logs /grant "NT SERVICE\magi-inference:(OI)(CI)M"
-# The token and the releases: only the service and Administrators, and the
+# The credential and the releases: only the service and Administrators, and the
 # service can replace them.
 icacls C:\magi\state /inheritance:r /grant:r "NT SERVICE\magi-inference:(OI)(CI)M" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
 C:\magi\bin\magi-inference.exe install -config C:\magi\config\config.json -version $v C:\magi\pkg.tar.gz
@@ -643,7 +631,8 @@ icacls C:\magi\state /grant "NT SERVICE\magi-inference:(OI)(CI)M" /T
 sc.exe start magi-inference
 ```
 
-Put the token in `C:\magi\state\host-token` before the start.
+Put the linkchain credential in `C:\magi\state\credential` before the
+start.
 
 `NT SERVICE\magi-inference` is a virtual account: it has no password and
 only the rights of the folders above. It can change its releases in
@@ -661,7 +650,7 @@ in the same way as a runner (`magi/README.md`, "Runner updates";
 supervisor (`magi-inference supervise`).
 
 The releases are in `<state>/host`, where `<state>` is `state_dir`, else
-the directory of `connect.token_file`:
+the directory of `connect.credential_file`:
 
 | File | Content |
 | --- | --- |
@@ -671,18 +660,19 @@ the directory of `connect.token_file`:
 | `update-error` | Why the last update failed |
 
 1. A merged change that touches the inference host program
-   (`primitives/inference`, `contracts/inference.csil`, a module of `lib/`
-   that the host uses, or the client of `primitives/identity`) builds the
+   (`primitives/inference`, `contracts/inference.csil`, or a module of
+   `lib/` that the host uses) builds the
    packages for `linux/amd64`, `linux/arm64`, `darwin/arm64`, and
    `windows/amd64` in the merge step. After the change is published, the
    step `rollout` makes them the inference host release.
 2. The host says hello to Magi (`InferenceReleaseService/hello`) when it
    connects, and each 5 minutes. Magi answers with the release, when the
    host runs a different one.
-3. The host downloads the package of its platform with its host token,
+3. The host downloads the package of its platform with its own token,
    checks the SHA-256 digest, unpacks it in `releases/<version>`, and runs
    `magi-inference selftest -config FILE` of the new release. The self-test
-   reads and checks the configuration and the issuer keys (`auth_keys`).
+   reads and checks the configuration, and reads the JWKS of
+   `linkchain_jwks`.
 4. The host waits until no request is in flight. Then it refuses new
    requests with the type `warming`, and Magi uses a different provider.
    When requests are in flight all the time for 10 minutes, the host
@@ -718,7 +708,7 @@ installed by hand.
 Linux or macOS, from a checkout of the repository:
 
 1. Make sure that the configuration has `connect`, and `state_dir` or
-   `connect.token_file`.
+   `connect.credential_file`.
 2. Stop the old service: `systemctl --user stop magi-inference` on Linux.
    On macOS, unload the launchd job that runs the host now
    (`launchctl bootout` with its label).

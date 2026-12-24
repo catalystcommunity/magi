@@ -504,7 +504,7 @@ func TestLoadConfigModuleFetch(t *testing.T) {
 	dir := t.TempDir()
 	load := func(worker string) (Config, error) {
 		p := filepath.Join(dir, "runner.json")
-		body := `{"server": "https://magi.example.local", "name": "r", "token_file": "/t", "state_dir": "/s", "workers": {"a": ` + worker + `}}`
+		body := `{"server": "https://magi.example.local", "name": "r", "linkchain_url": "https://linkchain.example.local", "credential_file": "/t", "state_dir": "/s", "workers": {"a": ` + worker + `}}`
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

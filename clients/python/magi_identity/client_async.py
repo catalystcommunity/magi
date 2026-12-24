@@ -35,14 +35,6 @@ class IdentityAsyncClient:
         """who-am-i"""
         return WhoAmIResponse.from_cbor(await self._transport.call("IdentityService", "who-am-i", req.to_cbor()))
 
-    async def issue_service_token(self, req: IssueServiceTokenRequest) -> TokenResponse:
-        """issue-service-token"""
-        return TokenResponse.from_cbor(await self._transport.call("IdentityService", "issue-service-token", req.to_cbor()))
-
-    async def refresh(self, req: RefreshRequest) -> TokenResponse:
-        """refresh"""
-        return TokenResponse.from_cbor(await self._transport.call("IdentityService", "refresh", req.to_cbor()))
-
     async def application(self, req: ApplicationRequest) -> AppRef:
         """application"""
         return AppRef.from_cbor(await self._transport.call("IdentityService", "application", req.to_cbor()))

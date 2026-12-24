@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -179,7 +180,10 @@ func (r *Runner) dialEgress(ctx context.Context) (net.Conn, error) {
 
 // dialMagi opens an HTTP upgrade to path on Magi with the runner token.
 func (r *Runner) dialMagi(ctx context.Context, path string) (net.Conn, error) {
-	tok, err := r.source().Token(ctx)
+	if r.Tokens == nil {
+		return nil, errors.New("the runner has no token")
+	}
+	tok, err := r.Tokens.Token(ctx)
 	if err != nil {
 		return nil, err
 	}

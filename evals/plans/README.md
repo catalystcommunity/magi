@@ -33,8 +33,11 @@ minutes after the message, with 5 minutes of tolerance.
 
 ## Run
 
+Write a linkchain access token of the audience `magi` for the test
+subject (for example `user:plans-eval-1@example.local`) to the file
+`token`. Linkchain issues the token. A magi1 token does not work.
+
 ```sh
-identity mint --key issuer.json --subject user:plans-eval-1@example.local --ttl 6h --out token
 python3 -I evals/plans/run.py evals/plans/round0.json --magi ./magi \
   --server https://magi.example.local --token-file token --tz America/Denver --label try-1
 ```

@@ -3,7 +3,6 @@
 //! request, so a plugin cannot speak for another plugin or another flow.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,12 +41,11 @@ pub enum Access {
 
 /// The own token of the proxy for its calls to Magi.
 pub enum Token {
-    /// A magi1 token file (MAGI_EGRESS_TOKEN_FILE). The proxy reads it at
-    /// each call, so a renewed file is used without a restart.
-    File(PathBuf),
     /// Tokens of the audience magi from a linkchain credential
     /// (MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE).
     Linkchain(Arc<Linkchain>),
+    /// A fixed token (tests), as tokens.Static of lib/authn/tokens.
+    Static(String),
 }
 
 impl Token {
@@ -55,7 +53,7 @@ impl Token {
     /// the linkchain credential.
     pub async fn get(&self) -> Result<String, String> {
         match self {
-            Token::File(p) => Ok(std::fs::read_to_string(p).map_err(|e| format!("read the Magi token: {e}"))?.trim().to_string()),
+            Token::Static(t) => Ok(t.clone()),
             Token::Linkchain(l) => l.token().await.map_err(|e| format!("the Magi token from linkchain: {e}")),
         }
     }
@@ -292,10 +290,7 @@ mod tests {
     /// environment and destination waits a minute.
     #[tokio::test]
     async fn destination_fails_closed_and_reports_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let tok = dir.path().join("t");
-        std::fs::write(&tok, "x").unwrap();
-        let m = Magi::new("http://127.0.0.1:1", Token::File(tok), crate::net::client(crate::net::roots(None).unwrap()).unwrap());
+        let m = Magi::new("http://127.0.0.1:1", Token::Static("x".into()), crate::net::client(crate::net::roots(None).unwrap()).unwrap());
         assert_eq!(m.destination("env_a", "x.example.local:443").await, Access::No);
         assert!(m.first_report("env_a", "x.example.local:443"));
         assert!(!m.first_report("env_a", "x.example.local:443"));

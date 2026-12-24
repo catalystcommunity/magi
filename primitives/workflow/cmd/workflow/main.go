@@ -36,7 +36,6 @@ func main() {
 		return
 	}
 	listen := flag.String("listen", env("MAGI_LISTEN", ":8080"), "listen address")
-	keys := flag.String("auth-keys", env("MAGI_AUTH_KEYS", ""), "comma-separated issuer key files")
 	dbURL := flag.String("database-url", env("MAGI_DATABASE_URL", ""), "PostgreSQL URL")
 	cdURL := flag.String("corndogs-url", env("MAGI_CORNDOGS_URL", ""), "comma-separated Corndogs addresses (host:port)")
 	prefix := flag.String("corndogs-queue-prefix", env("MAGI_CORNDOGS_QUEUE_PREFIX", "magi.workflow."), "prefix of Corndogs queue names")
@@ -47,15 +46,15 @@ func main() {
 		log.Error(msg, "err", err)
 		os.Exit(1)
 	}
-	if *keys == "" || *dbURL == "" || *cdURL == "" {
-		fatal("config", errors.New("MAGI_AUTH_KEYS, MAGI_DATABASE_URL, and MAGI_CORNDOGS_URL are required"))
+	if *dbURL == "" || *cdURL == "" {
+		fatal("config", errors.New("MAGI_DATABASE_URL and MAGI_CORNDOGS_URL are required"))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	verifier, err := authn.LoadVerifier(strings.Split(*keys, ",")...)
+	verifier, err := authn.LoadVerifier()
 	if err != nil {
-		fatal("auth keys", err)
+		fatal("linkchain verifier", err)
 	}
 	st, err := store.Open(ctx, *dbURL)
 	if err != nil {

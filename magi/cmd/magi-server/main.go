@@ -40,18 +40,17 @@ func main() {
 		return
 	}
 	listen := flag.String("listen", envOr("MAGI_LISTEN", ":8080"), "listen address")
-	keys := flag.String("auth-keys", os.Getenv("MAGI_AUTH_KEYS"), "comma-separated issuer key files")
 	workers := flag.Bool("workers", envOr("MAGI_WORKERS", "true") == "true", "run background workers")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(*listen, *keys, *workers, log); err != nil {
+	if err := run(*listen, *workers, log); err != nil {
 		log.Error("exit", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen, keys string, workers bool, log *slog.Logger) error {
-	ver, err := authn.LoadVerifier(strings.Split(keys, ",")...)
+func run(listen string, workers bool, log *slog.Logger) error {
+	ver, err := authn.LoadVerifier()
 	if err != nil {
 		return err
 	}
@@ -71,7 +70,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	}
 	// MAGI_PERSONA_MODELS lists the persona endpoints in order of
 	// preference, for example a local inference host and then a provider.
-	persona, err := model.ChainFromEnv("MAGI_PERSONA_MODELS", m)
+	persona, err := model.ChainFromEnv("MAGI_PERSONA_MODELS", m, cfg.ServiceToken.Token)
 	if err != nil {
 		return err
 	}
@@ -80,7 +79,7 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	// MAGI_LIBRARIAN_MODELS lists the librarian endpoints, usually only a
 	// local inference host; without it the librarian uses the persona chain.
 	if os.Getenv("MAGI_LIBRARIAN_MODELS") != "" {
-		if sys.LibrarianModel, err = model.ChainFromEnv("MAGI_LIBRARIAN_MODELS", m); err != nil {
+		if sys.LibrarianModel, err = model.ChainFromEnv("MAGI_LIBRARIAN_MODELS", m, cfg.ServiceToken.Token); err != nil {
 			return err
 		}
 	} else {
@@ -151,19 +150,11 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 			ch.SetTransport(hosts.Transport(modelTransport))
 		}
 	}
-	// The token of Magi for the inference hosts (scope inference:use).
-	inferenceKey := ""
-	if f := os.Getenv("MAGI_INFERENCE_KEY_FILE"); f != "" {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return fmt.Errorf("MAGI_INFERENCE_KEY_FILE: %w", err)
-		}
-		inferenceKey = strings.TrimSpace(string(b))
-	}
 	// The reports of the hosts place the models of the catalog that have
 	// no host (Watch below), and the admin view shows them
-	// (admin-inference-hosts).
-	sys.InferenceHosts = &compose.InferenceHosts{Pool: hosts, Key: inferenceKey}
+	// (admin-inference-hosts). Magi sends its own linkchain token to the
+	// hosts: service:magi with the scope inference:use.
+	sys.InferenceHosts = &compose.InferenceHosts{Pool: hosts, Token: cfg.ServiceToken}
 	// The model catalog (MAGI_MODELS_URL) selects the model of each task;
 	// the chains above are the fallback (compose/models.go).
 	if sys.Models != nil {
@@ -174,9 +165,6 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 			return err
 		}
 		keys["provider"] = m.APIKey
-		if inferenceKey != "" {
-			keys["inference"] = inferenceKey
-		}
 		names := make([]string, 0, len(keys))
 		for k := range keys {
 			names = append(names, k)
@@ -193,12 +181,10 @@ func run(listen, keys string, workers bool, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if inferenceKey != "" {
-		go sys.InferenceHosts.Watch(ctx)
-		// The placement controller places the models of the roles on the
-		// hosts (decision record 0016); it needs the catalog.
-		go sys.PlaceWatch(ctx)
-	}
+	go sys.InferenceHosts.Watch(ctx)
+	// The placement controller places the models of the roles on the
+	// hosts (decision record 0016); it needs the catalog.
+	go sys.PlaceWatch(ctx)
 	// The lessons of code reviews are base knowledge: the repository is the
 	// source of truth, and each installation gets a copy in its knowledge
 	// graph. The knowledge service can start later than magi, so this retries.
@@ -269,7 +255,7 @@ func preflight(log *slog.Logger) error {
 	}
 	for _, v := range []string{"MAGI_PERSONA_MODELS", "MAGI_LIBRARIAN_MODELS"} {
 		if os.Getenv(v) != "" {
-			if _, err := model.ChainFromEnv(v, m); err != nil {
+			if _, err := model.ChainFromEnv(v, m, cfg.ServiceToken.Token); err != nil {
 				return fmt.Errorf("%s: %w", v, err)
 			}
 		}
@@ -293,8 +279,9 @@ func preflight(log *slog.Logger) error {
 // modelKeys reads the named keys of the catalog models from environ:
 // MAGI_MODEL_KEY_<REF> has the key, or MAGI_MODEL_KEY_<REF>_FILE names a
 // file with the key. The key_ref is REF in lower case, for example
-// MAGI_MODEL_KEY_GEMINI for "gemini". "provider" and "inference" have
-// their own variables, so a named key cannot replace them.
+// MAGI_MODEL_KEY_GEMINI for "gemini". "provider" has its own variable,
+// and the key of "inference" is the own token of Magi, so a named key
+// cannot replace them.
 func modelKeys(environ []string) (map[string]string, error) {
 	const prefix = "MAGI_MODEL_KEY_"
 	keys := map[string]string{}
@@ -313,8 +300,8 @@ func modelKeys(environ []string) (map[string]string, error) {
 		if ref == "" {
 			return nil, fmt.Errorf("%s: the variable names no key_ref", name)
 		}
-		if ref == "provider" || ref == "inference" {
-			return nil, fmt.Errorf("%s: the key_ref %q has its own variable", name, ref)
+		if ref == "provider" || ref == compose.InferenceKeyRef {
+			return nil, fmt.Errorf("%s: the key_ref %q has its own key", name, ref)
 		}
 		if other, ok := from[ref]; ok {
 			return nil, fmt.Errorf("%s and %s give the same key_ref %q: set one", other, name, ref)

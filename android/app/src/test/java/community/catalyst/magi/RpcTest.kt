@@ -188,7 +188,7 @@ class RpcTest {
     fun identityServiceCallsGetNoNewToken() {
         var exchanges = 0
         val c = HttpCarrier(base(), newToken = { exchanges++ }) { "old" }
-        val e = assertFailsWith<RpcException> { c.identity.refresh(community.catalyst.magi.client.identity.RefreshRequest()) }
+        val e = assertFailsWith<RpcException> { c.identity.whoAmI(community.catalyst.magi.client.identity.WhoAmIRequest()) }
         assertEquals(401, e.code)
         assertEquals(0, exchanges)
     }

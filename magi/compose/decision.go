@@ -126,13 +126,9 @@ func noAnswer(models []string) error {
 }
 
 func (s *System) decideWith(ctx context.Context, mdl modelsapi.Model, state string, qs []magiapi.DecisionQuestion) (magiapi.DecisionResponse, error) {
-	key := ""
-	if r := mdl.Endpoint.KeyRef; r != nil && *r != "" {
-		k, ok := s.Router.Keys[*r]
-		if !ok {
-			return magiapi.DecisionResponse{}, fmt.Errorf("no key %s", *r)
-		}
-		key = k
+	key, err := s.Router.keyOf(ctx, deref(mdl.Endpoint.KeyRef))
+	if err != nil {
+		return magiapi.DecisionResponse{}, err
 	}
 	// The host root: the base URL without /v1, or the host that the
 	// placement selects for a model of the inference hosts. A decision

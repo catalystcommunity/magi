@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 )
 
 const caseFile = "../../../evals/health/cases.jsonl"
@@ -344,8 +346,9 @@ func TestAlwaysPerson(t *testing.T) {
 }
 
 // A model that gives the expected answer scores 100 %, before and after
-// the rules. It goes through the model proxy of Magi, with the token of
-// MAGI_TOKEN_FILE.
+// the rules. It goes through the model proxy of Magi, with the linkchain
+// access token of MAGI_TOKEN_FILE. The token of each attempt comes from the
+// file, so a new token is used at once.
 func TestEchoScoresAll(t *testing.T) {
 	cases := loadCases(t)
 	f := &fakeModel{t: t, token: "runner-token", answer: func(user string) (string, error) {
@@ -359,6 +362,8 @@ func TestEchoScoresAll(t *testing.T) {
 	tok := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(tok, []byte("runner-token\n"), 0o600)
 	t.Setenv("MAGI_TOKEN_FILE", tok)
+	t.Setenv("MAGI_LINKCHAIN_URL", "")
+	t.Setenv("MAGI_LINKCHAIN_CREDENTIAL_FILE", "")
 	s, _ := runEval(t, "--url", srv.URL, "--model", "coder")
 	n := len(cases)
 	if s.Answers != n || s.Errors != 0 || s.Model != "coder" {
@@ -439,7 +444,11 @@ func TestFlags(t *testing.T) {
 	os.WriteFile(tok, []byte("t"), 0o600)
 	empty := filepath.Join(t.TempDir(), "empty")
 	os.WriteFile(empty, nil, 0o600)
+	magi1 := filepath.Join(t.TempDir(), "magi1")
+	os.WriteFile(magi1, []byte("magi1.payload.sig\n"), 0o600)
 	t.Setenv("MAGI_TOKEN_FILE", "")
+	t.Setenv("MAGI_LINKCHAIN_URL", "")
+	t.Setenv("MAGI_LINKCHAIN_CREDENTIAL_FILE", "")
 	for name, c := range map[string]struct {
 		args []string
 		want string
@@ -449,6 +458,8 @@ func TestFlags(t *testing.T) {
 		"no model":       {[]string{"-url", "https://magi.example.local", "-token-file", tok}, "-url needs -model"},
 		"no token":       {[]string{"-url", "https://magi.example.local", "-model", "coder"}, "-url needs a runner token"},
 		"an empty token": {[]string{"-url", "https://magi.example.local", "-model", "coder", "-token-file", empty}, "is empty"},
+		"a magi1 token":  {[]string{"-url", "https://magi.example.local", "-model", "coder", "-token-file", magi1}, "magi1 tokens are removed"},
+		"half linkchain": {[]string{"-url", "https://magi.example.local", "-model", "coder", "-linkchain-url", "https://linkchain.example.local"}, "set both"},
 		"no samples":     {[]string{"-base-url", "http://127.0.0.1:1/v1", "-samples", "0"}, "-samples must be 1 or more"},
 	} {
 		err := run(context.Background(), append([]string{"-cases", caseFile}, c.args...), io.Discard, io.Discard)
@@ -456,8 +467,11 @@ func TestFlags(t *testing.T) {
 			t.Errorf("%s: err %v, want %q", name, err, c.want)
 		}
 	}
-	c, err := client("https://magi.example.local/", "", "coder", tok, "")
-	if err != nil || c.BaseURL != "https://magi.example.local/runner/v1" || c.APIKey != "t" {
+	c, err := client("https://magi.example.local/", "", "coder", tokens.Config{TokenFile: tok}, "")
+	if err != nil || c.BaseURL != "https://magi.example.local/runner/v1" || c.Token == nil {
 		t.Fatalf("client %+v %v", c, err)
+	}
+	if got, err := c.Token(context.Background()); err != nil || got != "t" {
+		t.Fatalf("token %q, %v", got, err)
 	}
 }
