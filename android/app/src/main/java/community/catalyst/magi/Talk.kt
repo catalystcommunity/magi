@@ -309,7 +309,7 @@ object Talk {
         start("the assistant gesture")?.let { return it }
         if (!was && !settings.wakeWord) gestureMic = true
         openConversation()
-        Ack.play(false)
+        if (settings.listenSounds) sound(Ack::listening)
         return null
     }
 
@@ -331,7 +331,7 @@ object Talk {
         start("live talk")?.let { return it }
         liveTalk = true
         openConversation()
-        Ack.play(false)
+        if (settings.listenSounds) sound(Ack::listening)
         // The conversation can be open already: Android refused the microphone in it.
         changed()
         return null
@@ -396,9 +396,9 @@ object Talk {
                         settings.lastPersona = p
                         openConversation()
                     }
-                    // The tone says that Magi heard the person and builds the reply:
-                    // for speech, and for text when replies are spoken.
-                    if (req.audio != null || req.speakReply == true) Ack.play(inCall)
+                    // The tone says that Magi took a typed message and builds the
+                    // spoken reply. A spoken turn had its "heard" sound in turn().
+                    if (req.audio == null && req.speakReply == true) Ack.play(inCall)
                     if (req.audio != null || req.speakReply == true) follow(p, r.message.seq)
                     // A message that names another persona ("Engineering, ...") went to that persona.
                     view?.tookTurn(p)
@@ -569,6 +569,22 @@ object Talk {
         background { client().magi.stopSpeech(StopSpeechRequest(message = id, reason = reason)) }
     }
 
+    // --- The sounds of a spoken turn -----------------------------------------
+
+    /** The segment of the last "listening" sound (Listening.listeningSound). */
+    private var wokeSegment = 0L
+
+    /**
+     * Plays a sound of a spoken turn (Ack.kt). The microphone does not take
+     * the sound for the start of a turn (Ear.hush). The sound does not
+     * change the volume of a reply.
+     */
+    private fun sound(play: (Boolean) -> Unit) {
+        // 250 ms more: the delay of the speaker and of the microphone.
+        ear?.hush(Ack.SOUND_MS + 250)
+        play(inCall)
+    }
+
     // --- The microphone talks to Talk ----------------------------------------
 
     private val earCallbacks = object : Ear.Callbacks {
@@ -594,6 +610,14 @@ object Talk {
             hearing = on
             changed()
         }
+        override fun woke(segment: Long) {
+            main.post {
+                if (Listening.listeningSound(settings.listenSounds, segment, wokeSegment)) {
+                    wokeSegment = segment
+                    sound(Ack::listening)
+                }
+            }
+        }
         override fun open() = conversationOpen
         override fun senses() = senses
         override fun prints() = prints
@@ -610,13 +634,9 @@ object Talk {
     private fun turn(wav: ByteArray, check: VoicePrints.Check) {
         val now = System.currentTimeMillis()
         val verified = check.state == VoicePrints.State.VERIFIED
-        // With no voice print, a turn that the microphone heard while a reply
-        // played is the voice of the persona from the loudspeaker, not a turn
-        // of the person: also when the reply ended with a failure of the
-        // speech. (A reply that the person stopped is different: Magi found
-        // the name of a persona in the speech.) The voice print knows better.
         val turnMs = (wav.size - 44).coerceAtLeast(0) / 32L // 16 kHz, 16 bit, one channel
-        if (!verified && (speakingId != null || (!lastReplyStopped && now - lastReplyEnd < turnMs + 300))) return
+        val echo = Listening.echo(verified, speakingId != null, lastReplyStopped, now - lastReplyEnd, turnMs)
+        if (echo) return
         voiceTurn = true
         // The name of a persona opens a conversation. In it, a turn needs no
         // name. Magi ends it (a closing phrase alone), and then the next turn
@@ -629,6 +649,9 @@ object Talk {
             VoicePrints.State.UNSURE -> SpeakerCheck(state = "unsure", score = check.score.toDouble(), model = VoicePrints.MODEL, wake = check.wake)
             else -> null
         }
+        // The person hears at once that the phone has the whole turn: the
+        // sound does not wait for Magi.
+        if (Listening.heardSound(settings.listenSounds, echo)) sound(Ack::heard)
         say(SayRequest(persona = persona, audio = wav, audioType = "audio/wav", speakReply = true, wakeWord = if (needName) true else null, speaker = speaker))
     }
 

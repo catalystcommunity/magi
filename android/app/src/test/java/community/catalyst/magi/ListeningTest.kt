@@ -74,4 +74,52 @@ class ListeningTest {
         assertFalse(Listening.helloAfterStop(micWasOn = true, signInEnds = true))
         assertFalse(Listening.helloAfterStop(micWasOn = false, signInEnds = true))
     }
+
+    @Test
+    fun aNamePlaysTheListeningSoundOneTimeForEachSegment() {
+        // The spotter found a name in segment 1: no sound for it yet.
+        assertTrue(Listening.listeningSound(enabled = true, segment = 1, lastSegment = 0))
+        // The same segment again: the sound played already.
+        assertFalse(Listening.listeningSound(enabled = true, segment = 1, lastSegment = 1))
+        // The next segment has a name: the sound plays again.
+        assertTrue(Listening.listeningSound(enabled = true, segment = 2, lastSegment = 1))
+    }
+
+    @Test
+    fun aTurnThatThePhoneSendsPlaysTheHeardSound() {
+        // The person, with a voice print, while a reply plays (the person took the turn).
+        val verified = Listening.echo(verified = true, replyPlays = true, lastReplyStopped = false, sinceReplyEndMs = 0, turnMs = 2000)
+        assertFalse(verified)
+        assertTrue(Listening.heardSound(enabled = true, echo = verified))
+        // No voice print, and the last reply ended long before the turn.
+        val late = Listening.echo(verified = false, replyPlays = false, lastReplyStopped = false, sinceReplyEndMs = 60_000, turnMs = 2000)
+        assertFalse(late)
+        assertTrue(Listening.heardSound(enabled = true, echo = late))
+    }
+
+    @Test
+    fun aTurnThatTheEchoGateDropsPlaysNoSound() {
+        // No voice print, and a reply plays: the turn is the loudspeaker.
+        val playing = Listening.echo(verified = false, replyPlays = true, lastReplyStopped = false, sinceReplyEndMs = 60_000, turnMs = 2000)
+        assertTrue(playing)
+        assertFalse(Listening.heardSound(enabled = true, echo = playing))
+        // The reply ended less than the turn and 300 ms before: the turn is its end.
+        val tail = Listening.echo(verified = false, replyPlays = false, lastReplyStopped = false, sinceReplyEndMs = 2299, turnMs = 2000)
+        assertTrue(tail)
+        assertFalse(Listening.heardSound(enabled = true, echo = tail))
+    }
+
+    @Test
+    fun theEchoGateEndsAtTheTurnAnd300Ms() {
+        assertTrue(Listening.echo(verified = false, replyPlays = false, lastReplyStopped = false, sinceReplyEndMs = 2299, turnMs = 2000))
+        assertFalse(Listening.echo(verified = false, replyPlays = false, lastReplyStopped = false, sinceReplyEndMs = 2300, turnMs = 2000))
+        // The person stopped the last reply: the turn after it is the person.
+        assertFalse(Listening.echo(verified = false, replyPlays = false, lastReplyStopped = true, sinceReplyEndMs = 0, turnMs = 2000))
+    }
+
+    @Test
+    fun theSettingOffPlaysNoSound() {
+        assertFalse(Listening.listeningSound(enabled = false, segment = 1, lastSegment = 0))
+        assertFalse(Listening.heardSound(enabled = false, echo = false))
+    }
 }

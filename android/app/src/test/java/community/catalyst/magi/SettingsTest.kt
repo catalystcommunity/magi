@@ -88,4 +88,19 @@ class SettingsTest {
         s.wakeWord = true
         assertTrue(s.askMicNow(granted = false))
     }
+
+    @Test
+    fun theListeningSoundsAreOnInANewInstall() {
+        assertTrue(Settings(Prefs().prefs).listenSounds)
+    }
+
+    @Test
+    fun anOffOfTheListeningSoundsStays() {
+        val p = Prefs()
+        Settings(p.prefs).listenSounds = false
+        assertFalse(Settings(p.prefs).listenSounds)
+        assertEquals(false, p.values["listen_sounds"])
+        Settings(p.prefs).listenSounds = true
+        assertTrue(Settings(p.prefs).listenSounds)
+    }
 }

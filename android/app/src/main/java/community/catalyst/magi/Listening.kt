@@ -57,4 +57,30 @@ internal object Listening {
      * calls Magi after the sign out.
      */
     fun helloAfterStop(micWasOn: Boolean, signInEnds: Boolean): Boolean = micWasOn && !signInEnds
+
+    /**
+     * The "listening" sound (Ack.kt): the spotter found a name in a segment
+     * of sound (Ear.kt). It plays one time for each segment. lastSegment:
+     * the segment of the last "listening" sound. enabled: the setting
+     * "Sounds when Magi listens".
+     */
+    fun listeningSound(enabled: Boolean, segment: Long, lastSegment: Long): Boolean = enabled && segment != lastSegment
+
+    /**
+     * The echo gate at the start of Talk.turn. With no voice print, a turn
+     * that the microphone heard while a reply played is the voice of the
+     * persona from the loudspeaker, not a turn of the person: also when the
+     * reply ended with a failure of the speech. (A reply that the person
+     * stopped is different: Magi found the name of a persona in the
+     * speech.) The voice print knows better. True: the phone drops the turn.
+     */
+    fun echo(verified: Boolean, replyPlays: Boolean, lastReplyStopped: Boolean, sinceReplyEndMs: Long, turnMs: Long): Boolean =
+        !verified && (replyPlays || (!lastReplyStopped && sinceReplyEndMs < turnMs + 300))
+
+    /**
+     * The "heard" sound (Ack.kt): the phone has the whole spoken turn and
+     * sends it. A turn that the echo gate drops gets no sound. The sound
+     * does not wait for Magi.
+     */
+    fun heardSound(enabled: Boolean, echo: Boolean): Boolean = enabled && !echo
 }

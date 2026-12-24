@@ -467,6 +467,8 @@ class MainActivity : Activity() {
         val m = PopupMenu(this, anchor)
         m.menu.add("Speak replies").apply { isCheckable = true; isChecked = settings.speakReplies }
             .setOnMenuItemClickListener { settings.speakReplies = !settings.speakReplies; true }
+        m.menu.add("Sounds when Magi listens").apply { isCheckable = true; isChecked = settings.listenSounds }
+            .setOnMenuItemClickListener { settings.listenSounds = !settings.listenSounds; true }
         m.menu.add("Wake word (“Hey, ${personaName(persona)}, …”)").apply { isCheckable = true; isChecked = settings.wakeWord }
             .setOnMenuItemClickListener {
                 settings.wakeWord = !settings.wakeWord

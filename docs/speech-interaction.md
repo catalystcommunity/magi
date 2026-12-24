@@ -440,6 +440,23 @@ The details are in `android/README.md` ("Voice"). In short:
   live talk: a new start of the app has none.
 - The button has three states: off, listening for a name only, and live
   talk (a conversation is open). It is red while it hears the person.
+- **Sounds.** The phone plays two short, quiet sounds for a spoken turn
+  (`Ack.kt`). Each sound is 100 ms or shorter.
+  - The "listening" sound is two quick rising notes. It plays when the
+    spotter finds a name, one time for each stretch of sound. It also
+    plays when live talk or the assistant gesture opens a conversation.
+  - The "heard" sound is one rising glide (880 to 1320 Hz). It plays when
+    the phone has the whole turn and sends it to Magi. It does not wait
+    for Magi. A turn that the phone drops (the echo of a reply) gets no
+    sound.
+  - The setting "Sounds when Magi listens" (on by default) turns the two
+    sounds off.
+  - The microphone can hear a sound. While a sound plays, the phone does
+    not start a turn from it, and the sound does not make a reply quieter.
+  - The end of a conversation has its own closing tone. Notices have
+    their own tone.
+- After the "heard" sound, the person can say "Goodbye" and talk to other
+  people. The reply comes later, and the phone still speaks it.
 - Speech with no name goes to Magi only in a conversation: a name, live
   talk, or the assistant gesture opens it. After the assistant gesture,
   the microphone goes off with the conversation when it was off before
