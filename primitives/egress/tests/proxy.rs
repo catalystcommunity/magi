@@ -20,7 +20,7 @@ use magi_egress::api;
 use magi_egress::auth::{KeyFile, Verifier};
 use magi_egress::ca::{self, Ca};
 use magi_egress::flow::Proxy;
-use magi_egress::magi::Magi;
+use magi_egress::magi::{Magi, Token};
 use magi_egress::plugins::Plugins;
 use magi_egress::policy::Policy;
 use magi_egress::records::Records;
@@ -243,7 +243,7 @@ async fn world_with(ssh_hosts: serde_json::Value, ssh_key: Option<russh::keys::P
     .unwrap();
     policy.validate().unwrap();
     let client = net::client(net::roots(Some(&up_ca)).unwrap()).unwrap();
-    let magi = Arc::new(Magi::new(&format!("http://{magi_addr}"), token, net::client(net::roots(None).unwrap()).unwrap()));
+    let magi = Arc::new(Magi::new(&format!("http://{magi_addr}"), Token::File(token), net::client(net::roots(None).unwrap()).unwrap()));
     let plugins = Plugins::load(&policy.plugins, Some(magi.clone())).unwrap();
     let records = Arc::new(Records::new(100));
     let p = Arc::new(Proxy {

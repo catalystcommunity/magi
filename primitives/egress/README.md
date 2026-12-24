@@ -237,15 +237,66 @@ verifies the two types of token with the rules of `lib/authn`. Refer to
 | `--secrets-dir` | `MAGI_EGRESS_SECRETS_DIR` | none |
 | `--upstream-ca` | `MAGI_EGRESS_UPSTREAM_CA` | none: the public web roots only |
 | `--magi-url` | `MAGI_URL` | none: plugins cannot call Magi, and flows have no owner |
-| `--magi-token` | `MAGI_EGRESS_TOKEN_FILE` | with `MAGI_URL` |
+| `--magi-token` | `MAGI_EGRESS_TOKEN_FILE` | with `MAGI_URL`: a magi1 token file. The linkchain form wins over it |
+| `--linkchain-url` | `MAGI_LINKCHAIN_URL` | none: the public URL of linkchain, for the token for Magi (see "Token for Magi") |
+| `--credential-file` | `MAGI_LINKCHAIN_CREDENTIAL_FILE` | none: the file with the linkchain credential of the proxy (see "Token for Magi") |
 | `--ssh-host-key` | `MAGI_EGRESS_SSH_HOST_KEY` | none: SSH is not ended, and stops |
 | | `MAGI_EGRESS_DNS` | the first nameserver in `/etc/resolv.conf` |
 
-Known follow-up: the egress proxy reads its token for Magi from
-`MAGI_EGRESS_TOKEN_FILE` (Secret `magi-token-egress`). The Go programs of
-Magi can get their tokens from linkchain (`lib/authn/README.md`, "Own
-tokens"). The proxy does not do this yet. A later change gives it a
-linkchain source.
+### Token for Magi
+
+The proxy and its plugins call Magi with a bearer token. `MAGI_URL` needs
+one of two forms of the token:
+
+- A linkchain credential (`MAGI_LINKCHAIN_URL` and
+  `MAGI_LINKCHAIN_CREDENTIAL_FILE`). This is the behavior of the Go
+  programs (`lib/authn/README.md`, "Own tokens").
+- A magi1 token file (`MAGI_EGRESS_TOKEN_FILE`, Secret
+  `magi-token-egress`). The proxy reads the file at each call.
+
+The rules of the configuration:
+
+- Set the two linkchain values together. When only one is set, the proxy
+  does not start. The message names the two values.
+- With the two values, the linkchain form wins over the token file.
+- Without them, the proxy uses the token file as before.
+- `MAGI_URL` and a form of the token go together.
+- The URL must be `https`. Only a test can use `http` with a loopback
+  host.
+- A credential file that is not there, or that has no credential, stops
+  the start.
+
+The linkchain form (`src/linkchain.rs`) does these steps:
+
+1. It exchanges the credential for a token of the audience `magi`
+   (`TokenService/exchange` of the linkchain contract, a CBOR body on
+   `POST <url>/rpc/TokenService/exchange`). The exchange has no bearer
+   token.
+2. It keeps the token, and gets a new one at 2/3 of its life, before the
+   token expires. When a new token fails, it uses the kept token while it
+   is valid.
+3. At 2/3 of the life of the credential, it renews the credential with an
+   exchange for the audience `linkchain`. It writes the new credential to
+   the file atomically, with mode 600, before it uses it.
+4. When linkchain refuses the renewal (an HTTP 4xx other than 429), it
+   tries again after one hour. After another failure, it tries again after
+   one minute. The current credential stays in use until it expires. A
+   service credential does not renew: an admin writes a new file, and the
+   proxy starts again.
+
+Only the token of the audience `magi` goes to Magi. The credential goes
+only to linkchain. The proxy does not do the legacy renewal of a magi1
+token: a magi1 token in the credential file stops the start, so a magi1
+token never goes to linkchain.
+
+When the proxy gets no token, the call to Magi fails. A destination check
+is then "not permitted" (fail closed).
+
+`deploy/render.py` sets the two variables when the values give
+`EGRESS_LINKCHAIN_SECRET` (`deploy/README.md`, "Linkchain credentials of
+the egress proxy and the apprentice").
+
+### Files
 
 Commands that make the files (each file has mode 600, and an existing
 file is not replaced):
@@ -272,6 +323,15 @@ reviews (the report to Magi, and the destination check with its cache and
 the one-report limit), protocol detection, layer 4 destinations, DNS, the
 SSH proxy (with a russh host and client), and the flow records through the
 API. `src/auth.rs` tests the fetch of the JWKS through a real HTTP server.
+`src/linkchain.rs` tests the token for Magi against a fake linkchain on
+the loopback address. The fake answers `TokenService/exchange` with the
+CBOR of the linkchain contract, as `lib/authn/tokens/tokenstest` does for
+Go. A fixture of the Go codec of linkchain checks the bytes of the request
+and of the answer. The tests cover the exchange, the kept token, the
+renewal of the file, a refused exchange, a refused renewal, and a magi1
+token in the credential file. `src/config.rs` tests a configuration with
+only one of the two values. `src/magi.rs` tests that Magi gets only the
+token of the audience `magi`.
 The tests of the token rules are in `lib/authn-rs`.
 
 ## Known limits

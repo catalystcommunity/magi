@@ -18,25 +18,14 @@ except ImportError:  # running from a checkout
 
 import magi_artifacts as artifacts  # noqa: E402
 import magi_execution as execution  # noqa: E402
+import magi_linkchain as linkchain  # noqa: E402
 import magi_workflow as workflow  # noqa: E402
 from magi_rpc import HttpTransport, RpcError  # noqa: E402
 
-__all__ = ["artifacts", "execution", "workflow", "HttpTransport", "RpcError",
-           "token_source", "transport"]
+__all__ = ["artifacts", "execution", "linkchain", "workflow", "HttpTransport", "RpcError", "transport"]
 
 
-def token_source(path: str | None) -> Callable[[], str | None]:
-    """Return a callable that reads the bearer token file on each call, so a
-    rotated token is used without a restart."""
-    def read() -> str | None:
-        if not path:
-            return None
-        try:
-            return Path(path).read_text().strip() or None
-        except OSError:
-            return None
-    return read
-
-
-def transport(url: str, token_file: str | None, timeout: float = 600.0) -> HttpTransport:
-    return HttpTransport(url, token=token_source(token_file), timeout=timeout)
+def transport(url: str, token: Callable[[], str | None], timeout: float = 600.0) -> HttpTransport:
+    """A transport to a service of Magi. token gives the bearer token at
+    each call (magi_apprentice.linkchain.OwnToken)."""
+    return HttpTransport(url, token=token, timeout=timeout)

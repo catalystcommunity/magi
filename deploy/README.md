@@ -71,6 +71,7 @@ Create these Secrets in namespace `magi`:
 | `magi-inference-token` | `token` | With `PERSONA_LOCAL_URL`: a token with the scope `inference:use`, signed by an issuer key in the `auth_keys` of the inference host |
 | `magi-linkkeys` | `runtime.json` | With `GRANTS=true`: LinkKeys relying-party runtime file of the act-as grants (see `primitives/identity/README.md`) |
 | `magi-linkchain-magi` | `credential` | The linkchain service credential of `service:magi` (see "Linkchain credential of magi") |
+| `magi-linkchain-apprentice` | `credential` | Optional (`APPRENTICE_LINKCHAIN_SECRET`): the linkchain service credential of `service:apprentice` (see "Linkchain credentials of the egress proxy and the apprentice") |
 
 ## Linkchain credential of magi
 
@@ -117,8 +118,56 @@ Magi reads the credential file only when it starts, so restart it.
 
 The runners and the inference hosts get their own linkchain credentials
 in their configuration files (`magi/README.md`, "Runners", and
-`primitives/inference/README.md`). The egress proxy and the apprentice
-keep their token files for now.
+`primitives/inference/README.md`).
+
+## Linkchain credentials of the egress proxy and the apprentice
+
+The egress proxy and the apprentice can get their own tokens from
+linkchain, as magi does (`primitives/egress/README.md`, "Token for Magi",
+and `primitives/apprentice/README.md`, "Own token for Magi"). Two values
+select this:
+
+| Value | Program | Example Secret | Subject |
+| --- | --- | --- | --- |
+| `EGRESS_LINKCHAIN_SECRET` | the egress proxy | `magi-linkchain-egress` | `service:egress` |
+| `APPRENTICE_LINKCHAIN_SECRET` | the apprentice | `magi-linkchain-apprentice` | `service:apprentice` |
+
+1. In linkchain, give the subject a role, and map the role to its scopes
+   in the audience `magi`, as in step 1 of "Linkchain credential of
+   magi". Use the scopes of the token of the subject in
+   `magi-token-egress` or `magi-token-apprentice`.
+2. Mint the service credential of the subject, as in step 2 of
+   "Linkchain credential of magi".
+3. Write the credential to a file with the name `credential`, with mode
+   600.
+4. Create the Secret, for example:
+
+   ```sh
+   kubectl -n magi create secret generic magi-linkchain-egress --from-file=credential=./credential
+   ```
+
+5. Delete the local file `credential`.
+6. Set the value to the name of the Secret in the values file, for
+   example `EGRESS_LINKCHAIN_SECRET=magi-linkchain-egress`. Render and
+   apply.
+
+With the value, `render.py` mounts the Secret at `/etc/magi/linkchain` in
+the program. It sets `MAGI_LINKCHAIN_URL` (from `LINKCHAIN_URL`) and
+`MAGI_LINKCHAIN_CREDENTIAL_FILE`. It does not make the Secret. When the
+Secret is not there, the release controller stops the release before it
+changes an object.
+
+- A value needs `LINKCHAIN_URL`. Without it, the render stops.
+- Keep the Secrets `magi-token-egress` and `magi-token-apprentice`.
+  `render.py` still mounts them. The program uses its token file again
+  when you remove the value.
+- Without the value, the program uses its token file, and the render is
+  the same as before.
+
+Before the credential expires, mint a new one, and replace the Secret as
+for magi. Then restart the program, for example
+`kubectl -n magi rollout restart deployment/egress`. A service credential
+does not renew.
 
 ## Sign-in through linkchain
 
@@ -183,6 +232,8 @@ DETECTOR_URL=                 # optional: the prompt injection detector engine (
 DETECTOR_MODE=                # optional: flag (default; pass now, tell the person later) or review (block a finding for an admin)
 DETECTOR_THRESHOLD=           # optional: 0.98
 LINKCHAIN_URL=https://linkchain.example.local   # the public URL of linkchain: people sign in there (see "Sign-in through linkchain"), and magi gets its own tokens there (Secret magi-linkchain-magi, see "Linkchain credential of magi")
+EGRESS_LINKCHAIN_SECRET=      # optional: the Secret with the linkchain credential of the egress proxy, for example magi-linkchain-egress; empty: the token file (see "Linkchain credentials of the egress proxy and the apprentice")
+APPRENTICE_LINKCHAIN_SECRET=  # optional: the Secret with the linkchain credential of the apprentice, for example magi-linkchain-apprentice; empty: the token file
 ```
 
 The PostgreSQL cluster has two instances. When the primary fails, the
@@ -226,6 +277,7 @@ proxy is its only route out. Read `docs/egress-proxy.md` first.
    | ConfigMap `magi-egress-ca` | `ca.crt` | CA certificate; the proxy, execution, and Magi mount it |
    | Secret `magi-egress-env-key` | `key` | Environment key; the proxy, execution, and Magi mount it |
    | Secret `magi-token-egress` | `token` | Token of `service:egress` |
+   | Secret `magi-linkchain-egress` | `credential` | Optional (`EGRESS_LINKCHAIN_SECRET`): the linkchain service credential of `service:egress`; with it, the proxy does not use `magi-token-egress` (see "Linkchain credentials of the egress proxy and the apprentice") |
    | Secret `magi-egress-secrets` | one key for each secret | The secret values. The key is the secret id. It can be empty. |
    | ConfigMap `magi-egress-policy` | `policy.json` | Destinations, secret hosts, and plugin grants (`primitives/egress/README.md`) |
    | ConfigMap `magi-egress-rules` | `rules.json` | Optional (`EGRESS_RULES=true`): placeholder rules and review rules for Magi (`magi/README.md`) |

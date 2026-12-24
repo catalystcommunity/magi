@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use magi_egress::auth::{HttpFetch, Verifier};
 use magi_egress::ca::{self, Ca};
-use magi_egress::config::{Settings, flag};
+use magi_egress::config::{OwnToken, Settings, flag};
 use magi_egress::flow::Proxy;
 use magi_egress::records::Records;
-use magi_egress::magi::Magi;
+use magi_egress::linkchain::Linkchain;
+use magi_egress::magi::{Magi, Token};
 use magi_egress::plugins::Plugins;
 use magi_egress::policy::Policy;
 use magi_egress::scan::Secrets;
@@ -96,7 +97,20 @@ async fn serve(cfg: Settings) -> anyhow::Result<()> {
     };
     let upstream = net::client(net::roots(cfg.upstream_ca.as_deref())?)?;
     let magi = match (&cfg.magi_url, &cfg.magi_token) {
-        (Some(u), Some(t)) => Some(Arc::new(Magi::new(u, t.clone(), net::client(net::roots(None)?)?))),
+        (Some(u), Some(t)) => {
+            let client = net::client(net::roots(None)?)?;
+            let token = match t {
+                OwnToken::File(p) => Token::File(p.clone()),
+                // A credential file that is not there or that has no
+                // credential stops the start (lib/authn/tokens).
+                OwnToken::Linkchain { url, credential_file } => {
+                    let l = Linkchain::new(url, credential_file.clone(), client.clone())?;
+                    tracing::info!(linkchain = %url, "the tokens for Magi come from a linkchain credential");
+                    Token::Linkchain(Arc::new(l))
+                }
+            };
+            Some(Arc::new(Magi::new(u, token, client)))
+        }
         _ => {
             tracing::warn!("MAGI_URL is not set; plugins cannot call Magi and flows have no owner");
             None

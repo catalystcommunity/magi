@@ -11,6 +11,7 @@ use bytes::Bytes;
 use ciborium::Value;
 use http_body_util::{BodyExt as _, Full};
 
+use crate::linkchain::Linkchain;
 use crate::net::Client;
 use crate::plugins::{Direction, Flow};
 
@@ -39,9 +40,30 @@ pub enum Access {
     Layer4,
 }
 
+/// The own token of the proxy for its calls to Magi.
+pub enum Token {
+    /// A magi1 token file (MAGI_EGRESS_TOKEN_FILE). The proxy reads it at
+    /// each call, so a renewed file is used without a restart.
+    File(PathBuf),
+    /// Tokens of the audience magi from a linkchain credential
+    /// (MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE).
+    Linkchain(Arc<Linkchain>),
+}
+
+impl Token {
+    /// The bearer token for one call. Only this token goes to Magi, never
+    /// the linkchain credential.
+    pub async fn get(&self) -> Result<String, String> {
+        match self {
+            Token::File(p) => Ok(std::fs::read_to_string(p).map_err(|e| format!("read the Magi token: {e}"))?.trim().to_string()),
+            Token::Linkchain(l) => l.token().await.map_err(|e| format!("the Magi token from linkchain: {e}")),
+        }
+    }
+}
+
 pub struct Magi {
     base: String,
-    token_file: PathBuf,
+    token: Token,
     client: Client,
     envs: Mutex<HashMap<String, (Instant, EnvInfo)>>,
     dests: Mutex<HashMap<String, (Instant, Access)>>,
@@ -49,10 +71,10 @@ pub struct Magi {
 }
 
 impl Magi {
-    pub fn new(base: &str, token_file: PathBuf, client: Client) -> Self {
+    pub fn new(base: &str, token: Token, client: Client) -> Self {
         Magi {
             base: base.trim_end_matches('/').to_string(),
-            token_file,
+            token,
             client,
             envs: Mutex::new(HashMap::new()),
             dests: Mutex::new(HashMap::new()),
@@ -61,10 +83,10 @@ impl Magi {
     }
 
     async fn call(&self, op: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
-        let token = std::fs::read_to_string(&self.token_file).map_err(|e| format!("read the Magi token: {e}"))?;
+        let token = self.token.get().await?;
         let req = http::Request::post(format!("{}/rpc/{SERVICE}/{op}", self.base))
             .header(http::header::CONTENT_TYPE, "application/cbor")
-            .header(http::header::AUTHORIZATION, format!("Bearer {}", token.trim()))
+            .header(http::header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Full::new(Bytes::from(body)))
             .map_err(|e| e.to_string())?;
         let res = tokio::time::timeout(Duration::from_secs(60), self.client.request(req))
@@ -273,11 +295,64 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tok = dir.path().join("t");
         std::fs::write(&tok, "x").unwrap();
-        let m = Magi::new("http://127.0.0.1:1", tok, crate::net::client(crate::net::roots(None).unwrap()).unwrap());
+        let m = Magi::new("http://127.0.0.1:1", Token::File(tok), crate::net::client(crate::net::roots(None).unwrap()).unwrap());
         assert_eq!(m.destination("env_a", "x.example.local:443").await, Access::No);
         assert!(m.first_report("env_a", "x.example.local:443"));
         assert!(!m.first_report("env_a", "x.example.local:443"));
         assert!(m.first_report("env_b", "x.example.local:443"));
+    }
+
+    /// With a linkchain credential, Magi gets only the token of the
+    /// audience magi, and linkchain gets only the credential.
+    #[tokio::test]
+    async fn magi_gets_only_the_access_token() {
+        use crate::linkchain::tests::{Fake, client};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let clock = Arc::new(AtomicU64::new(crate::now_ms()));
+        let fake = Fake::start("service:egress", true, clock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let now = clock.load(Ordering::SeqCst);
+        let path = fake.write_credential(dir.path(), now, now + 30 * 24 * 3600_000);
+        let cred = std::fs::read_to_string(&path).unwrap().trim().to_string();
+        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let s = seen.clone();
+        let app = axum::Router::new().route(
+            "/rpc/EgressAskService/environment",
+            axum::routing::post(move |h: http::HeaderMap| async move {
+                s.lock().unwrap().push(h.get(http::header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_string()));
+                encode(&map(vec![("owner", Value::Text("user:a@example.local".into())), ("task", Value::Text("t".into()))]))
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let lc = Linkchain::new(&fake.url, path, client()).unwrap();
+        let m = Magi::new(&format!("http://{addr}"), Token::Linkchain(Arc::new(lc)), client());
+        assert_eq!(m.environment("env_a").await.unwrap().owner, "user:a@example.local");
+        assert_eq!(m.environment("env_b").await.unwrap().task, "t");
+        let issued = fake.issued();
+        assert_eq!(issued.len(), 1, "the second call uses the kept token");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen, vec![Some(format!("Bearer {}", issued[0])); 2]);
+        assert!(fake.seen().iter().all(|s| s.subject_token == cred && s.authorization.is_none()));
+    }
+
+    /// Without a token from linkchain, the call fails and does not go to
+    /// Magi with another token.
+    #[tokio::test]
+    async fn no_call_without_a_token() {
+        use crate::linkchain::tests::{Fake, client};
+        use std::sync::atomic::AtomicU64;
+        let clock = Arc::new(AtomicU64::new(crate::now_ms()));
+        let fake = Fake::start("service:egress", true, clock.clone()).await;
+        let other = Fake::start("service:egress", true, clock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let now = crate::now_ms();
+        let path = other.write_credential(dir.path(), now, now + 24 * 3600_000);
+        let lc = Linkchain::new(&fake.url, path, client()).unwrap();
+        let m = Magi::new("http://127.0.0.1:1", Token::Linkchain(Arc::new(lc)), client());
+        let e = m.environment("env_a").await.unwrap_err();
+        assert_eq!(e, "the Magi token from linkchain: token of magi: linkchain refused the exchange: 401: invalid_token: the credential is not valid");
     }
 
     /// Prints the CBOR that Magi gets, for the Go decoder test

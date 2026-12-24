@@ -9,6 +9,7 @@ pub mod config;
 pub mod detect;
 pub mod dns;
 pub mod flow;
+pub mod linkchain;
 pub mod records;
 pub mod magi;
 pub mod net;

@@ -43,6 +43,11 @@ gives the URL to the web client, the CLI, and the Android app
 (MAGI_LINKCHAIN_URL, MAGI_LINKCHAIN_CREDENTIAL_FILE; see
 lib/authn/README.md). It needs the Secret magi-linkchain-magi with the
 service credential (deploy/README.md, "Linkchain credential of magi").
+Optional: EGRESS_LINKCHAIN_SECRET and APPRENTICE_LINKCHAIN_SECRET name the
+Secrets with the linkchain credentials of the egress proxy and of the
+apprentice (for example magi-linkchain-egress, magi-linkchain-apprentice).
+With a value, that program gets its own tokens from linkchain, as magi
+does. Without it, the program keeps its token file.
 Secrets are created separately (see deploy/README.md).
 
     deploy/render.py --release --values PRIVATE.env > out.json
@@ -126,15 +131,38 @@ LINKCHAIN_SECRET = "magi-linkchain-magi"
 LINKCHAIN_DIR = "/etc/magi/linkchain"
 
 
-def linkchain_credential(v):
-    """The env and the Secret mount of the linkchain credential of magi
-    (lib/authn/tokens); empty without LINKCHAIN_URL. With them, magi gets its
-    tokens from linkchain and not from its token file."""
+def linkchain_credential(v, secret=LINKCHAIN_SECRET):
+    """The env and the Secret mount of a linkchain credential (lib/authn/tokens);
+    empty without LINKCHAIN_URL. With them, the program gets its tokens from
+    linkchain and not from its token file."""
     if not v.get("LINKCHAIN_URL"):
         return [], []
     return ([{"name": "MAGI_LINKCHAIN_URL", "value": v["LINKCHAIN_URL"]},
              {"name": "MAGI_LINKCHAIN_CREDENTIAL_FILE", "value": f"{LINKCHAIN_DIR}/credential"}],
-            [(LINKCHAIN_SECRET, LINKCHAIN_DIR)])
+            [(secret, LINKCHAIN_DIR)])
+
+
+# The values that name the Secret with the linkchain credential of the egress
+# proxy (service:egress) and of the apprentice (service:apprentice), for
+# example magi-linkchain-egress and magi-linkchain-apprentice. The Secret has
+# the same form as magi-linkchain-magi. Without the value, the program keeps
+# its token file.
+OWN_LINKCHAIN_SECRETS = {"egress": "EGRESS_LINKCHAIN_SECRET", "apprentice": "APPRENTICE_LINKCHAIN_SECRET"}
+
+
+def own_linkchain_credential(v, name):
+    """The env and the Secret mount of the linkchain credential of the egress
+    proxy or the apprentice (primitives/egress/src/linkchain.rs,
+    primitives/apprentice/magi_apprentice/linkchain.py); empty without its
+    value. The token file stays: the program uses it again when the value is
+    removed."""
+    key = OWN_LINKCHAIN_SECRETS[name]
+    secret = v.get(key)
+    if not secret:
+        return [], []
+    if not v.get("LINKCHAIN_URL"):
+        sys.exit(f"{key} needs LINKCHAIN_URL: {name} gets its tokens from linkchain at this URL")
+    return linkchain_credential(v, secret)
 
 
 def signin_env(v):
@@ -210,7 +238,9 @@ def configmap(objs, name, path):
 def egress_proxy(img, v):
     """The egress proxy: API on 8080 (Magi), proxy on 3128 (environments)."""
     ns = v["NAMESPACE"]
+    lc_env, lc_secrets = own_linkchain_credential(v, "egress")
     objs = service(v, "egress", img["IMAGE_EGRESS"], [
+        *lc_env,
         {"name": "MAGI_EGRESS_POLICY", "value": "/etc/magi/egress-policy/policy.json"},
         {"name": "MAGI_EGRESS_CA_CERT", "value": "/etc/magi/egress-ca/ca.crt"},
         {"name": "MAGI_EGRESS_CA_KEY", "value": "/etc/magi/egress-ca-key/ca.key"},
@@ -219,7 +249,7 @@ def egress_proxy(img, v):
         {"name": "MAGI_URL", "value": f"http://magi.{ns}.svc:8080"},
         {"name": "MAGI_EGRESS_TOKEN_FILE", "value": "/etc/magi/token/token"}],
         secrets=[("magi-egress-ca-key", "/etc/magi/egress-ca-key"), ("magi-egress-env-key", "/etc/magi/egress-key"),
-                 ("magi-egress-secrets", "/etc/magi/egress-secrets"), ("magi-token-egress", "/etc/magi/token")],
+                 ("magi-egress-secrets", "/etc/magi/egress-secrets"), ("magi-token-egress", "/etc/magi/token"), *lc_secrets],
         extra_ports=[{"name": "proxy", "containerPort": 3128}], mem="512Mi")
     if v.get("EGRESS_SSH") == "true":
         # The proxy ends SSH with this host key (Secret magi-egress-ssh-key).
@@ -616,14 +646,15 @@ def render(img, v):
         proxy_env = [{"name": "HTTPS_PROXY", **url}, {"name": "HTTP_PROXY", **url},
                      {"name": "NO_PROXY", "value": ".svc,.svc.cluster.local,localhost,127.0.0.1"},
                      {"name": "SSL_CERT_FILE", "value": "/etc/magi/egress-ca/ca.crt"}]
+    app_lc_env, app_lc_secrets = own_linkchain_credential(v, "apprentice")
     apprentice = service(v, "apprentice", img["IMAGE_APPRENTICE"], [
-        *model, *proxy_env, {"name": "MAGI_TOKEN_FILE", "value": "/etc/magi/token/token"},
+        *model, *proxy_env, {"name": "MAGI_TOKEN_FILE", "value": "/etc/magi/token/token"}, *app_lc_env,
         {"name": "MAGI_WORKFLOW_URL", "value": urls["workflow"]}, {"name": "MAGI_EXECUTION_URL", "value": urls["execution"]},
         {"name": "MAGI_ARTIFACTS_URL", "value": urls["artifacts"]},
         # The provider model has a large context; see magi/runner/steps.go.
         {"name": "MAGI_APPRENTICE_CONTEXT_TOKENS", "value": "100000"}, {"name": "MAGI_MODEL_MAX_TOKENS", "value": "16384"},
         {"name": "MAGI_APPRENTICE_TOOL_OUTPUT_CHARS", "value": "16000"}, {"name": "MAGI_APPRENTICE_MAX_SECONDS", "value": "3600"}],
-        secrets=[*model_secret, ("magi-token-apprentice", "/etc/magi/token")], mem="512Mi")
+        secrets=[*model_secret, ("magi-token-apprentice", "/etc/magi/token"), *app_lc_secrets], mem="512Mi")
     if model_egress:
         configmap(apprentice, "magi-egress-ca", "/etc/magi/egress-ca")
     apprentice = apprentice[0]

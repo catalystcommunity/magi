@@ -7,6 +7,7 @@ WORKDIR /app
 COPY clients/python/magi_workflow /app/clients/magi_workflow
 COPY clients/python/magi_execution /app/clients/magi_execution
 COPY clients/python/magi_artifacts /app/clients/magi_artifacts
+COPY clients/python/magi_linkchain /app/clients/magi_linkchain
 COPY clients/python/magi_rpc.py /app/clients/magi_rpc.py
 COPY primitives/apprentice/magi_apprentice /app/magi_apprentice
 
