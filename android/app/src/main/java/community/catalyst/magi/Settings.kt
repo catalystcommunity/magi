@@ -42,6 +42,14 @@ class Settings(private val p: SharedPreferences) {
     var speakReplies: Boolean
         get() = p.getBoolean("speak", true)
         set(v) = p.edit().putBoolean("speak", v).apply()
+    /**
+     * "Sounds when Magi listens": the "listening" sound after a name and the
+     * "heard" sound when a spoken turn goes to Magi (Ack.kt). It is on by
+     * default. The closing tone and the notice tone do not depend on it.
+     */
+    var listenSounds: Boolean
+        get() = p.getBoolean("listen_sounds", true)
+        set(v) = p.edit().putBoolean("listen_sounds", v).apply()
 
     /** The app asked for the microphone permission once, for the wake word. */
     var askedMic: Boolean

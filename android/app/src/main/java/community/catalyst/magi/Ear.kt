@@ -5,6 +5,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,6 +50,8 @@ class Ear(private val context: Context, private val cb: Callbacks) {
         /** A turn that passed the checks of the phone. named: a wake name started it. */
         fun turn(wav: ByteArray, check: VoicePrints.Check)
         fun hearing(on: Boolean)
+        /** The spotter found a name in the segment with this number. Ear calls it one time for each segment. */
+        fun woke(segment: Long)
         /** True while Magi takes speech with no name: a conversation is open. */
         fun open(): Boolean
         /** The models of the phone when they are loaded, else null. */
@@ -96,6 +99,20 @@ class Ear(private val context: Context, private val cb: Callbacks) {
 
     val on: Boolean get() = running.get()
 
+    /** Until this time (elapsedRealtime) a frame does not start a segment: Magi plays a sound (hush). */
+    @Volatile private var hushUntil = 0L
+    /** The count of segments, also over a stop and a start: Talk plays the "listening" sound one time for each number. Recorder thread. */
+    private var segments = 0L
+
+    /**
+     * Magi plays a short sound now (Ack.kt) for at most ms, with the delay
+     * of the speaker in it. The microphone can hear the sound: for that
+     * time, the frames are no speech when no segment is open. Thus the sound
+     * does not start a turn, and it does not make a persona quieter. Any
+     * thread.
+     */
+    fun hush(ms: Int) { hushUntil = SystemClock.elapsedRealtime() + ms }
+
     /** The microphone is in the talking state: speech plays as a voice call. */
     @Volatile var talking = false
         private set
@@ -110,7 +127,7 @@ class Ear(private val context: Context, private val cb: Callbacks) {
         var gateStep = 0
     }
 
-    private class Segment(val frames: ArrayDeque<ShortArray>, val talk: Boolean) {
+    private class Segment(val id: Long, val frames: ArrayDeque<ShortArray>, val talk: Boolean) {
         var overlap: Overlap? = null
         var spot: Senses.Spot? = null
         var wake: String? = null
@@ -201,12 +218,17 @@ class Ear(private val context: Context, private val cb: Callbacks) {
                     if (preroll.size > PREROLL_FRAMES) preroll.removeFirst()
                 }
                 vad.extraDb = if (speaking != null) 6.0 else 0.0
-                val ev = if (senses != null) vad.push(f) { senses.speech(it) } else vad.push(f)
+                // Speech that starts during a sound of Magi still makes a segment after it: the preroll keeps its start.
+                val ev = when {
+                    cur == null && SystemClock.elapsedRealtime() < hushUntil -> vad.push(f) { false }
+                    senses != null -> vad.push(f) { senses.speech(it) }
+                    else -> vad.push(f)
+                }
                 if (vad.loud) counters.soundMs.addAndGet(20)
                 if (cur != null && vad.voiced) cur.speechMs += 20
                 when (ev) {
                     Vad.Event.ONSET -> {
-                        val s = Segment(ArrayDeque(preroll), talk)
+                        val s = Segment(++segments, ArrayDeque(preroll), talk)
                         preroll.clear()
                         seg = s
                         when {
@@ -222,7 +244,7 @@ class Ear(private val context: Context, private val cb: Callbacks) {
                                 val spot = senses.Spot()
                                 s.spot = spot
                                 s.wake = spot.feed(Vad.floats(s.frames))
-                                if (s.wake != null) cb.hearing(true)
+                                if (s.wake != null) { cb.hearing(true); cb.woke(s.id) }
                             }
                             // No models: Magi finds the name in the words of each turn.
                             else -> cb.hearing(true)
@@ -236,7 +258,7 @@ class Ear(private val context: Context, private val cb: Callbacks) {
                         val spot = cur.spot
                         if (spot != null && cur.wake == null) {
                             cur.wake = spot.feed(Vad.floats(listOf(f)))
-                            if (cur.wake != null) cb.hearing(true)
+                            if (cur.wake != null) { cb.hearing(true); cb.woke(cur.id) }
                             // With no name yet, the phone keeps only the last seconds.
                             else while (cur.frames.size > WAIT_KEEP_FRAMES) cur.frames.removeFirst()
                         }

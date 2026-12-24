@@ -52,7 +52,7 @@ command-line clients.
 | Network | Admins only: requests of tasks that the egress proxy blocked for review. Each decision (allow the host, allow the path, block, or dismiss) is a rule for the next such requests. |
 | Tasks | Status of tasks, the diff, and the decisions of a waiting task (for example approve or reject) |
 | Admin | Admins only: the runs of all people with their steps, data, diff, and outputs; the conversations of all people, with the turn log of a reply; your knowledge graph; the runners. Magi checks the role for each call. |
-| Menu | Speak replies, the wake word, "Your voice" (the voice setup), the assistant app, "Let pages pass Do Not Disturb", quiet mode (1, 2, or 8 hours, until 07:00, or off: no notice comes, also no page), the night rest (from 22:00 to 07:00 only a page comes), the voice of the persona (admins), the theme, "Check for updates" (asks Magi for a newer build now), "About" (the version, the time of the build, the server, and your identity), and the sign out. |
+| Menu | Speak replies, "Sounds when Magi listens" (the two sounds of a spoken turn; on by default), the wake word, "Your voice" (the voice setup), the assistant app, "Let pages pass Do Not Disturb", quiet mode (1, 2, or 8 hours, until 07:00, or off: no notice comes, also no page), the night rest (from 22:00 to 07:00 only a page comes), the voice of the persona (admins), the theme, "Check for updates" (asks Magi for a newer build now), "About" (the version, the time of the build, the server, and your identity), and the sign out. |
 
 ## Voice
 
@@ -93,6 +93,28 @@ the person:
   person who says a name is heard.
 - The phone adds a print of a turn that is the person for certain, at most
   one in 10 minutes, so the prints follow the voice of the person.
+
+### Sounds
+
+The phone plays short, quiet sounds (`Ack.kt`), so that the person knows
+what Magi does. Each sound of a spoken turn is 100 ms or shorter.
+
+| Sound | When |
+| --- | --- |
+| "Listening": two quick rising notes | The phone heard a name. It plays one time for each stretch of sound. Live talk and the assistant gesture also play it when they open a conversation. |
+| "Heard": one rising glide (880 to 1320 Hz) | The phone has the whole turn and sends it to Magi. It does not wait for Magi. A turn that the phone drops gets no sound. |
+| The same glide, louder | Magi took a typed message and speaks the reply ("Speak replies"). |
+| The closing tone | The conversation ended. |
+| The notice tone | Magi says a notice. |
+
+- The setting "Sounds when Magi listens" (menu, on by default) turns the
+  "listening" and the "heard" sounds off.
+- The microphone can hear a sound. While a sound plays, the phone does not
+  start a turn from it. A sound does not stop a reply and does not make it
+  quieter.
+- After the "heard" sound, the person can say "Goodbye" and talk to other
+  people. The conversation closes, and the phone still speaks the reply
+  when it comes.
 
 ### Assistant app
 
