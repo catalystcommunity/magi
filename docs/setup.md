@@ -70,7 +70,7 @@ details.
    tools/build-images.sh
    kubectl apply -f primitives/execution/deploy/rbac.yaml
    python3 deploy/render.py --images .build/images.env --values VALUES.env > out.json
-   kubectl apply -f out.json
+   kubectl apply --server-side --field-manager=magi-release -f out.json
    ```
 
    Each service answers `GET /healthz` (`README.md`, "Health endpoints").

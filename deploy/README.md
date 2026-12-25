@@ -374,8 +374,15 @@ python3 deploy/render.py --base --values VALUES.env | kubectl apply -f -   # the
 kubectl apply -f primitives/execution/deploy/rbac.yaml
 kubectl apply -f primitives/release/deploy/rbac.yaml
 python3 deploy/render.py --images .build/images.env --values VALUES.env > out.json
-kubectl apply -f out.json
+kubectl apply --server-side --field-manager=magi-release -f out.json
 ```
+
+Apply the render with the field manager of the release controller
+(`magi-release`). Then the release owns all fields of the render. When a
+later render drops a field, the release removes it from the live object.
+A client-side `kubectl apply` gives the fields to kubectl. The release
+takes them over before its next apply of the object
+(`primitives/release/README.md`, "Render").
 
 After the first install, a merged change needs no manual render. The
 release step of Magi renders the released commit and applies the rendered
@@ -526,7 +533,9 @@ primitive:
    object. When an object is new, or differs in more than its images (a
    new env, a new route rule, a changed ConfigMap), the controller applies
    each new or changed object before the image rollout. It uses server-side
-   apply with the field manager `magi-release`. An existing Deployment
+   apply with the field manager `magi-release`. First it takes over the
+   fields of a client-side `kubectl apply`, so that the apply removes the
+   fields that the render dropped. An existing Deployment
    keeps its image; the rollout then changes the image with its preflight
    and its health checks. A new Deployment gets the image of its release
    item.
@@ -669,7 +678,7 @@ checkout of the default branch:
 
    ```sh
    python3 deploy/render.py --images .build/images.env --values VALUES.env --only egress > out.json
-   kubectl apply -f out.json
+   kubectl apply --server-side --field-manager=magi-release -f out.json
    ```
 
 4. Acknowledge the event.
