@@ -711,9 +711,12 @@ Dockerfile copies (`apprenticeService` in `magi/compose/release.go`). The
 build of the release is an archive of these Python files. The release
 puts the files on the image that the apprentice runs now, and hides each
 file that the change removes. Python, the user, and the environment of
-that image stay. When you change the Dockerfile in a different way (for
-example a new Python), build and deploy the image by hand, and change
-`apprenticeCopies` in `magi/compose/release.go`. A test of
+that image stay. A change of the base image or of the build steps (for
+example a new Python, or a change of `RUN`, `ENV`, or `USER`) needs a hand
+build. The release then leaves the apprentice out, and the health event
+of the release tells the steps (`deploy/README.md`, "Services that a
+release rolls out"). A new COPY line also needs a hand build. Change
+`apprenticeCopies` in `magi/compose/release.go` with it. A test of
 `magi/compose` keeps `apprenticeCopies` equal to the COPY lines of the
 Dockerfile.
 

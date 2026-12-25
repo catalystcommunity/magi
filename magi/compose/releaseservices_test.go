@@ -1612,3 +1612,180 @@ func TestApprenticeImageFollowsTheDockerfile(t *testing.T) {
 		t.Errorf("apprenticeMain: %v", err)
 	}
 }
+
+// Each COPY line that the release follows (layeredDockerfiles) is a COPY
+// line of the Dockerfile of its service. The apprentice follows all of
+// its COPY lines (TestApprenticeImageFollowsTheDockerfile).
+func TestLayeredDockerfilesFollowTheDockerfiles(t *testing.T) {
+	var services []string
+	for _, d := range layeredDockerfiles {
+		services = append(services, d.service)
+		b, err := os.ReadFile(filepath.Join("..", "..", d.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var copies []string
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(l); len(f) > 1 && f[0] == "COPY" {
+				copies = append(copies, strings.Join(f[1:], " "))
+			}
+		}
+		if len(d.copies) == 0 {
+			t.Errorf("%s: no COPY lines", d.service)
+		}
+		for _, c := range d.copies {
+			if !slices.Contains(copies, c) {
+				t.Errorf("%s: COPY %s is not in %s (its COPY lines: %q)", d.service, c, d.path, copies)
+			}
+		}
+	}
+	if want := []string{apprenticeService, executionService, sourceService, egressService}; !slices.Equal(services, want) {
+		t.Errorf("the layered services %v, want %v", services, want)
+	}
+}
+
+// HandBuilds reads the diff of DockerfileDiffScript in a repository with
+// the Dockerfiles of the layered services. A change of a FROM, RUN, ENV,
+// or USER line, or of a COPY line that the release does not follow, names
+// the service. A move of a COPY line that the release follows, a comment,
+// and the Python files of the apprentice name nothing.
+func TestHandBuildsFromTheDiff(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "--initial-branch=main")
+	for _, d := range layeredDockerfiles {
+		b, err := os.ReadFile(filepath.Join("..", "..", d.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.MkdirAll(filepath.Join(repo, filepath.Dir(d.path)), 0o755)
+		writeIn(t, repo, d.path, string(b))
+	}
+	loop := "primitives/apprentice/magi_apprentice/loop.py"
+	os.MkdirAll(filepath.Join(repo, filepath.Dir(loop)), 0o755)
+	writeIn(t, repo, loop, "old loop\n")
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-q", "-m", "base")
+	base := gitIn(t, repo, "rev-parse", "HEAD")
+
+	// replace changes old to new in the file p, which must have old.
+	replace := func(t *testing.T, p, old, new string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(repo, p))
+		if err != nil || !strings.Contains(string(b), old) {
+			t.Fatalf("%s has no %q (%v)", p, old, err)
+		}
+		writeIn(t, repo, p, strings.Replace(string(b), old, new, 1))
+	}
+	rpcCopy := "COPY clients/python/magi_rpc.py /app/clients/magi_rpc.py\n"
+	cases := []struct {
+		name   string
+		change func(t *testing.T)
+		want   []string
+	}{
+		{"the FROM line of the apprentice", func(t *testing.T) {
+			replace(t, apprenticeDockerfile, "FROM python:3.13-slim", "FROM python:3.14-slim")
+		}, []string{apprenticeService}},
+		{"a RUN line of execution", func(t *testing.T) {
+			replace(t, "primitives/execution/Dockerfile", "-o /out/execution ./cmd/execution", "-tags netgo -o /out/execution ./cmd/execution")
+		}, []string{executionService}},
+		{"the ENV line of egress and the USER line of source", func(t *testing.T) {
+			replace(t, "primitives/egress/Dockerfile", "ENV MAGI_LISTEN=:8080", "ENV MAGI_LISTEN=:8081")
+			replace(t, "primitives/source/Dockerfile", "USER 10001:10001", "USER 10002:10002")
+		}, []string{egressService, sourceService}},
+		{"a COPY line that the release does not follow", func(t *testing.T) {
+			replace(t, apprenticeDockerfile, rpcCopy, rpcCopy+"COPY primitives/apprentice/tools /app/tools\n")
+		}, []string{apprenticeService}},
+		{"a move of a COPY line that the release follows", func(t *testing.T) {
+			replace(t, apprenticeDockerfile, rpcCopy, "")
+			replace(t, apprenticeDockerfile, "COPY primitives/apprentice/magi_apprentice /app/magi_apprentice\n",
+				"COPY primitives/apprentice/magi_apprentice /app/magi_apprentice\n"+rpcCopy)
+		}, nil},
+		{"a comment and the Python files", func(t *testing.T) {
+			replace(t, apprenticeDockerfile, "# Build from the repository root:", "# Build from the root of the repository:")
+			writeIn(t, repo, loop, "new loop\n")
+		}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gitIn(t, repo, "checkout", "-q", "-f", "-B", "change", base)
+			c.change(t)
+			gitIn(t, repo, "add", "-A")
+			gitIn(t, repo, "commit", "-q", "-m", c.name)
+			cmd := exec.Command("sh", "-c", DockerfileDiffScript(base, gitIn(t, repo, "rev-parse", "HEAD")))
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("the diff script: %v", err)
+			}
+			if got := HandBuilds(string(out)); !slices.Equal(got, c.want) {
+				t.Errorf("HandBuilds = %v, want %v; the diff:\n%s", got, c.want, out)
+			}
+		})
+	}
+}
+
+// A change of a Dockerfile that the image layering cannot carry (the
+// variable HandBuildVar of the merge step) leaves the service out, as a
+// change of the plugins of egress: Magi rolls out, the service does not,
+// and the health event tells the hand build. A change of only the Python
+// files or of only the COPY lines of the apprentice releases it as before.
+func TestReleaseLeavesAHandBuildOut(t *testing.T) {
+	files := map[string]string{apprenticeMain: "new main", "/app/magi_apprentice/loop.py": "new loop"}
+	builds := map[string][]byte{"apprentice": apprenticeArchive(t, files),
+		"execution": executionArchive(t, map[string]string{executionBinary: "execution", executionEnvd + "envd-linux-amd64": "a", executionEnvd + "envd-linux-arm64": "b"})}
+	cases := []struct {
+		name, patch, hand string
+		released          []string
+		left              string
+	}{
+		{"the FROM line of the apprentice", `[{"path":"primitives/apprentice/Dockerfile"},{"path":"primitives/apprentice/magi_apprentice/loop.py"}]`,
+			"apprentice", []string{"magi"}, "apprentice"},
+		{"a RUN line of execution", `[{"path":"primitives/execution/Dockerfile"}]`, "execution", []string{"magi"}, "execution"},
+		{"only the Python files of the apprentice", `[{"path":"primitives/apprentice/magi_apprentice/loop.py"}]`, "", []string{"apprentice", "magi"}, ""},
+		{"only the COPY lines of the apprentice", `[{"path":"primitives/apprentice/Dockerfile"},{"path":"clients/python/magi_rpc.py"}]`,
+			"", []string{"apprentice", "magi"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rel := &servicesRelease{targets: []string{"magi", "apprentice", "execution"},
+				running: map[string]string{"apprentice": "pull.example.local/magi/apprentice:1"}}
+			w := newReleaseWorld(t, rel)
+			pushTree(t, w.host+"/magi/apprentice:1", map[string]string{apprenticeMain: "old main"})
+			a := w.assignment("run_hand", tc.patch, builds)
+			a.Vars[HandBuildVar] = tc.hand
+			res, err := w.sys.release(w.sys.AsService(context.Background()), a, func(string) {})
+			if err != nil || res.Outcome != "done" || res.Outputs["release.undeployed"] != tc.left {
+				t.Fatalf("release: %+v, %v", res, err)
+			}
+			var targets []string
+			for _, im := range rel.created.Images {
+				targets = append(targets, im.Target)
+			}
+			if !slices.Equal(targets, tc.released) {
+				t.Fatalf("the release has %v, want %v", targets, tc.released)
+			}
+			var feed []conversationapi.Notice
+			for _, n := range w.conv.sent() {
+				if w.conv.fromFeed(n) {
+					feed = append(feed, n)
+				}
+			}
+			if tc.left == "" {
+				if len(feed) != 0 {
+					t.Fatalf("a health event: %+v", feed)
+				}
+				return
+			}
+			if len(feed) != 1 || feed[0].Title != "Deploy by hand: "+tc.left || !strings.Contains(feed[0].Text, "tools/build-images.sh "+tc.left+"\n") ||
+				!strings.Contains(feed[0].Text, "--only "+tc.left+" > out.json\nkubectl apply") ||
+				!strings.Contains(feed[0].Text, "The change changes the Dockerfile of "+tc.left+" in more than the COPY lines that a release follows") {
+				t.Fatalf("the health event: %+v", feed)
+			}
+			// With the render of the commit, the release leaves it out too.
+			if got := renderedServices(a.Vars, map[string]bool{"magi": true, tc.left: true}, "magi"); len(got) != 0 {
+				t.Fatalf("renderedServices = %v", got)
+			}
+		})
+	}
+}

@@ -235,6 +235,16 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
   only the message in the task told it: on 2026-12-13 the egress proxy
   had run an image of 2026-11-23 for three weeks, because nobody read
   that message.
+- The release makes the images of the apprentice, execution, source, and
+  egress with no docker build: it puts a layer of the new files on a base
+  image. It follows only some COPY lines of their Dockerfiles. The merge
+  step of the runner reads the diff of these Dockerfiles from the default
+  branch to the merged commit (`compose.HandBuilds`). It records each
+  service with a changed line that is not a COPY line of that list
+  (`merge.hand_build`). The release leaves these services out, and the
+  health event tells the hand build. Without this check, the release
+  rolls out the old base with the new files, and the change seems
+  released.
 - A change of the egress proxy (`primitives/egress`,
   `contracts/egress.csil`, `contracts/egress.wit`) releases it too, before
   Magi: Magi is its client. The runner builds only the proxy binary

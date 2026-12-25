@@ -152,6 +152,9 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	os.MkdirAll(filepath.Join(work, "tools"), 0o755)
 	os.WriteFile(filepath.Join(work, "tools", "check.sh"), []byte("#!/bin/sh\ngrep -q hello greeting.txt\n"), 0o755)
 	os.WriteFile(filepath.Join(work, "greeting.txt"), []byte("hi\n"), 0o644)
+	os.MkdirAll(filepath.Join(work, "primitives", "apprentice"), 0o755)
+	dockerfile := "COPY primitives/apprentice/magi_apprentice /app/magi_apprentice\n"
+	os.WriteFile(filepath.Join(work, "primitives", "apprentice", "Dockerfile"), []byte("FROM python:3.13-slim\n"+dockerfile), 0o644)
 	git(t, work, "add", "-A")
 	git(t, work, "commit", "-q", "-m", "start")
 	git(t, work, "push", "-q", "origin", "HEAD:main")
@@ -211,6 +214,12 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	if _, err := ex.WriteFile(ctx, executionapi.WriteFileRequest{Environment: "run_1", Path: vars["workdir"] + "/greeting.txt", Body: []byte("hello\n")}); err != nil {
 		t.Fatal(err)
 	}
+	// A new base of the apprentice: the image layering of the release
+	// cannot carry it.
+	if _, err := ex.WriteFile(ctx, executionapi.WriteFileRequest{Environment: "run_1", Path: vars["workdir"] + "/primitives/apprentice/Dockerfile",
+		Body: []byte("FROM python:3.14-slim\n" + dockerfile)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := executionapi.NewExecutionClient(rpc.NewClient(r.execURL, nil)).Exec(ctx, executionapi.ExecRequest{Environment: "run_1", Argv: []string{"true"}}); rpc.CodeOf(err) != 401 {
 		t.Fatalf("execution API without a token: %v", err)
 	}
@@ -231,6 +240,11 @@ func TestCodeChangeOnRunner(t *testing.T) {
 	}
 	if got := git(t, up, "rev-parse", "main"); got == vars["merge.commit"] {
 		t.Fatal("merge must not publish")
+	}
+	// The diff of the merged change against its base, not the commit that
+	// came during review, names the apprentice for the release step.
+	if vars[compose.HandBuildVar] != "apprentice" || !slices.ContainsFunc(fake.notes, func(n string) bool { return strings.Contains(n, "Dockerfile of apprentice") }) {
+		t.Fatalf("%s = %q, notes %q", compose.HandBuildVar, vars[compose.HandBuildVar], fake.notes)
 	}
 	if _, ok := vars["build.binary"]; ok || !slices.ContainsFunc(fake.notes, func(n string) bool { return strings.Contains(n, notApprovedLine) }) {
 		t.Fatalf("a merge without magi:publish: build.binary %q, notes %q", vars["build.binary"], fake.notes)
