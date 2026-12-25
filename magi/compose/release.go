@@ -72,6 +72,12 @@ const egressService = "egress"
 // nothing, so "all services" does not name it.
 const apprenticeService = "apprentice"
 
+// apprenticeDockerfile builds the first image of the apprentice. Its path
+// is not one of apprenticeCopies, but a change of it touches the
+// apprentice: the release leaves a change of its base or its build steps
+// to a person (HandBuilds).
+const apprenticeDockerfile = "primitives/apprentice/Dockerfile"
+
 // apprenticeCopies are the COPY lines of primitives/apprentice/Dockerfile:
 // a path of the repository, and its path in the image.
 // TestApprenticeImageFollowsTheDockerfile keeps the two equal.
@@ -94,6 +100,99 @@ const apprenticeMain = "/app/magi_apprentice/__main__.py"
 // plugins of the running proxy, and a change of these inputs leaves egress
 // to a person, who also changes the grants.
 var egressPluginInputs = []string{"primitives/egress/plugins/", "contracts/egress.wit"}
+
+// layeredDockerfiles are the Dockerfiles of the services whose image the
+// release makes with no docker build: it puts a layer of the new files on
+// a base image (apprenticeImage, executionFiles, sourceImage, egressImage).
+// copies are the COPY lines (without "COPY") that this layer follows. The
+// tests of each image keep them equal to the Dockerfile. The release does
+// not run the other lines (FROM, RUN, ENV, USER, ENTRYPOINT, a new stage),
+// so a change of one of them leaves the service to a person (HandBuilds).
+var layeredDockerfiles = []struct {
+	service, path string
+	copies        []string
+}{
+	{apprenticeService, apprenticeDockerfile, func() []string {
+		var out []string
+		for _, c := range apprenticeCopies {
+			out = append(out, c.from+" "+c.to)
+		}
+		return out
+	}()},
+	{executionService, "primitives/execution/Dockerfile", []string{"--from=build /out/execution " + executionBinary, "--from=build /out/envd/ " + executionEnvd}},
+	{sourceService, "primitives/source/Dockerfile", []string{"--from=build /out/source " + sourceBinary}},
+	{egressService, "primitives/egress/Dockerfile", []string{"--from=build /src/primitives/egress/target/release/magi-egress " + egressBinary,
+		"--from=build /out/plugins " + strings.TrimSuffix(egressPlugins, "/")}},
+}
+
+// HandBuildVar is the run variable of the merge step with the services
+// (comma separated) whose Dockerfile the change changes in more than the
+// COPY lines that the release follows (HandBuilds). The release leaves
+// them to a person, as a change of the plugins of egress.
+const HandBuildVar = "merge.hand_build"
+
+// DockerfileDiffScript prints the diff of the Dockerfiles of
+// layeredDockerfiles from base to commit, with no lines of context, for
+// HandBuilds.
+func DockerfileDiffScript(base, commit string) string {
+	var paths []string
+	for _, d := range layeredDockerfiles {
+		paths = append(paths, shellQuote(d.path))
+	}
+	return fmt.Sprintf("git diff --no-color --no-ext-diff --no-renames --unified=0 %s %s -- %s", shellQuote(base), shellQuote(commit), strings.Join(paths, " "))
+}
+
+// HandBuilds gives the services, sorted, whose Dockerfile the diff (of
+// DockerfileDiffScript) changes in a line that the image layering of the
+// release cannot carry: a line that is not a COPY line, or a COPY line
+// that is not in the copies of the service. A blank line and a comment do
+// not change the image. Without a docker build, the release would roll out
+// the old base with the new files.
+func HandBuilds(diff string) []string {
+	var out []string
+	cur, inHunk := -1, false
+	for _, l := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(l, "diff --git ") {
+			cur, inHunk = -1, false
+			for i, d := range layeredDockerfiles {
+				if l == "diff --git a/"+d.path+" b/"+d.path {
+					cur = i
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(l, "@@") {
+			inHunk = true
+			continue
+		}
+		if cur < 0 || !inHunk || (!strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "-")) {
+			continue
+		}
+		d := layeredDockerfiles[cur]
+		f := strings.Fields(l[1:])
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") || (strings.EqualFold(f[0], "COPY") && slices.Contains(d.copies, strings.Join(f[1:], " "))) {
+			continue
+		}
+		out = append(out, d.service)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// handBuilt reports whether the merge step found a change of the
+// Dockerfile of the service n that the layering of its image cannot carry
+// (HandBuildVar).
+func handBuilt(vars map[string]string, n string) bool {
+	return slices.Contains(strings.Split(vars[HandBuildVar], ","), n)
+}
+
+// leftToPerson reports whether the release leaves the service n of the
+// change to a person: a change of the plugins of egress
+// (egressPluginsChanged), or a change of the Dockerfile of n that the
+// layering of its image cannot carry (handBuilt).
+func leftToPerson(vars map[string]string, n string) bool {
+	return (n == egressService && egressPluginsChanged(vars)) || handBuilt(vars, n)
+}
 
 // roleFile has the Role of the release controller. The controller cannot
 // change its own Role (that needs the verb escalate): a person applies it.
@@ -284,7 +383,8 @@ cd magi && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -
 // ChangedServices gives the services that the change of a run touches
 // (the run variable patch.files): the names of primitives/<name>, "all
 // services" for a change of lib/, release and egress for a change of
-// lib/authn-rs, and the apprentice for a change of its Python files.
+// lib/authn-rs, and the apprentice for a change of its Python files or its
+// Dockerfile.
 // Magi itself is not in the list.
 func ChangedServices(vars map[string]string) []string {
 	return undeployedServices(patchPaths(vars))
@@ -320,11 +420,12 @@ func concreteServices(names []string) []string {
 // (rendered). The render of the released commit knows a primitive that the
 // change adds; autoServices of the running Magi and the live targets do not
 // (run_2VIh). Magi itself has its own item. A change of the plugins of the
-// egress proxy leaves egress to a person (egressPluginInputs).
+// egress proxy, or of a Dockerfile that the image layering cannot carry,
+// leaves the service to a person (leftToPerson).
 func renderedServices(vars map[string]string, rendered map[string]bool, self string) []string {
 	var out []string
 	for _, n := range concreteServices(ChangedServices(vars)) {
-		if rendered[n] && n != self && (n != egressService || !egressPluginsChanged(vars)) {
+		if rendered[n] && n != self && !leftToPerson(vars, n) {
 			out = append(out, n)
 		}
 	}
@@ -394,12 +495,13 @@ func renderTargets(b []byte) (map[string]bool, error) {
 // requiredServices are the services of the change that the release must
 // roll out with Magi. The release controller, the egress proxy, and the
 // apprentice are three of them: "all services" does not name them. A
-// change of the plugins of the egress proxy leaves egress to a person
-// (egressPluginInputs).
+// change of the plugins of the egress proxy, or of a Dockerfile that the
+// image layering cannot carry, leaves the service to a person
+// (leftToPerson).
 func requiredServices(vars map[string]string) []string {
 	var out []string
 	for _, n := range concreteServices(ChangedServices(vars)) {
-		if slices.Contains(autoServices, n) || n == controllerService || n == apprenticeService || (n == egressService && !egressPluginsChanged(vars)) {
+		if (slices.Contains(autoServices, n) || n == controllerService || n == apprenticeService || n == egressService) && !leftToPerson(vars, n) {
 			out = append(out, n)
 		}
 	}
@@ -1576,9 +1678,10 @@ func undeployedServices(patchFiles []string) []string {
 	for _, p := range patchFiles {
 		parts := strings.Split(p, "/")
 		switch {
-		// The Python files of the image of the apprentice touch it. Its
-		// tests and its other files do not go into the image.
-		case apprenticeSource(p):
+		// The Python files of the image of the apprentice and its
+		// Dockerfile touch it. Its tests and its other files do not go into
+		// the image.
+		case apprenticeSource(p) || p == apprenticeDockerfile:
 			set[apprenticeService] = true
 		// primitives/<name>/... touches <name>, except apprentice and inference.
 		case len(parts) >= 3 && parts[0] == "primitives" && parts[1] != "apprentice" && parts[1] != "inference":
@@ -1726,9 +1829,13 @@ func leftOutText(a workflowapi.Assignment, names []string) string {
 	if slices.Contains(names, egressService) {
 		if egressPluginsChanged(a.Vars) {
 			b.WriteString("\nThe change has new plugins of egress. The policy grants each plugin by its digest: put the digests of /opt/magi/plugins/SHA256SUMS of the new image in the plugin grants (ConfigMap magi-egress-policy) before you apply.\n")
-		} else {
+		} else if !handBuilt(a.Vars, egressService) {
 			b.WriteString("\nLater releases roll out egress when the release controller has a target for it (deploy/render.py with EGRESS=true) and egress runs an image of the registry of Magi.\n")
 		}
+	}
+	if built := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !handBuilt(a.Vars, n) }); len(built) > 0 {
+		fmt.Fprintf(&b, "\nThe change changes the Dockerfile of %s in more than the COPY lines that a release follows, for example the base image or a build step. "+
+			"A release makes this image with no docker build: it puts the new files on the image that runs now. Only tools/build-images.sh makes the new image.\n", strings.Join(built, ", "))
 	}
 	b.WriteString("\ndeploy/README.md (\"Services that a release rolls out\") tells more.")
 	return b.String()

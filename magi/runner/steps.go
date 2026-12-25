@@ -1634,6 +1634,20 @@ git rev-parse HEAD`, repo.DefaultBranch, shellQuote(head), candidate(a.Run), she
 		return Result{}, fmt.Errorf("upload merge: %w", err)
 	}
 	out["merge.bundle"] = md.Digest
+	if repo.Build {
+		// The rebuild at pr-release starts from the newest default branch:
+		// only this step has the merged change against its base. Each merge
+		// sets the variable, so a rebase of a retry replaces it.
+		res, err = r.exec(ctx, env, workdir, compose.DockerfileDiffScript("refs/remotes/upstream/"+repo.DefaultBranch, commit), 60000)
+		if err != nil || res.ExitCode != 0 || res.Truncated {
+			return Result{}, fmt.Errorf("diff of the Dockerfiles: %v %s", err, tail(string(res.Stderr), 1000))
+		}
+		hand := compose.HandBuilds(string(res.Stdout))
+		out[compose.HandBuildVar] = strings.Join(hand, ",")
+		if len(hand) > 0 {
+			r.note(ctx, st, "The change changes the Dockerfile of "+strings.Join(hand, ", ")+" in more than its COPY lines. The release leaves it to a person.")
+		}
+	}
 	if repo.Build && !r.approved() {
 		r.note(ctx, st, "No release build of the merged change: "+notApprovedLine+".")
 	} else if repo.Build {

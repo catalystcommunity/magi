@@ -641,8 +641,9 @@ covers each Deployment of the namespace.
 a change touches `primitives/execution`, `primitives/source`,
 `contracts/execution.csil`, `contracts/source.csil`, or `lib/` (but not
 `lib/authn-rs`). A release does not change the base of the image of
-source. To change that base, build and deploy source by hand (the steps
-below).
+source. A change of the base image or of the build steps of these
+Dockerfiles needs a hand build: the release leaves the service out and
+tells the steps below.
 
 `tools/build-images.sh` also builds the first image of the apprentice.
 After that, a release rolls it out when a change touches the Python
@@ -653,8 +654,9 @@ apprentice do not go into the image. The release removes from the image
 each file that the change removes. The target of the apprentice has no
 health check, because the apprentice has no HTTP port: the rollout of its
 Deployment is its check. A release does not change the base of the image
-of the apprentice. To change that base (for example a new Python), build
-and deploy the apprentice by hand.
+of the apprentice. A change of the base image or of the build steps of
+its Dockerfile (for example a new Python) needs a hand build: the release
+leaves the apprentice out and tells the steps below.
 
 The release does not roll out these parts:
 
@@ -663,6 +665,16 @@ The release does not roll out these parts:
   each plugin by its digest, so a person must change the grants. The
   release also leaves egress out when it has no release target or when it
   runs an image from another registry.
+- `apprentice`, `execution`, `source`, or `egress`, when the change
+  changes its Dockerfile in more than the COPY lines that the release
+  follows. The release makes these images with no docker build: it puts a
+  layer of the new files on a base image. It does not do the other lines
+  of the Dockerfile (for example `FROM`, `RUN`, `ENV`, `USER`, `ENTRYPOINT`,
+  or a new stage). Thus a change of the base image or of the build steps
+  needs a hand build. The merge step finds these changes in the diff of
+  the merged change against the default branch below it
+  (`HandBuilds` in `magi/compose/release.go`). A change of a comment or of
+  a blank line is not a change of the image.
 - The Role of the release controller (`primitives/release/deploy/rbac.yaml`).
   The step tells it in the task.
 - A missing Secret. The release fails before any change ("Render of a

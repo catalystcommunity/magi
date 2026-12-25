@@ -24,6 +24,7 @@ func TestUndeployedServices(t *testing.T) {
 		{"primitives/apprentice", []string{"primitives/apprentice/magi_apprentice/loop.py"}, []string{"apprentice"}},
 		{"a client of the apprentice", []string{"clients/python/magi_workflow/client.py"}, []string{"apprentice"}},
 		{"clients/python/magi_rpc.py", []string{"clients/python/magi_rpc.py"}, []string{"apprentice"}},
+		{"the Dockerfile of the apprentice", []string{"primitives/apprentice/Dockerfile"}, []string{"apprentice"}},
 		{"the tests of the apprentice", []string{"primitives/apprentice/tests/test_loop.py", "primitives/apprentice/README.md"}, nil},
 		{"a name that starts like a client", []string{"clients/python/magi_workflows/x.py", "clients/python/magi_rpc.pyc"}, nil},
 		{"primitives/inference", []string{"primitives/inference/server/x.go"}, nil},
