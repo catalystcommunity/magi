@@ -41,6 +41,10 @@ pub const ROLLING_ITSELF: &str = "rolling-itself";
 /// The message of an item `rolling-itself` before the new process wrote
 /// a result.
 const ROLLING_ITSELF_NOTE: &str = "the controller rolls out itself; the new controller records the result";
+/// The time limit of the rollout of an applied Deployment that has no
+/// target. A Deployment with a ReadWriteOnce volume (strategy Recreate)
+/// stops its old pod before the new pod starts.
+const NO_TARGET_ROLLOUT: Duration = Duration::from_secs(300);
 
 pub fn is_terminal(status: &str) -> bool {
     matches!(status, SUCCEEDED | ROLLED_BACK | FAILED)
@@ -69,8 +73,9 @@ pub trait Cluster: Send + Sync + 'static {
     /// Server-side apply of `obj` with the field manager magi-release. The
     /// fields of a client-side kubectl apply become the fields of
     /// magi-release first, so that the apply removes the fields that the
-    /// render dropped.
-    fn apply_object(&self, obj: &Value) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// render dropped. It returns the object that the API server returns
+    /// for the apply.
+    fn apply_object(&self, obj: &Value) -> impl Future<Output = anyhow::Result<Value>> + Send;
     /// Whether the Secret exists. Only the metadata is read. A failed read
     /// is an error, not a missing Secret.
     fn secret_exists(&self, namespace: &str, name: &str) -> impl Future<Output = anyhow::Result<bool>> + Send;
@@ -440,17 +445,68 @@ impl<C: Cluster> Worker<C> {
     /// nothing new, and a forced apply of it removes the fields that the
     /// render dropped (an atomic list such as the rules of a
     /// NetworkPolicy). The guards of a Deployment skip it.
-    async fn apply(&self, rec: &mut Record, steps: &[render::Step]) -> Result<(), String> {
+    /// It returns each Deployment whose generation the apply changed: its
+    /// pod template changed, and it started a rollout.
+    async fn apply(&self, rec: &mut Record, steps: &[render::Step]) -> Result<Vec<ObjRef>, String> {
+        let mut rolling = vec![];
         for s in steps.iter().filter(|s| s.action != Action::Same) {
-            if let Err(e) = self.cluster.apply_object(&s.body).await {
-                let done = rec.release.applied.clone().unwrap_or_default();
-                let before = if done.is_empty() { String::new() } else { format!("; the release applied before: {}", done.join(", ")) };
-                return Err(format!("apply {}: {e:#}{before}", s.obj));
+            let after = match self.cluster.apply_object(&s.body).await {
+                Ok(after) => after,
+                Err(e) => {
+                    let done = rec.release.applied.clone().unwrap_or_default();
+                    let before = if done.is_empty() { String::new() } else { format!("; the release applied before: {}", done.join(", ")) };
+                    return Err(format!("apply {}: {e:#}{before}", s.obj));
+                }
+            };
+            let generation = after.pointer("/metadata/generation").and_then(Value::as_i64);
+            if s.obj.kind == "Deployment" && generation.is_some_and(|g| Some(g) != s.generation) {
+                rolling.push(s.obj.clone());
             }
             rec.release.applied.get_or_insert_with(Vec::new).extend(s.lines());
             self.save(rec).await;
         }
-        Ok(())
+        Ok(rolling)
+    }
+
+    /// Waits for the rollout of each Deployment of `rolling` that is not
+    /// the Deployment of an item. The preflight of an item can call such a
+    /// Deployment, and with the strategy Recreate it has no pod for some
+    /// seconds (rel_d8ZXz9qw7F9_LoMy: the preflight of magi could not
+    /// connect to artifacts, and the release rolled back). The Deployment
+    /// of an item gets its rollout as the item. Only the rollout: the
+    /// health probes and the stabilization window are for the items. The
+    /// error has each Deployment that failed, and its state.
+    async fn wait_applied(&self, rec: &Record, rolling: &[ObjRef]) -> Result<(), String> {
+        let targets = self.targets_of(rec);
+        let items: Vec<&TargetConfig> = rec.release.items.iter().filter_map(|it| targets.get(&it.target)).collect();
+        let waits = rolling.iter()
+            .filter(|r| !items.iter().any(|t| t.namespace == r.namespace && t.deployment == r.name))
+            .map(|r| {
+                let (t, timeout) = match targets.values().find(|t| t.namespace == r.namespace && t.deployment == r.name) {
+                    Some(t) => (t.clone(), self.timeout_of(t)),
+                    None => (TargetConfig {
+                        name: r.name.clone(), namespace: r.namespace.clone(), deployment: r.name.clone(), container: String::new(),
+                        health_path: None, health_port: None, timeout_seconds: None, stabilize_seconds: None,
+                        health_timeout_seconds: None, preflight_args: None, preflight_timeout_seconds: None, controller: false,
+                    }, NO_TARGET_ROLLOUT),
+                };
+                async move {
+                    let start = tokio::time::Instant::now();
+                    let res = self.cluster.wait_rollout(&t, timeout).await;
+                    let seconds = format!("{:.1}", start.elapsed().as_secs_f64());
+                    match &res {
+                        Ok(()) => tracing::info!(id = %rec.release.id, object = %r, namespace = %r.namespace, seconds = %seconds, "waited for the rollout that the apply of the render started"),
+                        Err(e) => tracing::warn!(id = %rec.release.id, object = %r, namespace = %r.namespace, seconds = %seconds, error = %format!("{e:#}"),
+                            "waited for the rollout that the apply of the render started"),
+                    }
+                    res.map_err(|e| format!("{r} in namespace {}: {e:#}", r.namespace))
+                }
+            });
+        let failed: Vec<String> = futures::future::join_all(waits).await.into_iter().filter_map(Result::err).collect();
+        if failed.is_empty() {
+            return Ok(());
+        }
+        Err(format!("the rollout that the apply of the render started failed: {}", failed.join("; ")))
     }
 
     /// The Deployment of this controller, when the plan changes it. Its new
@@ -546,8 +602,14 @@ impl<C: Cluster> Worker<C> {
         let mut own = None;
         if let Some(mut p) = plan.filter(Plan::changes) {
             own = self.own_step(&rec, &mut p);
-            if let Err(msg) = self.apply(&mut rec, &p.steps).await {
-                return self.fail_before_change(&mut rec, msg).await;
+            let rolling = match self.apply(&mut rec, &p.steps).await {
+                Ok(rolling) => rolling,
+                Err(msg) => return self.fail_before_change(&mut rec, msg).await,
+            };
+            // Before the first preflight. The restore does not undo the
+            // apply: it puts back only the images of items.
+            if let Err(cause) = self.wait_applied(&rec, &rolling).await {
+                return self.restore(&mut rec, &cause, None).await;
             }
         }
 

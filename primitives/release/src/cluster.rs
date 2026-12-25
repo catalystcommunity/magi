@@ -500,13 +500,13 @@ impl Cluster for KubeCluster {
     /// of the render over. The fields of other managers stay. The fields
     /// of a client-side kubectl apply become the fields of the release
     /// first: else the apply cannot remove a field that the render dropped.
-    async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
+    async fn apply_object(&self, obj: &Value) -> anyhow::Result<Value> {
         let r = obj_ref(obj);
         let api = self.objects(&r.api_version, &r.kind, &r.namespace)?;
         self.take_over_client_side_apply(&api, &r).await
             .with_context(|| format!("take over the fields of kubectl client-side apply of {r}"))?;
-        api.patch(&r.name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(obj)).await?;
-        Ok(())
+        let after = api.patch(&r.name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(obj)).await?;
+        Ok(serde_json::to_value(after)?)
     }
 
     /// Only the metadata: the controller does not read the values of a
@@ -950,6 +950,11 @@ mod tests {
     /// Objects in a fake API server with a small model of server-side
     /// apply: an apply removes each field that its manager had and the new
     /// applied object does not have, except the fields of other entries.
+    /// A change of the spec increments `metadata.generation`. The rollout
+    /// of a Deployment is done at once, except for a Deployment in `held`.
+    /// The lists of ReplicaSets and pods come from the Deployments: one
+    /// ReplicaSet of the generation, and one ready pod when the rollout is
+    /// done.
     #[derive(Default)]
     struct Objects {
         /// The live objects by URL path.
@@ -961,6 +966,54 @@ mod tests {
         /// The count of merge patches that get 409: an other client
         /// changes the object before each.
         conflicts: usize,
+        /// The names of the Deployments whose rollout has no new pod until
+        /// the test ends it (`end_rollout`), as with the strategy Recreate.
+        held: Vec<String>,
+        /// The applies, the image patches, and the end of each held
+        /// rollout, in their order.
+        events: Vec<String>,
+    }
+
+    /// The status of a Deployment at its generation: the rollout is done,
+    /// or it has no new pod yet.
+    fn rollout_status(d: &mut Value, done: bool) {
+        let want = d["spec"]["replicas"].as_i64().unwrap_or(1);
+        let n = if done { want } else { 0 };
+        d["status"] = json!({"observedGeneration": d["metadata"]["generation"], "replicas": n, "updatedReplicas": n, "availableReplicas": n});
+    }
+
+    fn rolled_out(d: &Value) -> bool {
+        d["status"]["observedGeneration"] == d["metadata"]["generation"] && d["status"]["availableReplicas"] == d["spec"]["replicas"]
+    }
+
+    /// Ends the held rollout of the Deployment `name` of namespace magi.
+    fn end_rollout(s: &mut Objects, name: &str) {
+        s.held.retain(|h| h != name);
+        rollout_status(s.live.get_mut(&format!("/apis/apps/v1/namespaces/magi/deployments/{name}")).unwrap(), true);
+        s.events.push(format!("rolled out {name}"));
+    }
+
+    /// The ReplicaSets (`ReplicaSetList`) or the pods (`PodList`) of the
+    /// Deployments of namespace `ns`.
+    fn workload_list(s: &Objects, ns: &str, kind: &str) -> Value {
+        let prefix = format!("/apis/apps/v1/namespaces/{ns}/deployments/");
+        let items: Vec<Value> = s.live.iter().filter(|(k, _)| k.starts_with(&prefix)).filter_map(|(_, d)| {
+            let name = d["metadata"]["name"].as_str().unwrap();
+            let rs = format!("{name}-{}", d["metadata"]["generation"]);
+            let labels = d["spec"]["selector"]["matchLabels"].clone();
+            if kind == "ReplicaSetList" {
+                let rev = d["metadata"]["annotations"][REVISION].as_str().unwrap_or_default();
+                return Some(json!({"metadata": {"name": rs, "uid": format!("uid-{rs}"), "annotations": {REVISION: rev},
+                    "ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": name, "uid": d["metadata"]["uid"]}]},
+                    "spec": {"selector": {"matchLabels": labels}}}));
+            }
+            rolled_out(d).then(|| json!({"metadata": {"name": format!("{rs}-1"), "labels": labels,
+                    "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": rs, "uid": format!("uid-{rs}")}]},
+                "spec": {"containers": d["spec"]["template"]["spec"]["containers"]},
+                "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}))
+        }).collect();
+        let api_version = if kind == "PodList" { "v1" } else { "apps/v1" };
+        json!({"apiVersion": api_version, "kind": kind, "metadata": {}, "items": items})
     }
 
     type O = State<Arc<Mutex<Objects>>>;
@@ -1110,6 +1163,12 @@ mod tests {
             let mut s = a.lock().unwrap();
             let path = uri.path().to_string();
             if method == axum::http::Method::GET {
+                if let Some(ns) = path.strip_prefix("/apis/apps/v1/namespaces/").and_then(|p| p.strip_suffix("/replicasets")) {
+                    return (axum::http::StatusCode::OK, axum::Json(workload_list(&s, ns, "ReplicaSetList")));
+                }
+                if let Some(ns) = path.strip_prefix("/api/v1/namespaces/").and_then(|p| p.strip_suffix("/pods")) {
+                    return (axum::http::StatusCode::OK, axum::Json(workload_list(&s, ns, "PodList")));
+                }
                 return match s.live.get(&path) {
                     Some(o) => (axum::http::StatusCode::OK, axum::Json(o.clone())),
                     None => status(404, "NotFound"),
@@ -1124,6 +1183,8 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string())).collect()).unwrap_or_default();
             let s = &mut *s;
             let Some(live) = s.live.get_mut(&path) else { return status(404, "NotFound") };
+            let spec = live["spec"].clone();
+            let name = live["metadata"]["name"].as_str().unwrap_or_default().to_string();
             match kind.as_str() {
                 "application/merge-patch+json" => {
                     s.merges.push(patch.clone());
@@ -1141,8 +1202,24 @@ mod tests {
                     assert_eq!(query.get("force").map(String::as_str), Some("true"));
                     s.applies += 1;
                     server_side_apply(live, &patch, &query["fieldManager"]);
+                    s.events.push(format!("apply {name}"));
+                }
+                // The image patch of an item (`set_image`).
+                "application/strategic-merge-patch+json" => {
+                    for c in patch["spec"]["template"]["spec"]["containers"].as_array().unwrap() {
+                        let containers = live["spec"]["template"]["spec"]["containers"].as_array_mut().unwrap();
+                        containers.iter_mut().find(|l| l["name"] == c["name"]).unwrap()["image"] = c["image"].clone();
+                        s.events.push(format!("image {name}={}", c["image"].as_str().unwrap()));
+                    }
+                    merge_patch(&mut live["metadata"]["annotations"], &patch["metadata"]["annotations"]);
                 }
                 k => panic!("patch type {k}"),
+            }
+            if live["spec"] != spec {
+                live["metadata"]["generation"] = json!(live["metadata"]["generation"].as_i64().unwrap_or(0) + 1);
+                if live["kind"] == "Deployment" {
+                    rollout_status(live, !s.held.contains(&name));
+                }
             }
             bump(live);
             (axum::http::StatusCode::OK, axum::Json(live.clone()))
@@ -1516,6 +1593,161 @@ mod tests {
         let p = crate::render::plan(&c, &render, &HashMap::new()).await.unwrap();
         assert_eq!(p.steps[0].action, crate::render::Action::Same);
         assert_eq!(objs.lock().unwrap().applies, 1);
+    }
+
+    /// A rendered Deployment of namespace magi with one container and the
+    /// env MAGI_MODE.
+    fn rendered_dep(name: &str, mode: &str) -> Value {
+        json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": "magi", "labels": {"app": name}},
+            "spec": {"replicas": 1, "selector": {"matchLabels": {"app": name}}, "template": {"metadata": {"labels": {"app": name}}, "spec": {
+                "automountServiceAccountToken": false,
+                "containers": [{"name": name, "image": format!("magi-release-image/{name}"), "env": [{"name": "MAGI_MODE", "value": mode}],
+                    "securityContext": {"allowPrivilegeEscalation": false}}]}}}})
+    }
+
+    /// The live object of `rendered_dep`: the image `<name>:1`, the
+    /// generation 3, and a rollout that is done when `done`.
+    fn live_dep(name: &str, mode: &str, done: bool) -> Value {
+        let mut d = rendered_dep(name, mode);
+        d["spec"]["template"]["spec"]["containers"][0]["image"] = json!(format!("{name}:1"));
+        let m = &mut d["metadata"];
+        m["uid"] = json!(format!("uid-{name}"));
+        m["generation"] = json!(3);
+        m["resourceVersion"] = json!("10");
+        m["annotations"] = json!({REVISION: "3"});
+        rollout_status(&mut d, done);
+        d
+    }
+
+    /// The installation of the release tests: the Deployments magi and
+    /// artifacts, and no NetworkPolicy. The rollout of artifacts is done
+    /// when `done`.
+    fn release_objects(done: bool) -> Arc<Mutex<Objects>> {
+        let objs = Arc::new(Mutex::new(Objects::default()));
+        let mut s = objs.lock().unwrap();
+        s.live.insert("/apis/apps/v1/namespaces/magi/deployments/magi".into(), live_dep("magi", "a", true));
+        s.live.insert("/apis/apps/v1/namespaces/magi/deployments/artifacts".into(), live_dep("artifacts", "a", done));
+        s.live.insert("/apis/networking.k8s.io/v1/namespaces/magi/networkpolicies".into(),
+            json!({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "metadata": {}, "items": []}));
+        drop(s);
+        objs
+    }
+
+    /// Runs a release of the item magi:2 with the render `render` and the
+    /// targets `targets` to its end, and gives the release.
+    async fn release_with_render(c: KubeCluster, render: Vec<Value>, targets: Vec<TargetConfig>) -> Release {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        store.put(Record {
+            release: Release {
+                id: "rel_render".into(), owner: "service:magi".into(), status: "pending".into(), reason: None,
+                items: vec![ReleaseItem { target: "magi".into(), image: "magi:2".into(), previous_image: String::new(),
+                    status: "pending".into(), message: None }],
+                created_ms: 1, updated_ms: 1, applied: None, not_rendered: None,
+            },
+            rollback_of: None,
+            manifests: Some(json!({"apiVersion": "v1", "kind": "List", "items": render}).to_string()),
+            targets: Some(targets),
+        }).unwrap();
+        worker(store.clone(), c).process("rel_render").await;
+        store.get("rel_render").unwrap().release
+    }
+
+    fn magi_target() -> TargetConfig {
+        TargetConfig { name: "magi".into(), deployment: "magi".into(), container: "magi".into(), controller: false, ..me() }
+    }
+
+    const WAITED: &str = "waited for the rollout that the apply of the render started";
+
+    /// The apply changes the pod template of artifacts, which is not an
+    /// item and has no target (rel_d8ZXz9qw7F9_LoMy). The release waits
+    /// until its new pod is ready, and only then patches the image of the
+    /// item magi. It logs the wait with its time.
+    #[tokio::test]
+    async fn the_release_waits_for_the_rollout_that_the_apply_started() {
+        let objs = release_objects(true);
+        objs.lock().unwrap().held.push("artifacts".into());
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+        let o = objs.clone();
+        let end = tokio::spawn(async move {
+            sleep(Duration::from_secs(3)).await;
+            end_rollout(&mut o.lock().unwrap(), "artifacts");
+        });
+
+        let r = release_with_render(c, vec![rendered_dep("magi", "a"), rendered_dep("artifacts", "b")], vec![magi_target()]).await;
+
+        assert_eq!(r.status, "succeeded", "{r:?}");
+        assert_eq!(r.applied.as_deref().unwrap(), ["changed Deployment/artifacts"]);
+        end.await.unwrap();
+        let s = objs.lock().unwrap();
+        assert_eq!(s.events, ["apply artifacts", "rolled out artifacts", "image magi=magi:2"]);
+        assert_eq!(s.live["/apis/apps/v1/namespaces/magi/deployments/artifacts"]["metadata"]["generation"], 4);
+        let waited = lines_with(&log, WAITED);
+        assert_eq!(waited.len(), 1, "{waited:?}");
+        assert!(waited[0].contains("INFO") && waited[0].contains("object=Deployment/artifacts") && waited[0].contains("namespace=magi"), "{}", waited[0]);
+        let seconds: f64 = waited[0].split("seconds=").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        assert!((3.0..30.0).contains(&seconds), "{}", waited[0]);
+    }
+
+    /// The apply changes only a label of artifacts: the generation stays,
+    /// and no rollout starts. The release does not wait for it, also when
+    /// its pods are not ready: a wait would fail after the 2 s of its
+    /// target.
+    #[tokio::test]
+    async fn an_apply_that_does_not_change_the_pod_template_does_not_wait() {
+        let objs = release_objects(false);
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+        let mut artifacts = rendered_dep("artifacts", "a");
+        artifacts["metadata"]["labels"]["tier"] = json!("data");
+        let at = TargetConfig { name: "artifacts".into(), deployment: "artifacts".into(), container: "artifacts".into(),
+            timeout_seconds: Some(2), controller: false, ..me() };
+
+        let r = release_with_render(c, vec![rendered_dep("magi", "a"), artifacts], vec![magi_target(), at]).await;
+
+        assert_eq!(r.status, "succeeded", "{r:?}");
+        assert_eq!(r.applied.as_deref().unwrap(), ["changed Deployment/artifacts"]);
+        let s = objs.lock().unwrap();
+        assert_eq!(s.events, ["apply artifacts", "image magi=magi:2"]);
+        assert_eq!(s.live["/apis/apps/v1/namespaces/magi/deployments/artifacts"]["metadata"]["generation"], 3);
+        assert!(lines_with(&log, WAITED).is_empty());
+    }
+
+    /// The new pod of artifacts does not come in the 2 s of its target.
+    /// The release fails before its items: it patches no image, each item
+    /// tells the Deployment and its state, and the release is rolled back.
+    #[tokio::test]
+    async fn a_rollout_of_the_apply_that_times_out_fails_the_release_before_its_items() {
+        let objs = release_objects(true);
+        objs.lock().unwrap().held.push("artifacts".into());
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+        let at = TargetConfig { name: "artifacts".into(), deployment: "artifacts".into(), container: "artifacts".into(),
+            timeout_seconds: Some(2), controller: false, ..me() };
+
+        let r = release_with_render(c, vec![rendered_dep("magi", "a"), rendered_dep("artifacts", "b")], vec![magi_target(), at]).await;
+
+        assert_eq!(r.status, "rolled-back", "{r:?}");
+        assert_eq!((r.items[0].status.as_str(), r.items[0].message.as_deref()), ("rolled-back", Some(
+            "not applied: the rollout that the apply of the render started failed: Deployment/artifacts in namespace magi: \
+            timed out after 2s: updated 0/1, available 0/1")));
+        assert_eq!(r.items[0].previous_image, "magi:1");
+        let s = objs.lock().unwrap();
+        assert_eq!(s.events, ["apply artifacts"]);
+        assert_eq!(s.live["/apis/apps/v1/namespaces/magi/deployments/magi"]["spec"]["template"]["spec"]["containers"][0]["image"], "magi:1");
+        let waited = lines_with(&log, WAITED);
+        assert_eq!(waited.len(), 1, "{waited:?}");
+        assert!(waited[0].contains("WARN") && waited[0].contains("object=Deployment/artifacts") && waited[0].contains("timed out after 2s"), "{}", waited[0]);
     }
 
     /// An API server that does not answer delays the start by 5 seconds

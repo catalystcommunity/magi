@@ -51,7 +51,8 @@ Every call needs a bearer token: a linkchain token for the audience
 4. Read and record the current image of each item (`previous_image`). A
    Deployment that the render makes has no previous image.
 5. With `manifests`, when the plan has a new or changed object: apply the
-   rendered objects.
+   rendered objects. Then wait for the rollouts that the apply started
+   (see [Rollouts of the apply](#rollouts-of-the-apply)).
 6. For each item, in the order of the list:
    1. Preflight, when the target has `preflight_args`: make one pod with
       the pod spec of the Deployment, only the target container, the new
@@ -217,6 +218,49 @@ The release applies only Deployments, Services, ConfigMaps,
 PersistentVolumeClaims, NetworkPolicies, and HTTPRoutes (`KINDS` in
 `src/render.rs`, and the Role). A render with an other kind, or with no
 valid ConfigMap `release-targets`, is refused at `create`.
+
+#### Rollouts of the apply
+
+The apply can change the pod template of a Deployment, for example when
+the render removes an env or a volume. Then the Deployment starts a
+rollout. A Deployment with the strategy Recreate (a ReadWriteOnce volume)
+has no pod for some seconds. In rel_d8ZXz9qw7F9_LoMy, the preflight of
+magi ran during the rollout of artifacts. It could not connect to
+artifacts, and the release rolled back with no fault in the change. Thus
+the release waits for these rollouts before the first item:
+
+1. The release compares `metadata.generation` of the live object before
+   the apply with the generation of the result of the apply. A different
+   generation tells that the apply changed the spec, and thus the pod
+   template. A new Deployment also counts. An apply that changes only the
+   metadata, for example a label, keeps the generation. Then the release
+   does not wait.
+2. The release does not wait for the Deployment of an item: the item rolls
+   it out. The Deployment of this controller is not in the apply.
+3. The release waits for all these rollouts at the same time. The wait is
+   the same as the rollout wait of an item (step 6.3 of the release
+   process). The time limit is `timeout_seconds` of the target of the
+   Deployment (default `--timeout`). For a Deployment with no target, the
+   time limit is 300 seconds. The wait does not do the health probes or
+   the stabilization window of a target.
+4. The controller logs one line for each Deployment:
+   `waited for the rollout that the apply of the render started`, with
+   the object, the namespace, and the time in `seconds`. A failed wait
+   gives a warning with the `error`.
+5. When a rollout fails (the timeout, `ProgressDeadlineExceeded`, or a
+   fatal state of a new pod such as `CrashLoopBackOff`), the release fails
+   before its items. It rolls back as for a failed item. The message of
+   each item tells the Deployment and its state, for example
+   `not applied: the rollout that the apply of the render started failed:
+   Deployment/artifacts in namespace magi: timed out after 300s: updated
+   0/1, available 0/1`. The result is `rolled-back`.
+
+The rollback does not change the objects of the render apply. They stay as
+the apply made them: a release does not delete an object, and it does not
+put back an earlier version of an object. `applied` in the release lists
+them. The rollback restores only the images of the items. After a failure
+in the wait, no item has a new image, so the rollback changes nothing. To
+undo the apply, release the render of the earlier commit.
 
 #### Guards
 
@@ -541,6 +585,16 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   client-side apply, and the next plan applies nothing. A render that
   only drops an env of the `Apply` entry of `magi-release` is changed,
   and the env is gone. Each test checks the log line with the cause.
+- `src/cluster.rs` tests the rollouts of the apply through a release
+  against the fake API server. The fake server increments the generation
+  of an object when its spec changes. An apply that changes the pod
+  template of a Deployment with no item makes the release wait until the
+  new pod is ready. Only then does the release patch the image of the
+  item. The test checks the log line and its time. An apply that changes
+  only a label of a Deployment does not make the release wait, also when
+  its pods are not ready. A rollout that times out fails the release
+  before its items: no image patch, the message with the Deployment and
+  its state, and the result `rolled-back`.
 - `src/render.rs` tests the walk of a `fieldsV1` set: map fields, list
   items by `name`, `mountPath`, and port with the default protocol,
   fields of a list item, set items, and null fields. It also tests that
