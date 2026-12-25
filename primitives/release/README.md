@@ -135,7 +135,32 @@ release applies them.
    container with no item fails the release before any change.
 4. An object is new when it does not exist. It is changed when one field
    of the rendered object is not in the live object with the same value.
-   Defaults and the status of the live object do not count.
+   Defaults and the status of the live object do not count. A render that
+   only removes fields has all its fields in the live object. Thus the
+   plan also reads `metadata.managedFields` of the live object. The object
+   is changed in these two conditions:
+   1. The object has an `Update` entry of a client-side apply manager
+      (`kubectl-client-side-apply` or `kubectl`) on the main resource. The
+      first release after this change thus applies each such object one
+      time, and removes the fields that the render no longer has.
+   2. The `Apply` entry of `magi-release` has a field that the rendered
+      object does not have. The plan walks the `fieldsV1` set of the
+      entry. `f:name` is a field of a map. `k:{json}` is a list item: a
+      rendered item agrees when each field of the key has the same value,
+      for example `k:{"name":"MAGI_AUTH_KEYS"}` for an env. A port without
+      a protocol agrees with the protocol `TCP`, the default of
+      Kubernetes. `v:json` is an item of a set with that value. `.` is the
+      node itself.
+
+   The plan reads only the `Apply` entry. The release puts no field in
+   that entry that the render does not have: the rendered object has the
+   images. The image patch of the rollout and its annotations
+   (`magi.release/*`) are in the `Update` entry of `magi-release`. The
+   entries of other managers do not count. The controller logs the line
+   `the object counts as changed` with the object and the cause: the
+   fields of a client-side apply, or the first dropped field, for example
+   `spec.template.spec.containers[name=magi].env is a field of
+   magi-release, and the render no longer has it`.
 5. The controller applies each new or changed object with server-side
    apply, field manager `magi-release`, and `force`. It does not apply an
    object that stays the same: a forced apply removes the fields that the
@@ -510,6 +535,22 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   PersistentVolumeClaim of the old manager `kubectl` keeps its spec. After
   a conflict, the take-over reads the object again; after 5 conflicts,
   the release does not apply the object.
+- `src/cluster.rs` also tests the plan and the apply against the fake API
+  server. A Deployment of a client-side apply with a render that changes
+  no field is changed one time: it loses the env and the volume of the
+  client-side apply, and the next plan applies nothing. A render that
+  only drops an env of the `Apply` entry of `magi-release` is changed,
+  and the env is gone. Each test checks the log line with the cause.
+- `src/render.rs` tests the walk of a `fieldsV1` set: map fields, list
+  items by `name`, `mountPath`, and port with the default protocol,
+  fields of a list item, set items, and null fields. It also tests that
+  only a client-side `Update` entry on the main resource and the `Apply`
+  entry of `magi-release` count.
+- `tests/service.rs` tests the same through a release: a render that only
+  drops an env is applied, and the env is gone; an unchanged render with
+  the fields of the `Apply` entry is not applied; an object with a
+  client-side entry is applied one time, the entries of other managers
+  stay, and the next release applies nothing.
 - `tests/kube.rs` uses kube context `default` (`MAGI_TEST_KUBE_CONTEXT`) and
   namespace `magi-release-test` only. It creates Deployment `release-probe`
   with a public image. It releases a good image, then a missing image tag,
@@ -534,7 +575,3 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 - The live test covers `proxy` health checks only. `direct` checks need a
   network path from the controller pod to the target pods.
 - The image is built for amd64 only.
-- A render that only removes fields of an object does not change the
-  object: the plan sees it as the same, and the release does not apply
-  it. Remove such a field with a hand apply of the render (see
-  [Render](#render)).

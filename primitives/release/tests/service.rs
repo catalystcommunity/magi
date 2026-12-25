@@ -59,6 +59,25 @@ impl Fake {
     }
 }
 
+/// The fieldsV1 set of an applied object, as the API server makes it: a
+/// map by its keys, a list of items with a name by name, each other value
+/// as a leaf.
+fn fields_of(v: &Value) -> Value {
+    match v {
+        Value::Object(m) if !m.is_empty() => Value::Object(m.iter().map(|(k, v)| (format!("f:{k}"), fields_of(v))).collect()),
+        Value::Array(a) if !a.is_empty() && a.iter().all(|i| i.get("name").is_some()) => {
+            let mut s = serde_json::Map::from_iter([(".".to_string(), json!({}))]);
+            for i in a {
+                let mut f = fields_of(i);
+                f["."] = json!({});
+                s.insert(format!("k:{}", json!({"name": i["name"]})), f);
+            }
+            Value::Object(s)
+        }
+        _ => json!({}),
+    }
+}
+
 /// The image of the first container of a Deployment.
 fn first_image(o: &Value) -> Option<String> {
     o.pointer("/spec/template/spec/containers/0/image").and_then(Value::as_str).map(String::from)
@@ -107,10 +126,19 @@ impl Cluster for Fake {
     async fn get_object(&self, r: &ObjRef) -> anyhow::Result<Option<Value>> {
         Ok(self.objects.lock().unwrap().get(&key(r)).cloned())
     }
+    /// The take-over and the apply of the release: the applied object
+    /// replaces the live object, and its fields are the Apply entry of
+    /// magi-release. The entries of the other managers stay.
     async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
         let r = obj_ref(obj);
         let mut o = obj.clone();
-        o["metadata"]["managedFields"] = json!([{"manager": "magi-release", "operation": "Apply"}]);
+        let live = self.objects.lock().unwrap().get(&key(&r)).cloned();
+        let ours = |e: &Value| e["manager"] == "magi-release" && e["operation"] == "Apply";
+        let client_side = |e: &Value| e["operation"] == "Update" && (e["manager"] == "kubectl-client-side-apply" || e["manager"] == "kubectl");
+        let mut entries = vec![json!({"manager": "magi-release", "operation": "Apply", "fieldsV1": fields_of(obj)})];
+        entries.extend(live.iter().flat_map(|l| l["metadata"]["managedFields"].as_array().cloned().unwrap_or_default())
+            .filter(|e| !ours(e) && !client_side(e)));
+        o["metadata"]["managedFields"] = json!(entries);
         let image = first_image(&o);
         self.log.lock().unwrap().push(format!("apply {r}{}", image.as_ref().map(|i| format!(" image={i}")).unwrap_or_default()));
         if let (true, Some(i)) = (r.kind == "Deployment", image) {
@@ -945,6 +973,117 @@ async fn a_changed_deployment_of_the_controller_is_applied_last() {
     // apply it.
     assert_eq!(*f.log.lock().unwrap(), ["apply Deployment/magi image=magi:1", "preflight magi=magi:2", "magi=magi:2",
         "apply Deployment/release image=release:1"]);
+}
+
+/// The Deployment magi of `installation` as an earlier apply left it: the
+/// live object of the rendered `applied` with the image magi:1, and these
+/// entries in its managedFields.
+fn applied_magi(f: &Fake, applied: &Value, entries: Value) {
+    let mut applied = applied.clone();
+    applied["spec"]["template"]["spec"]["containers"][0]["image"] = json!("magi:1");
+    let mut magi = live(applied.clone(), "magi:1");
+    magi["metadata"]["annotations"] = json!({"magi.release/id": "rel_1", "deployment.kubernetes.io/revision": "4"});
+    let entries = entries.as_array().unwrap().iter().map(|e| {
+        let mut e = e.clone();
+        if e.get("fieldsV1").is_none() {
+            e["fieldsV1"] = fields_of(&applied);
+        }
+        e
+    }).collect::<Vec<_>>();
+    magi["metadata"]["managedFields"] = json!(entries);
+    f.put(magi);
+}
+
+/// The entries of the managers that are not the release and not a
+/// client-side apply: the annotation of the image patch of a release
+/// (an Update entry of magi-release), and the revision of k3s.
+fn other_entries() -> Vec<Value> {
+    vec![
+        json!({"manager": "magi-release", "operation": "Update", "fieldsV1": {"f:metadata": {"f:annotations": {"f:magi.release/id": {}}}}}),
+        json!({"manager": "k3s", "operation": "Update", "fieldsV1": {"f:metadata": {"f:annotations": {"f:deployment.kubernetes.io/revision": {}}}}}),
+    ]
+}
+
+/// Releases `render` with the image `image` of magi, and gives the release.
+async fn release_magi(s: &Running, render: &Value, image: &str) -> api::Release {
+    let op = token("operator");
+    let r = s.create_with(&op, &[("magi", image)], Some(list_of(vec![render.clone()]))).await.unwrap();
+    let r = s.wait(&op, &r.id, LONG).await;
+    assert_eq!(r.status, "succeeded", "{r:?}");
+    r
+}
+
+/// The render drops the env MAGI_AUTH_KEYS, the only env of the container
+/// magi, and the Apply entry of magi-release has it. Each rendered field is
+/// in the live object, but the release applies the Deployment, and the env
+/// is gone. The next release of the same render applies nothing.
+#[tokio::test]
+async fn a_render_that_only_drops_an_env_is_applied() {
+    let f = installation(&["magi-registry", "magi-linkchain-magi"]);
+    let before = rendered_dep("magi", json!([{"name": "MAGI_AUTH_KEYS", "value": "k1"}]), &["magi-linkchain-magi"]);
+    applied_magi(&f, &before, json!([{"manager": "magi-release", "operation": "Apply"}]));
+    let mut render = rendered_dep("magi", json!([]), &["magi-linkchain-magi"]);
+    pod(std::slice::from_mut(&mut render), "magi")["containers"][0].as_object_mut().unwrap().remove("env");
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+
+    let r = release_magi(&s, &render, "magi:2").await;
+    assert_eq!(r.applied.as_deref().unwrap(), ["changed Deployment/magi"]);
+    assert_eq!(*f.log.lock().unwrap(), ["apply Deployment/magi image=magi:1", "preflight magi=magi:2", "magi=magi:2"]);
+    let magi = f.object("Deployment/magi/magi");
+    assert_eq!(magi["spec"]["template"]["spec"]["containers"][0].get("env"), None, "{magi}");
+    assert_eq!(magi["spec"]["template"]["spec"]["containers"][0]["image"], "magi:2");
+
+    f.log.lock().unwrap().clear();
+    let again = release_magi(&s, &render, "magi:3").await;
+    assert_eq!(again.applied, None);
+    assert_eq!(*f.log.lock().unwrap(), ["preflight magi=magi:3", "magi=magi:3"]);
+}
+
+/// The Apply entry of magi-release has the fields of the render, and the
+/// other managers have fields that the render does not have (an
+/// annotation of the image patch, the revision of k3s). The release does
+/// not apply the Deployment.
+#[tokio::test]
+async fn an_unchanged_render_with_the_fields_of_the_release_is_not_applied() {
+    let f = installation(&["magi-registry", "magi-linkchain-magi"]);
+    let render = rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}]), &["magi-linkchain-magi"]);
+    let mut entries = vec![json!({"manager": "magi-release", "operation": "Apply"})];
+    entries.extend(other_entries());
+    applied_magi(&f, &render, json!(entries));
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+
+    let r = release_magi(&s, &render, "magi:2").await;
+    assert_eq!(r.applied, None);
+    assert_eq!(*f.log.lock().unwrap(), ["preflight magi=magi:2", "magi=magi:2"]);
+}
+
+/// The first install was a client-side `kubectl apply`, and the render
+/// does not change a field. The first release applies the Deployment once:
+/// the take-over makes the fields of kubectl the fields of magi-release.
+/// The entries of the other managers stay. The next release applies
+/// nothing.
+#[tokio::test]
+async fn an_object_of_a_client_side_apply_is_applied_once() {
+    let f = installation(&["magi-registry", "magi-linkchain-magi"]);
+    let render = rendered_dep("magi", json!([{"name": "MAGI_LISTEN", "value": ":8080"}]), &["magi-linkchain-magi"]);
+    let mut entries = vec![json!({"manager": "kubectl-client-side-apply", "operation": "Update"})];
+    entries.extend(other_entries());
+    applied_magi(&f, &render, json!(entries));
+    let s = start(f.clone(), vec![target("magi", "magi", "magi", "magi", None, None)], 5, 0).await;
+
+    let r = release_magi(&s, &render, "magi:2").await;
+    assert_eq!(r.applied.as_deref().unwrap(), ["changed Deployment/magi"]);
+    assert_eq!(*f.log.lock().unwrap(), ["apply Deployment/magi image=magi:1", "preflight magi=magi:2", "magi=magi:2"]);
+    let magi = f.object("Deployment/magi/magi");
+    let managers: Vec<(&str, &str)> = magi["metadata"]["managedFields"].as_array().unwrap().iter()
+        .map(|e| (e["manager"].as_str().unwrap(), e["operation"].as_str().unwrap())).collect();
+    assert_eq!(managers, [("magi-release", "Apply"), ("magi-release", "Update"), ("k3s", "Update")]);
+    assert_eq!(magi["metadata"]["managedFields"].as_array().unwrap()[1..], other_entries()[..]);
+
+    f.log.lock().unwrap().clear();
+    let again = release_magi(&s, &render, "magi:3").await;
+    assert_eq!(again.applied, None);
+    assert_eq!(*f.log.lock().unwrap(), ["preflight magi=magi:3", "magi=magi:3"]);
 }
 
 fn rendered_policy(name: &str, from: &str) -> Value {

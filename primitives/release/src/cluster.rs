@@ -13,7 +13,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::config::TargetConfig;
 use crate::controller::{Cluster, Guard};
-use crate::render::{FIELD_MANAGER, ObjRef, obj_ref, plural};
+use crate::render::{CLIENT_SIDE_APPLY, FIELD_MANAGER, ObjRef, obj_ref, plural};
 
 pub const ANN_ID: &str = "magi.release/id";
 pub const ANN_PREVIOUS: &str = "magi.release/previous-image";
@@ -38,11 +38,6 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// many polls in a row. One slow moment of a dependency must not roll a
 /// release back.
 const FAILED_POLLS: u32 = 3;
-/// The field managers of `kubectl apply` without `--server-side`; `kubectl`
-/// is the name of older versions. Server-side apply removes only the fields
-/// of its own manager, so the release takes their fields over
-/// (`take_over_client_side_apply`).
-const CLIENT_SIDE_APPLY: &[&str] = &["kubectl-client-side-apply", "kubectl"];
 /// The annotation of a client-side apply.
 const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 /// The take-over reads the object again after a conflict: an other client
@@ -1406,6 +1401,121 @@ mod tests {
         assert_eq!(e, "take over the fields of kubectl client-side apply of Deployment/magi: an other client changed the object during each of 5 tries");
         let s = objs.lock().unwrap();
         assert_eq!((s.merges.len(), s.applies), (5, 0));
+    }
+
+    /// The live objects of a plan: the Deployment magi with `entries`, and
+    /// no NetworkPolicy (the plan lists them for its guard).
+    fn plan_objects(entries: Vec<Value>) -> Arc<Mutex<Objects>> {
+        let objs = Arc::new(Mutex::new(Objects::default()));
+        let mut s = objs.lock().unwrap();
+        let mut live = live_magi(entries);
+        live["spec"]["template"]["spec"]["containers"][0]["securityContext"] = json!({"allowPrivilegeEscalation": false});
+        s.live.insert(DEPLOYMENT.into(), live);
+        s.live.insert("/apis/networking.k8s.io/v1/namespaces/magi/networkpolicies".into(),
+            json!({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "metadata": {}, "items": []}));
+        drop(s);
+        objs
+    }
+
+    /// The render of 8d88a57f for a Deployment whose container had only
+    /// the env MAGI_AUTH_KEYS (and MAGI_LISTEN of an other manager), and
+    /// whose pod had only the volume auth-public: the container has no env,
+    /// and the pod has no volumes. Each rendered field is in the live
+    /// object, so the comparison of the fields sees no change. The guard
+    /// of a Deployment needs `allowPrivilegeEscalation: false`, as each
+    /// Deployment of render.py has it.
+    fn rendered_without_env() -> Value {
+        let mut o = rendered_magi();
+        let c = &mut o["spec"]["template"]["spec"]["containers"][0];
+        c.as_object_mut().unwrap().remove("env");
+        c["securityContext"] = json!({"allowPrivilegeEscalation": false});
+        o
+    }
+
+    /// The lines of the log with `text`.
+    fn lines_with(log: &Log, text: &str) -> Vec<String> {
+        let all = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        all.lines().filter(|l| l.contains(text)).map(String::from).collect()
+    }
+
+    /// The first release after a client-side `kubectl apply`: the render
+    /// changes no field, but the object has the fields of the client-side
+    /// apply. The plan applies it and logs why. The apply removes the env
+    /// and the volume that the render does not have; the env of the
+    /// manager kubectl-set and the entries of the other managers stay. The
+    /// next plan applies nothing.
+    #[tokio::test]
+    async fn the_plan_applies_an_object_of_a_client_side_apply_once() {
+        let mut entries = vec![json!({"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "apps/v1",
+            "time": "2026-11-23T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": client_side_fields()})];
+        entries.extend(other_entries());
+        let objs = plan_objects(entries);
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+        let render = [rendered_without_env()];
+
+        let p = crate::render::plan(&c, &render, &HashMap::new()).await.unwrap();
+        assert_eq!(p.steps.len(), 1);
+        assert_eq!(p.steps[0].action, crate::render::Action::Change);
+        c.apply_object(&p.steps[0].body).await.unwrap();
+        {
+            let s = objs.lock().unwrap();
+            let live = &s.live[DEPLOYMENT];
+            assert_eq!(env_names(live), ["MAGI_DEBUG"]);
+            assert_eq!(live["spec"]["template"]["spec"].get("volumes"), None, "{live}");
+            assert!(entries_of(live, "kubectl-client-side-apply", "Update").is_empty());
+            let others: Vec<&Value> = live["metadata"]["managedFields"].as_array().unwrap().iter()
+                .filter(|e| !(e["manager"] == FIELD_MANAGER && e["operation"] == "Apply")).collect();
+            assert_eq!(others, other_entries().iter().collect::<Vec<_>>());
+        }
+        let why = lines_with(&log, "the object counts as changed");
+        assert_eq!(why.len(), 1, "{why:?}");
+        assert!(why[0].contains("object=Deployment/magi")
+            && why[0].contains("why=it has the fields of a client-side kubectl apply (kubectl-client-side-apply)"), "{}", why[0]);
+
+        let p = crate::render::plan(&c, &render, &HashMap::new()).await.unwrap();
+        assert_eq!(p.steps[0].action, crate::render::Action::Same);
+        assert_eq!(lines_with(&log, "the object counts as changed").len(), 1);
+        assert_eq!(objs.lock().unwrap().applies, 1);
+    }
+
+    /// The Apply entry of magi-release has the env MAGI_AUTH_KEYS, and the
+    /// render drops it. The comparison of the fields sees no change, but
+    /// the plan applies the object and logs the dropped field. The apply
+    /// removes the env; the envs of the other managers stay. The next plan
+    /// applies nothing.
+    #[tokio::test]
+    async fn the_plan_applies_a_render_that_only_drops_a_field() {
+        let mut entries = vec![json!({"manager": FIELD_MANAGER, "operation": "Apply", "apiVersion": "apps/v1", "time": "2026-12-04T00:00:00Z",
+            "fieldsType": "FieldsV1", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:containers": {
+                "k:{\"name\":\"magi\"}": {".": {}, "f:name": {}, "f:image": {}, "f:env": env_fields(&["MAGI_AUTH_KEYS"])}}}}}}})];
+        entries.extend(other_entries());
+        let objs = plan_objects(entries);
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+        let render = [rendered_without_env()];
+
+        let p = crate::render::plan(&c, &render, &HashMap::new()).await.unwrap();
+        assert_eq!(p.steps[0].action, crate::render::Action::Change);
+        c.apply_object(&p.steps[0].body).await.unwrap();
+        {
+            let s = objs.lock().unwrap();
+            assert!(s.merges.is_empty(), "{:?}", s.merges);
+            assert_eq!(env_names(&s.live[DEPLOYMENT]), ["MAGI_LISTEN", "MAGI_DEBUG"]);
+        }
+        let why = lines_with(&log, "the object counts as changed");
+        assert_eq!(why.len(), 1, "{why:?}");
+        assert!(why[0].contains("why=spec.template.spec.containers[name=magi].env is a field of magi-release, and the render no longer has it"), "{}", why[0]);
+
+        let p = crate::render::plan(&c, &render, &HashMap::new()).await.unwrap();
+        assert_eq!(p.steps[0].action, crate::render::Action::Same);
+        assert_eq!(objs.lock().unwrap().applies, 1);
     }
 
     /// An API server that does not answer delays the start by 5 seconds

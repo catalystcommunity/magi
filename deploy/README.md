@@ -535,7 +535,12 @@ primitive:
    each new or changed object before the image rollout. It uses server-side
    apply with the field manager `magi-release`. First it takes over the
    fields of a client-side `kubectl apply`, so that the apply removes the
-   fields that the render dropped. An existing Deployment
+   fields that the render dropped. A render that only removes fields is a
+   change too: the controller reads the managed fields of the live object.
+   It applies an object with fields of a client-side `kubectl apply` one
+   time. It applies an object when the fields of `magi-release` have a
+   field that the render no longer has. A NetworkPolicy with the same spec
+   is applied too; its spec does not change. An existing Deployment
    keeps its image; the rollout then changes the image with its preflight
    and its health checks. A new Deployment gets the image of its release
    item.
