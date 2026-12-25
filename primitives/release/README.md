@@ -71,8 +71,13 @@ Every call needs a bearer token: a linkchain token for the audience
    server before its clients.
 7. During the stabilization window, check all pods of the new ReplicaSet of
    each item every 2 seconds. Each pod must be ready and must not restart.
+   A pod that is not ready or that restarts fails the item at once.
    If the target has `health_path`, each pod must answer `GET <health_path>`
-   with 2xx.
+   with 2xx in `health_timeout_seconds` (default 10). One failed probe does
+   not fail the item. The item fails when the probes of a pod fail in 3
+   polls in a row. The item also fails when the last probe of the window
+   fails. The controller logs each failed probe with the full chain of
+   causes, for example `operation timed out`.
 8. Set the status to `succeeded`.
 
 If one item fails, the controller sets `rolling-back`, restores the previous
@@ -371,12 +376,17 @@ targets:
     container: web
     health_path: /healthz    # optional; must start with /
     health_port: 8080        # optional; default: first containerPort, else 8080
+    health_timeout_seconds: 10      # optional; default 10; more than 0
     preflight_args: [preflight]     # optional; the arguments of the preflight run
     preflight_timeout_seconds: 120  # optional; default 120
     timeout_seconds: 180     # optional; local only
     stabilize_seconds: 20    # optional; local only
     controller: false        # optional; true for the Deployment of this controller (one target only)
 ```
+
+`health_timeout_seconds` is the time limit of one health probe. Make it
+longer than the slowest health answer of the target. For example,
+`/healthz/deps` of magi-server can take 5 seconds.
 
 The controller reads the file again at each use: at `create`,
 `list-targets`, and each release. A new ConfigMap needs no restart. When
@@ -453,7 +463,13 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 - `src/cluster.rs` tests the release of the controller itself against a
   fake API server: the guard restores the previous image of a new pod that
   does not get ready, and the old image records `failed`. The new process
-  waits for the status of its own revision.
+  waits for the status of its own revision. It also tests the health
+  probe in the stabilization window against a fake health endpoint: an
+  answer in 4 seconds passes; one failed probe and then passed probes
+  pass; a passed probe resets the count of failed polls; 3 failed polls
+  in a row fail; a failed last probe fails; a probe over the time limit of
+  the target fails with the timeout in the message; a pod that is not
+  ready fails at once.
 - `tests/kube.rs` uses kube context `default` (`MAGI_TEST_KUBE_CONTEXT`) and
   namespace `magi-release-test` only. It creates Deployment `release-probe`
   with a public image. It releases a good image, then a missing image tag,

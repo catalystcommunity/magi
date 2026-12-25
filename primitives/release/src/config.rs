@@ -20,6 +20,9 @@ pub struct TargetConfig {
     pub container: String,
     pub health_path: Option<String>,
     pub health_port: Option<u64>,
+    /// Time limit of one health probe in seconds (default 10).
+    #[serde(default)]
+    pub health_timeout_seconds: Option<u64>,
     /// Rollout timeout in seconds.
     pub timeout_seconds: Option<u64>,
     /// Stabilization window in seconds.
@@ -76,6 +79,7 @@ pub fn parse_targets(text: &str) -> anyhow::Result<Vec<TargetConfig>> {
         if let Some(p) = &t.health_path {
             anyhow::ensure!(p.starts_with('/'), "target {:?}: health_path must start with /", t.name);
         }
+        anyhow::ensure!(t.health_timeout_seconds != Some(0), "target {:?}: health_timeout_seconds must be more than 0", t.name);
     }
     anyhow::ensure!(ts.iter().filter(|t| t.controller).count() <= 1, "only one target can be the controller");
     Ok(ts)
@@ -249,6 +253,16 @@ mod tests {
         assert_eq!(parse_targets(both).unwrap_err().to_string(), "only one target can be the controller");
         let one = parse_targets(r#"[{"name":"release","namespace":"n","deployment":"release","container":"release","controller":true}]"#).unwrap();
         assert!(one[0].controller);
+    }
+
+    #[test]
+    fn parses_the_health_timeout() {
+        let t = parse_targets(r#"[{"name":"a","namespace":"n","deployment":"d","container":"c","health_timeout_seconds":20}]"#).unwrap();
+        assert_eq!(t[0].health_timeout_seconds, Some(20));
+        let t = parse_targets(r#"[{"name":"a","namespace":"n","deployment":"d","container":"c"}]"#).unwrap();
+        assert_eq!(t[0].health_timeout_seconds, None);
+        let zero = parse_targets(r#"[{"name":"a","namespace":"n","deployment":"d","container":"c","health_timeout_seconds":0}]"#).unwrap_err();
+        assert_eq!(zero.to_string(), r#"target "a": health_timeout_seconds must be more than 0"#);
     }
 
     /// A change of the file (a new ConfigMap) is read at the next use, with
