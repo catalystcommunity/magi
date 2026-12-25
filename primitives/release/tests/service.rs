@@ -129,7 +129,7 @@ impl Cluster for Fake {
     /// The take-over and the apply of the release: the applied object
     /// replaces the live object, and its fields are the Apply entry of
     /// magi-release. The entries of the other managers stay.
-    async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
+    async fn apply_object(&self, obj: &Value) -> anyhow::Result<Value> {
         let r = obj_ref(obj);
         let mut o = obj.clone();
         let live = self.objects.lock().unwrap().get(&key(&r)).cloned();
@@ -144,8 +144,8 @@ impl Cluster for Fake {
         if let (true, Some(i)) = (r.kind == "Deployment", image) {
             self.images.lock().unwrap().insert(r.name.clone(), i);
         }
-        self.put(o);
-        Ok(())
+        self.put(o.clone());
+        Ok(o)
     }
     async fn secret_exists(&self, namespace: &str, name: &str) -> anyhow::Result<bool> {
         if self.secrets_down {

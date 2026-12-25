@@ -735,6 +735,10 @@ pub struct Step {
     /// The rules that the step adds to an HTTPRoute: the paths and the
     /// Services.
     pub added_rules: Vec<String>,
+    /// `metadata.generation` of the live object, `None` for a new object.
+    /// The apply changed the spec of the object (for a Deployment, its pod
+    /// template) when the generation of the result is a different one.
+    pub generation: Option<i64>,
 }
 
 impl Step {
@@ -867,7 +871,8 @@ pub async fn plan<C: Cluster>(c: &C, objs: &[Value], release: &HashMap<(String, 
             ("Deployment", _, _) => check_pod(&r, &body, live.as_ref(), &mut refused),
             _ => {}
         }
-        steps.push(Step { obj: r, body, action: applied, added_rules });
+        let generation = live.as_ref().and_then(|l| l.pointer("/metadata/generation")).and_then(Value::as_i64);
+        steps.push(Step { obj: r, body, action: applied, added_rules, generation });
     }
     refused.extend(dropped_policies(c, objs).await?);
     if !refused.is_empty() {
