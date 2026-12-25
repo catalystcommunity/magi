@@ -66,7 +66,10 @@ pub trait Cluster: Send + Sync + 'static {
     /// The live object, or `None` when the API server tells that it does
     /// not exist. Each other failure is an error.
     fn get_object(&self, r: &ObjRef) -> impl Future<Output = anyhow::Result<Option<Value>>> + Send;
-    /// Server-side apply of `obj` with the field manager magi-release.
+    /// Server-side apply of `obj` with the field manager magi-release. The
+    /// fields of a client-side kubectl apply become the fields of
+    /// magi-release first, so that the apply removes the fields that the
+    /// render dropped.
     fn apply_object(&self, obj: &Value) -> impl Future<Output = anyhow::Result<()>> + Send;
     /// Whether the Secret exists. Only the metadata is read. A failed read
     /// is an error, not a missing Secret.

@@ -1721,7 +1721,7 @@ func leftOutText(a workflowapi.Assignment, names []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The change of task %s changes %s, and its release did not roll it out. The old version runs until a person deploys it. "+
 		"Deploy it from a checkout of the default branch, with the values file of the installation:\n\n", task, list)
-	fmt.Fprintf(&b, "tools/build-images.sh %s\npython3 deploy/render.py --images .build/images.env --values VALUES.env --only %s > out.json\nkubectl apply -f out.json\n",
+	fmt.Fprintf(&b, "tools/build-images.sh %s\npython3 deploy/render.py --images .build/images.env --values VALUES.env --only %s > out.json\nkubectl apply --server-side --field-manager=magi-release -f out.json\n",
 		strings.Join(names, " "), strings.Join(names, ","))
 	if slices.Contains(names, egressService) {
 		if egressPluginsChanged(a.Vars) {

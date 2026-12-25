@@ -1025,7 +1025,7 @@ func TestLeftOutServiceRaisesOneHealthEvent(t *testing.T) {
 		t.Fatalf("the event: %+v", ev)
 	}
 	for _, want := range []string{`task "Change the proxy" (run_s1) changes notary`,
-		"tools/build-images.sh notary\n", "python3 deploy/render.py --images .build/images.env --values VALUES.env --only notary > out.json\n", "kubectl apply -f out.json\n"} {
+		"tools/build-images.sh notary\n", "python3 deploy/render.py --images .build/images.env --values VALUES.env --only notary > out.json\n", "kubectl apply --server-side --field-manager=magi-release -f out.json\n"} {
 		if !strings.Contains(ev.Text, want) {
 			t.Fatalf("the event text has no %q: %s", want, ev.Text)
 		}

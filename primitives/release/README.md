@@ -142,11 +142,42 @@ release applies them.
    render dropped. The objects of a manual render belong to the field manager of
    kubectl: the release takes over the fields of the render. The fields of
    other managers stay.
-6. The Deployment of this controller is the exception: a new pod template
+6. The release owns all fields of the objects of the render. This is also
+   true for the fields of a first install with a client-side
+   `kubectl apply`. Server-side apply removes only the fields of its own
+   field manager. Thus a field of a client-side apply stayed on the live
+   object after the render dropped it (commit 8d88a57f: `MAGI_AUTH_KEYS`
+   and the volume `auth-public` stayed). Before the apply of an object,
+   the controller takes over the fields of a client-side apply, as
+   `kubectl apply --server-side` does (`csaupgrade` of client-go):
+   1. It reads the object. It looks in `metadata.managedFields` for an
+      entry with the operation `Update` of the manager
+      `kubectl-client-side-apply`, or of `kubectl` (the old name).
+   2. It adds the fields of that entry to the `Apply` entry of
+      `magi-release`. When there is no such entry, it makes one.
+   3. It removes the old entry and the annotation
+      `kubectl.kubernetes.io/last-applied-configuration`.
+   4. It sends one patch of `metadata.managedFields` with the
+      `resourceVersion` of the read. When an other client changed the
+      object, the API server refuses the patch. Then the controller reads
+      the object again, at most 5 times.
+   5. It logs the line `took over the fields of a client-side kubectl
+      apply` with the object and the old managers.
+
+   The entries of other managers stay, for example the entries of k3s,
+   and the `Update` entries of `magi-release` and `kubectl-set`. An object
+   without an entry of a client-side apply gets no patch. Then the apply
+   removes each field that the render no longer has. A
+   PersistentVolumeClaim keeps its spec: the render still sets it.
+
+   For a hand apply of the render, use the field manager of the release:
+   `kubectl apply --server-side --field-manager=magi-release -f out.json`.
+   A client-side `kubectl apply` gives the fields to kubectl again.
+7. The Deployment of this controller is the exception: a new pod template
    restarts this process. The controller applies it last: with its own
    new image ("Release of the controller itself"), or after the release
    succeeded, with the image that runs.
-7. `applied` in the release has each object that the release created or
+8. `applied` in the release has each object that the release created or
    changed, for example `created Deployment/credentials`, and each rule
    that it added to an HTTPRoute, for example `HTTPRoute/magi: added the
    rule /rpc/CredentialsService/ (Service credentials)`.
@@ -470,6 +501,15 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
   in a row fail; a failed last probe fails; a probe over the time limit of
   the target fails with the timeout in the message; a pod that is not
   ready fails at once.
+- `src/cluster.rs` tests the apply against a fake API server with a small
+  model of server-side apply. A Deployment of a client-side apply loses
+  the env and the volume that the new render does not have. The take-over
+  is one patch with the `resourceVersion` of the read and one log line.
+  The entries of other managers and their fields stay. An object with no
+  entry of a client-side apply gets no take-over patch. A
+  PersistentVolumeClaim of the old manager `kubectl` keeps its spec. After
+  a conflict, the take-over reads the object again; after 5 conflicts,
+  the release does not apply the object.
 - `tests/kube.rs` uses kube context `default` (`MAGI_TEST_KUBE_CONTEXT`) and
   namespace `magi-release-test` only. It creates Deployment `release-probe`
   with a public image. It releases a good image, then a missing image tag,
@@ -494,3 +534,7 @@ MAGI_TEST_KUBE=1 cargo test    # also the live test
 - The live test covers `proxy` health checks only. `direct` checks need a
   network path from the controller pod to the target pods.
 - The image is built for amd64 only.
+- A render that only removes fields of an object does not change the
+  object: the plan sees it as the same, and the release does not apply
+  it. Remove such a field with a hand apply of the render (see
+  [Render](#render)).

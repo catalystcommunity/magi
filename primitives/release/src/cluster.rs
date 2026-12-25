@@ -6,8 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use k8s_openapi::api::apps::v1::{Deployment, ReplicaSet};
 use k8s_openapi::api::core::v1::{Pod, Secret};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{FieldsV1, ManagedFieldsEntry};
 use kube::api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, LogParams, Patch, PatchParams, PostParams};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::time::{Instant, sleep};
 
 use crate::config::TargetConfig;
@@ -37,6 +38,16 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// many polls in a row. One slow moment of a dependency must not roll a
 /// release back.
 const FAILED_POLLS: u32 = 3;
+/// The field managers of `kubectl apply` without `--server-side`; `kubectl`
+/// is the name of older versions. Server-side apply removes only the fields
+/// of its own manager, so the release takes their fields over
+/// (`take_over_client_side_apply`).
+const CLIENT_SIDE_APPLY: &[&str] = &["kubectl-client-side-apply", "kubectl"];
+/// The annotation of a client-side apply.
+const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
+/// The take-over reads the object again after a conflict: an other client
+/// changed it between the read and the patch. kubectl tries 5 times too.
+const TAKE_OVER_TRIES: usize = 5;
 
 #[derive(Clone)]
 pub struct KubeCluster {
@@ -112,6 +123,34 @@ impl KubeCluster {
         Ok((d, pods))
     }
 
+    /// Moves the fields of a client-side apply to the Apply entry of
+    /// magi-release (`take_over`), and removes its annotation. One merge
+    /// patch with the resourceVersion of the read: when an other client
+    /// changed the object in between, the API server refuses the patch with
+    /// 409, and the take-over reads the object again. An object with no
+    /// entry of a client-side apply gets no patch.
+    async fn take_over_client_side_apply(&self, api: &Api<DynamicObject>, r: &ObjRef) -> anyhow::Result<()> {
+        for _ in 0..TAKE_OVER_TRIES {
+            let Some(live) = api.get_opt(&r.name).await? else { return Ok(()) };
+            let Some((entries, managers)) = take_over(live.metadata.managed_fields.as_deref().unwrap_or_default()) else { return Ok(()) };
+            let patch = serde_json::json!({"metadata": {
+                "resourceVersion": live.metadata.resource_version,
+                "managedFields": entries,
+                "annotations": {LAST_APPLIED: null},
+            }});
+            let pp = PatchParams { field_manager: Some(FIELD_MANAGER.into()), ..Default::default() };
+            match api.patch(&r.name, &pp, &Patch::Merge(&patch)).await {
+                Ok(_) => {
+                    tracing::info!(object = %r, namespace = %r.namespace, managers = %managers.join(","), "took over the fields of a client-side kubectl apply");
+                    return Ok(());
+                }
+                Err(kube::Error::Api(s)) if s.code == 409 => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        bail!("an other client changed the object during each of {TAKE_OVER_TRIES} tries")
+    }
+
     /// The errors keep their source chain: the top message of reqwest
     /// ("error sending request") does not tell of a timeout.
     async fn probe(&self, t: &TargetConfig, pod: &Pod, path: &str, port: u64) -> anyhow::Result<()> {
@@ -144,6 +183,79 @@ pub fn selector(labels: Option<&BTreeMap<String, String>>) -> String {
 
 pub fn owned_by(m: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta, uid: &str) -> bool {
     m.owner_references.iter().flatten().any(|o| o.uid == uid)
+}
+
+/// Adds the fieldsV1 set `from` to `into`. A field that one set has as a
+/// leaf (`{}`) and the other with children gets ".": the set has the field
+/// itself and its children.
+fn union_fields(into: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (k, v) in from {
+        let Some(v) = v.as_object() else { continue };
+        match into.get_mut(k).and_then(Value::as_object_mut) {
+            Some(x) => {
+                if x.is_empty() != v.is_empty() {
+                    x.insert(".".into(), Value::Object(Map::new()));
+                }
+                union_fields(x, v);
+            }
+            None => {
+                into.insert(k.clone(), Value::Object(v.clone()));
+            }
+        }
+    }
+}
+
+/// Removes `path` from a fieldsV1 set. It returns true when the removal
+/// left the node empty, and the parent removes it too: a node with "." is
+/// in the set itself and stays.
+fn remove_field(node: &mut Map<String, Value>, path: &[&str]) -> bool {
+    let Some((first, rest)) = path.split_first() else { return false };
+    let gone = rest.is_empty() || node.get_mut(*first).and_then(Value::as_object_mut).is_some_and(|c| remove_field(c, rest));
+    gone && node.remove(*first).is_some() && node.is_empty()
+}
+
+/// The managedFields after the take-over of a client-side apply, as
+/// `csaupgrade` of client-go does it for `kubectl apply --server-side`: the
+/// fields of each Update entry of `CLIENT_SIDE_APPLY` go into the Apply
+/// entry of magi-release, a new one in the place of the first old entry
+/// when there is none, and the old entries go. The annotation of the
+/// client-side apply is not in the result: the take-over removes it. The
+/// entries of the other managers stay as they are. It also returns the
+/// names of the old managers. `None`: no entry to take over.
+fn take_over(entries: &[ManagedFieldsEntry]) -> Option<(Vec<ManagedFieldsEntry>, Vec<String>)> {
+    let main = |e: &ManagedFieldsEntry| e.subresource.as_deref().unwrap_or_default().is_empty();
+    let client_side = |e: &ManagedFieldsEntry| main(e) && e.operation.as_deref() == Some("Update")
+        && CLIENT_SIDE_APPLY.contains(&e.manager.as_deref().unwrap_or_default());
+    let ours = |e: &ManagedFieldsEntry| main(e) && e.operation.as_deref() == Some("Apply") && e.manager.as_deref() == Some(FIELD_MANAGER);
+    let first = entries.iter().position(client_side)?;
+    let mut fields = Map::new();
+    let mut managers: Vec<String> = vec![];
+    for e in entries.iter().filter(|e| ours(e) || client_side(e)) {
+        if let Some(Value::Object(f)) = e.fields_v1.as_ref().map(|f| &f.0) {
+            union_fields(&mut fields, f);
+        }
+        let name = e.manager.clone().unwrap_or_default();
+        if client_side(e) && !managers.contains(&name) {
+            managers.push(name);
+        }
+    }
+    remove_field(&mut fields, &["f:metadata", "f:annotations", &format!("f:{LAST_APPLIED}")]);
+    let fields = Some(FieldsV1(Value::Object(fields)));
+    let has_ours = entries.iter().any(ours);
+    let mut out = vec![];
+    for (i, e) in entries.iter().enumerate() {
+        if ours(e) {
+            out.push(ManagedFieldsEntry { fields_v1: fields.clone(), fields_type: Some("FieldsV1".into()), ..e.clone() });
+        } else if !client_side(e) {
+            out.push(e.clone());
+        } else if i == first && !has_ours {
+            out.push(ManagedFieldsEntry {
+                manager: Some(FIELD_MANAGER.into()), operation: Some("Apply".into()), fields_type: Some("FieldsV1".into()),
+                fields_v1: fields.clone(), ..e.clone()
+            });
+        }
+    }
+    Some((out, managers))
 }
 
 fn ready(p: &Pod) -> bool {
@@ -390,11 +502,15 @@ impl Cluster for KubeCluster {
 
     /// Server-side apply with force: the objects of a manual render belong
     /// to the field manager of kubectl, and the release takes the fields
-    /// of the render over. The fields of other managers stay.
+    /// of the render over. The fields of other managers stay. The fields
+    /// of a client-side kubectl apply become the fields of the release
+    /// first: else the apply cannot remove a field that the render dropped.
     async fn apply_object(&self, obj: &Value) -> anyhow::Result<()> {
         let r = obj_ref(obj);
-        self.objects(&r.api_version, &r.kind, &r.namespace)?
-            .patch(&r.name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(obj)).await?;
+        let api = self.objects(&r.api_version, &r.kind, &r.namespace)?;
+        self.take_over_client_side_apply(&api, &r).await
+            .with_context(|| format!("take over the fields of kubectl client-side apply of {r}"))?;
+        api.patch(&r.name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(obj)).await?;
         Ok(())
     }
 
@@ -834,6 +950,462 @@ mod tests {
         assert_eq!(e.to_string(), "0 of 1 new pods are ready");
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!(*calls.lock().unwrap(), 0);
+    }
+
+    /// Objects in a fake API server with a small model of server-side
+    /// apply: an apply removes each field that its manager had and the new
+    /// applied object does not have, except the fields of other entries.
+    #[derive(Default)]
+    struct Objects {
+        /// The live objects by URL path.
+        live: HashMap<String, Value>,
+        /// The body of each merge patch.
+        merges: Vec<Value>,
+        /// The count of applies.
+        applies: usize,
+        /// The count of merge patches that get 409: an other client
+        /// changes the object before each.
+        conflicts: usize,
+    }
+
+    type O = State<Arc<Mutex<Objects>>>;
+
+    fn status(code: u16, reason: &str) -> (axum::http::StatusCode, axum::Json<Value>) {
+        (axum::http::StatusCode::from_u16(code).unwrap(),
+            axum::Json(json!({"apiVersion": "v1", "kind": "Status", "status": "Failure", "reason": reason, "code": code, "message": reason})))
+    }
+
+    fn bump(o: &mut Value) {
+        let rv: u64 = o["metadata"]["resourceVersion"].as_str().unwrap().parse().unwrap();
+        o["metadata"]["resourceVersion"] = json!((rv + 1).to_string());
+    }
+
+    /// RFC 7386: null removes a field, a list replaces the list.
+    fn merge_patch(live: &mut Value, patch: &Value) {
+        let Value::Object(p) = patch else { *live = patch.clone(); return };
+        if !live.is_object() {
+            *live = json!({});
+        }
+        let l = live.as_object_mut().unwrap();
+        for (k, v) in p {
+            if v.is_null() {
+                l.remove(k);
+            } else {
+                merge_patch(l.entry(k.clone()).or_insert(Value::Null), v);
+            }
+        }
+    }
+
+    fn named(a: &[Value]) -> bool {
+        a.iter().all(|i| i.get("name").is_some())
+    }
+
+    /// The fieldsV1 set of an applied object: maps by key, lists of items
+    /// with a name by name, each other value as a leaf.
+    fn fields_of(v: &Value) -> Value {
+        match v {
+            Value::Object(m) if !m.is_empty() => Value::Object(m.iter().map(|(k, v)| (format!("f:{k}"), fields_of(v))).collect()),
+            Value::Array(a) if !a.is_empty() && named(a) => {
+                let mut s = Map::from_iter([(".".to_string(), json!({}))]);
+                for i in a {
+                    let mut f = fields_of(i);
+                    f["."] = json!({});
+                    s.insert(format!("k:{}", json!({"name": i["name"]})), f);
+                }
+                Value::Object(s)
+            }
+            _ => json!({}),
+        }
+    }
+
+    /// The fields of set `a` that set `b` does not have.
+    fn minus(a: &Value, b: &Value) -> Value {
+        let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return a.clone() };
+        Value::Object(a.iter().filter_map(|(k, v)| match b.get(k) {
+            None => Some((k.clone(), v.clone())),
+            Some(_) if v.as_object().is_none_or(Map::is_empty) => None,
+            Some(bv) => Some((k.clone(), minus(v, bv))).filter(|(_, d)| d.as_object().is_some_and(|d| !d.is_empty())),
+        }).collect())
+    }
+
+    /// Removes the fields of `set` from `live`.
+    fn prune(live: &mut Value, set: &Map<String, Value>) {
+        for (k, sub) in set {
+            let sub = sub.as_object().unwrap();
+            if let Some(name) = k.strip_prefix("f:") {
+                let Some(m) = live.as_object_mut() else { continue };
+                if m.get_mut(name).is_some_and(|c| gone(c, sub)) {
+                    m.remove(name);
+                }
+            } else if let Some(key) = k.strip_prefix("k:") {
+                let key: Value = serde_json::from_str(key).unwrap();
+                let Some(a) = live.as_array_mut() else { continue };
+                if let Some(i) = a.iter().position(|x| x["name"] == key["name"]) {
+                    if gone(&mut a[i], sub) {
+                        a.remove(i);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a field goes: the set has it as a leaf, or nothing of it
+    /// stays.
+    fn gone(live: &mut Value, sub: &Map<String, Value>) -> bool {
+        if sub.is_empty() {
+            return true;
+        }
+        prune(live, sub);
+        live.as_object().is_some_and(Map::is_empty) || live.as_array().is_some_and(Vec::is_empty)
+    }
+
+    /// Merges an applied object into the live object: lists of named items
+    /// by name.
+    fn merge_applied(live: &mut Value, applied: &Value) {
+        match (live, applied) {
+            (Value::Object(l), Value::Object(a)) => {
+                for (k, v) in a {
+                    match l.get_mut(k) {
+                        Some(x) => merge_applied(x, v),
+                        None => {
+                            l.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+            }
+            (Value::Array(l), Value::Array(a)) if named(l) && named(a) => {
+                for item in a {
+                    match l.iter_mut().find(|x| x["name"] == item["name"]) {
+                        Some(x) => merge_applied(x, item),
+                        None => l.push(item.clone()),
+                    }
+                }
+            }
+            (l, a) => *l = a.clone(),
+        }
+    }
+
+    fn server_side_apply(live: &mut Value, body: &Value, manager: &str) {
+        let mut config = body.clone();
+        for k in ["apiVersion", "kind"] {
+            config.as_object_mut().unwrap().remove(k);
+        }
+        for k in ["name", "namespace"] {
+            config["metadata"].as_object_mut().unwrap().remove(k);
+        }
+        let new = fields_of(&config);
+        let mut entries = live["metadata"]["managedFields"].as_array().cloned().unwrap_or_default();
+        let mine = |e: &Value| e["manager"] == manager && e["operation"] == "Apply";
+        let mut removed = minus(&entries.iter().find(|e| mine(e)).map_or(json!({}), |e| e["fieldsV1"].clone()), &new);
+        for e in entries.iter().filter(|e| !mine(e)) {
+            removed = minus(&removed, &e["fieldsV1"]);
+        }
+        prune(live, removed.as_object().unwrap());
+        merge_applied(live, &config);
+        let entry = json!({"manager": manager, "operation": "Apply", "apiVersion": body["apiVersion"], "fieldsType": "FieldsV1", "fieldsV1": new});
+        match entries.iter_mut().find(|e| mine(e)) {
+            Some(e) => *e = entry,
+            None => entries.push(entry),
+        }
+        live["metadata"]["managedFields"] = json!(entries);
+    }
+
+    async fn serve_objects(objs: Arc<Mutex<Objects>>) -> KubeCluster {
+        let api = |State(a): O, method: axum::http::Method, uri: axum::http::Uri, headers: axum::http::HeaderMap, body: Bytes| async move {
+            let mut s = a.lock().unwrap();
+            let path = uri.path().to_string();
+            if method == axum::http::Method::GET {
+                return match s.live.get(&path) {
+                    Some(o) => (axum::http::StatusCode::OK, axum::Json(o.clone())),
+                    None => status(404, "NotFound"),
+                };
+            }
+            if method != axum::http::Method::PATCH {
+                return status(405, "MethodNotAllowed");
+            }
+            let patch: Value = serde_json::from_slice(&body).unwrap();
+            let kind = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+            let query: HashMap<String, String> = uri.query().map(|q| q.split('&').filter_map(|p| p.split_once('='))
+                .map(|(k, v)| (k.to_string(), v.to_string())).collect()).unwrap_or_default();
+            let s = &mut *s;
+            let Some(live) = s.live.get_mut(&path) else { return status(404, "NotFound") };
+            match kind.as_str() {
+                "application/merge-patch+json" => {
+                    s.merges.push(patch.clone());
+                    if s.conflicts > 0 {
+                        s.conflicts -= 1;
+                        bump(live);
+                        return status(409, "Conflict");
+                    }
+                    if patch["metadata"]["resourceVersion"] != live["metadata"]["resourceVersion"] {
+                        return status(409, "Conflict");
+                    }
+                    merge_patch(live, &patch);
+                }
+                "application/apply-patch+yaml" => {
+                    assert_eq!(query.get("force").map(String::as_str), Some("true"));
+                    s.applies += 1;
+                    server_side_apply(live, &patch, &query["fieldManager"]);
+                }
+                k => panic!("patch type {k}"),
+            }
+            bump(live);
+            (axum::http::StatusCode::OK, axum::Json(live.clone()))
+        };
+        let app = axum::Router::new().fallback(api).with_state(objs);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        KubeCluster::new(kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap(), false)
+    }
+
+    const DEPLOYMENT: &str = "/apis/apps/v1/namespaces/magi/deployments/magi";
+    const PVC: &str = "/api/v1/namespaces/magi/persistentvolumeclaims/magi-data";
+
+    /// The fieldsV1 of the env `name` of a container.
+    fn env_item(name: &str) -> Map<String, Value> {
+        Map::from_iter([(format!("k:{}", json!({"name": name})), json!({".": {}, "f:name": {}, "f:value": {}}))])
+    }
+
+    /// The fieldsV1 of the env list with these names.
+    fn env_fields(names: &[&str]) -> Value {
+        let mut env = Map::from_iter([(".".to_string(), json!({}))]);
+        for n in names {
+            env.extend(env_item(n));
+        }
+        Value::Object(env)
+    }
+
+    /// The entries of the managers that are not a client-side apply: the
+    /// status of k3s, an env of `kubectl set env`, and the image patch of a
+    /// release.
+    fn other_entries() -> Vec<Value> {
+        vec![
+            json!({"manager": "k3s", "operation": "Update", "apiVersion": "apps/v1", "time": "2026-12-01T00:00:00Z", "subresource": "status",
+                "fieldsType": "FieldsV1", "fieldsV1": {"f:status": {"f:replicas": {}}}}),
+            json!({"manager": "k3s", "operation": "Update", "apiVersion": "apps/v1", "time": "2026-12-01T00:00:00Z",
+                "fieldsType": "FieldsV1", "fieldsV1": {"f:metadata": {"f:annotations": {"f:deployment.kubernetes.io/revision": {}}}}}),
+            json!({"manager": "kubectl-set", "operation": "Update", "apiVersion": "apps/v1", "time": "2026-12-02T00:00:00Z",
+                "fieldsType": "FieldsV1", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:containers": {
+                    "k:{\"name\":\"magi\"}": {"f:env": env_item("MAGI_DEBUG")}}}}}}}),
+            json!({"manager": FIELD_MANAGER, "operation": "Update", "apiVersion": "apps/v1", "time": "2026-12-03T00:00:00Z",
+                "fieldsType": "FieldsV1", "fieldsV1": {"f:metadata": {"f:annotations": {"f:magi.release/id": {}}},
+                    "f:spec": {"f:template": {"f:spec": {"f:containers": {"k:{\"name\":\"magi\"}": {"f:image": {}}}}}}}}),
+        ]
+    }
+
+    /// The fields of the client-side apply of the first install: the env
+    /// MAGI_AUTH_KEYS and the volume auth-public, which the new render
+    /// does not have.
+    fn client_side_fields() -> Value {
+        let env = env_fields(&["MAGI_AUTH_KEYS", "MAGI_LISTEN"]);
+        json!({
+            "f:metadata": {"f:annotations": {".": {}, format!("f:{LAST_APPLIED}"): {}}, "f:labels": {".": {}, "f:app": {}}},
+            "f:spec": {"f:replicas": {}, "f:template": {"f:spec": {
+                "f:containers": {"k:{\"name\":\"magi\"}": {".": {}, "f:name": {}, "f:image": {}, "f:env": env}},
+                "f:volumes": {".": {}, "k:{\"name\":\"auth-public\"}": {".": {}, "f:name": {}, "f:secret": {"f:secretName": {}}}},
+            }}},
+        })
+    }
+
+    /// The Deployment magi with the given entries in managedFields.
+    fn live_magi(entries: Vec<Value>) -> Value {
+        json!({"apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "magi", "namespace": "magi", "resourceVersion": "7", "labels": {"app": "magi"},
+                "annotations": {LAST_APPLIED: "{\"kind\":\"Deployment\"}", "deployment.kubernetes.io/revision": "4", "magi.release/id": "rel_1"},
+                "managedFields": entries},
+            "spec": {"replicas": 1, "template": {"spec": {
+                "containers": [{"name": "magi", "image": "magi:1", "env": [
+                    {"name": "MAGI_AUTH_KEYS", "value": "k1"}, {"name": "MAGI_LISTEN", "value": ":8080"}, {"name": "MAGI_DEBUG", "value": "1"}]}],
+                "volumes": [{"name": "auth-public", "secret": {"secretName": "magi-auth-public"}}]}}},
+            "status": {"replicas": 1}})
+    }
+
+    /// The render of commit 8d88a57f: no MAGI_AUTH_KEYS, no volume
+    /// auth-public.
+    fn rendered_magi() -> Value {
+        json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "magi", "namespace": "magi", "labels": {"app": "magi"}},
+            "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "magi", "image": "magi:1",
+                "env": [{"name": "MAGI_LISTEN", "value": ":8080"}]}]}}}})
+    }
+
+    fn env_names(o: &Value) -> Vec<&str> {
+        o["spec"]["template"]["spec"]["containers"][0]["env"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect()
+    }
+
+    fn entries_of<'a>(o: &'a Value, manager: &str, operation: &str) -> Vec<&'a Value> {
+        o["metadata"]["managedFields"].as_array().unwrap().iter().filter(|e| e["manager"] == manager && e["operation"] == operation).collect()
+    }
+
+    /// A buffer of the log lines.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The first install was a client-side `kubectl apply`. The release
+    /// takes its fields over with one patch of the managedFields with the
+    /// resourceVersion of the read, and removes its annotation. Then the
+    /// apply removes the env and the volume that the render no longer has.
+    /// The entries of the other managers and their fields stay.
+    #[tokio::test]
+    async fn the_apply_removes_a_field_of_a_client_side_apply() {
+        let mut entries = vec![json!({"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "apps/v1",
+            "time": "2026-11-23T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": client_side_fields()})];
+        entries.extend(other_entries());
+        let objs = Arc::new(Mutex::new(Objects::default()));
+        objs.lock().unwrap().live.insert(DEPLOYMENT.into(), live_magi(entries));
+        let c = serve_objects(objs.clone()).await;
+        let log = Log::default();
+        let w = log.clone();
+        // With one dispatcher, tracing asks only the dispatcher of the
+        // thread that reaches a log call first, and an other test thread
+        // has none. With two, it asks each dispatcher.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _g = tracing::subscriber::set_default(tracing_subscriber::fmt().with_ansi(false).with_writer(move || w.clone()).finish());
+
+        c.apply_object(&rendered_magi()).await.unwrap();
+
+        let s = objs.lock().unwrap();
+        assert_eq!(s.merges.len(), 1);
+        assert_eq!(s.applies, 1);
+        let m = &s.merges[0]["metadata"];
+        assert_eq!(s.merges[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["metadata"]);
+        assert_eq!(m["resourceVersion"], "7");
+        assert_eq!(m["annotations"], json!({LAST_APPLIED: null}));
+        // The take-over: the entry of kubectl-client-side-apply is now the
+        // Apply entry of magi-release, without the annotation.
+        let mut want = client_side_fields();
+        want["f:metadata"]["f:annotations"] = json!({".": {}});
+        let mut sent = vec![json!({"manager": FIELD_MANAGER, "operation": "Apply", "apiVersion": "apps/v1",
+            "time": "2026-11-23T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": want})];
+        sent.extend(other_entries());
+        assert_eq!(m["managedFields"], json!(sent));
+
+        let live = &s.live[DEPLOYMENT];
+        assert_eq!(env_names(live), ["MAGI_LISTEN", "MAGI_DEBUG"]);
+        assert_eq!(live["spec"]["template"]["spec"].get("volumes"), None, "{live}");
+        assert_eq!(live["metadata"]["annotations"], json!({"deployment.kubernetes.io/revision": "4", "magi.release/id": "rel_1"}));
+        assert!(entries_of(live, "kubectl-client-side-apply", "Update").is_empty());
+        assert_eq!(entries_of(live, FIELD_MANAGER, "Apply").len(), 1);
+        let others: Vec<&Value> = live["metadata"]["managedFields"].as_array().unwrap().iter()
+            .filter(|e| !(e["manager"] == FIELD_MANAGER && e["operation"] == "Apply")).collect();
+        assert_eq!(others, other_entries().iter().collect::<Vec<_>>());
+
+        let lines = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let took: Vec<&str> = lines.lines().filter(|l| l.contains("took over the fields of a client-side kubectl apply")).collect();
+        assert_eq!(took.len(), 1, "{lines}");
+        assert!(took[0].contains("object=Deployment/magi") && took[0].contains("managers=kubectl-client-side-apply"), "{}", took[0]);
+    }
+
+    /// An object with no entry of a client-side apply gets no take-over
+    /// patch. The apply removes a field of the release as before, and the
+    /// annotation and the other entries stay.
+    #[tokio::test]
+    async fn an_object_without_a_client_side_apply_is_applied_as_before() {
+        let env = env_fields(&["MAGI_AUTH_KEYS", "MAGI_LISTEN"]);
+        let mut entries = vec![json!({"manager": FIELD_MANAGER, "operation": "Apply", "apiVersion": "apps/v1", "time": "2026-12-04T00:00:00Z",
+            "fieldsType": "FieldsV1", "fieldsV1": {"f:spec": {"f:template": {"f:spec": {"f:containers": {
+                "k:{\"name\":\"magi\"}": {".": {}, "f:name": {}, "f:env": env}}}}}}})];
+        entries.extend(other_entries());
+        let objs = Arc::new(Mutex::new(Objects::default()));
+        objs.lock().unwrap().live.insert(DEPLOYMENT.into(), live_magi(entries));
+        let c = serve_objects(objs.clone()).await;
+
+        c.apply_object(&rendered_magi()).await.unwrap();
+
+        let s = objs.lock().unwrap();
+        assert!(s.merges.is_empty(), "{:?}", s.merges);
+        assert_eq!(s.applies, 1);
+        let live = &s.live[DEPLOYMENT];
+        assert_eq!(env_names(live), ["MAGI_LISTEN", "MAGI_DEBUG"]);
+        // Nobody of the entries has the volume: it stays.
+        assert_eq!(live["spec"]["template"]["spec"]["volumes"][0]["name"], "auth-public");
+        assert_eq!(live["metadata"]["annotations"][LAST_APPLIED], "{\"kind\":\"Deployment\"}");
+        let others: Vec<&Value> = live["metadata"]["managedFields"].as_array().unwrap().iter()
+            .filter(|e| !(e["manager"] == FIELD_MANAGER && e["operation"] == "Apply")).collect();
+        assert_eq!(others, other_entries().iter().collect::<Vec<_>>());
+    }
+
+    /// A PVC of an older kubectl (manager `kubectl`) with an Apply entry of
+    /// the release: the fields go into that entry. The render still sets
+    /// the spec, so the PVC keeps it.
+    #[tokio::test]
+    async fn a_pvc_keeps_its_spec_after_the_take_over() {
+        let spec = json!({"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}});
+        let k3s = json!({"manager": "k3s", "operation": "Update", "apiVersion": "v1", "time": "2026-11-23T10:00:01Z",
+            "fieldsType": "FieldsV1", "fieldsV1": {"f:spec": {"f:volumeName": {}}}});
+        let ours = json!({"manager": FIELD_MANAGER, "operation": "Apply", "apiVersion": "v1", "time": "2026-12-04T00:00:00Z",
+            "fieldsType": "FieldsV1", "fieldsV1": {"f:metadata": {"f:labels": {"f:app.kubernetes.io/part-of": {}}}}});
+        let kubectl = json!({"manager": "kubectl", "operation": "Update", "apiVersion": "v1", "time": "2026-11-23T10:00:00Z",
+            "fieldsType": "FieldsV1", "fieldsV1": {
+                "f:metadata": {"f:annotations": {".": {}, format!("f:{LAST_APPLIED}"): {}}},
+                "f:spec": {"f:accessModes": {}, "f:resources": {"f:requests": {".": {}, "f:storage": {}}}}}});
+        let objs = Arc::new(Mutex::new(Objects::default()));
+        objs.lock().unwrap().live.insert(PVC.into(), json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "magi-data", "namespace": "magi", "resourceVersion": "3", "labels": {"app.kubernetes.io/part-of": "magi"},
+                "annotations": {LAST_APPLIED: "{}"}, "managedFields": [kubectl, ours, k3s.clone()]},
+            "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}, "volumeName": "pv-1"}}));
+        let c = serve_objects(objs.clone()).await;
+
+        c.apply_object(&json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "magi-data", "namespace": "magi", "labels": {"app.kubernetes.io/part-of": "magi"}}, "spec": spec})).await.unwrap();
+
+        let s = objs.lock().unwrap();
+        assert_eq!(s.merges.len(), 1);
+        assert_eq!(s.merges[0]["metadata"]["managedFields"], json!([
+            {"manager": FIELD_MANAGER, "operation": "Apply", "apiVersion": "v1", "time": "2026-12-04T00:00:00Z", "fieldsType": "FieldsV1",
+                "fieldsV1": {"f:metadata": {"f:labels": {"f:app.kubernetes.io/part-of": {}}, "f:annotations": {".": {}}},
+                    "f:spec": {"f:accessModes": {}, "f:resources": {"f:requests": {".": {}, "f:storage": {}}}}}},
+            k3s,
+        ]));
+        let live = &s.live[PVC];
+        assert_eq!(live["spec"], json!({"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}, "volumeName": "pv-1"}));
+        assert_eq!(live["metadata"]["annotations"].get(LAST_APPLIED), None, "{live}");
+        assert!(entries_of(live, "kubectl", "Update").is_empty());
+    }
+
+    /// An other client changes the object between the read and the patch:
+    /// the API server refuses the patch, and the take-over reads the object
+    /// again and patches with the new resourceVersion.
+    #[tokio::test]
+    async fn the_take_over_reads_again_after_a_conflict() {
+        let entries = vec![json!({"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "apps/v1",
+            "time": "2026-11-23T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": client_side_fields()})];
+        let objs = Arc::new(Mutex::new(Objects { conflicts: 1, ..Default::default() }));
+        objs.lock().unwrap().live.insert(DEPLOYMENT.into(), live_magi(entries));
+        let c = serve_objects(objs.clone()).await;
+
+        c.apply_object(&rendered_magi()).await.unwrap();
+
+        let s = objs.lock().unwrap();
+        let versions: Vec<&Value> = s.merges.iter().map(|m| &m["metadata"]["resourceVersion"]).collect();
+        assert_eq!(versions, [&json!("7"), &json!("8")]);
+        assert_eq!(env_names(&s.live[DEPLOYMENT]), ["MAGI_LISTEN", "MAGI_DEBUG"]);
+    }
+
+    /// The take-over stops after 5 conflicts, and the release does not
+    /// apply the object.
+    #[tokio::test]
+    async fn the_take_over_stops_after_five_conflicts() {
+        let entries = vec![json!({"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "apps/v1",
+            "time": "2026-11-23T10:00:00Z", "fieldsType": "FieldsV1", "fieldsV1": client_side_fields()})];
+        let objs = Arc::new(Mutex::new(Objects { conflicts: 9, ..Default::default() }));
+        objs.lock().unwrap().live.insert(DEPLOYMENT.into(), live_magi(entries));
+        let c = serve_objects(objs.clone()).await;
+
+        let e = format!("{:#}", c.apply_object(&rendered_magi()).await.unwrap_err());
+        assert_eq!(e, "take over the fields of kubectl client-side apply of Deployment/magi: an other client changed the object during each of 5 tries");
+        let s = objs.lock().unwrap();
+        assert_eq!((s.merges.len(), s.applies), (5, 0));
     }
 
     /// An API server that does not answer delays the start by 5 seconds
