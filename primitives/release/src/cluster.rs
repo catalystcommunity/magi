@@ -29,6 +29,14 @@ const POLL: Duration = Duration::from_secs(2);
 const FATAL: &[&str] = &["ImagePullBackOff", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "ErrImageNeverPull"];
 /// The start waits this long for the image of this process.
 const START_IMAGE: Duration = Duration::from_secs(5);
+/// The default time limit of one health probe. It must be longer than the
+/// longest health answer of a target: `/healthz/deps` of magi-server gives
+/// each dependency check up to 5 s.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The stabilization window fails when the probes of a pod fail in this
+/// many polls in a row. One slow moment of a dependency must not roll a
+/// release back.
+const FAILED_POLLS: u32 = 3;
 
 #[derive(Clone)]
 pub struct KubeCluster {
@@ -42,7 +50,9 @@ pub struct KubeCluster {
 
 impl KubeCluster {
     pub fn new(client: kube::Client, via_proxy: bool) -> Self {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().expect("http client");
+        // The health probe is the only call of this client. It sets the
+        // time limit of the target on each request.
+        let http = reqwest::Client::builder().build().expect("http client");
         KubeCluster { client, via_proxy, pod_name: None, http }
     }
 
@@ -102,19 +112,25 @@ impl KubeCluster {
         Ok((d, pods))
     }
 
+    /// The errors keep their source chain: the top message of reqwest
+    /// ("error sending request") does not tell of a timeout.
     async fn probe(&self, t: &TargetConfig, pod: &Pod, path: &str, port: u64) -> anyhow::Result<()> {
         let name = pod.metadata.name.clone().unwrap_or_default();
+        let limit = t.health_timeout_seconds.map_or(HEALTH_TIMEOUT, Duration::from_secs);
         if self.via_proxy {
             let req = http::Request::get(format!("/api/v1/namespaces/{}/pods/{name}:{port}/proxy{path}", t.namespace)).body(vec![])?;
-            self.client.request_text(req).await.map_err(|e| match e {
-                kube::Error::Api(s) => anyhow!("pod {name}: GET {path}: status {}", s.code),
-                e => anyhow!("pod {name}: GET {path}: {e}"),
-            })?;
+            tokio::time::timeout(limit, self.client.request_text(req)).await
+                .map_err(|_| anyhow!("pod {name}: GET {path}: no answer in {}s", limit.as_secs()))?
+                .map_err(|e| match e {
+                    kube::Error::Api(s) => anyhow!("pod {name}: GET {path}: status {}", s.code),
+                    e => anyhow::Error::new(e).context(format!("pod {name}: GET {path}")),
+                })?;
             return Ok(());
         }
         let ip = pod.status.as_ref().and_then(|s| s.pod_ip.clone()).ok_or_else(|| anyhow!("pod {name} has no IP"))?;
         let host = if ip.contains(':') { format!("[{ip}]") } else { ip };
-        let resp = self.http.get(format!("http://{host}:{port}{path}")).send().await.map_err(|e| anyhow!("pod {name}: GET {path}: {e}"))?;
+        let resp = self.http.get(format!("http://{host}:{port}{path}")).timeout(limit).send().await
+            .with_context(|| format!("pod {name}: GET {path}"))?;
         if !resp.status().is_success() {
             bail!("pod {name}: GET {path}: status {}", resp.status().as_u16());
         }
@@ -397,6 +413,8 @@ impl Cluster for KubeCluster {
     async fn verify(&self, t: &TargetConfig, window: Duration) -> anyhow::Result<()> {
         let deadline = Instant::now() + window;
         let mut first: HashMap<String, i32> = HashMap::new();
+        // The failed probes in a row of each pod.
+        let mut failed: HashMap<String, u32> = HashMap::new();
         loop {
             let (d, pods) = self.current_pods(t).await?;
             let want = d.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1) as usize;
@@ -404,6 +422,7 @@ impl Cluster for KubeCluster {
             if ready_pods.len() < want {
                 bail!("{} of {want} new pods are ready", ready_pods.len());
             }
+            let mut last_failure: Option<anyhow::Error> = None;
             for p in &ready_pods {
                 let name = p.metadata.name.clone().unwrap_or_default();
                 let n = restarts(p);
@@ -412,11 +431,29 @@ impl Cluster for KubeCluster {
                 }
                 if let Some(path) = &t.health_path {
                     let port = t.health_port.or_else(|| container_port(&d, &t.container)).unwrap_or(8080);
-                    self.probe(t, p, path, port).await?;
+                    match self.probe(t, p, path, port).await {
+                        Ok(()) => {
+                            failed.remove(&name);
+                        }
+                        Err(e) => {
+                            let n = failed.entry(name.clone()).or_insert(0);
+                            *n += 1;
+                            tracing::warn!(pod = %name, failed_polls = *n, error = %format!("{e:#}"), "health probe failed");
+                            if *n >= FAILED_POLLS {
+                                return Err(e.context(format!("the health probe failed in {n} polls in a row")));
+                            }
+                            if last_failure.is_none() {
+                                last_failure = Some(e);
+                            }
+                        }
+                    }
                 }
             }
             if Instant::now() >= deadline {
-                return Ok(());
+                return match last_failure {
+                    Some(e) => Err(e.context("the last health probe of the stabilization window failed")),
+                    None => Ok(()),
+                };
             }
             sleep(POLL).await;
         }
@@ -454,6 +491,8 @@ mod tests {
         patches: Vec<String>,
         guards: Vec<String>,
         deleted: Vec<String>,
+        /// The IP of the pod, for a direct health probe.
+        pod_ip: Option<String>,
     }
 
     type S = State<Arc<Mutex<Dep>>>;
@@ -478,12 +517,16 @@ mod tests {
     fn pod(d: &Dep) -> Value {
         let ok = d.good.contains(&d.image);
         let state = if ok { json!({"running": {}}) } else { json!({"waiting": {"reason": "CrashLoopBackOff", "message": "back-off 40s"}}) };
-        json!({"apiVersion": "v1", "kind": "Pod",
+        let mut p = json!({"apiVersion": "v1", "kind": "Pod",
             "metadata": {"name": format!("release-{}", d.generation), "namespace": "magi", "labels": {"app": "release"},
                 "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": format!("release-{}", d.generation), "uid": format!("uid-rs-{}", d.generation)}]},
             "spec": {"containers": [{"name": "release", "image": d.image}]},
             "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": if ok { "True" } else { "False" }}],
-                "containerStatuses": [{"name": "release", "ready": ok, "restartCount": if ok { 0 } else { 4 }, "image": d.image, "imageID": "", "state": state}]}})
+                "containerStatuses": [{"name": "release", "ready": ok, "restartCount": if ok { 0 } else { 4 }, "image": d.image, "imageID": "", "state": state}]}});
+        if let Some(ip) = &d.pod_ip {
+            p["status"]["podIP"] = json!(ip);
+        }
+        p
     }
 
     fn list(api_version: &str, kind: &str, items: Vec<Value>) -> axum::Json<Value> {
@@ -548,7 +591,7 @@ mod tests {
         TargetConfig {
             name: "release".into(), namespace: "magi".into(), deployment: "release".into(), container: "release".into(),
             health_path: None, health_port: None, timeout_seconds: None, stabilize_seconds: None,
-            preflight_args: None, preflight_timeout_seconds: None, controller: true,
+            health_timeout_seconds: None, preflight_args: None, preflight_timeout_seconds: None, controller: true,
         }
     }
 
@@ -677,6 +720,120 @@ mod tests {
         assert_eq!(c.running_image(None).await, "unknown");
         c.pod_name = Some("release-9".into());
         assert_eq!(c.running_image(Some(&me())).await, "unknown");
+    }
+
+    /// A health endpoint of the pod. Call n gets answer n (a delay and a
+    /// status); the calls after the last answer get the last answer. It
+    /// returns the port and the count of calls.
+    async fn health(answers: Vec<(Duration, u16)>) -> (u64, Arc<Mutex<usize>>) {
+        let calls = Arc::new(Mutex::new(0usize));
+        let state = (Arc::new(answers), calls.clone());
+        let h = |State((answers, calls)): State<(Arc<Vec<(Duration, u16)>>, Arc<Mutex<usize>>)>| async move {
+            let n = {
+                let mut c = calls.lock().unwrap();
+                *c += 1;
+                *c - 1
+            };
+            let (delay, status) = answers[n.min(answers.len() - 1)];
+            sleep(delay).await;
+            axum::http::StatusCode::from_u16(status).unwrap()
+        };
+        let app = axum::Router::new().route("/healthz/deps", get(h)).with_state(state);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port() as u64;
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (port, calls)
+    }
+
+    /// A ready new pod of release:2 at 127.0.0.1 and a target that probes
+    /// the health endpoint with these answers.
+    async fn probed(answers: Vec<(Duration, u16)>) -> (KubeCluster, TargetConfig, Arc<Mutex<usize>>) {
+        let dep = Arc::new(Mutex::new(Dep {
+            image: "release:2".into(), generation: 2, observed: 2, good: vec!["release:2".into()],
+            pod_ip: Some("127.0.0.1".into()), ..Default::default()
+        }));
+        let c = serve(dep).await;
+        let (port, calls) = health(answers).await;
+        let t = TargetConfig { health_path: Some("/healthz/deps".into()), health_port: Some(port), ..me() };
+        (c, t, calls)
+    }
+
+    const OK: (Duration, u16) = (Duration::ZERO, 200);
+    const FAIL: (Duration, u16) = (Duration::ZERO, 503);
+
+    /// The dependency checks of magi-server take up to 5 s. An answer in
+    /// 4 s passes with the default time limit.
+    #[tokio::test]
+    async fn a_slow_health_answer_passes() {
+        let (c, t, calls) = probed(vec![(Duration::from_secs(4), 200)]).await;
+        c.verify(&t, Duration::ZERO).await.unwrap();
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    /// A probe longer than the time limit of the target fails. The error
+    /// tells the cause from the source chain of reqwest, not only "error
+    /// sending request".
+    #[tokio::test]
+    async fn a_probe_over_the_time_limit_of_the_target_fails_with_its_cause() {
+        let (c, mut t, _) = probed(vec![(Duration::from_secs(3), 200)]).await;
+        t.health_timeout_seconds = Some(1);
+        let e = format!("{:#}", c.verify(&t, Duration::ZERO).await.unwrap_err());
+        assert!(e.starts_with("the last health probe of the stabilization window failed: pod release-2: GET /healthz/deps: "), "{e}");
+        assert!(e.contains("timed out"), "{e}");
+    }
+
+    /// One failed probe in the window does not end the release.
+    #[tokio::test]
+    async fn one_failed_probe_then_passed_probes_pass() {
+        let (c, t, calls) = probed(vec![FAIL, OK]).await;
+        c.verify(&t, Duration::from_secs(3)).await.unwrap();
+        assert!(*calls.lock().unwrap() >= 2);
+    }
+
+    /// Three failed polls in a row fail the release before the end of the
+    /// window.
+    #[tokio::test]
+    async fn three_failed_probes_in_a_row_fail() {
+        let (c, t, calls) = probed(vec![FAIL]).await;
+        let start = Instant::now();
+        let e = format!("{:#}", c.verify(&t, Duration::from_secs(60)).await.unwrap_err());
+        assert_eq!(e, "the health probe failed in 3 polls in a row: pod release-2: GET /healthz/deps: status 503");
+        assert_eq!(*calls.lock().unwrap(), 3);
+        assert!(start.elapsed() < Duration::from_secs(30), "took {:?}", start.elapsed());
+    }
+
+    /// A passed probe resets the count: fail, fail, pass, fail, fail
+    /// passes a window that ends with passed probes.
+    #[tokio::test]
+    async fn a_passed_probe_resets_the_failed_polls() {
+        let (c, t, calls) = probed(vec![FAIL, FAIL, OK, FAIL, FAIL, OK]).await;
+        c.verify(&t, Duration::from_secs(11)).await.unwrap();
+        assert!(*calls.lock().unwrap() >= 6);
+    }
+
+    /// The last probe of the window must pass.
+    #[tokio::test]
+    async fn a_failed_last_probe_fails() {
+        let (c, t, calls) = probed(vec![OK, OK, FAIL]).await;
+        let e = format!("{:#}", c.verify(&t, Duration::from_secs(3)).await.unwrap_err());
+        assert_eq!(e, "the last health probe of the stabilization window failed: pod release-2: GET /healthz/deps: status 503");
+        assert_eq!(*calls.lock().unwrap(), 3);
+    }
+
+    /// A pod that is not ready still fails at once.
+    #[tokio::test]
+    async fn a_pod_that_is_not_ready_fails_at_once() {
+        let dep = Arc::new(Mutex::new(Dep {
+            image: "release:2".into(), generation: 2, observed: 2, pod_ip: Some("127.0.0.1".into()), ..Default::default()
+        }));
+        let c = serve(dep).await;
+        let (port, calls) = health(vec![OK]).await;
+        let t = TargetConfig { health_path: Some("/healthz/deps".into()), health_port: Some(port), ..me() };
+        let start = Instant::now();
+        let e = c.verify(&t, Duration::from_secs(60)).await.unwrap_err();
+        assert_eq!(e.to_string(), "0 of 1 new pods are ready");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(*calls.lock().unwrap(), 0);
     }
 
     /// An API server that does not answer delays the start by 5 seconds
