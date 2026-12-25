@@ -28,6 +28,15 @@ use crate::controller::Cluster;
 
 /// The field manager of the release controller.
 pub const FIELD_MANAGER: &str = "magi-release";
+/// The field managers of `kubectl apply` without `--server-side`; `kubectl`
+/// is the name of older versions. Server-side apply removes only the fields
+/// of its own manager, so the release takes their fields over
+/// (`cluster::take_over`), and the plan applies each object that has them.
+pub const CLIENT_SIDE_APPLY: &[&str] = &["kubectl-client-side-apply", "kubectl"];
+/// The defaults of the API server for a field of a list key: the key of a
+/// port is `{"containerPort":8080,"protocol":"TCP"}` also when the render
+/// has no protocol (render.py sets none).
+const KEY_DEFAULTS: &[(&str, &str)] = &[("protocol", "TCP")];
 /// The ConfigMap of the targets (deploy/render.py); its key is
 /// `targets.json` or `targets.yaml`.
 pub const TARGETS_CONFIGMAP: &str = "release-targets";
@@ -432,6 +441,91 @@ fn comparable(kind: &str, o: &Value) -> Value {
     o
 }
 
+/// Whether the list item `item` is the item of the key `k:{json}` of a
+/// fieldsV1 set: each field of the key has the same value in the item, or
+/// the item has no such field and the value is the default (`KEY_DEFAULTS`).
+fn has_key(item: &Value, key: &serde_json::Map<String, Value>) -> bool {
+    key.iter().all(|(f, want)| match item.get(f) {
+        Some(Value::Number(n)) => want.as_f64().is_some_and(|w| n.as_f64() == Some(w)),
+        Some(v) if !v.is_null() => v == want,
+        _ => KEY_DEFAULTS.iter().any(|(k, d)| *k == f.as_str() && want.as_str() == Some(*d)),
+    })
+}
+
+/// The first field of the fieldsV1 set `set` that the object `obj` does not
+/// have, as a path such as `spec.template.spec.containers[name=magi].env[name=A]`.
+/// `f:name` is a field of a map; `k:{json}` is the list item with that key
+/// (`has_key`); `v:json` is the item of a set with that value; `.` is the
+/// node itself, which the parent found. A null field is not there: an
+/// apply with null removes the field.
+fn dropped_field(set: &Value, obj: &Value, path: &str) -> Option<String> {
+    let Value::Object(set) = set else { return None };
+    for (k, sub) in set {
+        if let Some(name) = k.strip_prefix("f:") {
+            let p = if path.is_empty() { name.to_string() } else { format!("{path}.{name}") };
+            match obj.get(name).filter(|v| !v.is_null()) {
+                Some(v) => {
+                    if let Some(d) = dropped_field(sub, v, &p) {
+                        return Some(d);
+                    }
+                }
+                None => return Some(p),
+            }
+        } else if let Some(key) = k.strip_prefix("k:") {
+            let Ok(Value::Object(key)) = serde_json::from_str::<Value>(key) else { continue };
+            let fields: Vec<String> = key.iter().map(|(f, v)| format!("{f}={}", v.as_str().map_or_else(|| v.to_string(), String::from))).collect();
+            let p = format!("{path}[{}]", fields.join(","));
+            match obj.as_array().into_iter().flatten().find(|i| has_key(i, &key)) {
+                Some(i) => {
+                    if let Some(d) = dropped_field(sub, i, &p) {
+                        return Some(d);
+                    }
+                }
+                None => return Some(p),
+            }
+        } else if let Some(v) = k.strip_prefix("v:") {
+            let Ok(v) = serde_json::from_str::<Value>(v) else { continue };
+            if !obj.as_array().is_some_and(|a| a.contains(&v)) {
+                return Some(format!("{path}[{v}]"));
+            }
+        }
+    }
+    None
+}
+
+/// Why the release applies a live object whose rendered fields are all in
+/// it, or `None`. A field that the render dropped stays on the live object
+/// until an apply of magi-release removes it, and server-side apply
+/// removes only the fields of the Apply entry of magi-release:
+/// 1. The live object has an Update entry of a client-side apply
+///    (`CLIENT_SIDE_APPLY`) on the main resource. The apply takes these
+///    fields over first (`cluster::take_over`). The first release after a
+///    client-side apply thus cleans the object once.
+/// 2. The Apply entry of magi-release has a field that `body` does not
+///    have (`dropped_field`).
+///
+/// The walk reads only the Apply entry. The release sets no field there
+/// that the render does not have: `body` has the images (`with_images`),
+/// and the image patch of the rollout and its annotations (`magi.release/*`)
+/// are in the Update entry of magi-release. Thus no field is ignored.
+fn managed_change(body: &Value, live: &Value) -> Option<String> {
+    let entries: Vec<&Value> = live.get("metadata").map(|m| list(m, "managedFields").collect()).unwrap_or_default();
+    let main = |e: &Value| text(e, &["subresource"]).unwrap_or_default().is_empty();
+    let mut managers: Vec<&str> = vec![];
+    for &e in &entries {
+        let m = text(e, &["manager"]).unwrap_or_default();
+        if main(e) && text(e, &["operation"]) == Some("Update") && CLIENT_SIDE_APPLY.contains(&m) && !managers.contains(&m) {
+            managers.push(m);
+        }
+    }
+    if !managers.is_empty() {
+        return Some(format!("it has the fields of a client-side kubectl apply ({})", managers.join(", ")));
+    }
+    let ours = entries.iter().copied().find(|&e| main(e) && text(e, &["operation"]) == Some("Apply") && text(e, &["manager"]) == Some(FIELD_MANAGER))?;
+    let p = dropped_field(ours.get("fieldsV1")?, body, "")?;
+    Some(format!("{p} is a field of {FIELD_MANAGER}, and the render no longer has it"))
+}
+
 fn parent_ref(p: &Value) -> Value {
     let mut p = prune(p);
     default(&mut p, "group", json!("gateway.networking.k8s.io"));
@@ -729,14 +823,30 @@ pub async fn plan<C: Cluster>(c: &C, objs: &[Value], release: &HashMap<(String, 
             Some(l) if subset(&comparable(&r.kind, &body), &comparable(&r.kind, l)) => Action::Same,
             Some(_) => Action::Change,
         };
+        // A render that only drops fields is a subset of the live object.
+        // The managed fields show the dropped fields (`managed_change`):
+        // the object counts as changed, and the apply removes them.
+        let why = match (&live, action) {
+            (Some(l), Action::Same) => managed_change(&body, l),
+            _ => None,
+        };
+        if let Some(why) = &why {
+            tracing::info!(object = %r, namespace = %r.namespace, why = %why, "the object counts as changed");
+        }
+        let applied = if why.is_some() { Action::Change } else { action };
         // An object that stays the same gets nothing new from the apply.
         // A NetworkPolicy or an HTTPRoute that drops a field is the
         // exception: the rendered fields are a subset of the live object,
         // but a forced apply removes the dropped field (an atomic list such
         // as `ports` or `from`, or the hostnames). The guards thus compare
-        // the live spec with the rendered spec.
+        // the live spec with the rendered spec. The guard of a NetworkPolicy
+        // uses the comparison of the rendered fields (`action`): when they
+        // are all live and the spec is the live spec, the apply of its
+        // managed fields does not change the network isolation. The guard
+        // of a Deployment checks each Deployment that the release applies
+        // (`applied`): a dropped field can be a field of a guard.
         let mut added_rules = vec![];
-        match (r.kind.as_str(), action, &live) {
+        match (r.kind.as_str(), applied, &live) {
             ("NetworkPolicy", _, Some(l)) => {
                 let (want, have) = (policy_spec(&body), policy_spec(l));
                 let dropped = (action == Action::Change || want != have).then(|| dropped_policy_field(&body, l)).flatten();
@@ -757,7 +867,7 @@ pub async fn plan<C: Cluster>(c: &C, objs: &[Value], release: &HashMap<(String, 
             ("Deployment", _, _) => check_pod(&r, &body, live.as_ref(), &mut refused),
             _ => {}
         }
-        steps.push(Step { obj: r, body, action, added_rules });
+        steps.push(Step { obj: r, body, action: applied, added_rules });
     }
     refused.extend(dropped_policies(c, objs).await?);
     if !refused.is_empty() {
@@ -1029,6 +1139,71 @@ mod tests {
             "Deployment/magi container magi: volumeMount /etc/magi/k comes twice",
             "Deployment/magi container magi: port http comes 3 times",
         ]);
+    }
+
+    /// The walk of a fieldsV1 set finds the first field that the render
+    /// dropped: a map field, a list item by its key (env by name,
+    /// volumeMounts by mountPath, ports by containerPort and the default
+    /// protocol), a field of a list item, and a set item by value.
+    #[test]
+    fn the_dropped_field_of_the_release_is_named() {
+        let body = json!({"metadata": {"labels": {"app": "magi"}}, "spec": {"template": {"spec": {
+            "containers": [{"name": "magi", "env": [{"name": "MAGI_LISTEN"}],
+                "volumeMounts": [{"name": "k", "mountPath": "/etc/magi/k"}], "ports": [{"name": "http", "containerPort": 8080}]}],
+            "finalizers": ["a"]}}}});
+        let c = |fields: Value| json!({"f:spec": {"f:template": {"f:spec": {"f:containers": {"k:{\"name\":\"magi\"}": fields}}}}});
+        let same = c(json!({".": {}, "f:name": {},
+            "f:env": {".": {}, "k:{\"name\":\"MAGI_LISTEN\"}": {".": {}, "f:name": {}}},
+            "f:volumeMounts": {"k:{\"mountPath\":\"/etc/magi/k\"}": {"f:name": {}, "f:mountPath": {}}},
+            "f:ports": {"k:{\"containerPort\":8080,\"protocol\":\"TCP\"}": {"f:containerPort": {}}}}));
+        assert_eq!(dropped_field(&same, &body, ""), None);
+        assert_eq!(dropped_field(&json!({"f:metadata": {"f:labels": {".": {}, "f:app": {}}}, "f:spec": {"f:template": {"f:spec": {"f:finalizers": {"v:\"a\"": {}}}}}}), &body, ""), None);
+        let env = c(json!({"f:env": {"k:{\"name\":\"MAGI_AUTH_KEYS\"}": {".": {}, "f:name": {}, "f:value": {}}}}));
+        assert_eq!(dropped_field(&env, &body, "").as_deref(), Some("spec.template.spec.containers[name=magi].env[name=MAGI_AUTH_KEYS]"));
+        let mount = c(json!({"f:volumeMounts": {"k:{\"mountPath\":\"/etc/magi/auth\"}": {".": {}}}}));
+        assert_eq!(dropped_field(&mount, &body, "").as_deref(), Some("spec.template.spec.containers[name=magi].volumeMounts[mountPath=/etc/magi/auth]"));
+        let udp = c(json!({"f:ports": {"k:{\"containerPort\":8080,\"protocol\":\"UDP\"}": {".": {}}}}));
+        assert_eq!(dropped_field(&udp, &body, "").as_deref(), Some("spec.template.spec.containers[name=magi].ports[containerPort=8080,protocol=UDP]"));
+        let value = c(json!({"f:env": {"k:{\"name\":\"MAGI_LISTEN\"}": {"f:value": {}}}}));
+        assert_eq!(dropped_field(&value, &body, "").as_deref(), Some("spec.template.spec.containers[name=magi].env[name=MAGI_LISTEN].value"));
+        let set = json!({"f:spec": {"f:template": {"f:spec": {"f:finalizers": {"v:\"b\"": {}}}}}});
+        assert_eq!(dropped_field(&set, &body, "").as_deref(), Some("spec.template.spec.finalizers[\"b\"]"));
+        let annotations = json!({"f:metadata": {"f:annotations": {"f:x": {}}}});
+        assert_eq!(dropped_field(&annotations, &body, "").as_deref(), Some("metadata.annotations"));
+        let mut null = body.clone();
+        null["metadata"]["labels"]["app"] = Value::Null;
+        assert_eq!(dropped_field(&json!({"f:metadata": {"f:labels": {"f:app": {}}}}), &null, "").as_deref(), Some("metadata.labels.app"));
+    }
+
+    /// An Update entry of a client-side apply on the main resource is a
+    /// reason to apply. The Apply entry of magi-release is a reason when it
+    /// has a dropped field. The entries of other managers, a client-side
+    /// entry of a subresource, and the Update entry of magi-release are not.
+    #[test]
+    fn the_managed_fields_tell_why_an_object_is_applied() {
+        let body = json!({"metadata": {"name": "magi"}, "spec": {"replicas": 1}});
+        let live = |entries: Value| json!({"metadata": {"name": "magi", "managedFields": entries}, "spec": {"replicas": 1, "paused": true}});
+        let ours = json!({"manager": FIELD_MANAGER, "operation": "Apply", "fieldsV1": {"f:spec": {"f:replicas": {}}}});
+        let others = json!([
+            {"manager": "k3s", "operation": "Update", "fieldsV1": {"f:spec": {"f:paused": {}}}},
+            {"manager": FIELD_MANAGER, "operation": "Update", "fieldsV1": {"f:metadata": {"f:annotations": {"f:magi.release/id": {}}}}},
+            {"manager": "kubectl-client-side-apply", "operation": "Update", "subresource": "status", "fieldsV1": {"f:status": {}}},
+            {"manager": "kubectl-client-side-apply", "operation": "Apply", "fieldsV1": {"f:spec": {}}},
+        ]);
+        let mut entries = others.as_array().unwrap().clone();
+        entries.push(ours.clone());
+        assert_eq!(managed_change(&body, &live(json!(entries))), None);
+        assert_eq!(managed_change(&body, &live(json!([]))), None);
+        assert_eq!(managed_change(&body, &json!({"metadata": {}})), None);
+        let mut dropped = entries.clone();
+        dropped.push(json!({"manager": FIELD_MANAGER, "operation": "Apply", "fieldsV1": {"f:spec": {"f:paused": {}}}}));
+        dropped.retain(|e| *e != ours);
+        assert_eq!(managed_change(&body, &live(json!(dropped))).as_deref(), Some("spec.paused is a field of magi-release, and the render no longer has it"));
+        for m in CLIENT_SIDE_APPLY {
+            let mut cs = entries.clone();
+            cs.push(json!({"manager": m, "operation": "Update", "fieldsV1": {"f:spec": {"f:replicas": {}}}}));
+            assert_eq!(managed_change(&body, &live(json!(cs))), Some(format!("it has the fields of a client-side kubectl apply ({m})")));
+        }
     }
 
     #[test]
