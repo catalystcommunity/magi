@@ -11,6 +11,7 @@ import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.net.UnknownHostException
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -137,6 +138,34 @@ class LinkchainTest {
         assertEquals(null, Linkchain.parseSignIn(page("""{}""")))
         assertEquals(null, Linkchain.parseSignIn(page("""{"linkchain_url":""}""")))
         assertEquals(null, Linkchain.parseSignIn(page("not json")))
+    }
+
+    /** A credential in the form of linkchain (a JWS) with the claims json. */
+    private fun jws(json: String): String {
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        return enc.encodeToString("""{"alg":"ML-DSA-44","typ":"at+jwt"}""".toByteArray()) + "." + enc.encodeToString(json.toByteArray()) + ".c2ln"
+    }
+
+    @Test
+    fun theShortSessionIsSesAndTheEightCharactersAfterIt() {
+        val claims = """{"iss":"https://linkchain.example.local","sub":"user:ada@example.local","aud":"linkchain","name":"Ådå","sid":"SID"}"""
+        assertEquals("ses_MiTIExm9", Linkchain.shortSession(jws(claims.replace("SID", "ses_MiTIExm9zQ4fVb"))))
+        // At the length of the short form, and one character past it.
+        assertEquals("ses_MiTIExm9", Linkchain.shortSession(jws(claims.replace("SID", "ses_MiTIExm9"))))
+        assertEquals("ses_MiTIExm9", Linkchain.shortSession(jws(claims.replace("SID", "ses_MiTIExm9z"))))
+        // A space after the colon is also JSON.
+        assertEquals("ses_MiTIExm9", Linkchain.shortSession(jws("""{"sub":"user:ada@example.local", "sid" : "ses_MiTIExm9zQ4fVb"}""")))
+    }
+
+    @Test
+    fun noCredentialOrNoSidIsNoSession() {
+        assertEquals(null, Linkchain.shortSession(null))
+        assertEquals(null, Linkchain.shortSession(""))
+        // The credentials of the other tests are not a JWS.
+        assertEquals(null, Linkchain.shortSession("cred-0"))
+        assertEquals(null, Linkchain.shortSession(jws("""{"sub":"service:coding-eval","aud":"linkchain"}""")))
+        assertEquals(null, Linkchain.shortSession(jws("""{"sub":"user:ada@example.local","sid":""}""")))
+        assertEquals(null, Linkchain.shortSession("a.!!!.b"))
     }
 
     @Test

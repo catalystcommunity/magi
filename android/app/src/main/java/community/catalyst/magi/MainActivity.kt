@@ -587,14 +587,18 @@ class MainActivity : Activity() {
         bar.addView(box, 0)
     }
 
-    /** The version of the app, the time of its build, and the server. */
+    /**
+     * The version of the app, the time of its build, the linkchain session
+     * (to find this phone in the logs of linkchain), and the server.
+     */
     private fun about() {
         val info = packageManager.getPackageInfo(packageName, 0)
         val built = ChatTime.built(info.longVersionCode)
         val col = ui.column(20)
-        for ((name, value) in listOf(
+        for ((name, value) in listOfNotNull(
             "Version" to "${info.versionName} (${info.longVersionCode})",
             "Built" to built,
+            Linkchain.shortSession(settings.credential)?.let { "Session" to it },
             "Server" to settings.server.ifEmpty { "not set" },
             "Signed in as" to settings.identity.ifEmpty { "not signed in" },
         )) {

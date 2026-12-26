@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { For, Show, Switch, Match, aria } from "./flow.ts";
 import { render } from "solid-js/web";
 import { magi, me, setMe, hasToken, signOut, route, go, notice, updated, questionCount, networkCount, refreshCounts, errText, operator, setOperator, type View,
-  linkchain, hasCredential, setCredential, exchangeToken } from "./api.ts";
+  linkchain, hasCredential, setCredential, exchangeToken, session } from "./api.ts";
 import { Conversation, PersonaList, PersonaOrb, SystemFeed, startConversation } from "./conversation.tsx";
 import { Questions, Network, Injections } from "./review.tsx";
 import { Tasks, TaskView } from "./tasks.tsx";
@@ -166,6 +166,10 @@ function Shell() {
         <div class="talk-wrap" hidden={() => route().view !== "talk"}><Conversation /></div>
       </main>
     </div>
+    {/* The linkchain session of this tab, to compare with the sid in the logs of linkchain. */}
+    <Show when={session}>
+      <footer class="foot"><span class="foot-session" title={() => session()?.id ?? ""}>{() => "Session " + session()?.short}</span></footer>
+    </Show>
     <Show when={updated}>
       <div class="update-bar" role="status">Magi was updated. Reload the page to use the new version. <button onClick={() => location.reload()}>Reload</button></div>
     </Show>

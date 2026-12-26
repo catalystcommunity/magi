@@ -7,6 +7,7 @@ import community.catalyst.magi.client.linkchain.ExchangeRequest
 import community.catalyst.magi.client.linkchain.PollLoginRequest
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Base64
 
 /**
  * Sign in through linkchain (magi/README.md, "Sign-in"). The app keeps a
@@ -50,6 +51,24 @@ object Linkchain {
         } finally {
             c.disconnect()
         }
+    }
+
+    private val sidRE = Regex(""""sid"\s*:\s*"([^"\\]+)"""")
+
+    /**
+     * The short form of the linkchain session of the credential (its claim
+     * sid): "ses_" and the 8 characters after it, as the footer of the web
+     * client shows it. It is the start of the sid in the logs of linkchain
+     * ("credential renewed", sid=ses_...), so a person can find this phone
+     * there. The credential is a JWS; the app reads its claims and does not
+     * check the signature, because linkchain checks it at each exchange.
+     * null: no credential, or no sid in it.
+     */
+    fun shortSession(credential: String?): String? {
+        val claims = credential?.split('.')?.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return null
+        val json = try { String(Base64.getUrlDecoder().decode(claims), Charsets.UTF_8) } catch (e: IllegalArgumentException) { return null }
+        // The app has no JSON library; a sid has no escapes.
+        return sidRE.find(json)?.groupValues?.get(1)?.take("ses_".length + 8)
     }
 
     /** The time to get a new token: at 2/3 of its life, as the web client and the CLI do. */

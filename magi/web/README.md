@@ -100,3 +100,9 @@ are no font files: headings use the rounded system face where there is one.
 | `#/admin` | Admin overview: runners (operators only) | `src/admin.tsx` |
 | `#/admin-runs` | The runs of all people, with filters on kind and state (operators only) | `src/admin.tsx` |
 | `#/admin-run/<id>` | One run: steps, run data, check output, transcript, change (operators only) | `src/admin.tsx` |
+
+The signed-in pages have a small footer with the linkchain session of the
+tab: "Session ses_" and the first 8 characters after it. This is the start
+of the sid in the logs of linkchain ("credential renewed"). The title of the
+footer has the full sid. The page reads the sid from the claims of the
+credential. It does not show the credential or a token.

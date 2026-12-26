@@ -114,6 +114,8 @@ details summary { cursor: pointer; color: var(--slate); font-size: 0.9rem; }
 .me-name { color: var(--slate); font-size: 0.9rem; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
 
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 15rem 1fr; }
+.foot { padding: 0.15rem 1.25rem calc(0.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); color: var(--slate); font-size: 0.72rem; text-align: right; }
+.foot-session { font-family: var(--mono); }
 .rail { border-right: 1px solid var(--line); padding: 1rem 0.75rem; overflow-y: auto; }
 .rail-inner { display: flex; flex-direction: column; gap: 1.25rem; }
 .personas { display: flex; flex-direction: column; gap: 0.2rem; }
@@ -426,5 +428,6 @@ button.about:hover { color: var(--harbor); }
 @media (max-width: 760px) {
   .terminal-mode .rail { display: none; }
   .terminal-mode .body { grid-template-rows: 1fr; }
+  .terminal-mode .foot { display: none; }
   .term-page { padding: 0.5rem 0.5rem calc(0.4rem + env(safe-area-inset-bottom)); }
 }
