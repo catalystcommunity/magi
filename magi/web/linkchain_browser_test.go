@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -420,6 +421,86 @@ api.linkchain.exchange = exchange;
 Date.now = realNow;
 done();
 `
+
+// sessionCredential is a credential in the form of linkchain (a JWS) of
+// the session sid. The fake does not check the signature.
+func sessionCredential(sid string) string {
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	claims := map[string]any{"iss": "https://linkchain.example.local", "sub": "user:ada@example.local", "aud": "linkchain", "name": "Ådå"}
+	if sid != "" {
+		claims["sid"] = sid
+	}
+	return enc(map[string]string{"alg": "ML-DSA-44", "typ": "at+jwt"}) + "." + enc(claims) + ".c2ln"
+}
+
+// linkchainSessionHelperCase: credentialSession gives the sid of the
+// credential and its short form, "ses_" and 8 characters.
+const linkchainSessionHelperCase = linkchainPage + `
+const api = await import("/s/@/js/magi/web/src/api.js");
+const got = (c) => JSON.stringify(api.credentialSession(c));
+check(got("LONG") === JSON.stringify({ id: "ses_MiTIExm9zQ4fVb", short: "ses_MiTIExm9" }), "a long sid: " + got("LONG"));
+check(got("AT") === JSON.stringify({ id: "ses_MiTIExm9", short: "ses_MiTIExm9" }), "a sid of 12 characters: " + got("AT"));
+check(got("PAST") === JSON.stringify({ id: "ses_MiTIExm9z", short: "ses_MiTIExm9" }), "a sid of 13 characters: " + got("PAST"));
+check(got("NOSID") === "null", "a credential with no sid: " + got("NOSID"));
+check(got("cred-1") === "null", "a credential that is not a JWS: " + got("cred-1"));
+check(got("a.!!!.b") === "null", "claims that are not base64: " + got("a.!!!.b"));
+check(got(null) === "null", "no credential: " + got(null));
+check(api.session() === null, "a session with no credential: " + JSON.stringify(api.session()));
+api.setCredential("LONG");
+check(api.session()?.short === "ses_MiTIExm9", "the session after setCredential: " + JSON.stringify(api.session()));
+api.setCredential(null);
+check(api.session() === null, "the session after the credential is gone: " + JSON.stringify(api.session()));
+done();
+`
+
+// linkchainSessionFooterCase: the signed-in page shows the short session
+// in its footer, with the full sid in the title and no credential or
+// token. After sign out, the page shows no session.
+const linkchainSessionFooterCase = linkchainPage + `
+localStorage.setItem("magi.credential", "CRED");
+// A renewal of the fake gives a credential with no sid: this case makes no renewal.
+localStorage.setItem("magi.credential.renewed", String(Date.now()));
+const root = document.createElement("div");
+root.id = "root";
+document.documentElement.append(root);
+await import("/s/@/js/magi/web/src/app.js");
+const foot = () => root.querySelector("footer.foot");
+await until(() => foot());
+check(foot()?.textContent === "Session ses_MiTIExm9", "footer: " + foot()?.textContent + " in " + root.textContent);
+check(foot()?.querySelector("[title]")?.getAttribute("title") === "ses_MiTIExm9zQ4fVb", "title: " + foot()?.innerHTML);
+const token = localStorage.getItem("magi.token") ?? "";
+check(token !== "" && !foot()?.outerHTML.includes(token) && !foot()?.outerHTML.includes("CRED"), "the footer shows a token or the credential: " + foot()?.outerHTML);
+const s = await state();
+check(s.audiences.every((a) => a === "magi"), "exchanges: " + s.audiences.join(","));
+[...root.querySelectorAll("button")].find((b) => b.textContent === "Sign out")?.click();
+await until(() => [...root.querySelectorAll("button")].some((b) => b.textContent === "Sign in with LinkKeys"));
+check([...root.querySelectorAll("button")].some((b) => b.textContent === "Sign in with LinkKeys"), "no sign-in after sign out: " + root.textContent);
+check(foot() === null && !root.textContent.includes("Session"), "session text after sign out: " + root.textContent);
+done();
+`
+
+func TestLinkchainSessionHelperInBrowser(t *testing.T) {
+	r := strings.NewReplacer(`"LONG"`, strconv.Quote(sessionCredential("ses_MiTIExm9zQ4fVb")), `"AT"`, strconv.Quote(sessionCredential("ses_MiTIExm9")),
+		`"PAST"`, strconv.Quote(sessionCredential("ses_MiTIExm9z")), `"NOSID"`, strconv.Quote(sessionCredential("")))
+	if got := runInBrowserWith(t, r.Replace(linkchainSessionHelperCase), newFakeLinkchain().handlers(t)); !strings.HasPrefix(got, "PASS 10") {
+		t.Fatalf("linkchain session helper: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestLinkchainSessionFooterInBrowser(t *testing.T) {
+	cred := sessionCredential("ses_MiTIExm9zQ4fVb")
+	f := newFakeLinkchain(cred)
+	if got := runInBrowserWith(t, strings.ReplaceAll(linkchainSessionFooterCase, `"CRED"`, strconv.Quote(cred)), f.handlers(t)); !strings.HasPrefix(got, "PASS 6") {
+		t.Fatalf("linkchain session footer: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
 
 func TestLinkchainSignInInBrowser(t *testing.T) {
 	f := newFakeLinkchain()

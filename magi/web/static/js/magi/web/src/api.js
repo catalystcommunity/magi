@@ -54,9 +54,33 @@ let credential = store.get(CREDENTIAL_KEY);
 // value counts.
 let tokenDueMs = 0;
 let renewedMs = 0;
+// The linkchain session of the credential (its claim sid), so that a person
+// can find this tab in the logs of linkchain ("credential renewed",
+// sid=ses_...). short is "ses_" and the 8 characters after it: the start of
+// the sid in those logs. The credential is a JWS; the page reads its claims
+// and does not check the signature, because linkchain checks it at each
+// exchange. null: no credential, or no sid in it.
+const SHORT_SESSION = "ses_".length + 8;
+export function credentialSession(c) {
+    const claims = c?.split(".")[1];
+    if (!claims)
+        return null;
+    try {
+        const bytes = Uint8Array.from(atob(claims.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
+        const sid = JSON.parse(new TextDecoder().decode(bytes)).sid;
+        return typeof sid === "string" && sid ? { id: sid, short: sid.slice(0, SHORT_SESSION) } : null;
+    }
+    catch {
+        return null;
+    }
+}
+// A renewal gives a new credential of the same session; a sign-out gives none.
+const [session, setSession] = createSignal(credentialSession(credential));
+export { session };
 export const hasCredential = () => credential !== null;
 export function setCredential(c) {
     credential = c;
+    setSession(credentialSession(c));
     renewedMs = c === null ? 0 : Date.now();
     store.set(CREDENTIAL_KEY, c);
     store.set(RENEWED_KEY, c === null ? null : String(renewedMs));
