@@ -23,6 +23,7 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/compose"
 	executionapi "github.com/catalystcommunity/magi/primitives/execution/api"
+	"github.com/catalystcommunity/magi/primitives/execution/envd"
 	"github.com/catalystcommunity/magi/primitives/execution/sandbox"
 	sourceapi "github.com/catalystcommunity/magi/primitives/source/api"
 )
@@ -42,13 +43,44 @@ func (r *Runner) exec(ctx context.Context, env, cwd, script string, timeoutMs ui
 		TimeoutMs: ptr(timeoutMs), MaxOutputBytes: ptr(uint64(256 << 10))})
 }
 
+// writeFile writes body to path in the environment. envd refuses a write
+// over envd.MaxWriteBytes, and the bundle of a repository can be larger: a
+// body over envd.WritePartBytes goes in parts, and the size and the sha256
+// of the file in the environment must then agree with the body.
 func (r *Runner) writeFile(ctx context.Context, env, path string, body []byte) error {
 	c, err := r.envd(env)
 	if err != nil {
 		return err
 	}
-	_, err = c.WriteFile(ctx, executionapi.WriteFileRequest{Environment: env, Path: path, Body: body})
-	return err
+	if len(body) <= envd.WritePartBytes {
+		_, err = c.WriteFile(ctx, executionapi.WriteFileRequest{Environment: env, Path: path, Body: body})
+		return err
+	}
+	var res executionapi.WriteFileResponse
+	for off := 0; off < len(body); off += envd.WritePartBytes {
+		// The first part replaces the file, and the next parts append.
+		part := body[off:min(off+envd.WritePartBytes, len(body))]
+		res, err = c.WriteFile(ctx, executionapi.WriteFileRequest{Environment: env, Path: path, Body: part, Append: ptr(off > 0)})
+		if err != nil {
+			return fmt.Errorf("write part %d of %s: %w", off/envd.WritePartBytes+1, path, err)
+		}
+	}
+	// An envd with no append mode replaces the file with each part.
+	if res.Size != uint64(len(body)) {
+		return fmt.Errorf("%s has %d bytes in the environment after the write in parts, want %d", path, res.Size, len(body))
+	}
+	sum := sha256.Sum256(body)
+	want := hex.EncodeToString(sum[:])
+	// macOS has shasum, and not always sha256sum.
+	q := shellQuote(path)
+	out, err := r.exec(ctx, env, "", "sha256sum "+q+" 2>/dev/null || shasum -a 256 "+q, 120000)
+	if err != nil {
+		return err
+	}
+	if got, _, _ := strings.Cut(string(out.Stdout), " "); out.ExitCode != 0 || got != want {
+		return fmt.Errorf("the sha256 of %s in the environment is %q, want %s: %s", path, got, want, tail(string(out.Stderr), 500))
+	}
+	return nil
 }
 
 func (r *Runner) readFile(ctx context.Context, env, path string, max uint64) ([]byte, error) {

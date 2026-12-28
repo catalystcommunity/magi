@@ -113,6 +113,7 @@ type WriteFileRequest struct {
 	Path        string  `json:"path" yaml:"path"`
 	Body        []byte  `json:"body" yaml:"body"`
 	Mode        *uint64 `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Append      *bool   `json:"append,omitempty" yaml:"append,omitempty"`
 }
 
 // WriteFileResponse represents a structured data type

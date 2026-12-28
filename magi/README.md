@@ -105,7 +105,10 @@ magi retry-release RUN -> retry-turn -> retry --fast-forward--> release
 ```
 
 - `prepare` creates an environment, moves the repository in as a Git bundle,
-  and makes branch `task/<run>`.
+  and makes branch `task/<run>`. One envd write takes at most 48 MiB. The
+  runner writes a bundle larger than 16 MiB in parts. Before the clone, it
+  compares the size and the sha256 of the file in the environment with the
+  bundle.
 - `work` is done by the apprentice (queue `apprentice`).
 - Each work round after the first (a revise, a round after failed checks,
   a rebase after a merge conflict) starts on the newest default branch.

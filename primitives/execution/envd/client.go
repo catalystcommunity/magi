@@ -40,9 +40,12 @@ func (c *Client) call(ctx context.Context, path string, req, resp any) error {
 		return err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxRequest+1))
 	if err != nil {
 		return err
+	}
+	if len(b) > maxRequest {
+		return fmt.Errorf("envd response is larger than the limit of %d bytes", maxRequest)
 	}
 	if res.StatusCode != http.StatusOK {
 		e := &Error{}
@@ -74,6 +77,11 @@ func (c *Client) ReadFile(ctx context.Context, req api.ReadFileRequest) (out api
 }
 
 func (c *Client) WriteFile(ctx context.Context, req api.WriteFileRequest) (out api.WriteFileResponse, err error) {
+	// envd stops reading a request at its limit and closes the connection,
+	// so the client can see a broken connection in place of the refusal.
+	if len(req.Body) > MaxWriteBytes {
+		return out, tooLarge(len(req.Body))
+	}
 	err = c.call(ctx, PathWrite, req, &out)
 	return
 }

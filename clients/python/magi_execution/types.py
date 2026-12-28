@@ -468,6 +468,7 @@ class WriteFileRequest:
     path: str
     body: bytes
     mode: Optional[int] = None
+    append: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -479,12 +480,14 @@ class WriteFileRequest:
             result['body'] = _csil_json_bytes_out(self.body)
         if hasattr(self, 'mode') and self.mode is not None:
             result['mode'] = self.mode
+        if hasattr(self, 'append') and self.append is not None:
+            result['append'] = self.append
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'WriteFileRequest':
         """Create instance from dictionary."""
-        return cls(environment=data.get('environment'), path=data.get('path'), body=(None if data.get('body') is None else _csil_json_bytes_in(data['body'])), mode=data.get('mode'))
+        return cls(environment=data.get('environment'), path=data.get('path'), body=(None if data.get('body') is None else _csil_json_bytes_in(data['body'])), mode=data.get('mode'), append=data.get('append'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
