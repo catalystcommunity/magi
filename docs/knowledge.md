@@ -320,12 +320,22 @@ These rules change the parts (2026-12-28):
   its summary, and its facts. A fact of a document is a claim whose
   evidence points to an import episode that names the document (see
   "Documents"). k is the count of the words of the question in this text,
-  and s the sum of their weights. The part is 1.5 s. With 2 or more words,
-  it also adds (3 + 1.5 n) min(1, s / 2), with n the count of the words of
-  the question. That is the name part times min(1, s / 2). Thus a document
-  with several words of the question is before a thing whose label is one
-  common word of it. A procedure gets the same part for its name, goal,
-  and steps.
+  and s the sum of their weights, each times its length part g. The part
+  is 1.5 s. With 2 or more words, it also adds (3 + 1.5 n) min(1, s / 2),
+  with n the count of the words of the question. That is the name part
+  times min(1, s / 2). Thus a document with several words of the question
+  is before a thing whose label is one common word of it. A procedure gets
+  the same part for its name, goal, and steps. Its name and goal have the
+  place of the label and the summary.
+- The length part g of a word (BM25, with k1 = 1.2 and b = 0.75):
+  g = f (k1 + 1) / (f + k1 (1 - b + b L / M)). L is the length of the
+  text of the document: the lexemes of its label and summary, and of each
+  fact. M is the mean length of the current documents that the caller can
+  read. f is 3 when the label or the summary has the word, and 1 when only
+  the facts have it. A word counts one time in each document, also when
+  many facts have it. A document of the mean length gets g = 1 for a word
+  of a fact, and g = 1.57 for a word of its label or summary. A document of
+  5 times the mean length gets g = 0.38 for a word of a fact.
 
 A retrieval eval on a seeded graph (2026-12-28: 18 repository studies,
 108 imported notes, 4451 entities) found the reason. For three of 12
@@ -333,6 +343,16 @@ sparse questions, the context had only things that matched one common
 word ("solid()", "list", and "Solid" for "solid input loses focus each
 keystroke in a list"). The document that answered each question was not
 in the context, because its words were only in its facts.
+
+A second eval on the seeded graph (2026-12-28, 4806 entities) found the
+reason for the length part. A long document has most common words of any
+question (go, fails, pod, after, list). Without the length part, long
+documents got the full document part for many questions. For "go get
+fails unknown revision lib/authn v0.0.0", four long documents were first.
+The short document that answered the question was not in the context.
+With the length part, a rare word in the label or the summary of a short
+document (Contour, Helm, lib/authn) is more than many common words in the
+facts of a long document.
 Search also finds an entity when only its `is-a` claims match. It uses
 only the claims that the caller can read.
 

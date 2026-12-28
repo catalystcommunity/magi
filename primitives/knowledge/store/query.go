@@ -115,7 +115,8 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // of more words ("Dr. Chen", "tools.sh") keeps the whole part: the words
 // together are rare.
 //
-// A document gets documentPart for its label, summary, and facts.
+// A document gets documentPart for its label, summary, and facts. The
+// label and the summary are its search text (e.search).
 //
 // p is one row with the query (q), the text in lower case (t), the text as
 // words with a space before and after each word (n), and the distinct
@@ -132,8 +133,19 @@ var entityScore = `ts_rank(e.search, p.q)
 			WHERE p.ws[k] = to_tsquery('english', l0.n || CASE WHEN length(l0.n) >= 3 THEN ':*' ELSE '' END) LIMIT 1) END, 1) w
 			FROM (SELECT ` + nameLabel + ` n) l0) l)
 	+ 1.5 * (SELECT $DESCCOUNT FROM (SELECT $DESCRIBE v) d)
-	+ CASE WHEN e.kind = 'document' THEN (SELECT ` + strings.ReplaceAll(documentPart, "$DOCTEXT", "d.v") + ` FROM (SELECT e.search || coalesce((SELECT to_tsvector('english', string_agg(c.search_text, ' '))
-		FROM claims c WHERE ` + strings.ReplaceAll(documentFact, "$DOC", "e.id") + ` AND $LINKTIME AND $ISAVIS), ''::tsvector) v) d) ELSE 0 END`
+	+ CASE WHEN e.kind = 'document' THEN (SELECT ` + strings.NewReplacer("$DOCTEXT", "d.v", "$FIELDTEXT", "e.search", "$DOCLEN", "d.n").Replace(documentPart) + `
+		FROM (SELECT e.search || coalesce(to_tsvector('english', string_agg(c.search_text, ' ')), ''::tsvector) v, ` + documentLength + ` n ` + visibleFacts + `) d) ELSE 0 END`
+
+// visibleFacts selects the facts of document e that are current and that
+// the caller can read (claims c).
+var visibleFacts = `FROM claims c WHERE ` + strings.ReplaceAll(documentFact, "$DOC", "e.id") + ` AND $LINKTIME AND $ISAVIS`
+
+// documentLength is the length of document e for the length norm of
+// documentPart: the lexemes of its search text and of each fact
+// (visibleFacts). The score of a document and the mean length (dl in
+// entityQuery) must use the same measure. It adds the stored lengths and
+// does not make a tsvector of all facts of each document for the mean.
+const documentLength = `length(e.search) + coalesce(sum(length(c.search)), 0)`
 
 // documentFact is the SQL condition that claim c is a fact of the document
 // $DOC: evidence of c points to a current import episode that names the
@@ -147,18 +159,35 @@ const documentFact = `c.id IN (SELECT v.subject FROM evidence v JOIN episodes ep
 // question against its text ($DOCTEXT): for a document its label, summary,
 // and facts; for a procedure its name, goal, and steps. k is the count of
 // the words of the question (p.ws) in the text, and s the sum of their
-// weights (iw). The part is 1.5 s, and with 2 or more words also
-// (3 + 1.5 n) min(1, s / 2), with n the count of the words of the question.
-// That is the name part of entityScore times min(1, s / 2): two rare words
-// of the question name the document as a whole label names a thing. A thing
-// whose label is one common word gets its name part times the weight of
-// the word, so a document with several words of the question is before it.
-// Before this part, a document ranked only by its label and summary, and
-// the document that answered "503 from envoy after a rollout but the pod
-// is ready" (its facts: 503 from Envoy, pod Ready, Contour OOMKilled) was
-// not in the items.
+// weights (iw), each times its BM25 part g. The part is 1.5 s, and with 2
+// or more words also (3 + 1.5 n) min(1, s / 2), with n the count of the
+// words of the question. That is the name part of entityScore times
+// min(1, s / 2): two rare words of the question name the document as a
+// whole label names a thing. A thing whose label is one common word gets
+// its name part times the weight of the word, so a document with several
+// words of the question is before it. Before this part, a document ranked
+// only by its label and summary, and the document that answered "503 from
+// envoy after a rollout but the pod is ready" (its facts: 503 from Envoy,
+// pod Ready, Contour OOMKilled) was not in the items.
+//
+// g is the BM25 term part with k1 = 1.2 and b = 0.75:
+// g = f (k1 + 1) / (f + k1 (1 - b + b L / M)). L is the length of the text
+// ($DOCLEN) and M the mean length of the documents of this kind that the
+// caller can read (the CTE dl). f is 3 for a word of the label or the
+// summary ($FIELDTEXT) and 1 for a word that is only in the steps or the
+// facts. A word counts one time in each document: f is not the count of
+// the facts that have the word. Thus a document of mean length gets g = 1
+// for a word of a fact, as before the norm, and g = 1.57 for a word of its
+// label or summary. A document of 5 times the mean length gets g = 0.38 for
+// a word of a fact. A long document has most common words of any question
+// (go, fails, pod, after, list), and without the norm it got the full part
+// for many questions (2026-12-28: "go get fails unknown revision lib/authn
+// v0.0.0" gave four long documents, and the short document that answered
+// it was not in the items). The weights (iw) and M count only the records
+// that the caller can read.
 const documentPart = `(SELECT CASE WHEN m.k >= 2 THEN (3 + 1.5 * cardinality($WORDS::text[])) * least(1, m.s / 2) ELSE 0 END + 1.5 * m.s
-	FROM (SELECT count(*) k, coalesce(sum(iw.w[i]), 0) s FROM generate_subscripts(p.ws, 1) i WHERE $DOCTEXT @@ p.ws[i]) m)`
+	FROM (SELECT count(*) k, coalesce(sum(iw.w[i] * f.f * 2.2 / (f.f + 1.2 * (0.25 + 0.75 * ($DOCLEN) / (SELECT dl.n FROM dl)))), 0) s
+		FROM generate_subscripts(p.ws, 1) i, LATERAL (SELECT CASE WHEN $FIELDTEXT @@ p.ws[i] THEN 3 ELSE 1 END f) f WHERE $DOCTEXT @@ p.ws[i]) m)`
 
 // questionWords are the CTEs of the words of a question. p is one row with
 // the query (q), the text in lower case (t), the text as words with a space
@@ -239,7 +268,13 @@ func entityCandidates(limit int) int { return max(300, 2*limit) }
 // matches as before: its search text, a visible is-a claim, a label
 // similar to a part of the text (word_similarity 0.6 or more), or a fact
 // of the document.
+//
+// dl is the mean documentLength of the current documents that the caller
+// can read, at least 1. PostgreSQL computes a CTE only when a query reads
+// it, so a search that ranks no document does not compute it.
 var entityQuery = `WITH ` + questionWords + `,
+	dl AS MATERIALIZED (SELECT greatest(1, coalesce(avg((SELECT ` + documentLength + ` ` + visibleFacts + `)), 1))::float8 n
+		FROM entities e WHERE e.kind = 'document' AND $COND),
 	found AS (
 		SELECT e.id, ` + entityPrerank + ` r FROM entities e, p WHERE e.search @@ to_tsquery('english', $Q) AND $COND
 		UNION ALL
@@ -261,9 +296,13 @@ var entityQuery = `WITH ` + questionWords + `,
 	ORDER BY score DESC LIMIT $LIMIT`
 
 // procedureQuery ranks the procedures that match a text: ts_rank and
-// documentPart of the name, the goal, and the steps.
-var procedureQuery = `WITH ` + questionWords + `
-	SELECT r.id, (ts_rank(r.search, p.q) + ` + strings.ReplaceAll(documentPart, "$DOCTEXT", "r.search") + `)::float8 AS score FROM procedures r, p, iw
+// documentPart of the name, the goal, and the steps. The name and the goal
+// have the place of the label and the summary of a document. dl is the
+// mean length of the procedures that the caller can read.
+var procedureQuery = `WITH ` + questionWords + `,
+	dl AS MATERIALIZED (SELECT greatest(1, coalesce(avg(length(r.search)), 1))::float8 n FROM procedures r WHERE $COND)
+	SELECT r.id, (ts_rank(r.search, p.q) + ` + strings.NewReplacer("$DOCTEXT", "r.search", "$DOCLEN", "length(r.search)",
+	"$FIELDTEXT", "to_tsvector('english', concat_ws(' ', replace(r.name, '-', ' '), r.goal))").Replace(documentPart) + `)::float8 AS score FROM procedures r, p, iw
 	WHERE r.search @@ p.q AND $COND ORDER BY score DESC LIMIT $LIMIT`
 
 // latestProcedure is the newest revision of each trust: an untrusted
