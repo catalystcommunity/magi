@@ -7,20 +7,51 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 )
 
 // LearnDocument refuses a text with "refuse" in it, as Magi refuses a bad
-// request.
-func (f *fakePages) LearnDocument(_ context.Context, r magiapi.LearnDocumentRequest) (magiapi.LearnDocumentResponse, error) {
+// request. It starts an import with the id "run_SOURCE"; a text with
+// "fail" in it gives an import that fails.
+func (f *fakePages) LearnDocument(_ context.Context, r magiapi.LearnDocumentRequest) (magiapi.DocumentImport, error) {
 	f.learned = append(f.learned, r)
 	if strings.Contains(r.Text, "refuse") {
-		return magiapi.LearnDocumentResponse{}, rpc.Invalid("the title has an IP address")
+		return magiapi.DocumentImport{}, rpc.Invalid("the title has an IP address")
 	}
-	return magiapi.LearnDocumentResponse{Document: "ent_" + r.Source, Episode: "epi_" + r.Source, Entities: 2, Facts: 3, Changed: 1, Ended: 1, Procedures: 1, Dropped: 1}, nil
+	id := "run_" + r.Source
+	if strings.Contains(r.Text, "fail") {
+		id = "run_fail_" + r.Source
+	}
+	return magiapi.DocumentImport{Id: id, Title: r.Title, Source: r.Source, Status: "running"}, nil
 }
+
+// GetDocumentImport tells "running" two times for each import, and then
+// its end.
+func (f *fakePages) GetDocumentImport(_ context.Context, r magiapi.GetDocumentImportRequest) (magiapi.DocumentImport, error) {
+	if f.looks == nil {
+		f.looks = map[string]int{}
+	}
+	f.looks[r.Id]++
+	source, ok := strings.CutPrefix(r.Id, "run_")
+	if !ok {
+		return magiapi.DocumentImport{}, rpc.NotFound("no import %s", r.Id)
+	}
+	out := magiapi.DocumentImport{Id: r.Id, Source: source, Status: "running"}
+	switch {
+	case f.looks[r.Id] < 3:
+	case strings.HasPrefix(source, "fail_"):
+		out.Status, out.Error = "failed", ptr(`step import failed: read the section "Parts": HTTP 503`)
+	default:
+		out.Status = "done"
+		out.Result = &magiapi.LearnDocumentResponse{Document: "ent_" + source, Episode: "epi_" + source, Entities: 2, Facts: 3, Changed: 1, Ended: 1, Procedures: 1, Dropped: 1}
+	}
+	return out, nil
+}
+
+func init() { learnPoll = time.Millisecond }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
@@ -116,5 +147,49 @@ func TestLearnFileCommand(t *testing.T) {
 	}
 	if len(f.learned) != 2 {
 		t.Fatalf("a bad command sent a document: %+v", f.learned)
+	}
+}
+
+// learn waits for the end of the import: it looks at the import until it
+// is done, and prints the counts. -no-wait prints the id only and does not
+// look. A failed import is an error with its id and its reason.
+func TestLearnWaitsForImport(t *testing.T) {
+	f := &fakePages{}
+	c := jsonCLI(t, f)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"hose.md": "# Hose notes\n\nThe hose is green.\n", "pump.md": "# Pump\n\nThe pump will fail.\n"})
+	out := capture(t, func() error { return c.run("learn", []string{"-file", filepath.Join(dir, "hose.md")}) })
+	if out != "hose.md: 8 records (2 entities, 3 new facts, 1 changed facts, 1 ended facts, 1 procedures), 1 statements dropped, episode epi_hose.md\n" {
+		t.Fatalf("output = %q", out)
+	}
+	if f.looks["run_hose.md"] != 3 {
+		t.Fatalf("looks = %v, want 3 for run_hose.md (running, running, done)", f.looks)
+	}
+
+	f.looks = nil
+	out = capture(t, func() error { return c.run("learn", []string{"-file", filepath.Join(dir, "hose.md"), "-no-wait"}) })
+	if out != "run_hose.md\n" || len(f.looks) != 0 {
+		t.Fatalf("-no-wait: output %q, looks %v", out, f.looks)
+	}
+	out = capture(t, func() error { return c.run("learn", []string{"-dir", dir, "-no-wait"}) })
+	if out != "hose.md: run_hose.md\npump.md: run_fail_pump.md\n" || len(f.looks) != 0 {
+		t.Fatalf("-dir -no-wait: output %q, looks %v", out, f.looks)
+	}
+
+	err := c.run("learn", []string{"-file", filepath.Join(dir, "pump.md")})
+	if err == nil || err.Error() != `the import run_fail_pump.md failed: step import failed: read the section "Parts": HTTP 503` {
+		t.Fatalf("a failed import: %v", err)
+	}
+	var derr error
+	out = capture(t, func() error {
+		derr = c.run("learn", []string{"-dir", dir})
+		return nil
+	})
+	if out != "hose.md: 8 records (2 entities, 3 new facts, 1 changed facts, 1 ended facts, 1 procedures), 1 statements dropped, episode epi_hose.md\n"+
+		`pump.md: error: the import run_fail_pump.md failed: step import failed: read the section "Parts": HTTP 503`+"\n" {
+		t.Fatalf("-dir with a failed import: %q", out)
+	}
+	if derr == nil || derr.Error() != "1 of 2 files failed" {
+		t.Fatalf("-dir error = %v", derr)
 	}
 }

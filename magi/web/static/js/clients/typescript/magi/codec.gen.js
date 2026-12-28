@@ -2574,6 +2574,54 @@ export function toLearnDocumentRequestCbor(v) {
 export function fromLearnDocumentRequestCbor(bytes) {
     return fromLearnDocumentRequestCborValue(decode(bytes));
 }
+export function toGetDocumentImportRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    return csilMap;
+}
+export function fromGetDocumentImportRequestCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+    };
+}
+export function toGetDocumentImportRequestCbor(v) {
+    return encodeValue(toGetDocumentImportRequestCborValue(v));
+}
+export function fromGetDocumentImportRequestCbor(bytes) {
+    return fromGetDocumentImportRequestCborValue(decode(bytes));
+}
+export function toDocumentImportCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("id", v.id);
+    if (v.error !== undefined)
+        csilMap.set("error", v.error);
+    csilMap.set("title", v.title);
+    if (v.result !== undefined)
+        csilMap.set("result", toLearnDocumentResponseCborValue(v.result));
+    csilMap.set("source", v.source);
+    csilMap.set("status", v.status);
+    csilMap.set("created_ms", v.createdMs);
+    csilMap.set("updated_ms", v.updatedMs);
+    return csilMap;
+}
+export function fromDocumentImportCborValue(value) {
+    return {
+        id: asString(requireKey(value, "id")),
+        title: asString(requireKey(value, "title")),
+        source: asString(requireKey(value, "source")),
+        status: asString(requireKey(value, "status")),
+        error: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "error")),
+        result: ((csilV) => csilV === undefined ? undefined : fromLearnDocumentResponseCborValue(csilV))(mapGet(value, "result")),
+        createdMs: asNumber(requireKey(value, "created_ms")),
+        updatedMs: asNumber(requireKey(value, "updated_ms")),
+    };
+}
+export function toDocumentImportCbor(v) {
+    return encodeValue(toDocumentImportCborValue(v));
+}
+export function fromDocumentImportCbor(bytes) {
+    return fromDocumentImportCborValue(decode(bytes));
+}
 export function toLearnDocumentResponseCborValue(v) {
     const csilMap = new Map();
     csilMap.set("ended", v.ended);

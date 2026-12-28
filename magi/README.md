@@ -465,9 +465,20 @@ stops it.
 
 Magi learns a document (for example a Markdown file of notes) into the
 knowledge graph with the operation `learn-document` (scope
-`magi:operate`, or a subject in `MAGI_ADMINS`). The step is in Magi
-(`compose/document.go`, `docs/knowledge.md`, "Documents"). It needs no
-runner.
+`magi:operate`, or a subject in `MAGI_ADMINS`). The import is a workflow
+run of Magi in the background (`document-import`, one step `import` on
+the queue `magi.document`; `compose/document.go`, `docs/knowledge.md`,
+"Documents"). It needs no runner. The call answers at once with the id
+of the import. The operation `get-document-import` tells its state and,
+at the end, the counts of the records.
+
+```text
+learn-document -> import (Magi: thing notes, at most 3 calls at one time)
+```
+
+An import has at most 30 minutes. An import that fails does not run
+again: its episode tells that it is incomplete and why. Send the
+document again to repair it.
 
 ```sh
 magi learn -file notes/hose.md                       # you are the reader
@@ -480,8 +491,13 @@ magi learn -dir notes                                # each .md file of notes
   has no heading, the title is the file name.
 - The source is the file name. Give the same source again to update the
   records of an earlier import of the document.
-- `-dir` sends each `.md` file of the directory, one call for each file,
-  in the order of the names. It prints one line for each file: the
+- The command waits for the end of each import, and then prints its
+  line. It looks at the import every 2 seconds.
+- `-no-wait` prints the id of the import and does not wait. With `-dir`,
+  the line of each file is `FILE: ID`. `magi task ID` shows the import
+  later.
+- `-dir` sends each `.md` file of the directory, one import for each
+  file, in the order of the names. It prints one line for each file: the
   records, or the error. When a file fails, the command continues with
   the next file and exits with an error at the end.
 
@@ -489,6 +505,12 @@ The line of a file is, for example:
 
 ```text
 hose.md: 13 records (7 entities, 5 new facts, 0 changed facts, 0 ended facts, 1 procedures), 1 statements dropped, episode epi_...
+```
+
+The line of a failed import is, for example:
+
+```text
+hose.md: error: the import run_... failed: step import failed: read the section "Parts": HTTP 503 ...
 ```
 
 ## Task queue

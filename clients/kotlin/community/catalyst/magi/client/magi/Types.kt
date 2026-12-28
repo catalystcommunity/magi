@@ -895,6 +895,25 @@ data class LearnDocumentRequest(
     val readers: List<String>? = null
 )
 
+/** GetDocumentImportRequest record. */
+data class GetDocumentImportRequest(
+    val id: String
+)
+
+/** DocumentImport record. */
+data class DocumentImport(
+    val id: String,
+    val title: String,
+    val source: String,
+    val status: String,
+    val error: String? = null,
+    val result: LearnDocumentResponse? = null,
+    // wire key: created_ms
+    val createdMs: ULong,
+    // wire key: updated_ms
+    val updatedMs: ULong
+)
+
 /** LearnDocumentResponse record. */
 data class LearnDocumentResponse(
     val document: String,

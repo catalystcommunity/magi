@@ -97,14 +97,16 @@ var usage = `usage: magi [--server URL] <command> [args]
                              and Magi keeps what it learned in the knowledge
                              graph; prints the task id. -readers: the subjects
                              and groups that can read the records (default: you)
-  learn -file F [-title T] [-readers a,b,...] [-source S]
+  learn -file F [-title T] [-readers a,b,...] [-source S] [-no-wait]
                              operator: Magi keeps what it learned from the
                              Markdown document F in the knowledge graph. The
                              title is the first heading or the file name; the
                              source (default: the file name) tells a later
-                             import of the same document
-  learn -dir D [-readers a,b,...]   operator: learn each .md file of D, one
-                             line for each file (the records or the error)
+                             import of the same document. The command waits
+                             for the end of the import; -no-wait prints its id
+  learn -dir D [-readers a,b,...] [-no-wait]   operator: learn each .md file
+                             of D, one line for each file (the records or the
+                             error)
   know [-past] [TEXT]        search your knowledge (-past: also facts that ended)
   remember SUBJECT RELATION [OBJECT] [-value V] [-subject-kind K] [-object-kind K] [-also]
                              record a fact; SUBJECT "me" is you, for example

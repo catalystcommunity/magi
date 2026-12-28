@@ -6,13 +6,17 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	"github.com/catalystcommunity/magi/magi/model"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	modelsapi "github.com/catalystcommunity/magi/primitives/models/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -522,6 +526,57 @@ func TestLearnDocumentManyThings(t *testing.T) {
 	}
 }
 
+// documentWorker installs the workflow of an import and runs its step, as
+// RunWorkers does.
+func documentWorker(t *testing.T, s *System) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	if _, err := s.Workflow.PutDefinition(s.AsService(ctx), documentImportDefinition()); err != nil {
+		t.Fatal(err)
+	}
+	go s.Work(ctx, "magi.document", s.importDocument)
+}
+
+// documentClient serves the magi service of s through the real HTTP
+// transport.
+func documentClient(t *testing.T, s *System) *magiapi.MagiClient {
+	t.Helper()
+	srv := &rpc.Server{Verifier: testVerifier, Log: s.Log}
+	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	return magiapi.NewMagiClient(rpc.NewClient(h.URL, nil))
+}
+
+// waitImport looks at an import with get-document-import until it ends.
+func waitImport(t *testing.T, mc *magiapi.MagiClient, ctx context.Context, id string) magiapi.DocumentImport {
+	t.Helper()
+	var imp magiapi.DocumentImport
+	waitFor(t, "the end of the import "+id, func() bool {
+		var err error
+		if imp, err = mc.GetDocumentImport(ctx, magiapi.GetDocumentImportRequest{Id: id}); err != nil {
+			t.Fatal(err)
+		}
+		return imp.Status != "running"
+	})
+	return imp
+}
+
+// learnThrough starts an import with learn-document and waits for its
+// counts.
+func learnThrough(t *testing.T, mc *magiapi.MagiClient, ctx context.Context, req magiapi.LearnDocumentRequest) (magiapi.LearnDocumentResponse, error) {
+	t.Helper()
+	imp, err := mc.LearnDocument(ctx, req)
+	if err != nil {
+		return magiapi.LearnDocumentResponse{}, err
+	}
+	if imp = waitImport(t, mc, ctx, imp.Id); imp.Status != "done" || imp.Result == nil {
+		return magiapi.LearnDocumentResponse{}, fmt.Errorf("the import %s: %+v", imp.Id, imp)
+	}
+	return *imp.Result, nil
+}
+
 // learn-document through the real HTTP transport with the generated
 // client: an operator or an administrator calls it, the caller is the
 // default reader, and the checks of the request.
@@ -530,11 +585,8 @@ func TestLearnDocumentOperation(t *testing.T) {
 	m := &sectionModel{answers: shedAnswers, sections: append([]string{"Long notes", "Hose notes"}, shedSections...)}
 	s.LibrarianModel = m
 	s.Cfg.Admins = []string{"user:admin@example.local"}
-	srv := &rpc.Server{Verifier: testVerifier, Log: s.Log}
-	srv.Register("MagiService", magiapi.MagiServiceOps(&Service{S: s}))
-	h := httptest.NewServer(rpc.Mux(srv, nil))
-	t.Cleanup(h.Close)
-	mc := magiapi.NewMagiClient(rpc.NewClient(h.URL, nil))
+	documentWorker(t, s)
+	mc := documentClient(t, s)
 	n := time.Now().UnixNano()
 	src := func(name string) string { return fmt.Sprintf("%s-%d.md", name, n) }
 
@@ -547,7 +599,7 @@ func TestLearnDocumentOperation(t *testing.T) {
 		t.Fatal("a refused call read the document")
 	}
 	op := startTaskCtx(t, testIssuer, "user:op@example.local", authn.KindUser, ScopeOperate)
-	res, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: src("shed"), Readers: []string{"user:kim@example.local"}})
+	res, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: src("shed"), Readers: []string{"user:kim@example.local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +619,7 @@ func TestLearnDocumentOperation(t *testing.T) {
 	}
 	// An administrator with no scope can call it; the caller is the reader.
 	admin := startTaskCtx(t, testIssuer, "user:admin@example.local", authn.KindUser)
-	res, err = mc.LearnDocument(admin, magiapi.LearnDocumentRequest{Title: "Hose notes", Text: "# Hose notes\n\nThe hose is green.\n", Source: src("hose")})
+	res, err = learnThrough(t, mc, admin, magiapi.LearnDocumentRequest{Title: "Hose notes", Text: "# Hose notes\n\nThe hose is green.\n", Source: src("hose")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +654,7 @@ func TestLearnDocumentOperation(t *testing.T) {
 	if len(text) != 200*1024 {
 		t.Fatalf("the text has %d bytes", len(text))
 	}
-	if res, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Long notes", Text: text, Source: src("long")}); err != nil || res.Entities != 1 {
+	if res, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Long notes", Text: text, Source: src("long")}); err != nil || res.Entities != 1 {
 		t.Fatalf("a text at the limit: %+v, %v", res, err)
 	}
 	if _, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Long notes", Text: text + "x", Source: src("long")}); rpc.CodeOf(err) != 400 ||
@@ -611,7 +663,7 @@ func TestLearnDocumentOperation(t *testing.T) {
 	}
 
 	// With no paragraph, the summary is the first three statements.
-	res, err = mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Hose notes", Text: "# Hose notes\n\n- The hose is green.\n- It is long.\n- It has a tap.\n- It is old.\n", Source: src("list")})
+	res, err = learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Hose notes", Text: "# Hose notes\n\n- The hose is green.\n- It is long.\n- It has a tap.\n- It is old.\n", Source: src("list")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,13 +681,326 @@ func TestLearnDocumentOperation(t *testing.T) {
 		if len([]rune(c.para)) > documentSummary+1 {
 			t.Fatalf("the paragraph has %d characters", len([]rune(c.para)))
 		}
-		res, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Long notes", Text: "# Long notes\n\n" + c.para + "\n", Source: src(fmt.Sprintf("moss%d", len(c.para)))})
+		res, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Long notes", Text: "# Long notes\n\n" + c.para + "\n", Source: src(fmt.Sprintf("moss%d", len(c.para)))})
 		if err != nil {
 			t.Fatal(err)
 		}
 		e, err := s.Knowledge.Get(s.AsService(context.Background()), knowledgeapi.GetRequest{Id: res.Document})
 		if err != nil || e.Entity == nil || e.Entity.Summary != c.want {
 			t.Fatalf("summary of %d characters: %+v, %v", len(c.para), e.Entity, err)
+		}
+	}
+}
+
+// gatedModel is a sectionModel whose calls wait: until gate is closed when
+// gate is set, else for wait. most is the most calls at one time.
+type gatedModel struct {
+	*sectionModel
+	wait      time.Duration
+	gate      chan struct{}
+	mu        sync.Mutex
+	now, most int
+}
+
+func (m *gatedModel) ChatSchema(ctx context.Context, msgs []model.Message, schema map[string]any, maxTokens int) (model.Message, error) {
+	m.mu.Lock()
+	m.now++
+	m.most = max(m.most, m.now)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.now--
+		m.mu.Unlock()
+	}()
+	var waited <-chan time.Time
+	if m.gate == nil {
+		waited = time.After(m.wait)
+	}
+	select {
+	case <-m.gate:
+	case <-waited:
+	case <-ctx.Done():
+		return model.Message{}, ctx.Err()
+	}
+	return m.sectionModel.ChatSchema(ctx, msgs, schema, maxTokens)
+}
+
+// learn-document answers before the model calls, and the import goes on
+// after the call of the caller ended. get-document-import tells "running",
+// and then "done" with the counts. Only the owner of the import reads
+// its state.
+func TestLearnDocumentInBackground(t *testing.T) {
+	s := turnSystem(t)
+	m := &gatedModel{sectionModel: &sectionModel{answers: shedAnswers, sections: shedSections}, gate: make(chan struct{})}
+	s.LibrarianModel = m
+	documentWorker(t, s)
+	mc := documentClient(t, s)
+	const owner = "user:op@example.local"
+	op := startTaskCtx(t, testIssuer, owner, authn.KindUser, ScopeOperate)
+	source := fmt.Sprintf("notes/shed-%d.md", time.Now().UnixNano())
+
+	call, cancel := context.WithCancel(op)
+	started, err := mc.LearnDocument(call, magiapi.LearnDocumentRequest{Title: " Shed notes ", Text: shedNotes, Source: source})
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(started.Id, "run_") || started.Status != "running" || started.Title != "Shed notes" || started.Source != source ||
+		started.Result != nil || started.Error != nil || started.CreatedMs == 0 {
+		t.Fatalf("started = %+v", started)
+	}
+	waitFor(t, "a model call of the import", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.now > 0
+	})
+	now, err := mc.GetDocumentImport(op, magiapi.GetDocumentImportRequest{Id: started.Id})
+	if err != nil || now.Status != "running" || now.Result != nil || now.Title != "Shed notes" || now.Source != source {
+		t.Fatalf("while the model works: %+v, %v", now, err)
+	}
+	close(m.gate)
+	done := waitImport(t, mc, op, started.Id)
+	if done.Status != "done" || done.Error != nil || done.Result == nil {
+		t.Fatalf("done = %+v", done)
+	}
+	res := *done.Result
+	if res.Entities != 7 || res.Facts != 5 || res.Changed != 0 || res.Ended != 0 || res.Procedures != 1 || res.Dropped != 1 || res.Document == "" || res.Episode == "" {
+		t.Fatalf("result = %+v", res)
+	}
+	about, err := s.Knowledge.About(s.AsService(context.Background()), knowledgeapi.AboutRequest{Id: res.Document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(about.Episodes) != 1 || about.Episodes[0].Id != res.Episode || deref(about.Episodes[0].Outcome) != "13 records" ||
+		!strings.HasPrefix(about.Episodes[0].Summary, `Magi learned the document "Shed notes" (`+source+") for "+owner+". 13 records:") ||
+		!slices.Equal(about.Episodes[0].Readers, []string{owner}) {
+		t.Fatalf("episodes = %+v", about.Episodes)
+	}
+
+	// A run of an other workflow is no import.
+	sctx := s.AsService(context.Background())
+	other := fmt.Sprintf("doc-other-%d", time.Now().UnixNano())
+	if _, err := s.Workflow.PutDefinition(sctx, workflowapi.Definition{Name: other, Start: "wait",
+		Steps: []workflowapi.Step{{Id: "wait", Kind: "human", Prompt: ptr("Wait."), Outcomes: []string{"ok"}, Next: map[string]string{}}}}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.Workflow.Start(sctx, workflowapi.StartRequest{Definition: other, Owner: ptr(owner)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lee := startTaskCtx(t, testIssuer, "user:lee@example.local", authn.KindUser, ScopeOperate)
+	user := startTaskCtx(t, testIssuer, owner, authn.KindUser)
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		id   string
+		code int
+		want string
+	}{
+		{"an other operator", lee, started.Id, 404, "no import " + started.Id},
+		{"an id that is not there", op, "run_none", 404, "no import run_none"},
+		{"a run of an other workflow", op, run.Id, 404, "no import " + run.Id},
+		{"no operator scope", user, started.Id, 403, "an operator call needs scope magi:operate"},
+	} {
+		if _, err := mc.GetDocumentImport(c.ctx, magiapi.GetDocumentImportRequest{Id: c.id}); rpc.CodeOf(err) != c.code || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %d %q", c.name, err, c.code, c.want)
+		}
+	}
+}
+
+// A model call that fails in the middle of an import: the import fails
+// with the reason, its episode tells that it is incomplete and names the
+// things until then, and no fact of the earlier import ends. The next
+// import of the source is the fix.
+func TestLearnDocumentIncomplete(t *testing.T) {
+	s := turnSystem(t)
+	answers := map[string]string{}
+	for k, v := range shedAnswers {
+		answers[k] = v
+	}
+	m := &sectionModel{answers: answers, sections: shedSections}
+	s.LibrarianModel = m
+	documentWorker(t, s)
+	mc := documentClient(t, s)
+	const owner = "user:op@example.local"
+	op := startTaskCtx(t, testIssuer, owner, authn.KindUser, ScopeOperate)
+	ctx := s.AsService(context.Background())
+	source := fmt.Sprintf("notes/shed-%d.md", time.Now().UnixNano())
+	first, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: first.Document})
+	if err != nil || len(about.Episodes) != 1 {
+		t.Fatalf("about = %+v, %v", about.Episodes, err)
+	}
+	potting := ""
+	for _, id := range about.Episodes[0].Entities {
+		if e, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id}); err == nil && e.Entity != nil && e.Entity.Label == "Potting" {
+			potting = id
+		}
+	}
+	if potting == "" {
+		t.Fatalf("no thing Potting in %q", about.Episodes[0].Entities)
+	}
+	before := []string{"Potting runs-in container", "Potting uses SQLite", "Potting uses Trowel", "Potting written-in Go", "Sprinkle reads-from Potting"}
+	if got := relations(t, s, potting); !slices.Equal(got, before) {
+		t.Fatalf("facts of the first import = %q", got)
+	}
+
+	// The new text has no Trowel: a complete import would end that fact.
+	// The call of the third section fails.
+	second := strings.Replace(shedNotes, "- Potting uses Trowel for its mail.\n", "", 1)
+	m.mu.Lock()
+	answers["Parts"] = thingItem("Potting", "uses", "SQLite", "")
+	m.fail = "Watering"
+	m.mu.Unlock()
+	imp, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: second, Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp = waitImport(t, mc, op, imp.Id)
+	const why = `read the section "Watering": HTTP 503: the model is not there`
+	if imp.Status != "failed" || deref(imp.Error) != "step import failed: "+why || imp.Result != nil {
+		t.Fatalf("failed import = %+v", imp)
+	}
+	about, err = s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: first.Document})
+	if err != nil || len(about.Episodes) != 2 {
+		t.Fatalf("episodes = %+v, %v", about.Episodes, err)
+	}
+	ep := about.Episodes[0]
+	if ep.Id == first.Episode {
+		ep = about.Episodes[1]
+	}
+	// The sections before the failed one gave two facts again.
+	summary := fmt.Sprintf("The import of the document %q (%s) for %s is incomplete: %s. 0 records until then: 0 entities, 0 new facts, 0 changed facts, 0 ended facts, 0 procedures; 2 facts stay as they were; 1 statements dropped. Import the document again: the new import replaces the facts of this source.",
+		"Shed notes", source, owner, why)
+	if ep.Summary != summary || deref(ep.Outcome) != "incomplete, 0 records" || ep.EndedMs == nil || ep.Title != "Import of "+source {
+		t.Fatalf("episode = %+v\nwant summary %q", ep, summary)
+	}
+	// The document, Potting, Go, and SQLite.
+	if len(ep.Entities) != 4 || !slices.Contains(ep.Entities, first.Document) || !slices.Contains(ep.Entities, potting) {
+		t.Fatalf("entities of the incomplete episode = %q", ep.Entities)
+	}
+	all, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: potting, IncludeEnded: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Claims) != len(before) {
+		t.Fatalf("claims = %+v", all.Claims)
+	}
+	for _, c := range all.Claims {
+		if c.Status != "current" || c.ValidToMs != nil {
+			t.Errorf("the failed import ended %s %s: %+v", c.Id, c.Relation, c)
+		}
+	}
+
+	m.mu.Lock()
+	m.fail = ""
+	m.mu.Unlock()
+	fixed, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: second, Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.Ended != 1 || fixed.Facts != 0 || fixed.Entities != 0 {
+		t.Fatalf("the import after the failure = %+v", fixed)
+	}
+	if got := relations(t, s, potting); !slices.Equal(got, []string{"Potting runs-in container", "Potting uses SQLite", "Potting written-in Go", "Sprinkle reads-from Potting"}) {
+		t.Fatalf("facts after the fix = %q", got)
+	}
+}
+
+// An import has 30 minutes. An import in its time is done; an import past
+// it fails with the limit as the reason, and its episode tells it.
+func TestLearnDocumentTimeLimit(t *testing.T) {
+	if documentImportFor != 30*time.Minute {
+		t.Fatalf("the limit is %s, want 30m", documentImportFor)
+	}
+	old := documentImportFor
+	documentImportFor = 3 * time.Second
+	t.Cleanup(func() { documentImportFor = old })
+	s := turnSystem(t)
+	m := &gatedModel{sectionModel: &sectionModel{answers: shedAnswers, sections: shedSections}}
+	s.LibrarianModel = m
+	documentWorker(t, s)
+	mc := documentClient(t, s)
+	op := startTaskCtx(t, testIssuer, "user:op@example.local", authn.KindUser, ScopeOperate)
+	n := time.Now().UnixNano()
+	if res, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: fmt.Sprintf("in-time-%d.md", n)}); err != nil || res.Facts != 5 {
+		t.Fatalf("an import in its time: %+v, %v", res, err)
+	}
+
+	m.gate = make(chan struct{}) // never open: each call waits for the end of the import
+	start := time.Now()
+	imp, err := mc.LearnDocument(op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: fmt.Sprintf("past-%d.md", n)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp = waitImport(t, mc, op, imp.Id)
+	const why = "the import took more than 3s, the limit of one import"
+	if imp.Status != "failed" || deref(imp.Error) != "step import failed: "+why || time.Since(start) < 3*time.Second {
+		t.Fatalf("an import past its time: %+v after %s", imp, time.Since(start))
+	}
+	found, err := s.Knowledge.Search(s.AsService(context.Background()), knowledgeapi.SearchRequest{Text: ptr(fmt.Sprintf("past-%d.md", n)), Types: []string{"episode"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Episodes) != 1 || !strings.Contains(found.Episodes[0].Summary, " is incomplete: "+why+". 1 records until then: 1 entities,") ||
+		deref(found.Episodes[0].Outcome) != "incomplete, 1 records" {
+		t.Fatalf("episodes = %+v", found.Episodes)
+	}
+}
+
+// The thing notes read at most 3 sections at one time, and fewer when the
+// attribute "parallel" of the thing-notes model says so.
+func TestLearnDocumentReadsAtOnce(t *testing.T) {
+	s := turnSystem(t)
+	ctx := s.AsService(context.Background())
+	tok, err := testIssuer.Issue(authn.Principal{Subject: "service:magi", Kind: authn.KindService}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		parts    int
+		parallel string // "-": no model catalog
+		want     int
+	}{
+		{3, "-", 3},
+		{5, "-", 3},
+		{5, "", 3},
+		{5, "5", 3},
+		{5, "x", 3},
+		{5, "2", 2},
+		{5, "1", 1},
+	} {
+		var cat *fakeCatalog
+		s.Router = nil
+		if c.parallel != "-" {
+			cat = &fakeCatalog{attrs: map[string]string{"parallel": c.parallel}, tasks: map[string]modelsapi.Selector{"thing-notes": {Any: []string{"schema"}}}}
+			srv := &rpc.Server{Verifier: testVerifier, Log: s.Log}
+			srv.Register("ModelService", modelsapi.ModelServiceOps(cat))
+			h := httptest.NewServer(rpc.Mux(srv, nil))
+			t.Cleanup(h.Close)
+			s.Router = &ModelRouter{Catalog: modelsapi.NewModelClient(rpc.NewClient(h.URL, nil)), Token: tokens.Static(tok), Log: s.Log}
+		}
+		var text strings.Builder
+		var names []string
+		text.WriteString("# Beds\n")
+		for p := range c.parts {
+			names = append(names, fmt.Sprintf("Part %d", p+1))
+			fmt.Fprintf(&text, "\n## Part %d\n- Potting keeps bed %d.\n", p+1, p+1)
+		}
+		m := &gatedModel{sectionModel: &sectionModel{answers: map[string]string{}, sections: names}, wait: 300 * time.Millisecond}
+		s.LibrarianModel = m
+		if _, err := s.learnDocument(ctx, "user:op@example.local", magiapi.LearnDocumentRequest{Title: "Beds", Text: text.String(),
+			Source: fmt.Sprintf("beds-%d-%d.md", time.Now().UnixNano(), i)}); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.inputs) != c.parts || m.most != c.want {
+			t.Errorf("%d parts, parallel %q: %d calls, %d at one time, want %d", c.parts, c.parallel, len(m.inputs), m.most, c.want)
+		}
+		if cat != nil && (len(cat.selects) == 0 || deref(cat.selects[0].Task) != "thing-notes") {
+			t.Errorf("parallel %q: selects %+v, want the task thing-notes", c.parallel, cat.selects)
 		}
 	}
 }

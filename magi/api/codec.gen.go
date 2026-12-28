@@ -7235,6 +7235,171 @@ func DecodeLearnDocumentRequest(csilData []byte) (LearnDocumentRequest, error) {
 	return csilDecLearnDocumentRequest(csilRoot)
 }
 
+// csilEncGetDocumentImportRequest builds the canonical CBOR value tree for a GetDocumentImportRequest.
+func csilEncGetDocumentImportRequest(csilV GetDocumentImportRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	return csilEntries, nil
+}
+
+// csilDecGetDocumentImportRequest reconstructs a GetDocumentImportRequest from a decoded CBOR value tree.
+func csilDecGetDocumentImportRequest(csilRoot cborValue) (GetDocumentImportRequest, error) {
+	var csilOut GetDocumentImportRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeGetDocumentImportRequest encodes a GetDocumentImportRequest to canonical CSIL CBOR bytes.
+func EncodeGetDocumentImportRequest(csilV GetDocumentImportRequest) ([]byte, error) {
+	return cborEncodeE(csilEncGetDocumentImportRequest(csilV, 0))
+}
+
+// DecodeGetDocumentImportRequest decodes canonical CSIL CBOR bytes into a GetDocumentImportRequest.
+func DecodeGetDocumentImportRequest(csilData []byte) (GetDocumentImportRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero GetDocumentImportRequest
+		return csilZero, csilErr
+	}
+	return csilDecGetDocumentImportRequest(csilRoot)
+}
+
+// csilEncDocumentImport builds the canonical CBOR value tree for a DocumentImport.
+func csilEncDocumentImport(csilV DocumentImport, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 8)
+	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
+	if csilV.Error != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("error"), cborText((*csilV.Error))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("title"), cborText(csilV.Title)})
+	if csilV.Result != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("result"), csilE.val(csilEncLearnDocumentResponse((*csilV.Result), csilDepth+1))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("source"), cborText(csilV.Source)})
+	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	csilEntries = append(csilEntries, cborEntry{cborText("created_ms"), cborUint(csilV.CreatedMs)})
+	csilEntries = append(csilEntries, cborEntry{cborText("updated_ms"), cborUint(csilV.UpdatedMs)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecDocumentImport reconstructs a DocumentImport from a decoded CBOR value tree.
+func csilDecDocumentImport(csilRoot cborValue) (DocumentImport, error) {
+	var csilOut DocumentImport
+	{
+		csilField, csilErr := cborRequire(csilRoot, "id")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Id = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "title")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Title = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "source")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Source = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "status")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Status = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "error"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Error = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "result"); csilOk {
+		csilVal, csilErr := (csilDecLearnDocumentResponse)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Result = &csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "created_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.CreatedMs = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "updated_ms")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.UpdatedMs = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeDocumentImport encodes a DocumentImport to canonical CSIL CBOR bytes.
+func EncodeDocumentImport(csilV DocumentImport) ([]byte, error) {
+	return cborEncodeE(csilEncDocumentImport(csilV, 0))
+}
+
+// DecodeDocumentImport decodes canonical CSIL CBOR bytes into a DocumentImport.
+func DecodeDocumentImport(csilData []byte) (DocumentImport, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero DocumentImport
+		return csilZero, csilErr
+	}
+	return csilDecDocumentImport(csilRoot)
+}
+
 // csilEncLearnDocumentResponse builds the canonical CBOR value tree for a LearnDocumentResponse.
 func csilEncLearnDocumentResponse(csilV LearnDocumentResponse, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

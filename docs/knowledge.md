@@ -819,9 +819,28 @@ step again.
 People also keep notes outside a repository: how-to notes, lessons
 learned, and setup notes of tools. The operation `learn-document` (scope
 `magi:operate`, or a subject in `MAGI_ADMINS`) prepares the graph from
-such a document, the same way as a study. The step is in Magi
-(`magi/compose/document.go`). It has no environment and no apprentice.
-The CLI command is `magi learn` (`magi/README.md`).
+such a document, the same way as a study. The import is a workflow run
+of Magi (`document-import`, `magi/compose/document.go`). Its one step
+`import` is in Magi, on the queue `magi.document`. It has no environment
+and no apprentice. The CLI command is `magi learn` (`magi/README.md`).
+
+Each section of a document is one model call. The gateway route of the
+API ends a request after 120 seconds. Thus the call does not wait for the
+import:
+
+1. `learn-document` checks the request and keeps the text as an artifact
+   of the caller. It starts the run and answers at once with the import:
+   its id and the status `running`.
+2. The step reads the document. It runs with the context of the worker,
+   not with the context of the call. The run survives a restart of the
+   magi pod: when Magi stops, it gives the step back, and the step runs
+   again when Magi starts.
+3. `get-document-import` (the same scope) tells the state of an import of
+   the caller: `running`, `done`, `failed`, or `cancelled`. A done import
+   has the counts of the records (see below). A failed import has the
+   reason. The import of an other subject is not found (code 404).
+
+`magi task ID` also shows the run, and `magi cancel ID` stops it.
 
 The request has the title, the text, the source, and the readers. The
 source is a short locator of the document, for example a file name. It
@@ -840,7 +859,11 @@ The step reads the document as follows:
    and the statements of its section stay. Magi refuses a title that the
    checks refuse. The result tells the count of the dropped statements.
 4. The thing notes read each section, as they read a section of a
-   brief. The text names the document and the section.
+   brief. The text names the document and the section. At most 3 model
+   calls run at one time. The attribute `parallel` of the first model of
+   the thing notes in the catalog can make this number smaller, for
+   example `"parallel": "1"` for an engine with one slot. The step writes
+   the facts of the sections in the order of the document.
 
 The step writes these records:
 
@@ -865,8 +888,8 @@ The step writes these records:
   entities are the document and the things of the facts of the import.
 - Evidence from each new record to the episode.
 
-The result has the id of the document entity and of the episode, and
-these counts: the new or changed entities, the new facts, the changed
+The result of a done import has the id of the document entity and of
+the episode, and these counts: the new or changed entities, the new facts, the changed
 facts, the ended facts, the new procedures and procedure revisions, and
 the dropped statements. A fact that an other import or a study made
 before counts as new when no import of the same source gave it.
@@ -894,8 +917,24 @@ import too, as for a study. The records are trusted (`own`): an operator
 sends the document, and the document is a note of the people of the
 installation, not text from a web page, from mail, or from other people.
 
-When a model call of the thing notes fails, the step fails before it
-ends a fact. Send the document again.
+An import that fails part way says so:
+
+- The import fails, and `get-document-import` tells the reason. A failed
+  import does not run again.
+- The episode of the import tells that it is incomplete. Its summary is
+  `The import of the document "TITLE" (SOURCE) for CALLER is incomplete:
+  REASON. ...`, with the counts of the records until then. Its outcome is
+  `incomplete, N records`. Its entities are the things of the facts until
+  then.
+- No fact of an earlier import ends. The step ends facts only after it
+  read all sections. When a model call of the thing notes fails, the
+  import fails before it ends a fact.
+- An import has at most 30 minutes. After that time it stops, and the
+  reason is `the import took more than 30m0s, the limit of one import`.
+
+To repair a failed import, send the document again with the same source.
+The new import finds the facts of the incomplete episode, as the facts
+of an earlier import, and replaces them.
 
 ## Read-only runners
 

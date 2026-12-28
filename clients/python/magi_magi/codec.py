@@ -3313,6 +3313,70 @@ def _learn_document_request_from_cbor(data: bytes) -> "LearnDocumentRequest":
 LearnDocumentRequest.to_cbor = _learn_document_request_to_cbor
 LearnDocumentRequest.from_cbor = staticmethod(_learn_document_request_from_cbor)
 
+def _encode_get_document_import_request_value(v: "GetDocumentImportRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    return csil_m
+
+def _decode_get_document_import_request_value(tree: Any) -> "GetDocumentImportRequest":
+    tree = _csil_expect_map(tree)
+    return GetDocumentImportRequest(
+        id=_csil_expect_text(tree["id"]),
+    )
+
+
+def _get_document_import_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_get_document_import_request_value(self))
+
+
+def _get_document_import_request_from_cbor(data: bytes) -> "GetDocumentImportRequest":
+    return _decode_get_document_import_request_value(cbor_decode(data))
+
+
+GetDocumentImportRequest.to_cbor = _get_document_import_request_to_cbor
+GetDocumentImportRequest.from_cbor = staticmethod(_get_document_import_request_from_cbor)
+
+def _encode_document_import_value(v: "DocumentImport") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_x = v.error
+    if csil_x is not None:
+        csil_m["error"] = csil_x
+    csil_m["title"] = v.title
+    csil_x = v.result
+    if csil_x is not None:
+        csil_m["result"] = _encode_learn_document_response_value(csil_x)
+    csil_m["source"] = v.source
+    csil_m["status"] = v.status
+    csil_m["created_ms"] = v.created_ms
+    csil_m["updated_ms"] = v.updated_ms
+    return csil_m
+
+def _decode_document_import_value(tree: Any) -> "DocumentImport":
+    tree = _csil_expect_map(tree)
+    return DocumentImport(
+        id=_csil_expect_text(tree["id"]),
+        title=_csil_expect_text(tree["title"]),
+        source=_csil_expect_text(tree["source"]),
+        status=_csil_expect_text(tree["status"]),
+        error=(None if tree.get("error") is None else _csil_expect_text(tree["error"])),
+        result=(None if tree.get("result") is None else _decode_learn_document_response_value(tree["result"])),
+        created_ms=_csil_expect_uint(tree["created_ms"]),
+        updated_ms=_csil_expect_uint(tree["updated_ms"]),
+    )
+
+
+def _document_import_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_document_import_value(self))
+
+
+def _document_import_from_cbor(data: bytes) -> "DocumentImport":
+    return _decode_document_import_value(cbor_decode(data))
+
+
+DocumentImport.to_cbor = _document_import_to_cbor
+DocumentImport.from_cbor = staticmethod(_document_import_from_cbor)
+
 def _encode_learn_document_response_value(v: "LearnDocumentResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["ended"] = v.ended
