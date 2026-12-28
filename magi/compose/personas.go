@@ -327,6 +327,24 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			ts.mark(name)
 		}
 		return describeKnowledge(items, records, time.Now()), nil, true
+	case "search_conversation":
+		res, err := s.Conversation.Search(ctx, conversationapi.SearchRequest{Text: args["text"], Limit: ptr(uint64(10)), Person: as.p(), Persona: as.v()})
+		if err != nil {
+			return "error: " + err.Error(), nil, true
+		}
+		var us []conversationapi.Utterance
+		for _, h := range res.Hits {
+			if h.Utterance.Id != utt.Id {
+				us = append(us, h.Utterance)
+			}
+		}
+		if len(us) == 0 {
+			return "Nothing found.", nil, true
+		}
+		if s.othersIn(ctx, as, us) {
+			ts.mark(name)
+		}
+		return describeUtterances(us, a.Owner, time.Now()), nil, true
 	case "query_knowledge":
 		return s.queryKnowledge(ctx, a.Owner, displayName(a), args, time.Now()), nil, true
 	case "magi_system":

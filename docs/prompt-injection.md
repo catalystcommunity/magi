@@ -473,10 +473,20 @@ Actions, in order:
   (`magi/compose/toolgate.go`, `magi/compose/heldcall.go`):
   - Each rule of `toolRules` sets `untrusted`. A test refuses a rule with
     no value. A result of `web_search`, `read_page`, `calendar_events`,
-    `find_events`, `longhouse_*`, `task_status`, `task_diff`, or
-    `search_conversation`, and the logs of a `magi_system` diagnosis, mark
-    the turn. The context of the calendar, of Longhouse, of messages of
-    other members, and of an answer event also marks the turn.
+    `find_events`, `longhouse_*`, `task_status`, or `task_diff`, and the
+    logs of a `magi_system` diagnosis, mark the turn. The context of the
+    calendar, of Longhouse, of messages of other members, and of an answer
+    event also marks the turn.
+  - A result of `search_conversation` marks the turn only when it shows
+    text of others (**Changed 2026-12-28**). These messages mark it: a
+    message of another person, a message of another persona, an event or
+    task output (an investigation answer, a task report), a page, and a
+    message of each other author kind. A reply of this persona also marks
+    it when its turn log has a mark (`untrusted` or `carried`). A reply
+    with no turn log marks it too. When Magi cannot read the links or the
+    turn log of a reply, the reply marks the turn. The words of the person
+    do not mark the turn. A reply of this persona from a turn with no mark
+    does not mark it.
   - The turn log of the reply keeps the mark. The next turn of the same
     stream starts marked, so "yes, do it" cannot launder the text. The
     note taker of that turn reads only the newest message.

@@ -799,21 +799,6 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 
 func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as conversationLens, utt conversationapi.Utterance, name string, args map[string]string) (string, *conversationapi.Ref) {
 	switch name {
-	case "search_conversation":
-		res, err := s.Conversation.Search(ctx, conversationapi.SearchRequest{Text: args["text"], Limit: ptr(uint64(10)), Person: as.p(), Persona: as.v()})
-		if err != nil {
-			return "error: " + err.Error(), nil
-		}
-		var us []conversationapi.Utterance
-		for _, h := range res.Hits {
-			if h.Utterance.Id != utt.Id {
-				us = append(us, h.Utterance)
-			}
-		}
-		if len(us) == 0 {
-			return "Nothing found.", nil
-		}
-		return describeUtterances(us, a.Owner, time.Now()), nil
 	case "remember":
 		// A sentence as the object makes a thing with that sentence as its
 		// name, which no other fact finds. A model gave "semver-tags uses
