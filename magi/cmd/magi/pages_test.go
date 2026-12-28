@@ -32,6 +32,7 @@ type fakePages struct {
 	tasks   []magiapi.Task
 	studies []magiapi.StartStudyRequest    // the calls of start-study
 	learned []magiapi.LearnDocumentRequest // the calls of learn-document
+	looks   map[string]int                 // the calls of get-document-import, by id
 	know    magiapi.QueryKnowledgeResponse
 	hosts   []magiapi.AdminInferenceHost
 	// hostRelease is the inference host release of admin-inference-hosts,

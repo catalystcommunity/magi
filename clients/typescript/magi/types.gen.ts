@@ -973,13 +973,42 @@ export interface StartStudyRequest {
  * the same source updates the records of the earlier one. text has at
  * most 200 KB (204800 bytes); a longer text is refused with code 400.
  * readers are the subjects and groups that can read the records; the
- * default is the caller.
+ * default is the caller. The call checks the request and starts the
+ * import as a workflow run of Magi. It answers at once with the
+ * import (status "running"). get-document-import tells its state.
  */
 export interface LearnDocumentRequest {
   title: string;
   text: string;
   source: string;
   readers?: string[];
+}
+
+/**
+ * Operator call. The state of one import of the caller: id is the id
+ * that learn-document gave. An import of another subject is not found
+ * (code 404).
+ */
+export interface GetDocumentImportRequest {
+  id: string;
+}
+
+/**
+ * One import of a document. id is the id of its workflow run. status is
+ * "running", "done", "failed", or "cancelled". error tells why an import
+ * failed or was cancelled: the episode of a failed import tells that the
+ * import is incomplete, and a later import of the same source is the
+ * fix. result has the counts of a done import.
+ */
+export interface DocumentImport {
+  id: string;
+  title: string;
+  source: string;
+  status: string;
+  error?: string;
+  result?: LearnDocumentResponse;
+  createdMs: number;
+  updatedMs: number;
 }
 
 /**

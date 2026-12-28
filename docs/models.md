@@ -18,7 +18,7 @@ Each model has:
 | `endpoint` | `base_url` (a provider; a model of the inference hosts has none), `model`, `key_ref`, `timeout_s`, `attempts`, `reasoning_effort` ("Thinking level") |
 | `inference` | a model of the inference hosts: `host` (a pin), `need_mib`, `file`, `adapters` ("Models of the inference hosts") |
 | `tags` | `local`, `hosted`, `agent`, `small`, `chat`, `tools`, `schema`, `vision`, `decide`, `notetaker`, `choice-only` |
-| `attributes` | `base: gemma-4-12b`, `context: 32768` |
+| `attributes` | `base: gemma-4-12b`, `context: 32768`, `parallel: 1` (the most calls at one time of the thing notes of a document, `docs/knowledge.md`, "Documents") |
 | `cost` | micro-dollars for each million input and output tokens; 0 is free. `as_of_ms` and `source`: when and where the operator read the price. `max_run_usd`: the cost limit of one task in dollars ("Cost limit of a run") |
 | `scores` | eval results, for example `notetaker/data5-test: 0.93` |
 | `calibration` | the temperature of each decision question (`record: 1.57`) |

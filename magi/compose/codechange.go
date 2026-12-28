@@ -228,7 +228,7 @@ func codeChangeDefinition(runners bool) workflowapi.Definition {
 // InstallDefinitions writes the workflow definitions that Magi uses.
 func (s *System) InstallDefinitions(ctx context.Context) error {
 	ctx = s.AsService(ctx)
-	for _, d := range []workflowapi.Definition{codeChangeDefinition(s.Cfg.Runner != ""), investigationDefinition(s.Cfg.Runner != ""), studyDefinition(s.Cfg.Runner != ""), personaTurnDefinition(), personaEventDefinition(), todoDefinition(), taskQueueDefinition()} {
+	for _, d := range []workflowapi.Definition{codeChangeDefinition(s.Cfg.Runner != ""), investigationDefinition(s.Cfg.Runner != ""), studyDefinition(s.Cfg.Runner != ""), documentImportDefinition(), personaTurnDefinition(), personaEventDefinition(), todoDefinition(), taskQueueDefinition()} {
 		if _, err := s.Workflow.PutDefinition(ctx, d); err != nil {
 			return fmt.Errorf("put definition %s: %w", d.Name, err)
 		}
@@ -281,6 +281,7 @@ func (s *System) RunWorkers(ctx context.Context) {
 	go s.Work(ctx, "magi.backup", s.backup)
 	go s.Work(ctx, "magi.answer", s.answer)
 	go s.Work(ctx, "magi.learn", s.learn)
+	go s.Work(ctx, "magi.document", s.importDocument)
 	go s.Work(ctx, "magi.release", clearsTurn(s.release))
 	go s.Work(ctx, "magi.publish", s.publish)
 	go s.Work(ctx, "magi.rollout", clearsTurn(s.rollout))

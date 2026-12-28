@@ -545,6 +545,8 @@ type importer struct {
 	before map[string]knowledgeapi.Claim
 	keep   map[string]bool
 	got    learned
+	// incomplete: the import stopped before its end (document.go).
+	incomplete bool
 }
 
 // newImporter makes the importer of one import. title is the title of its
@@ -747,10 +749,14 @@ func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowl
 const episodeEntities = 256
 
 // finish completes the episode with its summary and the entities of the
-// import.
+// import. The outcome tells an incomplete import.
 func (im *importer) finish(summary string, entities []string) error {
+	outcome := fmt.Sprintf("%d records", im.got.records())
+	if im.incomplete {
+		outcome = "incomplete, " + outcome
+	}
 	req := knowledgeapi.RecordEpisodeRequest{Id: &im.got.episode, Kind: "import", Title: im.title, Summary: &summary,
-		EndedMs: ptr(uint64(time.Now().UnixMilli())), Outcome: ptr(fmt.Sprintf("%d records", im.got.records())), Origin: im.origin}
+		EndedMs: ptr(uint64(time.Now().UnixMilli())), Outcome: &outcome, Origin: im.origin}
 	for first := true; first || len(entities) > 0; first = false {
 		n := min(episodeEntities, len(entities))
 		req.Entities, entities = entities[:n], entities[n:]

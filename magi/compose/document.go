@@ -2,15 +2,21 @@ package compose
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
 // maxDocument is the most bytes of the text of learn-document. A note of
@@ -27,18 +33,131 @@ const documentSummary = 1000
 // the locator is its source.
 const documentSystem = "document"
 
+// DocumentImport is the workflow that learns a document. Its one step is
+// in Magi. Each section of a document is a model call, and the gateway
+// ends a request after 120 s: on 2026-12-28, 3 of 107 notes failed with
+// "rpc 504" in the call, and each left a part of its import.
+const DocumentImport = "document-import"
+
+// documentImportDefinition returns the workflow of an import. A failed
+// import does not run again: its episode tells that it is incomplete, and
+// the person sends the document again. A step that Magi gives back when
+// it stops runs again (a lost attempt is not an attempt).
+func documentImportDefinition() workflowapi.Definition {
+	return workflowapi.Definition{
+		Name:        DocumentImport,
+		Description: ptr("Magi reads a document and keeps what it learned in the knowledge graph."),
+		Start:       "import",
+		Steps: []workflowapi.Step{
+			{Id: "import", Kind: "task", Queue: ptr("magi.document"), Next: map[string]string{}, MaxAttempts: ptr(uint64(1))},
+		},
+	}
+}
+
+// documentImportFor is the most time of one import (a test makes it
+// short). The model calls of 200 KB of notes take less.
+var documentImportFor = 30 * time.Minute
+
+// documentReads is the most model calls of the thing notes at one time
+// for one document. The attribute "parallel" of the thing-notes model in
+// the catalog can make it smaller.
+const documentReads = 3
+
 // LearnDocument is the operator call that learns a document into the
 // knowledge graph, the same way as a study learns a repository. The
-// caller is the default reader.
-func (m *Service) LearnDocument(ctx context.Context, req magiapi.LearnDocumentRequest) (magiapi.LearnDocumentResponse, error) {
+// caller is the default reader. The call checks the request and starts
+// the import; it does not wait for the model calls.
+func (m *Service) LearnDocument(ctx context.Context, req magiapi.LearnDocumentRequest) (magiapi.DocumentImport, error) {
 	if err := m.S.isOperator(ctx); err != nil {
-		return magiapi.LearnDocumentResponse{}, err
+		return magiapi.DocumentImport{}, err
 	}
 	caller, err := rpc.Caller(ctx)
 	if err != nil {
-		return magiapi.LearnDocumentResponse{}, err
+		return magiapi.DocumentImport{}, err
 	}
-	return m.S.learnDocument(m.S.AsService(ctx), caller.Subject, req)
+	run, err := m.S.startDocumentImport(m.S.AsService(ctx), caller.Subject, req)
+	if err != nil {
+		return magiapi.DocumentImport{}, err
+	}
+	return documentImport(run), nil
+}
+
+// GetDocumentImport is the operator call that tells the state of an
+// import of the caller.
+func (m *Service) GetDocumentImport(ctx context.Context, req magiapi.GetDocumentImportRequest) (magiapi.DocumentImport, error) {
+	if err := m.S.isOperator(ctx); err != nil {
+		return magiapi.DocumentImport{}, err
+	}
+	caller, err := rpc.Caller(ctx)
+	if err != nil {
+		return magiapi.DocumentImport{}, err
+	}
+	run, err := m.S.Workflow.GetRun(m.S.AsService(ctx), workflowapi.GetRunRequest{Id: req.Id})
+	if rpc.CodeOf(err) == 404 || (err == nil && (run.Definition != DocumentImport || run.Owner != caller.Subject)) {
+		return magiapi.DocumentImport{}, rpc.NotFound("no import %s", req.Id)
+	}
+	if err != nil {
+		return magiapi.DocumentImport{}, err
+	}
+	return documentImport(run), nil
+}
+
+// documentImport is the state of the run of an import.
+func documentImport(r workflowapi.Run) magiapi.DocumentImport {
+	out := magiapi.DocumentImport{Id: r.Id, Title: r.Vars["document.title"], Source: r.Vars["source"], Status: "running", Error: r.Error,
+		CreatedMs: r.CreatedMs, UpdatedMs: r.UpdatedMs}
+	switch r.Status {
+	case "succeeded":
+		out.Status = "done"
+		var res magiapi.LearnDocumentResponse
+		if err := json.Unmarshal([]byte(r.Vars["document.result"]), &res); err == nil {
+			out.Result = &res
+		}
+	case "failed", "cancelled":
+		out.Status = r.Status
+	}
+	return out
+}
+
+// startDocumentImport checks the request and starts the import as a run
+// of caller. ctx must carry the service token.
+func (s *System) startDocumentImport(ctx context.Context, caller string, req magiapi.LearnDocumentRequest) (workflowapi.Run, error) {
+	title, source, readers, err := checkDocument(req, caller)
+	if err != nil {
+		return workflowapi.Run{}, err
+	}
+	// The text is an artifact of the caller: the workflow service writes
+	// the vars of a run again at each step, and a text has up to 200 KB.
+	text, err := s.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "text/markdown", Body: []byte(req.Text), Owner: ptr(caller),
+		Labels: map[string]string{"kind": "document", "source": clip(source, 200)}})
+	if err != nil {
+		return workflowapi.Run{}, fmt.Errorf("keep the text: %w", err)
+	}
+	// An import needs no secret, as a study.
+	d := s.newDispatch(caller, "", "", "")
+	d.Grants = nil
+	vars := map[string]string{"title": "Import of " + source, "document.title": title, "source": source, "readers": strings.Join(readers, ","),
+		"document.text": text.Digest, dispatchVar: d.encode()}
+	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: DocumentImport, Vars: vars, Owner: ptr(caller)})
+}
+
+// importDocument is the step of an import. Its context is that of the
+// worker, not that of the call of learn-document.
+func (s *System) importDocument(ctx context.Context, a workflowapi.Assignment, _ func(string)) (Result, error) {
+	text, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: a.Vars["document.text"]})
+	if err != nil {
+		return Result{}, fmt.Errorf("read the text of the document: %w", err)
+	}
+	res, err := s.learnDocument(ctx, a.Owner, magiapi.LearnDocumentRequest{Title: a.Vars["document.title"], Text: string(text.Body),
+		Source: a.Vars["source"], Readers: strings.Split(a.Vars["readers"], ",")})
+	if err != nil {
+		return Result{}, err
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Outcome: "done", Outputs: map[string]string{"task.result": "learned", "document.result": string(b)}}, nil
 }
 
 // docSection is a part of a document from one Markdown heading to the
@@ -160,35 +279,73 @@ func (d docSection) procedure() bool {
 	return len(d.statements) > 0 && (procedureHeading.MatchString(d.heading) || 2*d.commands > d.items)
 }
 
-// learnDocument turns a document into knowledge records (docs/knowledge.md,
-// "Documents"). ctx must carry the service token. caller is the default
-// reader.
-func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.LearnDocumentRequest) (magiapi.LearnDocumentResponse, error) {
-	var out magiapi.LearnDocumentResponse
-	title, source := strings.TrimSpace(req.Title), strings.TrimSpace(req.Source)
+// checkDocument checks a request of learn-document. It gives the title and
+// the source with no spaces around them, and the readers.
+func checkDocument(req magiapi.LearnDocumentRequest, caller string) (title, source string, readers []string, err error) {
+	title, source = strings.TrimSpace(req.Title), strings.TrimSpace(req.Source)
 	switch {
 	case title == "":
-		return out, rpc.Invalid("a title is required")
+		return "", "", nil, rpc.Invalid("a title is required")
 	case source == "":
-		return out, rpc.Invalid("a source is required")
+		return "", "", nil, rpc.Invalid("a source is required")
 	case strings.TrimSpace(req.Text) == "":
-		return out, rpc.Invalid("the document has no text")
+		return "", "", nil, rpc.Invalid("the document has no text")
 	case len(req.Text) > maxDocument:
-		return out, rpc.Invalid("the document has %d bytes, and the limit is %d (200 KB)", len(req.Text), maxDocument)
+		return "", "", nil, rpc.Invalid("the document has %d bytes, and the limit is %d (200 KB)", len(req.Text), maxDocument)
 	}
 	// The title is the label of an entity and is in the text of each
 	// section: the safety checks apply to it as to a statement.
 	if why := unsafeStatement(title, ""); why != "" {
-		return out, rpc.Invalid("the title has %s", why)
+		return "", "", nil, rpc.Invalid("the title has %s", why)
 	}
-	readers, err := importReaders(req.Readers, caller)
+	readers, err = importReaders(req.Readers, caller)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return title, source, readers, nil
+}
+
+// learnDocument turns a document into knowledge records (docs/knowledge.md,
+// "Documents"). ctx must carry the service token. caller is the default
+// reader. An import that fails after its episode completes the episode
+// with the reason and the things until then: the next import of the
+// source finds their facts there.
+func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.LearnDocumentRequest) (out magiapi.LearnDocumentResponse, err error) {
+	title, source, readers, err := checkDocument(req, caller)
 	if err != nil {
 		return out, err
 	}
+	ctx, cancel := context.WithTimeoutCause(ctx, documentImportFor, fmt.Errorf("the import took more than %s, the limit of one import", documentImportFor))
+	defer cancel()
+	var im *importer
+	// touched are the entities of the import, each one time.
+	var touched []string
+	dropped := 0
+	defer func() {
+		if err == nil {
+			return
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = context.Cause(ctx)
+		}
+		if im == nil || im.got.episode == "" {
+			return
+		}
+		// The time of the import can be over: the record of its end gets
+		// its own time.
+		fctx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer done()
+		im.ctx, im.incomplete = fctx, true
+		got := im.got
+		text := fmt.Sprintf("The import of the document %q (%s) for %s is incomplete: %s. %d records until then: %s; %d statements dropped. Import the document again: the new import replaces the facts of this source.",
+			title, source, caller, clip(neutralize(err.Error()), 300), got.records(), got.counts(), dropped)
+		if ferr := im.finish(text, touched); ferr != nil {
+			s.Log.Warn("complete the episode of an incomplete import", "episode", got.episode, "err", ferr)
+		}
+	}()
 	sections, first := parseDocument(req.Text)
 	// A document has no upstream: each URL is dropped. A heading that the
 	// checks refuse is dropped too, and its statements stay.
-	dropped := 0
 	safe := func(sts []string) []string {
 		var keep []string
 		for _, st := range sts {
@@ -226,7 +383,7 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 	if err != nil {
 		return out, err
 	}
-	im := newImporter(s, ctx, "Import of "+source, "import of "+source, readers, origin)
+	im = newImporter(s, ctx, "Import of "+source, "import of "+source, readers, origin)
 	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Participants: []string{caller},
 		Refs: []knowledgeapi.Ref{{Kind: "external", Ref: source, Title: ptr(documentSystem)}}}); err != nil {
 		return out, err
@@ -273,25 +430,26 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 		im.earlier(a)
 	}
 
-	// touched are the entities of the import, each one time.
-	touched, had := []string{doc.Id}, map[string]bool{doc.Id: true}
+	touched = []string{doc.Id}
+	had := map[string]bool{doc.Id: true}
 	type procedure struct {
 		section docSection
 		things  []string
 	}
 	var procs []procedure
-	for _, d := range sections {
+	reads := s.readSections(ctx, title, sections, named)
+	for i, d := range sections {
 		if len(d.statements) == 0 {
 			continue
 		}
-		items, err := s.documentFacts(ctx, title, d.heading, d.statements, named)
-		if err != nil {
+		r := <-reads[i]
+		if r.err != nil {
 			// A section with no reading would end its facts of an earlier
-			// import. The call fails before a fact ends.
-			return out, fmt.Errorf("read the section %q: %w", firstNonEmpty(d.heading, title), err)
+			// import. The import fails before a fact ends.
+			return out, fmt.Errorf("read the section %q: %w", firstNonEmpty(d.heading, title), r.err)
 		}
 		var things []string
-		for _, it := range items {
+		for _, it := range r.items {
 			if err := im.fact(it); err != nil {
 				return out, err
 			}
@@ -370,6 +528,65 @@ func (s *System) documentFacts(ctx context.Context, title, heading string, state
 		}
 	}
 	return out, nil
+}
+
+// sectionRead is the reading of one section by the thing notes.
+type sectionRead struct {
+	items []noteItem
+	err   error
+}
+
+// readSections reads the sections that have statements with the thing
+// notes, in order, with at most documentReadsAtOnce calls at one time. The
+// reading of section i comes on reads[i]. The caller ends ctx when it
+// stops before the end: the calls that remain then fail at once.
+func (s *System) readSections(ctx context.Context, title string, sections []docSection, named string) (reads []chan sectionRead) {
+	for range sections {
+		reads = append(reads, make(chan sectionRead, 1))
+	}
+	slots := make(chan struct{}, s.documentReadsAtOnce(ctx))
+	go func() {
+		for i, d := range sections {
+			if len(d.statements) == 0 {
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				reads[i] <- sectionRead{err: ctx.Err()}
+				continue
+			}
+			go func() {
+				defer func() { <-slots }()
+				items, err := s.documentFacts(ctx, title, d.heading, d.statements, named)
+				reads[i] <- sectionRead{items: items, err: err}
+			}()
+		}
+	}()
+	return reads
+}
+
+// documentReadsAtOnce gives the most model calls at one time of the thing
+// notes of a document: documentReads, or the attribute "parallel" of the
+// first thing-notes model of the catalog when it is smaller (for example
+// 1 for an engine with one slot).
+func (s *System) documentReadsAtOnce(ctx context.Context) int {
+	if s.Router == nil {
+		return documentReads
+	}
+	// The thing notes use the librarian model when the catalog has no
+	// default for thing-notes (takeThingNotes).
+	ms, err := s.Router.Models(backgroundModel(ctx, "thing-notes"), "librarian", nil, false)
+	if err != nil {
+		s.Log.Warn("the models of the thing notes", "err", err)
+		return documentReads
+	}
+	if len(ms) > 0 {
+		if n, err := strconv.Atoi(strings.TrimSpace(ms[0].Attributes["parallel"])); err == nil && n > 0 {
+			return min(n, documentReads)
+		}
+	}
+	return documentReads
 }
 
 // documentNames tells if the folded text of a document has the label as

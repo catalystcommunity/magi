@@ -219,9 +219,13 @@ class MagiAsyncClient:
         """start-study"""
         return Task.from_cbor(await self._transport.call("MagiService", "start-study", req.to_cbor()))
 
-    async def learn_document(self, req: LearnDocumentRequest) -> LearnDocumentResponse:
+    async def learn_document(self, req: LearnDocumentRequest) -> DocumentImport:
         """learn-document"""
-        return LearnDocumentResponse.from_cbor(await self._transport.call("MagiService", "learn-document", req.to_cbor()))
+        return DocumentImport.from_cbor(await self._transport.call("MagiService", "learn-document", req.to_cbor()))
+
+    async def get_document_import(self, req: GetDocumentImportRequest) -> DocumentImport:
+        """get-document-import"""
+        return DocumentImport.from_cbor(await self._transport.call("MagiService", "get-document-import", req.to_cbor()))
 
     async def query_knowledge(self, req: QueryKnowledgeRequest) -> QueryKnowledgeResponse:
         """query-knowledge"""

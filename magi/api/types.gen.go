@@ -713,6 +713,23 @@ type LearnDocumentRequest struct {
 	Readers []string `json:"readers,omitempty" yaml:"readers,omitempty"`
 }
 
+// GetDocumentImportRequest represents a structured data type
+type GetDocumentImportRequest struct {
+	Id string `json:"id" yaml:"id"`
+}
+
+// DocumentImport represents a structured data type
+type DocumentImport struct {
+	Id        string                 `json:"id" yaml:"id"`
+	Title     string                 `json:"title" yaml:"title"`
+	Source    string                 `json:"source" yaml:"source"`
+	Status    string                 `json:"status" yaml:"status"`
+	Error     *string                `json:"error,omitempty" yaml:"error,omitempty"`
+	Result    *LearnDocumentResponse `json:"result,omitempty" yaml:"result,omitempty"`
+	CreatedMs uint64                 `json:"created_ms" yaml:"created_ms"`
+	UpdatedMs uint64                 `json:"updated_ms" yaml:"updated_ms"`
+}
+
 // LearnDocumentResponse represents a structured data type
 type LearnDocumentResponse struct {
 	Document   string `json:"document" yaml:"document"`

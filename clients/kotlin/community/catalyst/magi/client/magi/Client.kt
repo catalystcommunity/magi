@@ -167,8 +167,11 @@ class MagiClient(private val transport: Transport) {
     fun startStudy(request: StartStudyRequest): Task {
         return decode<Task>(transport.call("MagiService", "start-study", encode(request)))
     }
-    fun learnDocument(request: LearnDocumentRequest): LearnDocumentResponse {
-        return decode<LearnDocumentResponse>(transport.call("MagiService", "learn-document", encode(request)))
+    fun learnDocument(request: LearnDocumentRequest): DocumentImport {
+        return decode<DocumentImport>(transport.call("MagiService", "learn-document", encode(request)))
+    }
+    fun getDocumentImport(request: GetDocumentImportRequest): DocumentImport {
+        return decode<DocumentImport>(transport.call("MagiService", "get-document-import", encode(request)))
     }
     fun queryKnowledge(request: QueryKnowledgeRequest): QueryKnowledgeResponse {
         return decode<QueryKnowledgeResponse>(transport.call("MagiService", "query-knowledge", encode(request)))

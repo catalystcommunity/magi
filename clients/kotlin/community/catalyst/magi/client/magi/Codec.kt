@@ -2722,6 +2722,58 @@ fun learnDocumentRequestFromCborValue(cbor: CborValue): LearnDocumentRequest {
 /** Decode CSIL CBOR bytes into a LearnDocumentRequest. */
 fun learnDocumentRequestFromCbor(bytes: ByteArray): LearnDocumentRequest = learnDocumentRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a GetDocumentImportRequest (deep, canonical key order). */
+fun GetDocumentImportRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a GetDocumentImportRequest to canonical CSIL CBOR bytes. */
+fun GetDocumentImportRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a GetDocumentImportRequest from a decoded CBOR value tree. */
+fun getDocumentImportRequestFromCborValue(cbor: CborValue): GetDocumentImportRequest {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    return GetDocumentImportRequest(id = id)
+}
+
+/** Decode CSIL CBOR bytes into a GetDocumentImportRequest. */
+fun getDocumentImportRequestFromCbor(bytes: ByteArray): GetDocumentImportRequest = getDocumentImportRequestFromCborValue(CsilCbor.decode(bytes))
+
+/** The CBOR value tree for a DocumentImport (deep, canonical key order). */
+fun DocumentImport.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("id") to CborValue.CText(this.id))
+    this.error?.let { csilV -> csilEntries.add(CborValue.CText("error") to CborValue.CText(csilV)) }
+    csilEntries.add(CborValue.CText("title") to CborValue.CText(this.title))
+    this.result?.let { csilV -> csilEntries.add(CborValue.CText("result") to csilV.toCborValue()) }
+    csilEntries.add(CborValue.CText("source") to CborValue.CText(this.source))
+    csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
+    csilEntries.add(CborValue.CText("created_ms") to CborValue.CUint(this.createdMs))
+    csilEntries.add(CborValue.CText("updated_ms") to CborValue.CUint(this.updatedMs))
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a DocumentImport to canonical CSIL CBOR bytes. */
+fun DocumentImport.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a DocumentImport from a decoded CBOR value tree. */
+fun documentImportFromCborValue(cbor: CborValue): DocumentImport {
+    val id = CsilCbor.asText(CsilCbor.require(cbor, "id"))
+    val title = CsilCbor.asText(CsilCbor.require(cbor, "title"))
+    val source = CsilCbor.asText(CsilCbor.require(cbor, "source"))
+    val status = CsilCbor.asText(CsilCbor.require(cbor, "status"))
+    val error = CsilCbor.mapGet(cbor, "error")?.let { csilV -> CsilCbor.asText(csilV) }
+    val result = CsilCbor.mapGet(cbor, "result")?.let { csilV -> learnDocumentResponseFromCborValue(csilV) }
+    val createdMs = CsilCbor.asULong(CsilCbor.require(cbor, "created_ms"))
+    val updatedMs = CsilCbor.asULong(CsilCbor.require(cbor, "updated_ms"))
+    return DocumentImport(id = id, title = title, source = source, status = status, error = error, result = result, createdMs = createdMs, updatedMs = updatedMs)
+}
+
+/** Decode CSIL CBOR bytes into a DocumentImport. */
+fun documentImportFromCbor(bytes: ByteArray): DocumentImport = documentImportFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a LearnDocumentResponse (deep, canonical key order). */
 fun LearnDocumentResponse.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -6641,6 +6693,8 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is RetryReleaseRequest -> value.toCborValue()
     is StartStudyRequest -> value.toCborValue()
     is LearnDocumentRequest -> value.toCborValue()
+    is GetDocumentImportRequest -> value.toCborValue()
+    is DocumentImport -> value.toCborValue()
     is LearnDocumentResponse -> value.toCborValue()
     is KnowledgeFact -> value.toCborValue()
     is KnowledgeItem -> value.toCborValue()
@@ -6897,6 +6951,8 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     RetryReleaseRequest::class -> retryReleaseRequestFromCborValue(cbor)
     StartStudyRequest::class -> startStudyRequestFromCborValue(cbor)
     LearnDocumentRequest::class -> learnDocumentRequestFromCborValue(cbor)
+    GetDocumentImportRequest::class -> getDocumentImportRequestFromCborValue(cbor)
+    DocumentImport::class -> documentImportFromCborValue(cbor)
     LearnDocumentResponse::class -> learnDocumentResponseFromCborValue(cbor)
     KnowledgeFact::class -> knowledgeFactFromCborValue(cbor)
     KnowledgeItem::class -> knowledgeItemFromCborValue(cbor)

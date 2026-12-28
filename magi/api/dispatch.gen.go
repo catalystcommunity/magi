@@ -605,7 +605,18 @@ func MagiServiceOps(impl MagiService) map[string]func(context.Context, []byte) (
 			if err != nil {
 				return nil, err
 			}
-			return EncodeLearnDocumentResponse(resp)
+			return EncodeDocumentImport(resp)
+		},
+		"get-document-import": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeGetDocumentImportRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.GetDocumentImport(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeDocumentImport(resp)
 		},
 		"query-knowledge": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeQueryKnowledgeRequest(b)
