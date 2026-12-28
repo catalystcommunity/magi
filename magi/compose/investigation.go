@@ -79,6 +79,44 @@ var changeRequest = regexp.MustCompile(`(?i)^\s*(?:(?:hey|hi|ok|okay)[, ]+)?(?:[
 // check must not depend on the model that made the call.
 func asksChange(text string) bool { return changeRequest.MatchString(text) }
 
+// investigatedReply is the reply of Magi after it started the
+// investigation that the reply of the model promised. held is the id of
+// the held call when the gate keeps the call for the person to confirm.
+// started is false when no investigation started and none waits.
+func investigatedReply(out, held string) (reply string, started bool) {
+	if held != "" {
+		return "I did not start the investigation of your question yet: it waits as the held call " + held +
+			". Confirm or reject it in the Magi app in the next 24 hours.", true
+	}
+	// A turn that starts again gets the result of the first start.
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(out, repeatMark), "Investigation ")
+	if id, _, found := strings.Cut(rest, " started:"); ok && found {
+		return "I started investigation " + id + ": an apprentice looks into your question. The answer comes to you as an event when it is ready.", true
+	}
+	return "", false
+}
+
+// namedRepo gives the repository that the first of texts names, with the
+// word of its name, or "". A text that names more than one does not tell.
+func (s *System) namedRepo(texts ...string) string {
+	repos := s.fleet.repos()
+	for _, text := range texts {
+		var hit []string
+		for _, r := range repos {
+			if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(r.Name) + `\b`).MatchString(text) {
+				hit = append(hit, r.Name)
+			}
+		}
+		if len(hit) == 1 {
+			return hit[0]
+		}
+		if len(hit) > 1 {
+			return ""
+		}
+	}
+	return ""
+}
+
 // taskKinds are the workflows that the task tools of a persona show.
 var taskKinds = []string{CodeChange, Investigation, TaskQueue, Study}
 

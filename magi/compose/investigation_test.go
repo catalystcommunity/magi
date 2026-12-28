@@ -1,13 +1,16 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -638,7 +641,8 @@ func TestWaitClaimTurn(t *testing.T) {
 		t.Fatalf("%d model calls, reply = %q: want no correction while an investigation runs", m2.calls, reply)
 	}
 
-	// A different person has no task: one correction, then the note.
+	// A different person has no task: one correction, then Magi starts
+	// the investigation of the question.
 	other := fmt.Sprintf("user:wait-other-%d@example.local", time.Now().UnixNano())
 	ost, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &other})
 	if err != nil {
@@ -650,15 +654,20 @@ func TestWaitClaimTurn(t *testing.T) {
 	}
 	s.Model = m3
 	u3 := turn(other, ost.Id, "run_wait3", "What sets up k3s on our servers?")
-	want := waitReplyK3s + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
-	if _, reply := s.readTurn(t, ctx, ost.Id, u3, other, Engineering); m3.calls != 2 || reply != want {
+	log3, reply := s.readTurn(t, ctx, ost.Id, u3, other, Engineering)
+	if len(log3.Calls) != 1 || log3.Calls[0]["tool"] != "investigate" || log3.Calls[0]["by"] != "magi" {
+		t.Fatalf("calls = %+v: want one investigate call by magi", log3.Calls)
+	}
+	id := strings.TrimSuffix(strings.Fields(fmt.Sprint(log3.Calls[0]["result"]))[1], ":")
+	want := "I started investigation " + id + ": an apprentice looks into your question. The answer comes to you as an event when it is ready."
+	if m3.calls != 2 || reply != want {
 		t.Fatalf("%d model calls, reply = %q, want %q", m3.calls, reply, want)
 	}
 }
 
 // The two replies of the knowledge experiment with no call get the
-// correction and then the note. The same replies after an investigate
-// call get none.
+// correction, and then Magi starts the investigation of the question. The
+// same replies after an investigate call get none.
 func TestWaitClaimForms(t *testing.T) {
 	for _, reply := range []string{waitReplyZest, waitReplyPysocha} {
 		for _, call := range []bool{false, true} {
@@ -674,7 +683,7 @@ func TestWaitClaimForms(t *testing.T) {
 			if _, err := run(sys, context.Background(), a); err != nil {
 				t.Fatal(err)
 			}
-			want := reply + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
+			want := "I started investigation run_1: an apprentice looks into your question. The answer comes to you as an event when it is ready."
 			if call {
 				want = reply
 			}
@@ -685,6 +694,193 @@ func TestWaitClaimForms(t *testing.T) {
 				t.Errorf("the second model call got no correction: %v", m.seen[1])
 			}
 		}
+	}
+}
+
+// The question and the reply of Archimedes on 2026-12-28 (qwen3.6-35b-a3b):
+// the reply promised an investigation with no call, also after the
+// correction, and got two notes.
+const (
+	staticSitesAsk   = "what do we use for static sites?"
+	staticSitesReply = "I'll look into what you use for static sites."
+)
+
+// promiseTurn runs a turn of persona for the question text, with a model
+// that gives reply in each call and makes no call. It gives the reply,
+// the calls of the turn log, and the starts of the investigation workflow.
+func promiseTurn(t *testing.T, persona, text, reply string, setup func(*System, *turnWorld)) (string, []map[string]any, []workflowapi.StartRequest, *scriptModel) {
+	t.Helper()
+	m := &scriptModel{}
+	m.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: reply}, nil
+	}
+	sys, w, a := turnEnv(t, text, m)
+	a.Vars["persona"], a.Vars[dispatchVar] = persona, testDispatch(turnOwner, persona)
+	if setup != nil {
+		setup(sys, w)
+	}
+	if _, err := run(sys, context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	got := w.replies()
+	if len(got) != 1 {
+		t.Fatalf("replies = %q, want one", got)
+	}
+	var log turnLog
+	if err := json.Unmarshal([]byte(w.interpretation(t, "utt_1")), &log); err != nil {
+		t.Fatal(err)
+	}
+	var starts []workflowapi.StartRequest
+	w.mu.Lock()
+	for _, s := range w.starts {
+		if s.Definition == Investigation {
+			starts = append(starts, s)
+		}
+	}
+	w.mu.Unlock()
+	return got[0], log.Calls, starts, m
+}
+
+// The promise of an investigation is still there after the correction:
+// Magi starts the investigation of the question of the person, and the
+// reply tells it, with no note.
+func TestKeptPromiseStartsTheInvestigation(t *testing.T) {
+	reply, calls, starts, m := promiseTurn(t, Engineering, staticSitesAsk, staticSitesReply, nil)
+	want := "I started investigation run_1: an apprentice looks into your question. The answer comes to you as an event when it is ready."
+	if reply != want || strings.Contains(reply, "Magi check") {
+		t.Fatalf("reply = %q, want %q", reply, want)
+	}
+	if m.calls != 2 || !strings.Contains(fmt.Sprint(m.seen[1]), `"investigate"`) {
+		t.Fatalf("%d model calls: want the reply, the correction, and the reply again", m.calls)
+	}
+	if len(calls) != 1 || calls[0]["tool"] != "investigate" || calls[0]["by"] != "magi" || calls[0]["refused"] != nil {
+		t.Fatalf("calls = %+v: want one investigate call by magi", calls)
+	}
+	// No repository is named: the investigation gets the default one.
+	if args, _ := calls[0]["args"].(map[string]any); args["question"] != staticSitesAsk || args["repo"] != nil {
+		t.Fatalf("args = %+v", calls[0]["args"])
+	}
+	if len(starts) != 1 || starts[0].Vars["instructions"] != staticSitesAsk || starts[0].Vars["mode"] != QuestionMode {
+		t.Fatalf("starts = %+v: want one investigation of the question", starts)
+	}
+}
+
+// The investigation goes to the repository that the reply names, else to
+// the one that the message names. Two names in one text do not tell.
+func TestKeptPromiseInTheNamedRepository(t *testing.T) {
+	cases := []struct{ text, reply, want string }{
+		{"How do the tests work there?", "I'll look into the Zest repository to find out how tests work.", "zest"},
+		{"How does search work in pysocha?", staticSitesReply, "pysocha"},
+		{"How does search work in pysocha?", "I'll look into the zest repository.", "zest"},
+		{"Do zest and pysocha share a linter?", staticSitesReply, ""},
+		{staticSitesAsk, staticSitesReply, ""},
+	}
+	for _, tc := range cases {
+		_, calls, starts, _ := promiseTurn(t, Engineering, tc.text, tc.reply, func(s *System, _ *turnWorld) {
+			s.Cfg.Repo = "magi"
+			s.fleet.seen(magiapi.RunnerInfo{Name: "studio", Repos: []string{"magi", "zest", "pysocha"}, SeenMs: uint64(time.Now().UnixMilli())})
+		})
+		if len(calls) != 1 || len(starts) != 1 {
+			t.Fatalf("%q: calls %+v, starts %+v", tc.text, calls, starts)
+		}
+		args, _ := calls[0]["args"].(map[string]any)
+		if got, _ := args["repo"].(string); got != tc.want {
+			t.Errorf("%q / %q: repo %q, want %q", tc.text, tc.reply, got, tc.want)
+		}
+		if want := cmp.Or(tc.want, "magi"); starts[0].Vars["repo"] != want {
+			t.Errorf("%q: the run has repo %q, want %q", tc.text, starts[0].Vars["repo"], want)
+		}
+	}
+}
+
+// When the gate refuses the investigation, the reply keeps its text and
+// gets one note: the note of the claim.
+func TestKeptPromiseRefusedGetsOneNote(t *testing.T) {
+	reply, calls, starts, _ := promiseTurn(t, Engineering, staticSitesAsk, staticSitesReply, func(_ *System, w *turnWorld) { w.failIntent = true })
+	want := staticSitesReply + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
+	if reply != want || strings.Count(reply, "Magi check") != 1 {
+		t.Fatalf("reply = %q, want %q", reply, want)
+	}
+	if len(calls) != 1 || calls[0]["tool"] != "investigate" || calls[0]["by"] != "magi" || calls[0]["refused"] != true ||
+		!strings.Contains(fmt.Sprint(calls[0]["result"]), "That record failed.") {
+		t.Fatalf("calls = %+v: want one refused investigate call by magi", calls)
+	}
+	if len(starts) != 0 {
+		t.Fatalf("starts = %+v: want none", starts)
+	}
+}
+
+// A persona with no investigate tool cannot start one: one note, the note
+// of the empty promise.
+func TestKeptPromiseWithNoToolGetsOneNote(t *testing.T) {
+	if slices.Contains(profiles[Assistant].tools, "investigate") {
+		t.Fatal("the assistant has the investigate tool")
+	}
+	reply, calls, starts, _ := promiseTurn(t, Assistant, staticSitesAsk, staticSitesReply, nil)
+	want := staticSitesReply + "\n\n(Magi check: that is not done yet. Ask again, please.)"
+	if reply != want || strings.Count(reply, "Magi check") != 1 {
+		t.Fatalf("reply = %q, want %q", reply, want)
+	}
+	if len(calls) != 0 || len(starts) != 0 {
+		t.Fatalf("calls %+v, starts %+v: want none", calls, starts)
+	}
+}
+
+// A request for a change is no question: Magi does not start an
+// investigation for it, and the reply gets one note.
+func TestKeptPromiseNotForAChange(t *testing.T) {
+	reply, calls, starts, _ := promiseTurn(t, Engineering, "Please add a page for static sites.", staticSitesReply, nil)
+	want := staticSitesReply + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
+	if reply != want || len(calls) != 0 || len(starts) != 0 {
+		t.Fatalf("reply = %q, calls %+v, starts %+v; want %q and no call", reply, calls, starts, want)
+	}
+}
+
+// The whole turn on the conversation and workflow services: Magi starts
+// the investigation of the question, and the run of the workflow service
+// has it.
+func TestKeptPromiseThroughTheServices(t *testing.T) {
+	s, _ := invSystem(t)
+	ctx := s.AsService(context.Background())
+	person := fmt.Sprintf("user:static-%d@example.local", time.Now().UnixNano())
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &person})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &scriptModel{}
+	m.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: staticSitesReply}, nil
+	}
+	s.Model = m
+	u, err := s.Conversation.Post(ctx, conversationapi.PostRequest{Stream: st.Id, Text: staticSitesAsk, Author: &person, AuthorKind: ptr("human")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := workflowapi.Assignment{Run: "run_static", Step: "reply", Attempt: 1, Owner: person, Vars: map[string]string{
+		"stream": st.Id, "persona": Engineering, "owner_name": "Kim", "utterance": u.Id, dispatchVar: s.newDispatch(person, Engineering, st.Id, "").encode()}}
+	if _, err := s.personaTurn(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	log, reply := s.readTurn(t, ctx, st.Id, u, person, Engineering)
+	if len(log.Calls) != 1 || log.Calls[0]["tool"] != "investigate" || log.Calls[0]["by"] != "magi" {
+		t.Fatalf("calls = %+v", log.Calls)
+	}
+	runs, err := s.Workflow.ListRuns(ctx, workflowapi.ListRunsRequest{Definition: ptr(Investigation)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []workflowapi.Run
+	for _, r := range runs.Runs {
+		if r.Owner == person {
+			mine = append(mine, r)
+		}
+	}
+	if len(mine) != 1 || mine[0].Vars["instructions"] != staticSitesAsk || mine[0].Vars["utterance"] != u.Id {
+		t.Fatalf("investigations of the person = %+v", mine)
+	}
+	want := "I started investigation " + mine[0].Id + ": an apprentice looks into your question. The answer comes to you as an event when it is ready."
+	if reply != want {
+		t.Fatalf("reply = %q, want %q", reply, want)
 	}
 }
 

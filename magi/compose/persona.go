@@ -659,10 +659,38 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		reply = decidedReply(d, res.Out)
 	}
 	// The claim is still there after the correction: say what is true.
-	if tool := claim(reply); tool != "" && (claimFixed || last) && !personSaid(utt.Text, tool) {
-		reply += "\n\n(Magi check: " + claimNote[tool] + " Ask again, please.)"
+	tool := claim(reply)
+	if tool != "" && !((claimFixed || last) && !personSaid(utt.Text, tool)) {
+		tool = ""
 	}
-	if emptyPromise(reply) && (corrected || last) && !investigating(log.Calls) {
+	promised := emptyPromise(reply) && (corrected || last) && !investigating(log.Calls)
+	// The reply still promises a later answer to a question of the person
+	// (a local model wrote "I'll look into what you use for static sites."
+	// with no call, also after the correction, 2026-12-28). Magi starts
+	// the investigation, and the promise is then true. A decision of the
+	// message (ok) or a request for a change is no question.
+	if (tool == "investigate" || tool == "" && promised) && slices.Contains(prof.tools, "investigate") && !ok && !isEvent &&
+		utt.AuthorKind == "human" && !asksChange(utt.Text) && (strings.Contains(utt.Text, "?") || askStart.MatchString(strings.TrimSpace(utt.Text))) &&
+		!slices.ContainsFunc(log.Calls, func(c map[string]any) bool { return sameAction(c["tool"], "investigate") }) {
+		args := map[string]string{"question": utt.Text}
+		if r := s.namedRepo(reply, utt.Text); r != "" {
+			args["repo"] = r
+		}
+		res := s.toolGate(ctx, gate, "investigate", args)
+		res.Call["by"] = "magi"
+		log.Calls = append(log.Calls, res.Call)
+		if res.Ref != nil {
+			refs = append(refs, *res.Ref)
+		}
+		held, _ := res.Call["held"].(string)
+		if text, started := investigatedReply(res.Out, held); started {
+			reply, tool, promised = text, "", false
+		}
+	}
+	// One note at most: the claim tells more than the promise.
+	if tool != "" {
+		reply += "\n\n(Magi check: " + claimNote[tool] + " Ask again, please.)"
+	} else if promised {
 		reply += "\n\n(Magi check: that is not done yet. Ask again, please.)"
 	}
 	// The persona still did not look it up: the person must know that the
