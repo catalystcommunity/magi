@@ -1830,6 +1830,9 @@ def _encode_about_response_value(v: "AboutResponse") -> Dict[Any, Any]:
         csil_m["facts"] = [_encode_claim_value(csil_e) for csil_e in csil_x]
     csil_m["claims"] = [_encode_claim_value(csil_e) for csil_e in v.claims]
     csil_m["entity"] = _encode_entity_value(v.entity)
+    csil_x = v.matched
+    if csil_x is not None:
+        csil_m["matched"] = csil_x
     csil_m["related"] = [_encode_entity_value(csil_e) for csil_e in v.related]
     csil_m["disputes"] = [_encode_dispute_value(csil_e) for csil_e in v.disputes]
     csil_m["episodes"] = [_encode_episode_value(csil_e) for csil_e in v.episodes]
@@ -1848,6 +1851,7 @@ def _decode_about_response_value(tree: Any) -> "AboutResponse":
         evidence=[_decode_evidence_value(csil_e) for csil_e in _csil_expect_array(tree["evidence"])],
         disputes=[_decode_dispute_value(csil_e) for csil_e in _csil_expect_array(tree["disputes"])],
         facts=(None if tree.get("facts") is None else [_decode_claim_value(csil_e) for csil_e in _csil_expect_array(tree["facts"])]),
+        matched=(None if tree.get("matched") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["matched"])]),
     )
 
 

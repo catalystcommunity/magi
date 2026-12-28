@@ -627,7 +627,11 @@ func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutRes
 	}
 	ended := req.IncludeEnded != nil && *req.IncludeEnded
 	r, err := s.Store.About(ctx, w, req.Id, req.AtMs, ended)
-	if err != nil || req.Text == nil || r.Entity.Kind != "document" {
+	if err != nil || req.Text == nil {
+		return r, mapErr(err, "entity")
+	}
+	if r.Entity.Kind != "document" {
+		r.Matched, err = s.Store.NamedFacts(ctx, w, r.Entity, *req.Text, req.AtMs, documentFacts)
 		return r, mapErr(err, "entity")
 	}
 	// The facts of a document are on its things, not on the document.
@@ -651,8 +655,8 @@ func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutRes
 	return r, mapErr(err, "entity")
 }
 
-// documentFacts is the most facts of a document that about gives for a
-// text.
+// documentFacts is the most facts of a document, and the most matched
+// claims of a thing that the text names, that about gives for a text.
 const documentFacts = 20
 
 func (s *Service) Neighbors(ctx context.Context, req api.NeighborsRequest) (api.NeighborsResponse, error) {

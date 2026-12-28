@@ -392,6 +392,69 @@ func TestAboutDocumentFacts(t *testing.T) {
 	}
 }
 
+// TestAboutNamedFacts: about with a text that names a thing gives the ids
+// of its current facts that match the other words of the text. A fact
+// with a rare word comes before a fact with a common word. The label words
+// do not count: each fact of the thing has them. A thing that the text does
+// not name gets no ids, and a retracted fact is not in the ids.
+func TestAboutNamedFacts(t *testing.T) {
+	e := newEnv(t)
+	thing := func(label string) api.Entity {
+		return must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label}))
+	}
+	pysocha, pagefind, search := thing("Pysocha"), thing("Pagefind"), thing("Search")
+	// "search" is a common word: many things have it.
+	for i := range 6 {
+		thing(fmt.Sprintf("Search tool %d", i))
+	}
+	link := func(subject, relation string, object api.Entity) api.Claim {
+		return must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: subject, Relation: relation, Object: &object.Id}))
+	}
+	value := func(relation, v string) api.Claim {
+		return must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: pysocha.Id, Relation: relation, Value: ptr(v)}))
+	}
+	value("written-in", "Python")
+	value("license", "MIT")
+	link(pysocha.Id, "uses", pagefind)
+	builtIn := link(pysocha.Id, "built-in-search-provider", pagefind)
+	searchPagefind := link(pysocha.Id, "search", pagefind)
+	// "stork" is a rare word of the text: this fact is the best match.
+	index := value("index-format", "search bundle of stork")
+	retracted := value("search-backend", "lunr")
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: retracted.Id, Operation: "retract"}))
+	link(thing("Pysocha theme").Id, "part-of", pysocha)
+
+	a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysocha search with stork?")}))
+	if len(a.Matched) != 3 || a.Matched[0] != index.Id {
+		t.Fatalf("matched %v, want 3 with %s first", a.Matched, index.Id)
+	}
+	for _, c := range []api.Claim{builtIn, searchPagefind} {
+		if !slices.Contains(a.Matched, c.Id) {
+			t.Errorf("%s %s is not in matched %v", c.Relation, pagefind.Label, a.Matched)
+		}
+	}
+	// Without the rare word: the three facts with "search".
+	a = must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysocha search?")}))
+	if want := []string{builtIn.Id, searchPagefind.Id, index.Id}; !slices.Equal(slices.Sorted(slices.Values(a.Matched)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("pysocha search: matched %v, want %v", a.Matched, want)
+	}
+	// Search is named too, but no fact of it has "pysocha".
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: search.Id, Text: ptr("pysocha search?")})); len(a.Matched) != 0 {
+		t.Fatalf("Search: matched %v", a.Matched)
+	}
+	// Only the name: no other words.
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("Pysocha?")})); len(a.Matched) != 0 {
+		t.Fatalf("only the name: matched %v", a.Matched)
+	}
+	// The text does not name the thing: a part of a word is not a name.
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysochas search?")})); a.Matched != nil {
+		t.Fatalf("not named: matched %v", a.Matched)
+	}
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id})); a.Matched != nil {
+		t.Fatalf("no text: matched %v", a.Matched)
+	}
+}
+
 // TestSearchLinkedThing: the thing of the person with more links is first.
 // Seven one-off mentions have one more word of the question ("project")
 // and one link each. They do not fill the items: the six links of Daybook

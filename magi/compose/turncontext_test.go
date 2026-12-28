@@ -25,7 +25,10 @@ type contextKnowledge struct {
 	facts map[string][]knowledgeapi.Claim
 	// docFacts are the facts of a document that about gives with a text.
 	docFacts map[string][]knowledgeapi.Claim
-	more     *knowledgeapi.Hit
+	// matched are the ids of the facts of a thing that about gives with a
+	// text that names the thing.
+	matched map[string][]string
+	more    *knowledgeapi.Hit
 }
 
 func (k *contextKnowledge) Search(context.Context, knowledgeapi.SearchRequest) (knowledgeapi.SearchResponse, error) {
@@ -49,6 +52,7 @@ func (k *contextKnowledge) About(_ context.Context, r knowledgeapi.AboutRequest)
 	out := knowledgeapi.AboutResponse{Entity: e, Claims: slices.Clone(k.facts[r.Id])}
 	if r.Text != nil {
 		out.Facts = slices.Clone(k.docFacts[r.Id])
+		out.Matched = slices.Clone(k.matched[r.Id])
 	}
 	return out, nil
 }
@@ -323,5 +327,38 @@ func TestKnowledgeContextKeepsTheDocument(t *testing.T) {
 		if len(use.Records) != len(c.things)+1 || use.Records[len(c.things)].Kind != "document" {
 			t.Errorf("%s: records %s", c.name, js(use))
 		}
+	}
+}
+
+// A thing that the question names comes first, and its facts that match
+// the other words of the question (about gives them) come before its other
+// facts. A generic thing with one word of the question in its label
+// ("Search") ranks before it in the search, but must not take the lines of
+// those facts. The matching facts are the last three of Pysocha: before,
+// the cut left them out.
+func TestKnowledgeContextPutsTheNamedThingFirst(t *testing.T) {
+	var buf strings.Builder
+	k := docContext([]string{"ent_search", "ent_pysocha"}, 3)
+	k.matched = map[string][]string{"ent_pysocha": {"clm_ent_pysocha_19", "clm_ent_pysocha_17", "clm_ent_pysocha_18"}}
+	sys := lessonRepoSystem(t, k, &buf)
+	kc, _ := sys.knowledgeContext(context.Background(), turnOwner, "pysocha search?")
+	lines := strings.Split(kc, "\n")
+	if len(lines) != 30 {
+		t.Fatalf("%d lines, want 30:\n%s", len(lines), kc)
+	}
+	want := []string{"- [ent_pysocha] thing ent_pysocha", "  - [clm_ent_pysocha_19] ", "  - [clm_ent_pysocha_17] ", "  - [clm_ent_pysocha_18] "}
+	for i, w := range want {
+		if !strings.HasPrefix(lines[i], w) {
+			t.Fatalf("line %d is %q, want %q first:\n%s", i, lines[i], w, kc)
+		}
+	}
+	if !strings.Contains(kc, "- [ent_search] thing ent_search") || !strings.Contains(kc, "- [ent_doc] Dev Postgres (document)") {
+		t.Fatalf("the other items are not in the context:\n%s", kc)
+	}
+	// Without the ids of about, the order of the search stays.
+	k.matched = nil
+	kc, _ = sys.knowledgeContext(context.Background(), turnOwner, "pysocha search?")
+	if !strings.HasPrefix(kc, "- [ent_search] ") || strings.Contains(kc, "[clm_ent_pysocha_19]") {
+		t.Fatalf("no matched facts: want the order of the search:\n%s", kc)
 	}
 }

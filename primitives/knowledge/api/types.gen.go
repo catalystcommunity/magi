@@ -378,6 +378,7 @@ type AboutResponse struct {
 	Evidence   []Evidence  `json:"evidence" yaml:"evidence"`
 	Disputes   []Dispute   `json:"disputes" yaml:"disputes"`
 	Facts      []Claim     `json:"facts,omitempty" yaml:"facts,omitempty"`
+	Matched    []string    `json:"matched,omitempty" yaml:"matched,omitempty"`
 }
 
 // NeighborsRequest represents a structured data type

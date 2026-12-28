@@ -4177,12 +4177,15 @@ func csilEncAboutResponse(csilV AboutResponse, csilDepth int) (cborValue, error)
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 8)
+	csilEntries := make(cborMap, 0, 9)
 	if csilV.Facts != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("facts"), csilE.val(cborEncArray(csilV.Facts, func(csilElem Claim) (cborValue, error) { return csilEncClaim(csilElem, csilDepth+1) }))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("claims"), csilE.val(cborEncArray(csilV.Claims, func(csilElem Claim) (cborValue, error) { return csilEncClaim(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("entity"), csilE.val(csilEncEntity(csilV.Entity, csilDepth+1))})
+	if csilV.Matched != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("matched"), csilE.val(cborEncArray(csilV.Matched, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("related"), csilE.val(cborEncArray(csilV.Related, func(csilElem Entity) (cborValue, error) { return csilEncEntity(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("disputes"), csilE.val(cborEncArray(csilV.Disputes, func(csilElem Dispute) (cborValue, error) { return csilEncDispute(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("episodes"), csilE.val(cborEncArray(csilV.Episodes, func(csilElem Episode) (cborValue, error) { return csilEncEpisode(csilElem, csilDepth+1) }))})
@@ -4277,6 +4280,13 @@ func csilDecAboutResponse(csilRoot cborValue) (AboutResponse, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Facts = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "matched"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Matched = csilVal
 	}
 	return csilOut, nil
 }

@@ -1517,6 +1517,7 @@ export function toAboutResponseCborValue(v: AboutResponse): CborValue {
   if (v.facts !== undefined) csilMap.set("facts", v.facts.map((csilE): CborValue => toClaimCborValue(csilE)));
   csilMap.set("claims", v.claims.map((csilE): CborValue => toClaimCborValue(csilE)));
   csilMap.set("entity", toEntityCborValue(v.entity));
+  if (v.matched !== undefined) csilMap.set("matched", v.matched);
   csilMap.set("related", v.related.map((csilE): CborValue => toEntityCborValue(csilE)));
   csilMap.set("disputes", v.disputes.map((csilE): CborValue => toDisputeCborValue(csilE)));
   csilMap.set("episodes", v.episodes.map((csilE): CborValue => toEpisodeCborValue(csilE)));
@@ -1535,6 +1536,7 @@ export function fromAboutResponseCborValue(value: CborValue): AboutResponse {
     evidence: asArray(requireKey(value, "evidence")).map((csilE) => fromEvidenceCborValue(csilE)),
     disputes: asArray(requireKey(value, "disputes")).map((csilE) => fromDisputeCborValue(csilE)),
     facts: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromClaimCborValue(csilE)))(mapGet(value, "facts")),
+    matched: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "matched")),
   };
 }
 
