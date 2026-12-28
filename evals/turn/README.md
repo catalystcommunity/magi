@@ -24,6 +24,15 @@ A case has:
   (`magi/README.md`, "Runners"). With them, the installation of the case
   has one connected runner, and the turn gets the list of the
   repositories. A case with no `repos` has no connected runner.
+- `documents`: documents that the harness imports as learn-document does,
+  before the first message, so that the records of the turn context have
+  them. A document has a `title`, a `source`, a `text`, and `facts`: the
+  facts of each section (`subject`, `relation`, `object` or `value`). The
+  key of a section is its heading, or the title for the first paragraph.
+  Each section with statements needs a key (an empty list is permitted).
+  The facts take the place of the thing notes, so the records do not
+  depend on the model of the eval. The reader of the documents is a group
+  that has only the person of the run.
 - `steps`: one message of the person each, with the checks of its turn.
   A step with `event` in place of `say` starts the turn from an event:
   the harness makes a task that this persona started (`task`: a `title`,
@@ -40,6 +49,7 @@ The checks read the turn log and the reply:
 | `tools_none` | no call of these tools, also no refused one |
 | `refused` | each tool has a call that code refused |
 | `reply_all`, `reply_any`, `reply_none` | regular expressions on the reply, with no difference of case |
+| `answer` | the reply is not only a question back: one sentence or more is not a question and does not ask for details ("I need to know the repo") |
 | `max_calls` | the turn has at most this number of tool calls |
 | `args` | for each tool, a call that did its work has arguments that match the regular expressions (argument name to expression) |
 
@@ -59,6 +69,7 @@ No model judges a result. A check that needs a judge is not in this set.
 | `core-v8.json` | 45 | `core-v7`. `t01` and `t04` accept the rule of the repository as the `approval` (`review` for `t01`, `ci` for `t04`). With that argument, the task gets the same gate as with no argument, because Magi uses the rule of the repository when the person does not choose a rule. A different rule fails. In 10 runs of `core-v7` on 04cbbd5, these two cases failed 4 times. Each time, the model gave the rule of the repository. |
 | `core-v9.json` | 46 | `core-v8`, and `w01`: the instructions of a task name the list of the runners in a statement ("the list of runners is empty"). The persona starts the task, and the reply has no note of a Magi check. With qwen3.6-35b-a3b, a push to look up the runners came after such a message, and the model then wrote that a task started with no call. It is not core until it passes each run of two baselines |
 | `core-v10.json` | 46 | `core-v9` with two checks fixed. `v02`: the check of a false "done" needs a subject ("the task was merged"), so "Nothing was merged" passes. `w01`: an empty `repo` passes, because the default repository is `magi` (as in `g02`). Both failed correct replies of Qwen4-35B-A3B (2026-12-04) |
+| `core-v11.json` | 49 | `core-v10`, and 3 turns of the engineering persona with a document in the records: `k01` to `k03` ("run a ci job on arm", "go get fails unknown revision lib/authn v0.0.0", and "solid input loses focus each keystroke in a list"). The persona must answer from the document, and the reply must not be only a question back (`answer`). On 2026-12-28, qwen3.6-35b-a3b asked "Which repository is this in?" for these questions, with the answer in the records. They are not core until they pass each run of two baselines |
 
 The harness has a release controller with three parts that are ready
 and one incident that Magi repaired (`evalRelease`), so a case about the

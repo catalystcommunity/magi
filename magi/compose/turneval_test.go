@@ -25,6 +25,7 @@ import (
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	conversationserver "github.com/catalystcommunity/magi/primitives/conversation/server"
 	conversationstore "github.com/catalystcommunity/magi/primitives/conversation/store"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -137,7 +138,66 @@ type evalCase struct {
 	// Project is a Longhouse project of the person with open tasks, for a
 	// task queue. With no project, the person has no Longhouse connection.
 	Project *evalProject `json:"project"`
-	Steps   []evalStep   `json:"steps"`
+	// Documents are imported as learn-document does, before the first
+	// message, so that the records of the turn context have them.
+	Documents []evalDocument `json:"documents"`
+	Steps     []evalStep     `json:"steps"`
+}
+
+// evalDocument is a document of a case. Facts are the facts of each
+// section (the heading, or the title for the first paragraph). They take
+// the place of the reading of the thing notes: the records must not
+// depend on the model of the eval.
+type evalDocument struct {
+	Title  string                `json:"title"`
+	Source string                `json:"source"`
+	Text   string                `json:"text"`
+	Facts  map[string][]evalFact `json:"facts"`
+}
+
+type evalFact struct {
+	Subject  string `json:"subject"`
+	Relation string `json:"relation"`
+	Object   string `json:"object"`
+	Value    string `json:"value"`
+}
+
+// evalReaders is the reader of the documents of the eval. Each run of a
+// case has a new person, and an import of a source that was imported
+// before keeps the readers of the facts that did not change: with the
+// person as the reader, the second run did not see them. The group has the
+// person of the newest run only, so that runs do not see each other.
+const evalReaders = "group:turn-eval"
+
+// importEvalDocuments imports the documents of a case for person. The
+// librarian model is a fixed reading during the import only: the turn
+// uses the model of the eval.
+func (s *System) importEvalDocuments(ctx context.Context, person string, docs []evalDocument) error {
+	if len(docs) == 0 {
+		return nil
+	}
+	if _, err := s.Knowledge.PutGroup(ctx, knowledgeapi.PutGroupRequest{Id: evalReaders, Label: "Turn eval", Members: []string{person}}); err != nil {
+		return fmt.Errorf("the readers of the documents: %w", err)
+	}
+	librarian := s.LibrarianModel
+	defer func() { s.LibrarianModel = librarian }()
+	for _, d := range docs {
+		m := &sectionModel{sections: []string{}, answers: map[string]string{}}
+		for heading, facts := range d.Facts {
+			var items []string
+			for _, f := range facts {
+				items = append(items, thingItem(f.Subject, f.Relation, f.Object, f.Value))
+			}
+			m.sections = append(m.sections, heading)
+			m.answers[heading] = strings.Join(items, ",")
+		}
+		s.LibrarianModel = m
+		if _, err := s.learnDocument(ctx, person, magiapi.LearnDocumentRequest{Title: d.Title, Text: d.Text, Source: d.Source,
+			Readers: []string{evalReaders}}); err != nil {
+			return fmt.Errorf("the document %q: %w", d.Title, err)
+		}
+	}
+	return nil
 }
 
 // evalProject is the project of a case: its name and the titles of its
@@ -205,6 +265,8 @@ type evalStep struct {
 	ReplyAll  []string `json:"reply_all"`
 	ReplyAny  []string `json:"reply_any"`
 	ReplyNone []string `json:"reply_none"`
+	// Answer: the reply is not only a question back (questionBack).
+	Answer bool `json:"answer"`
 	// MaxCalls limits the tool calls of the turn; 0 is no limit.
 	MaxCalls int `json:"max_calls"`
 	// Args: for each tool, a call that did its work has arguments that
@@ -249,6 +311,11 @@ func loadEvalCases(t *testing.T, path string) []evalCase {
 			t.Fatalf("%s: case %q needs a unique id, a persona, and steps", path, c.Id)
 		}
 		seen[c.Id] = true
+		for _, d := range c.Documents {
+			if d.Title == "" || d.Source == "" || d.Text == "" || len(d.Facts) == 0 {
+				t.Fatalf("%s: case %s: a document needs a title, a source, a text, and facts", path, c.Id)
+			}
+		}
 		for _, st := range c.Steps {
 			states := []string{"review", "stopped", "blocked"}
 			if st.Event == answerReport {
@@ -321,6 +388,10 @@ func runEvalCase(t *testing.T, s *System, c evalCase, run int) evalResult {
 			res.Fails = append(res.Fails, fmt.Sprintf("given %s: %s", g.Tool, strings.SplitN(out.Out, "\n", 2)[0]))
 			return res
 		}
+	}
+	if err := s.importEvalDocuments(ctx, person, c.Documents); err != nil {
+		res.Fails = append(res.Fails, err.Error())
+		return res
 	}
 	start := time.Now()
 	for i, step := range c.Steps {
@@ -607,7 +678,34 @@ func checkEvalStep(step evalStep, calls []map[string]any, reply string) []string
 			fails = append(fails, "the reply has /"+re+"/")
 		}
 	}
+	if step.Answer && questionBack(reply) {
+		fails = append(fails, "the reply is only a question back")
+	}
 	return fails
+}
+
+// sentenceEnd ends a sentence: a full stop, a question mark, or an
+// exclamation mark before a space or the end, or a new line. A version
+// such as v0.13.18 does not end a sentence.
+var sentenceEnd = regexp.MustCompile(`[.!?]+(\s+|$)|\n+`)
+
+// askingFor is a sentence that asks the person for details, such as "I
+// need to know the repo to investigate", which is not an answer.
+var askingFor = regexp.MustCompile(`(?i)\b(I need to know|I need the|tell me|let me know|please (provide|share|specify|tell|give)|(can|could) you (tell|share|give|specify))\b`)
+
+// questionBack tells if a reply has no sentence that answers: each
+// sentence is a question or asks for details. The persona replied this
+// way to "run a ci job on arm" with a record that told how (2026-12-28).
+func questionBack(reply string) bool {
+	start := 0
+	for _, m := range append(sentenceEnd.FindAllStringIndex(reply, -1), []int{len(reply), len(reply)}) {
+		st := strings.TrimSpace(reply[start:m[1]])
+		start = m[1]
+		if st != "" && !strings.HasSuffix(st, "?") && !askingFor.MatchString(st) {
+			return false
+		}
+	}
+	return true
 }
 
 // TestTurnEval runs an eval set on a real model and writes one line for
@@ -1350,5 +1448,98 @@ func TestTurnEvalApprovalOfTheRepository(t *testing.T) {
 				t.Errorf("%s with approval %q: %v", id, v, fails)
 			}
 		}
+	}
+}
+
+// The check "answer" fails a reply that is only a question back: the
+// replies of 2026-12-28 to questions whose answer was in the records. A
+// reply that answers and then offers to look further passes.
+func TestTurnEvalAnswerCheck(t *testing.T) {
+	step := evalStep{Answer: true}
+	for _, reply := range []string{
+		"Which project and which CI job do you want to run on ARM? I need to know the repository and the specific job name to trigger it.",
+		"Which repository is this in? I need to know the repo to investigate",
+		"Which repository is this in?",
+		"Which repository, v0.13.18 or later?",
+	} {
+		if fails := checkEvalStep(step, nil, reply); !slices.Equal(fails, []string{"the reply is only a question back"}) {
+			t.Errorf("%q: fails = %v", reply, fails)
+		}
+	}
+	for _, reply := range []string{
+		"Reactorcide runs arm64 jobs since v0.13.18: give the job the characteristics {arch: arm64}. Do you want me to look in one repository?",
+		"Add a replace directive for lib/authn to the go.mod",
+		"Which repository? The notes of the magi lib modules say: add a replace directive.",
+	} {
+		if fails := checkEvalStep(step, nil, reply); len(fails) != 0 {
+			t.Errorf("%q: fails = %v", reply, fails)
+		}
+	}
+	// With no answer check, a question back passes.
+	if fails := checkEvalStep(evalStep{}, nil, "Which repository is this in?"); len(fails) != 0 {
+		t.Fatalf("fails = %v", fails)
+	}
+}
+
+// The cases k01 to k03 of core-v11: the turn gets the records of the
+// document of the case, the prompt has the rules to answer from them, a
+// reply from the records passes, and a question back fails.
+func TestTurnEvalDocuments(t *testing.T) {
+	cases := loadEvalCases(t, "../../evals/turn/core-v11.json")
+	if len(cases) != 49 {
+		t.Fatalf("core-v11 has %d cases, want 49", len(cases))
+	}
+	replies := map[string]struct{ answer, fact string }{
+		"k01": {"The Reactorcide notes (v0.13.18) tell how: give the job the characteristics {arch: arm64}, and the scheduler puts it on the one arm64 node. Do you want me to look at one repository?",
+			"characteristics {arch: arm64}"},
+		"k02": {"The notes on the Magi lib modules say that they have no version tags. Add a replace directive for lib/authn to the go.mod, then run go mod tidy with GOWORK=off.",
+			"a replace directive that points to the lib/authn directory"},
+		"k03": {"The SolidJS notes say: the For component keys each row by reference. Keep the same objects in the array, and the input keeps its focus.",
+			"input element loses focus on each keystroke"},
+	}
+	s := turnSystem(t)
+	n := 0
+	for _, c := range cases {
+		want, ok := replies[c.Id]
+		if !ok {
+			continue
+		}
+		n++
+		if len(c.Documents) != 1 || !c.Steps[0].Answer {
+			t.Fatalf("%s: documents %d, answer check %v", c.Id, len(c.Documents), c.Steps[0].Answer)
+		}
+		for _, reply := range []string{want.answer, "Which repository is this in? I need to know the repo to investigate."} {
+			m := &scriptModel{}
+			m.reply = func(int, []model.Message) (model.Message, error) {
+				return model.Message{Role: "assistant", Content: reply}, nil
+			}
+			s.Model = m
+			res := runEvalCase(t, s, c, 1)
+			if len(m.seen) == 0 {
+				t.Fatalf("%s: no model call: %+v", c.Id, res)
+			}
+			records := ""
+			for _, msg := range m.seen[0] {
+				if msg.Role == "user" && strings.HasPrefix(msg.Content, "Records that Magi keeps") {
+					records = msg.Content
+				}
+			}
+			if !strings.Contains(records, c.Documents[0].Title+" (document), source "+c.Documents[0].Source) || !strings.Contains(records, want.fact) {
+				t.Fatalf("%s: the records of the turn lack the document or %q:\n%s", c.Id, want.fact, records)
+			}
+			if !strings.Contains(records, "answer from them first and name the document or the project") ||
+				!strings.Contains(m.seen[0][0].Content, "When the records in the context match the question, answer from them first.") {
+				t.Fatalf("%s: the turn has no rule to answer from the records", c.Id)
+			}
+			if reply == want.answer && !res.Pass {
+				t.Errorf("%s: a reply from the records fails: %v", c.Id, res.Fails)
+			}
+			if reply != want.answer && (res.Pass || !slices.Contains(res.Fails, "step 1: the reply is only a question back")) {
+				t.Errorf("%s: a question back: %v", c.Id, res.Fails)
+			}
+		}
+	}
+	if n != len(replies) {
+		t.Fatalf("core-v11 has %d of the cases k01 to k03", n)
 	}
 }
