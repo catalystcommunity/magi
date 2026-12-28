@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	api "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -449,6 +450,242 @@ func TestSearchDocumentByFacts(t *testing.T) {
 	}
 }
 
+// TestSearchLongDocument: the shape of the misses of a retrieval eval
+// (2026-12-28). One long document has many facts with the common words of
+// any question (go, fails, pod, after, list). The short documents answer
+// the questions, and the rare words of the question are in their label or
+// summary. The answer document is first for each question. Before the
+// length norm, a document with many facts was first for each question.
+func TestSearchLongDocument(t *testing.T) {
+	g := newGraph(t)
+	// Many things of the graph have the common words, so these words weigh
+	// little. The repository studies of the graph also have things with the
+	// words of the answers (helm, lib, authn).
+	for _, w := range []string{"go", "pod", "list", "value", "fails", "set", "get", "string", "ready", "after", "unknown", "revision", "rollout", "loses", "helm", "lib"} {
+		for i := range 6 {
+			g.thing(fmt.Sprintf("%s %d", w, i), "")
+		}
+	}
+	g.thing("authn middleware", "")
+	g.thing("authn token", "")
+	g.document("Go API + SolidJS Local Dev Flow", "Run the Go API and the SolidJS client on a laptop.",
+		[3]string{"go run ./cmd/api", "starts", "the API after the database is ready"},
+		[3]string{"go get", "fails", "with unknown revision when GOPROXY is off"},
+		[3]string{"envoy", "is-not-used", "in local dev"},
+		[3]string{"go test", "fails", "after a schema change until migrate runs"},
+		[3]string{"dev pod", "is", "ready after the health check passes"},
+		[3]string{"rollout of the dev pod", "takes", "about a minute"},
+		[3]string{"vite", "serves", "the client on port 3000"},
+		[3]string{"list view", "loses", "the scroll position after a reload"},
+		[3]string{"env file", "sets", "the API URL as a string"},
+		[3]string{"config values", "come-from", "a list of env files"},
+		[3]string{"go mod tidy", "removes", "unused modules"},
+		[3]string{"SolidJS store", "keeps", "the list of items"},
+		[3]string{"air", "restarts", "the go server after each save"},
+		[3]string{"docker compose", "starts", "postgres and the API pod"},
+		[3]string{"API", "returns", "a 503 until the migrations finish"},
+		[3]string{"make dev", "fails", "with an unknown target on old make"},
+		[3]string{"git describe", "gives", "the revision of the build"},
+		[3]string{"form input", "loses", "focus when the list changes"},
+		[3]string{"cookie", "has", "the session string"},
+		[3]string{"seed script", "inserts", "a list of test values"},
+		[3]string{"proxy of vite", "sends", "/api to the go server"},
+		[3]string{"lint", "fails", "on unused values"},
+		[3]string{"build", "embeds", "the client after vite build"},
+		[3]string{"go vet", "runs", "before each commit"},
+		[3]string{"pod logs", "show", "the request list"},
+		[3]string{"module path", "is", "the repository path"})
+	g.document("LinkKeys device enrollment: server side", "The server side of device enrollment in Go.",
+		[3]string{"enroll handler", "fails", "with an unknown device key"},
+		[3]string{"go get of the private module", "fails", "with unknown revision"},
+		[3]string{"device key", "has", "a revision number"},
+		[3]string{"go server", "stores", "keys after the check"},
+		[3]string{"enroll token", "is", "a random string"},
+		[3]string{"key list", "gets", "new values after each enrollment"},
+		[3]string{"enroll page", "shows", "a QR code"},
+		[3]string{"QR code", "has", "the server URL and the token"},
+		[3]string{"device", "sends", "its public key after the scan"},
+		[3]string{"server", "checks", "the token age"},
+		[3]string{"old token", "fails", "after ten minutes"},
+		[3]string{"go test of enroll", "uses", "a fake clock"},
+		[3]string{"enroll table", "has", "a unique key column"},
+		[3]string{"second enroll", "gets", "a conflict error"})
+	g.document("Ichoi SQLite database is locked", "SQLite gives database is locked under load.",
+		[3]string{"go sqlite driver", "fails", "with database is locked"},
+		[3]string{"busy timeout", "set-to", "5000 ms"},
+		[3]string{"writer", "gets", "an unknown error after a long transaction"})
+	g.document("LinkKeys CI layout", "The list of the CI jobs of LinkKeys, their values, and the Helm deploy.",
+		[3]string{"CI job list", "has", "lint, test, and build"},
+		[3]string{"build job", "sets", "a version string"},
+		[3]string{"test job", "loses", "the cache after a rollout of runners"},
+		[3]string{"matrix", "values", "go 1.24 and go 1.25"},
+		[3]string{"release job", "gets", "the tag list"},
+		[3]string{"deploy job", "runs", "helm upgrade with --set values"},
+		[3]string{"lint job", "fails", "on a list of unused values"},
+		[3]string{"runner labels", "are", "a comma list"},
+		[3]string{"cache key", "is", "a string of the go.sum hash"},
+		[3]string{"e2e job", "starts", "a kind cluster"},
+		[3]string{"kind cluster", "gets", "the images after the build"},
+		[3]string{"nightly job", "runs", "the long tests"},
+		[3]string{"artifacts", "keep", "the test logs for a week"})
+	contour, _ := g.document("Catalyst cluster: Contour OOM stops route updates", "Contour runs out of memory and Envoy keeps old routes.",
+		[3]string{"Envoy", "returns", "503 for the new pods"},
+		[3]string{"Contour", "was", "OOMKilled at 256Mi"},
+		[3]string{"Contour", "stops", "route updates to Envoy"})
+	module, _ := g.document("Magi rebuild (2026-10-27): Go module gotchas", "Gotchas of lib/authn and go.mod in the rebuild.",
+		[3]string{"lib/authn", "needs", "a tag before other modules use it"},
+		[3]string{"go.mod", "has", "replace lines for local modules"},
+		[3]string{"pseudo-version v0.0.0", "is", "not a real tag"})
+	helm, _ := g.document("Helm --set and --set-string split on commas", "Why a Helm value with commas breaks.",
+		[3]string{"comma list", "needs", "escaped commas"},
+		[3]string{"--set-json", "keeps", "a list as one value"})
+	cases := []struct {
+		question string
+		answer   api.Entity
+	}{
+		{"503 from envoy after a rollout but the pod is ready", contour},
+		{"go get fails unknown revision lib/authn v0.0.0", module},
+		{"helm set-string with a comma list loses values?", helm},
+	}
+	for _, c := range cases {
+		r, err := g.st.Search(ctx, g.w, SearchInput{Text: c.question, Types: []string{"entity"}, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Hits) == 0 {
+			t.Fatalf("%q: no hits", c.question)
+		}
+		labels := map[string]string{}
+		for _, e := range r.Entities {
+			labels[e.Id] = e.Label
+		}
+		var top []string
+		for _, h := range r.Hits[:min(4, len(r.Hits))] {
+			top = append(top, fmt.Sprintf("%s (%.1f)", labels[h.Id], h.Score))
+		}
+		t.Logf("%q: %s", c.question, strings.Join(top, ", "))
+		if r.Hits[0].Id != c.answer.Id {
+			t.Errorf("%q: want %q first, got %s", c.question, c.answer.Label, strings.Join(top, ", "))
+		}
+	}
+}
+
+// birdFacts are n facts of 3 lexemes each ("owl eats seeds") without the
+// word zebra, for the length of a document.
+func birdFacts(n int) [][3]string {
+	var out [][3]string
+	for _, b := range []string{"owl", "jay", "emu", "auk", "ibis", "kea", "rail", "tern", "swan"}[:n] {
+		out = append(out, [3]string{b, "eats", "seeds"})
+	}
+	return out
+}
+
+// TestSearchDocumentWordOnce: a word counts one time in each document. Two
+// documents of the same length (4 + 3 x 3 lexemes) have zebra in one fact
+// and in three facts. They get the same score.
+func TestSearchDocumentWordOnce(t *testing.T) {
+	g := newGraph(t)
+	one, _ := g.document("Notes ash", "Birds.", append([][3]string{{"crow", "eats", "zebra"}}, birdFacts(2)...)...)
+	three, _ := g.document("Notes elm", "Birds.", [3]string{"lark", "eats", "zebra"}, [3]string{"kite", "eats", "zebra"}, [3]string{"rook", "eats", "zebra"})
+	hits := g.search("zebra", 10)
+	so, ok1 := score(hits, one.Id)
+	st, ok3 := score(hits, three.Id)
+	if !ok1 || !ok3 || so <= 0 {
+		t.Fatalf("want both documents with a score, got %+v", hits)
+	}
+	if math.Abs(so-st) > 1e-9 {
+		t.Fatalf("zebra in one fact: %v, in three facts: %v, want the same score", so, st)
+	}
+}
+
+// TestSearchDocumentFieldWeight: a word of the summary weighs more than
+// the same word in one fact. Both documents have the length 5 + 3, the
+// mean length, so g is 1 for the fact and 3 x 2.2 / (3 + 1.2) = 11/7 for
+// the summary. The summary also adds the description part (1.5) and
+// ts_rank.
+func TestSearchDocumentFieldWeight(t *testing.T) {
+	g := newGraph(t)
+	inSummary, _ := g.document("Notes ash", "Zebra herds.", [3]string{"crow", "eats", "plum"})
+	inFact, _ := g.document("Notes elm", "Lark herds.", [3]string{"mole", "eats", "zebra"})
+	hits := g.search("zebra", 10)
+	ss, ok1 := score(hits, inSummary.Id)
+	sf, ok2 := score(hits, inFact.Id)
+	if !ok1 || !ok2 || sf <= 0 {
+		t.Fatalf("want both documents with a score, got %+v", hits)
+	}
+	var rank float64
+	if err := g.st.DB.QueryRow(ctx, `SELECT ts_rank(search, to_tsquery('english', 'zebra:*')) FROM entities WHERE id = $1`, inSummary.Id).Scan(&rank); err != nil {
+		t.Fatal(err)
+	}
+	if got := (ss - rank - 1.5) / sf; math.Abs(got-11.0/7) > 1e-9 {
+		t.Fatalf("summary %v (rank %v), fact %v: document part ratio %v, want 11/7", ss, rank, sf, got)
+	}
+}
+
+// TestSearchDocumentLengthNorm: two documents with zebra in one fact. The
+// short one has the length 4 + 3 = 7, the long one 4 + 10 x 3 = 34, and
+// the mean is 20.5. g = 2.2 / (1 + 1.2 (0.25 + 0.75 L / 20.5)), and the
+// scores are only the document part, so their ratio is the ratio of g.
+func TestSearchDocumentLengthNorm(t *testing.T) {
+	g := newGraph(t)
+	short, _ := g.document("Notes ash", "Birds.", [3]string{"crow", "eats", "zebra"})
+	long, _ := g.document("Notes elm", "Birds.", append([][3]string{{"mole", "eats", "zebra"}}, birdFacts(9)...)...)
+	hits := g.search("zebra", 10)
+	ss, ok1 := score(hits, short.Id)
+	sl, ok2 := score(hits, long.Id)
+	if !ok1 || !ok2 || sl <= 0 {
+		t.Fatalf("want both documents with a score, got %+v", hits)
+	}
+	gs := 2.2 / (1 + 1.2*(0.25+0.75*7/20.5))
+	gl := 2.2 / (1 + 1.2*(0.25+0.75*34/20.5))
+	if got := ss / sl; math.Abs(got-gs/gl) > 1e-9 {
+		t.Fatalf("short %v, long %v: ratio %v, want %v", ss, sl, got, gs/gl)
+	}
+}
+
+// TestSearchDocumentMeanVisible: the mean length counts only the documents
+// that the caller can read. A long document of an other person does not
+// change the score of a document of alice. The same long document of
+// alice changes it.
+func TestSearchDocumentMeanVisible(t *testing.T) {
+	g := newGraph(t)
+	doc, _ := g.document("Notes ash", "Birds.", [3]string{"crow", "eats", "zebra"})
+	alone, ok := score(g.search("zebra", 10), doc.Id)
+	if !ok {
+		t.Fatal("the document is not in the hits")
+	}
+	other, facts := g.document("Notes elm", "Birds.", append([][3]string{{"mole", "eats", "zebra"}}, birdFacts(9)...)...)
+	ids := []string{other.Id}
+	var claims []string
+	for _, c := range facts {
+		ids = append(ids, c.Subject)
+		claims = append(claims, c.Id)
+	}
+	const bob = "user:bob@example.local"
+	if _, err := g.st.DB.Exec(ctx, `UPDATE entities SET owners = ARRAY[$2] WHERE id = ANY($1)`, ids, bob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.DB.Exec(ctx, `UPDATE claims SET owners = ARRAY[$2] WHERE id = ANY($1)`, claims, bob); err != nil {
+		t.Fatal(err)
+	}
+	hits := g.search("zebra", 10)
+	if _, ok := score(hits, other.Id); ok {
+		t.Fatalf("the document of bob is in the hits of alice: %+v", hits)
+	}
+	if got, _ := score(hits, doc.Id); math.Abs(got-alone) > 1e-9 {
+		t.Fatalf("with the document of bob: score %v, want %v", got, alone)
+	}
+	if _, err := g.st.DB.Exec(ctx, `UPDATE entities SET owners = ARRAY[$2] WHERE id = ANY($1)`, ids, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.DB.Exec(ctx, `UPDATE claims SET owners = ARRAY[$2] WHERE id = ANY($1)`, claims, alice); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := score(g.search("zebra", 10), doc.Id); got <= alone {
+		t.Fatalf("with a long document of alice: score %v, want more than %v", got, alone)
+	}
+}
+
 // TestSearchProcedureBySteps: a procedure whose steps have several words
 // of the question is before a thing whose label is one common word.
 func TestSearchProcedureBySteps(t *testing.T) {
@@ -472,6 +709,32 @@ func TestSearchProcedureBySteps(t *testing.T) {
 	}
 	if s, ok := score(r.Hits, port.Id); !ok || s >= r.Hits[0].Score {
 		t.Fatalf("port: score %v, in the hits %v", s, ok)
+	}
+}
+
+// TestSearchProcedureLengthNorm: two procedures have the words of the
+// question once in their steps. The short one is first: the long one has
+// many more steps. Before the length norm they got the same score.
+func TestSearchProcedureLengthNorm(t *testing.T) {
+	g := newGraph(t)
+	put := func(name, steps string) api.Procedure {
+		t.Helper()
+		p, err := g.st.PutProcedure(ctx, g.w, ProcedureInput{Name: name, Goal: "Birds", Status: "active", Steps: steps, Owners: []string{alice}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	short := put("Feed ash", "- Give the zebra hay.")
+	long := put("Feed elm", "- Give the zebra hay.\n- Fill the owl bowl.\n- Clean the jay cage.\n- Weigh the emu.\n- Count the auk eggs.\n- Wash the ibis pond.")
+	r, err := g.st.Search(ctx, g.w, SearchInput{Text: "zebra hay", Types: []string{"procedure"}, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, ok1 := score(r.Hits, short.Id)
+	sl, ok2 := score(r.Hits, long.Id)
+	if !ok1 || !ok2 || ss <= sl {
+		t.Fatalf("short %v (%v), long %v (%v): want the short procedure first", ss, ok1, sl, ok2)
 	}
 }
 

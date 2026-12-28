@@ -207,6 +207,12 @@ after the change, p50 / p95 in ms:
 A count of all entities for N added 6 to 8 ms. Thus N counts at most
 10,000 entities.
 
+The length part of the document part (2026-12-28) computes the mean
+length of the documents of the caller. The benchmark data has no
+documents, so its counts do not change. In a store with 108 documents of
+30 facts each, a question that matches all documents took 115 ms in place
+of 102 ms. The mean length takes most of this time.
+
 ## Limits
 
 - The search is full-text (English) and similar-label search. There is no
