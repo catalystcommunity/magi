@@ -450,6 +450,34 @@ func TestLearnDocumentAgain(t *testing.T) {
 	}
 }
 
+// A refused statement in the first paragraph is in a section and in the
+// summary: the result and the episode count it one time, and the summary
+// does not have it.
+func TestLearnDocumentDroppedInSummary(t *testing.T) {
+	s := turnSystem(t)
+	s.LibrarianModel = &sectionModel{sections: []string{"Box notes", "Parts"}, answers: map[string]string{}}
+	ctx := s.AsService(context.Background())
+	source := fmt.Sprintf("notes/box-%d.md", time.Now().UnixNano())
+	res, err := s.learnDocument(ctx, "user:op@example.local", magiapi.LearnDocumentRequest{Title: "Box notes",
+		Text: "# Box notes\n\nThe box is in the shed. The box listens on 192.168.7.20.\n\n## Parts\n- The box has a fan.\n", Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Dropped != 1 {
+		t.Fatalf("dropped = %d, want 1 (one statement has an IP address)", res.Dropped)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: res.Document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if about.Entity.Summary != "The box is in the shed." {
+		t.Fatalf("summary = %q", about.Entity.Summary)
+	}
+	if len(about.Episodes) != 1 || !strings.HasSuffix(about.Episodes[0].Summary, "; 1 statements dropped.") {
+		t.Fatalf("episodes = %+v", about.Episodes)
+	}
+}
+
 // A document that names more things than one record-episode request takes:
 // the episode names them all, and the next import ends each of their facts.
 func TestLearnDocumentManyThings(t *testing.T) {
