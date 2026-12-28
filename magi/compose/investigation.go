@@ -69,10 +69,19 @@ func investigationTools(obj func(map[string]any, ...string) map[string]any, str 
 	}, "question")}}
 }
 
+// requestStart is the start of a request: a greeting, the name of a
+// persona, and a polite start can come before the verb.
+const requestStart = `(?i)^\s*(?:(?:hey|hi|ok|okay)[, ]+)?(?:[a-z]+, +)?(?:please[, ]+)?(?:(?:can|could|would|will) you |i want you to |i need you to |go ahead and )?(?:please )?`
+
 // changeRequest finds a message that starts with a request for a change:
-// "Please add ...", "Archimedes, can you fix ...". A greeting, the name of
-// a persona, and a polite start can come first.
-var changeRequest = regexp.MustCompile(`(?i)^\s*(?:(?:hey|hi|ok|okay)[, ]+)?(?:[a-z]+, +)?(?:please[, ]+)?(?:(?:can|could|would|will) you |i want you to |i need you to |go ahead and )?(?:please )?(?:add|fix|change|update|remove|delete|implement|rename|refactor|modify|build)\b`)
+// "Please add ...", "Archimedes, can you fix ...".
+var changeRequest = regexp.MustCompile(requestStart + `(?:add|fix|change|update|remove|delete|implement|rename|refactor|modify|build)\b`)
+
+// changeAction finds a message that starts with a request for an action
+// on a change or a task: "Can you merge PR 12?", "Approve the task for the
+// login page.". It ends in "?" as a question does, but an investigation
+// does not answer it.
+var changeAction = regexp.MustCompile(requestStart + `(?:merge|approve|reject|accept|decline|send\b[^.!?\n]{0,30}\bback|cancel|stop|close|deploy|release|ship|revert|retry|restart|rerun|resume)\b`)
 
 // asksChange is true when the message of the person asks for a change to
 // software, not for an answer. Code decides it from the first words: the

@@ -668,9 +668,10 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	// (a local model wrote "I'll look into what you use for static sites."
 	// with no call, also after the correction, 2026-12-28). Magi starts
 	// the investigation, and the promise is then true. A decision of the
-	// message (ok) or a request for a change is no question.
+	// message (ok), a request for a change, or a request for an action on a
+	// change ("Can you merge PR 12?") is no question.
 	if (tool == "investigate" || tool == "" && promised) && slices.Contains(prof.tools, "investigate") && !ok && !isEvent &&
-		utt.AuthorKind == "human" && !asksChange(utt.Text) && (strings.Contains(utt.Text, "?") || askStart.MatchString(strings.TrimSpace(utt.Text))) &&
+		utt.AuthorKind == "human" && !asksChange(utt.Text) && !changeAction.MatchString(utt.Text) && (strings.Contains(utt.Text, "?") || askStart.MatchString(strings.TrimSpace(utt.Text))) &&
 		!slices.ContainsFunc(log.Calls, func(c map[string]any) bool { return sameAction(c["tool"], "investigate") }) {
 		args := map[string]string{"question": utt.Text}
 		if r := s.namedRepo(reply, utt.Text); r != "" {

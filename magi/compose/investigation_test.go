@@ -836,6 +836,56 @@ func TestKeptPromiseNotForAChange(t *testing.T) {
 	}
 }
 
+// A request for an action on a change ends in "?" as a question does, but
+// it is no question: Magi starts no investigation, and the reply keeps
+// the note of the empty promise.
+func TestKeptPromiseNotForAnActionOnAChange(t *testing.T) {
+	cases := []struct{ text, reply string }{
+		{"Can you merge PR 12?", "I'll merge it now."},
+		{"Can you approve the task for the login page?", "I'll approve it now."},
+		{"Archimedes, could you send the task back with a comment?", "I'll do that now."},
+		{"Please deploy the new build?", "I'll deploy it now."},
+	}
+	for _, tc := range cases {
+		reply, calls, starts, _ := promiseTurn(t, Engineering, tc.text, tc.reply, nil)
+		want := tc.reply + "\n\n(Magi check: that is not done yet. Ask again, please.)"
+		if reply != want || len(calls) != 0 || len(starts) != 0 {
+			t.Errorf("%q: reply = %q, calls %+v, starts %+v; want %q and no call", tc.text, reply, calls, starts, want)
+		}
+	}
+}
+
+// changeAction finds a request for an action on a change, and not a
+// question about one.
+func TestChangeAction(t *testing.T) {
+	for _, text := range []string{
+		"Can you merge PR 12?",
+		"Can you approve the task for the login page?",
+		"Hey Archimedes, reject the change",
+		"could you send it back to the apprentice?",
+		"Please cancel the task.",
+		"Go ahead and release the app.",
+		"Will you restart the build?",
+	} {
+		if !changeAction.MatchString(text) {
+			t.Errorf("%q is a request for an action on a change", text)
+		}
+	}
+	for _, text := range []string{
+		staticSitesAsk,
+		"Is PR 12 merged?",
+		"Why did the deploy fail last night?",
+		"What do we use to deploy static sites?",
+		"Can you find out why the release failed?",
+		"How do we approve a task?",
+		"Archimedes, which tasks wait for a merge?",
+	} {
+		if changeAction.MatchString(text) {
+			t.Errorf("%q is a question", text)
+		}
+	}
+}
+
 // The whole turn on the conversation and workflow services: Magi starts
 // the investigation of the question, and the run of the workflow service
 // has it.
