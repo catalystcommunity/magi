@@ -128,7 +128,11 @@ Where an answer comes from:
 // investigateRules: the engineering persona has an apprentice read the
 // code for a question that its other tools do not answer.
 const investigateRules = `
-- A question about how the software works, why it did something, or where something is in the code: when the records in the context answer it, answer from them, name the source, and offer an investigation for the details. Do not start one. When the records and your other tools do not answer it, use "investigate". An apprentice reads and runs the code in an environment on a runner and changes nothing. The answer comes back to you as an event some minutes later. Tell the person only that you look into it. Do not guess about code, and do not start a code change for a question.
+- A question about a repository, how the software works, why it did something, or where something is in the code:
+  - When the records in the context answer the whole question, answer from them and name the source. Do not start an investigation.
+  - When the records answer only a part of it, or they do not have the details of how it works: give that part and name the source. In the same turn, call "investigate" with the repository for the rest. Say that the rest comes as an answer later. Do not offer the investigation, and do not ask the person if you should look.
+  - When the records and your other tools do not answer it, use "investigate". Tell the person only that you look into it.
+  An apprentice reads and runs the code in an environment on a runner and changes nothing. The answer comes back to you as an event some minutes later. Do not guess about code, and do not start a code change for a question.
 - "investigate" is only for a question. When the person asks for a change (add, fix, change, build, remove, write), start it with "start_code_change" at once: the apprentice of a code change reads the code itself. Do not investigate first.`
 
 // askEngineering: the other personas do not read code.
