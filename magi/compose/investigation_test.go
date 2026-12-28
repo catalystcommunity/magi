@@ -468,6 +468,164 @@ func TestInvestigateClaims(t *testing.T) {
 	}
 }
 
+// The two replies of Archimedes on 2026-12-28: no call, so no answer comes.
+const (
+	waitReplyDatabase = "I'm looking into catalystcal's database. The answer will come back in a few minutes, and I'll give it to you when I have it."
+	waitReplyK3s      = "I'm looking into what sets up k3s on your servers. The answer will come back in a few minutes, and I'll give it to you when I have it."
+)
+
+// A reply that says that an answer comes later is a claim of an
+// investigation, unless something of the person brings that answer: an
+// investigation or a task that started in this turn or still runs, or a
+// reminder or event that the turn set.
+func TestWaitClaims(t *testing.T) {
+	tools := profiles[Engineering].tools
+	investigated := []map[string]any{{"tool": "investigate", "result": "Investigation run_1 started: an apprentice looks into it on a runner."}}
+	changed := []map[string]any{{"tool": "start_code_change", "result": "Task run_2 started."}}
+	failed := []map[string]any{{"tool": "investigate", "result": "error: 3 investigations of the person run now, and that is the limit."}}
+	reminded := []map[string]any{{"tool": "set_reminder", "result": "Reminder todo_1 set for 09:00."}}
+	booked := []map[string]any{{"tool": "create_event", "result": "Event evt_1 created."}}
+	recalled := []map[string]any{{"tool": "recall", "result": "No records."}}
+	cases := []struct {
+		reply   string
+		calls   []map[string]any
+		running bool
+		want    string
+	}{
+		{waitReplyDatabase, nil, false, "investigate"},
+		{waitReplyK3s, nil, false, "investigate"},
+		{waitReplyDatabase, investigated, false, ""},
+		{waitReplyK3s, investigated, false, ""},
+		{waitReplyDatabase, changed, false, ""},
+		{waitReplyDatabase, failed, false, "investigate"},
+		{waitReplyDatabase, recalled, false, "investigate"},
+		{waitReplyDatabase, nil, true, ""},
+		{"I'm looking into it.", investigated, false, ""},
+		{"I'm looking into it.", nil, true, ""},
+		{"I'm checking the deploy files now.", nil, false, "investigate"},
+		{"I'm finding out which service writes the file.", nil, false, "investigate"},
+		{"The answer will come back soon.", nil, false, "investigate"},
+		{"I'll let you know what I find.", nil, false, "investigate"},
+		{"I'll tell you when the answer comes.", nil, false, "investigate"},
+		{"I'll send it to you when it is ready.", nil, false, "investigate"},
+		{"I'll let you know what I find.", reminded, false, ""},
+		{"I'll tell you when it's ready.", booked, false, ""},
+		// A later promise while a task of the person runs: its event keeps it.
+		{"I'll tell you when the review is ready.", nil, true, ""},
+		{"I'll tell you when the task is done.", nil, true, ""},
+		{"I'll tell you when the review is ready.", nil, false, "investigate"},
+		// A plain answer with "when" in it promises nothing.
+		{"Tests run when you push.", nil, false, ""},
+		{"The deploy page shows a green mark when the build is done.", nil, false, ""},
+		{"I can look into how the gate works.", nil, false, ""},
+		// The note of an earlier check is not a part of the reply.
+		{"The limit is 4.\n\n(Magi check: I'm looking into it. Ask again, please.)", nil, false, ""},
+	}
+	for _, tc := range cases {
+		looked := false
+		running := func() bool { looked = true; return tc.running }
+		if got := waitClaim(tc.reply, tc.calls, tools, running); got != tc.want {
+			t.Errorf("waitClaim(%q, %v, running %v) = %q, want %q", tc.reply, tc.calls, tc.running, got, tc.want)
+		}
+		// The look-up of the tasks is a call of the workflow service: only a
+		// reply that waits, with no start in this turn, needs it.
+		if looked && (tc.calls != nil && tc.want == "" && !tc.running) {
+			t.Errorf("waitClaim(%q) looked up the tasks after a start in this turn", tc.reply)
+		}
+	}
+	// The other personas do not have the tool.
+	if got := waitClaim(waitReplyDatabase, nil, profiles[Assistant].tools, func() bool { return false }); got != "" {
+		t.Errorf("a persona with no investigate tool: claim %q", got)
+	}
+	// The existing guard of a promise for now does not change: a later
+	// promise is still no empty promise.
+	if emptyPromise("I'll tell you when the task is done.") {
+		t.Error("a later promise is an empty promise")
+	}
+}
+
+// A persona turn that says that it looks into it, with no call, gets the
+// correction, and then it starts the investigation. A later turn that says
+// it again while the investigation runs gets no correction. A turn of a
+// person with no task that keeps the claim gets the note.
+func TestWaitClaimTurn(t *testing.T) {
+	s, _ := invSystem(t)
+	ctx := s.AsService(context.Background())
+	person := fmt.Sprintf("user:wait-%d@example.local", time.Now().UnixNano())
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &person})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(person, stream, run, text string) conversationapi.Utterance {
+		t.Helper()
+		u, err := s.Conversation.Post(ctx, conversationapi.PostRequest{Stream: stream, Text: text, Author: &person, AuthorKind: ptr("human")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := workflowapi.Assignment{Run: run, Step: "reply", Attempt: 1, Owner: person, Vars: map[string]string{
+			"stream": stream, "persona": Engineering, "owner_name": "Kim", "utterance": u.Id, dispatchVar: s.newDispatch(person, Engineering, stream, "").encode()}}
+		if _, err := s.personaTurn(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+
+	m := &scriptModel{}
+	var fix string
+	m.reply = func(n int, msgs []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return model.Message{Role: "assistant", Content: waitReplyDatabase}, nil
+		case 2:
+			fix = msgs[len(msgs)-1].Content
+			b, _ := json.Marshal(map[string]string{"question": "Where does catalystcal keep its database?", "title": "catalystcal database"})
+			return toolCall("investigate", string(b)), nil
+		}
+		return model.Message{Role: "assistant", Content: waitReplyDatabase}, nil
+	}
+	s.Model = m
+	u := turn(person, st.Id, "run_wait1", "Where does catalystcal keep its database?")
+	if !strings.Contains(fix, "(Magi check)") || !strings.Contains(fix, `"investigate"`) {
+		t.Fatalf("the correction = %q: want the check of the investigate claim", fix)
+	}
+	log, reply := s.readTurn(t, ctx, st.Id, u, person, Engineering)
+	if m.calls != 3 || reply != waitReplyDatabase {
+		t.Fatalf("%d model calls, reply = %q: want the reply after the call, with no note", m.calls, reply)
+	}
+	if len(log.Calls) != 1 || log.Calls[0]["tool"] != "investigate" || !strings.HasPrefix(fmt.Sprint(log.Calls[0]["result"]), "Investigation run_") {
+		t.Fatalf("calls = %+v", log.Calls)
+	}
+
+	// The investigation of the first turn still runs: its event brings the
+	// answer, so the same words with no call are true.
+	m2 := &scriptModel{}
+	m2.reply = func(n int, msgs []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: waitReplyK3s}, nil
+	}
+	s.Model = m2
+	u2 := turn(person, st.Id, "run_wait2", "And what sets up k3s on our servers?")
+	if _, reply := s.readTurn(t, ctx, st.Id, u2, person, Engineering); m2.calls != 1 || reply != waitReplyK3s {
+		t.Fatalf("%d model calls, reply = %q: want no correction while an investigation runs", m2.calls, reply)
+	}
+
+	// A different person has no task: one correction, then the note.
+	other := fmt.Sprintf("user:wait-other-%d@example.local", time.Now().UnixNano())
+	ost, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m3 := &scriptModel{}
+	m3.reply = func(n int, msgs []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: waitReplyK3s}, nil
+	}
+	s.Model = m3
+	u3 := turn(other, ost.Id, "run_wait3", "What sets up k3s on our servers?")
+	want := waitReplyK3s + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
+	if _, reply := s.readTurn(t, ctx, ost.Id, u3, other, Engineering); m3.calls != 2 || reply != want {
+		t.Fatalf("%d model calls, reply = %q, want %q", m3.calls, reply, want)
+	}
+}
+
 // A request for a change is no question: the investigate tool refuses
 // it, so the persona starts the code change.
 func TestAsksChange(t *testing.T) {
