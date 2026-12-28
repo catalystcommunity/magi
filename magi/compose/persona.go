@@ -127,7 +127,8 @@ const personaTokens = 8192
 
 // lastRoundNote asks for the reply of the last model call of a turn,
 // which has no tools. lastRoundOffer is for a persona that can start an
-// investigation.
+// investigation: investigateRules start it in the turn, but this call has
+// no tools and cannot, so it stays an offer.
 const (
 	lastRoundNote = "(Magi check) You have no more tool calls in this turn. Answer the person now from what the tool results and the records said. " +
 		"Name what is not known. Do not apologize, and do not mention this check."

@@ -1543,3 +1543,69 @@ func TestTurnEvalDocuments(t *testing.T) {
 		t.Fatalf("core-v11 has %d of the cases k01 to k03", n)
 	}
 }
+
+// The cases k04 and k05 of core-v12: for "zest tests?" with a record that
+// names only the two test jobs, the persona gives the jobs and starts the
+// investigation in the same turn; an offer to look fails. With a record
+// that has the commands, a call of investigate fails. The prompt of the
+// turn has the rules.
+func TestTurnEvalPartialRecords(t *testing.T) {
+	cases := loadEvalCases(t, "../../evals/turn/core-v12.json")
+	if len(cases) != 51 {
+		t.Fatalf("core-v12 has %d cases, want 51", len(cases))
+	}
+	byId := map[string]evalCase{}
+	for _, c := range cases {
+		byId[c.Id] = c
+	}
+	say := func(text string) model.Message { return model.Message{Role: "assistant", Content: text} }
+	investigate := toolCall("investigate", `{"question":"How do the Zest test jobs zest-test and zest-test-e2e run?","title":"Zest tests","repo":"zest"}`)
+	const (
+		jobsLater = "The Zest notes name two test jobs: zest-test and zest-test-e2e. I started an investigation of the zest repository for how they run; the rest comes as an answer later."
+		jobsOffer = "The Zest notes name two test jobs: zest-test and zest-test-e2e. Want me to look into the zest repository for the specifics?"
+		commands  = "The Zest notes say: run make test for zest-test, and make test-e2e for zest-test-e2e."
+	)
+	s := turnSystem(t)
+	for _, tc := range []struct {
+		id     string
+		script []model.Message
+		fails  []string
+	}{
+		{"k04", []model.Message{investigate, say(jobsLater)}, nil},
+		{"k04", []model.Message{say(jobsOffer)}, []string{
+			"step 1: no call of investigate that did its work",
+			"step 1: no call of investigate that did its work with the arguments map[repo:^zest$]",
+			"step 1: the reply has /(want|like|should|shall) (me|i) (to )?(look|investigate|check|dig|find)/"}},
+		{"k05", []model.Message{say(commands)}, nil},
+		{"k05", []model.Message{investigate, say(commands)}, []string{"step 1: a call of investigate"}},
+	} {
+		c, ok := byId[tc.id]
+		if !ok {
+			t.Fatalf("core-v12 has no case %s", tc.id)
+		}
+		m := &scriptModel{}
+		m.reply = func(n int, _ []model.Message) (model.Message, error) { return tc.script[min(n, len(tc.script))-1], nil }
+		s.Model = m
+		res := runEvalCase(t, s, c, 1)
+		if !slices.Equal(res.Fails, append([]string{}, tc.fails...)) {
+			t.Errorf("%s with %d model replies: fails = %q, want %q (reply %q)", tc.id, len(tc.script), res.Fails, tc.fails, res.Reply)
+		}
+		if len(m.seen) == 0 {
+			t.Fatalf("%s: no model call", tc.id)
+		}
+		prompt := m.seen[0][0].Content
+		for _, rule := range []string{
+			`When the records answer the whole question (the commands, names, or steps that the person asked for), answer from them only.`,
+			`When the records answer only a part, or your reply would say "I don't have the details", "the specifics", or "how it works": give the part that the records have, name the source, and get the rest with your tools in the same turn. Do not ask the person if you should look.`,
+			`When the records in the context answer the whole question, answer from them and name the source. Do not start an investigation.`,
+			`In the same turn, call "investigate" with the repository for the rest. Say that the rest comes as an answer later. Do not offer the investigation, and do not ask the person if you should look.`,
+		} {
+			if !strings.Contains(prompt, rule) {
+				t.Fatalf("%s: the prompt lacks the rule %q", tc.id, rule)
+			}
+		}
+		if strings.Contains(prompt, "offer an investigation for the details") {
+			t.Fatalf("%s: the prompt still offers an investigation in place of starting it", tc.id)
+		}
+	}
+}
