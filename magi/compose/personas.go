@@ -314,7 +314,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 	case "list_models":
 		return s.describeModels(ctx), nil, true
 	case "recall":
-		items, records, err := s.knowledgeView(ctx, a.Owner, args["text"], "", 8, args["include_past"] == "true", true)
+		items, records, _, err := s.knowledgeView(ctx, a.Owner, args["text"], "", 8, args["include_past"] == "true", true)
 		if err != nil {
 			return "error: " + err.Error(), nil, true
 		}

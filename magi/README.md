@@ -54,8 +54,28 @@ API in `contracts/magi.csil`, two clients, and the background workers.
    `docs/knowledge.md`: a correction is a `fix`, `update`, or `retract` of
    the record, not a second record.
 4. The reply goes to the stream as a persona utterance, with a `reply-to`
-   link, and a `started` link to each task that it started. The tool calls
-   are kept as an `interpretation` annotation on the person's utterance.
+   link, and a `started` link to each task that it started. The turn log
+   is kept as an `interpretation` annotation on the person's utterance
+   (`turnLog` in `compose/persona.go`). It has these fields:
+   - `calls`: the tool calls, with their arguments and results.
+   - `reply`: the text of the reply.
+   - `models`: one entry for each model call: the model that answered,
+     the endpoints that Magi skipped, and the time.
+   - `notes` and `gate`: the model call of the note taker and the answer
+     of the note gate, when they ran.
+   - `untrusted` and `carried`: what the turn read that other people or
+     systems wrote, and the mark of the turn before.
+   - `phases`: the time of each part of the turn, in milliseconds.
+   - `context`: the knowledge records that the turn put into the prompt.
+     Each entry has the `query` of the search, the `records` in the order
+     of the prompt (`id`, `type`, `kind`, `label`, and `score` when a
+     search hit gave the record), and `chars`, the length of the context
+     in characters. A second entry is the search after the changes of the
+     note taker; the last entry is the one in the prompt. An entry with no
+     records means that the search found nothing. An empty list means that
+     the turn did not search (no `recall` tool). The field has no text of
+     a fact: a fact can be a claim of another person. See
+     `docs/knowledge.md`, "What a turn got".
 5. The librarian classifies both utterances (see below).
    With `speak_reply`, the reply is spoken in parts (`compose/speech.go`):
    Magi posts the text at once, with modality `voice`. Then it synthesizes
@@ -1572,7 +1592,9 @@ it returns the messages before that seq (for scrolling back). The limit is 50
 by default and 200 at most. `admin-turn-log` takes the id of the message of a
 person. It returns the interpretation annotation of that message. The
 annotation holds the log of the model calls of the persona reply. Admins read
-private messages too; Magi logs each read.
+private messages too; Magi logs each read. In the web client, the view of a
+`persona-turn` run has the button "Turn log". It shows the log and the
+records of its `context` as a short list: label, kind, and score.
 
 ## Egress
 

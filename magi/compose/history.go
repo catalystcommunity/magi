@@ -109,7 +109,7 @@ func (m *Service) ImportHistory(ctx context.Context, req magiapi.ImportHistoryRe
 		item := magiapi.ImportedMessage{Id: u.Id, AtMs: h.AtMs, Notes: []string{}}
 		if s.Cfg.NoteTaker && s.LibrarianModel != nil && hasTool(prof.tools, "remember") {
 			hctx := withHistoryTime(sctx, at)
-			kc := s.knowledgeContext(hctx, caller.Subject, h.Text)
+			kc, _ := s.knowledgeContext(hctx, caller.Subject, h.Text)
 			var log turnLog
 			// A model host can be away for a moment (a restart); an import
 			// must not lose the facts of a message, so try again.

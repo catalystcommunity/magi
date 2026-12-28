@@ -336,7 +336,7 @@ func (m *Service) QueryKnowledge(ctx context.Context, req magiapi.QueryKnowledge
 	}
 	// The apps show the untrusted records too, so that the person can
 	// promote one.
-	items, records, err := m.S.knowledgeView(m.S.AsService(ctx), caller.Subject, deref(req.Text), deref(req.Kind), limit, req.IncludeEnded != nil && *req.IncludeEnded, true)
+	items, records, _, err := m.S.knowledgeView(m.S.AsService(ctx), caller.Subject, deref(req.Text), deref(req.Kind), limit, req.IncludeEnded != nil && *req.IncludeEnded, true)
 	return magiapi.QueryKnowledgeResponse{Items: items, Records: records}, err
 }
 

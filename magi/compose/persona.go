@@ -90,6 +90,12 @@ type turnLog struct {
 	// queue (from the message to the start of the turn), read, related,
 	// context, notes, models, tools.
 	Phases map[string]int64 `json:"phases,omitempty"`
+	// Context has an entry for each knowledge context of the turn
+	// (knowledgeContext): the first one, and the one after the changes of
+	// the note taker. The last entry is the one in the prompt. A turn with
+	// no recall tool has an empty list; a search that found nothing has an
+	// entry with no records. A log of the note taker alone has none (null).
+	Context []knowledgeUse `json:"context"`
 }
 
 // phases measures the parts of a turn.
@@ -337,13 +343,15 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		wg.Add(1)
 		go func() { defer wg.Done(); lc = s.longhouseContext(ctx, a.Owner, utt.Text) }()
 	}
-	kc := ""
+	kc, uses := "", []knowledgeUse{}
 	if slices.Contains(prof.tools, "recall") {
-		kc = s.knowledgeContext(ctx, a.Owner, utt.Text)
+		var use knowledgeUse
+		kc, use = s.knowledgeContext(ctx, a.Owner, utt.Text)
+		uses = append(uses, use)
 	}
 	wg.Wait()
 	ph.mark("context")
-	log := turnLog{}
+	log := turnLog{Context: uses}
 	var refs []conversationapi.Ref
 	// The actions that an earlier start of this turn completed. They count
 	// as calls of this turn, and the model learns of them.
@@ -372,7 +380,9 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			before = nil
 		}
 		if done, missed = s.applyNotes(ctx, a, as, utt, kc, before, effects, &log, &refs); len(done) > 0 && kc != "" {
-			kc = s.knowledgeContext(ctx, a.Owner, utt.Text)
+			var use knowledgeUse
+			kc, use = s.knowledgeContext(ctx, a.Owner, utt.Text)
+			log.Context = append(log.Context, use)
 		}
 		if missed {
 			s.retryNotes(a, as, utt)

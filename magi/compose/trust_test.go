@@ -67,7 +67,7 @@ func TestSquattingAndThePromptContext(t *testing.T) {
 		t.Fatalf("remember beside an untrusted fact: %q, %v", note, err)
 	}
 
-	kc := s.knowledgeContext(ctx, graphOwner, "Where does Dana live, and what is her phone?")
+	kc, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dana live, and what is her phone?")
 	for _, want := range []string{"Dana lives-in Tucson", "Dana phone 555-0199", "[" + c.Id + "]"} {
 		if !strings.Contains(kc, want) {
 			t.Errorf("the prompt context has no %q:\n%s", want, kc)
@@ -150,7 +150,7 @@ func TestRememberKeepsTheFactsOfTheObject(t *testing.T) {
 		!strings.Contains(note, "Dr. Rivera works-at Smile Dental.") {
 		t.Fatalf("the second remember: %q, %v", note, err)
 	}
-	if kc := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Rivera work?"); !strings.Contains(kc, "Dr. Rivera works-at Smile Dental") {
+	if kc, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Rivera work?"); !strings.Contains(kc, "Dr. Rivera works-at Smile Dental") {
 		t.Fatalf("the works-at fact is not in the graph:\n%s", kc)
 	}
 
@@ -214,7 +214,7 @@ func TestPromoteKnowledgeOverHTTP(t *testing.T) {
 	if rpc.CodeOf(err) != http.StatusForbidden || !strings.Contains(err.Error(), "a promote needs the token of a person") {
 		t.Fatalf("the service token: %v", err)
 	}
-	if strings.Contains(s.knowledgeContext(ctx, graphOwner, "Where does Dana live?"), "Dana") {
+	if kc, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dana live?"); strings.Contains(kc, "Dana") {
 		t.Fatal("the prompt context has an untrusted record")
 	}
 	r, err := person.ChangeKnowledge(context.Background(), req)
@@ -232,14 +232,14 @@ func TestPromoteKnowledgeOverHTTP(t *testing.T) {
 		t.Fatalf("the item after the promote: %+v", r.Item)
 	}
 	// The person promotes each record alone: the fact is still untrusted.
-	kc := s.knowledgeContext(ctx, graphOwner, "Where does Dana live?")
+	kc, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dana live?")
 	if !strings.Contains(kc, "Dana (person): A friend from the climbing gym.") || strings.Contains(kc, "Tucson") {
 		t.Fatalf("the prompt context after the promote of the entity:\n%s", kc)
 	}
 	if _, err := person.ChangeKnowledge(context.Background(), magiapi.ChangeKnowledgeRequest{Id: lives.Id, Operation: "promote"}); err != nil {
 		t.Fatal(err)
 	}
-	if kc := s.knowledgeContext(ctx, graphOwner, "Where does Dana live?"); !strings.Contains(kc, "Dana lives-in Tucson") {
+	if kc, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dana live?"); !strings.Contains(kc, "Dana lives-in Tucson") {
 		t.Fatalf("the prompt context after the promote of the fact:\n%s", kc)
 	}
 	_, err = person.ChangeKnowledge(context.Background(), req)

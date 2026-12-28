@@ -34,6 +34,8 @@ export function AdminRunView(props) {
     const [run, setRun] = createSignal(null);
     const [error, setError] = createSignal("");
     const [text, setText] = createSignal(null);
+    // The knowledge context of the turn log; undefined when no turn log shows.
+    const [uses, setUses] = createSignal(undefined);
     const load = () => magi.adminGetRun({ id: props.id }).then(setRun, (e) => setError(errText(e)));
     load();
     // A 404 means that this run has no such output; the other errors are real.
@@ -44,10 +46,41 @@ export function AdminRunView(props) {
         }
         fail(`Could not read the ${label}`)(e);
     };
-    const output = (name, label) => magi.adminGetRunOutput({ id: props.id, name }).then((o) => setText(o.text), show(label));
-    const change = () => magi.adminGetRunDiff({ id: props.id }).then((d) => setText(d.patch), show("change"));
+    const output = (name, label) => magi.adminGetRunOutput({ id: props.id, name }).then((o) => { setUses(undefined); setText(o.text); }, show(label));
+    const change = () => magi.adminGetRunDiff({ id: props.id }).then((d) => { setUses(undefined); setText(d.patch); }, show("change"));
+    // The turn log is on the message of the person that the turn answered.
+    const turnLog = (message) => magi.adminTurnLog({ message }).then((t) => {
+        if (!t.log) {
+            setUses(undefined);
+            setText("The message has no turn log.");
+            return;
+        }
+        let log;
+        try {
+            log = JSON.parse(t.log);
+        }
+        catch {
+            setUses(undefined);
+            setText(t.log);
+            return;
+        }
+        setUses(log.context ?? null);
+        setText(JSON.stringify(log, null, 2));
+    }, fail("Could not read the turn log"));
     return _jsxs("section", { class: "page", children: [_jsx("a", { class: "back", href: "#/admin-runs", children: "All runs" }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not read the run: ", error] }) }), _jsx(Show, { when: run, children: (r) => _jsxs(_Fragment, { children: [_jsxs("div", { class: "page-head", children: [_jsx("h1", { children: () => r().summary.title || r().summary.id }), _jsx(Status, { s: r().summary.status })] }), _jsx("p", { class: "quiet", children: () => `${r().summary.definition} of ${who(r().summary.owner)}. ` +
-                                (r().summary.currentStep ? `Step ${r().summary.currentStep}. ` : "") + `Changed ${time(r().summary.updatedMs)} on ${shortDay(r().summary.updatedMs)}.` }), () => r().summary.error ? _jsx("p", { class: "error", children: r().summary.error }) : "", _jsx(Steps, { steps: () => r().steps }), _jsxs("details", { children: [_jsx("summary", { children: "Run data" }), _jsx("table", { class: "run-data", children: _jsx("tbody", { children: _jsx(For, { each: () => Object.keys(r().vars).sort(), children: (k) => _jsxs("tr", { children: [_jsx("th", { children: k }), _jsx("td", { children: _jsx("pre", { children: () => r().vars[k] }) })] }) }) }) })] }), _jsxs("div", { class: "actions", children: [_jsx("button", { onClick: () => output("check.output", "check output"), children: "Check output" }), _jsx("button", { onClick: () => output("apprentice.transcript", "transcript"), children: "Transcript" }), _jsx("button", { onClick: change, children: "Change" }), _jsx("button", { onClick: load, children: "Refresh" })] }), _jsx(Show, { when: () => text() !== null, children: _jsx("pre", { class: "output", children: () => text() }) })] }) })] });
+                                (r().summary.currentStep ? `Step ${r().summary.currentStep}. ` : "") + `Changed ${time(r().summary.updatedMs)} on ${shortDay(r().summary.updatedMs)}.` }), () => r().summary.error ? _jsx("p", { class: "error", children: r().summary.error }) : "", _jsx(Steps, { steps: () => r().steps }), _jsxs("details", { children: [_jsx("summary", { children: "Run data" }), _jsx("table", { class: "run-data", children: _jsx("tbody", { children: _jsx(For, { each: () => Object.keys(r().vars).sort(), children: (k) => _jsxs("tr", { children: [_jsx("th", { children: k }), _jsx("td", { children: _jsx("pre", { children: () => r().vars[k] }) })] }) }) }) })] }), _jsxs("div", { class: "actions", children: [_jsx("button", { onClick: () => output("check.output", "check output"), children: "Check output" }), _jsx("button", { onClick: () => output("apprentice.transcript", "transcript"), children: "Transcript" }), _jsx("button", { onClick: change, children: "Change" }), () => r().summary.definition === "persona-turn" && r().vars.utterance ?
+                                    _jsx("button", { onClick: () => turnLog(r().vars.utterance), children: "Turn log" }) : "", _jsx("button", { onClick: load, children: "Refresh" })] }), () => uses() === undefined ? "" : turnContext(uses()), _jsx(Show, { when: () => text() !== null, children: _jsx("pre", { class: "output", children: () => text() }) })] }) })] });
+}
+// turnContext shows the records of each knowledge context of a turn as a
+// short list: label, kind, and score. The last entry is the one in the
+// prompt. A log from before the field (null) and a turn that did not search
+// (an empty list) say so.
+function turnContext(uses) {
+    if (!uses)
+        return _jsx("p", { class: "quiet turn-context", children: "The turn log does not name the records of the turn." });
+    if (!uses.length)
+        return _jsx("p", { class: "quiet turn-context", children: "The turn did not search the records." });
+    return _jsxs("div", { class: "turn-context", children: [_jsx("h2", { children: "Records in the prompt" }), _jsx(For, { each: uses, children: (u, i) => _jsxs(_Fragment, { children: [_jsx("p", { class: "quiet", children: `${i() < uses.length - 1 ? "Before the notes" : "In the prompt"}: the search for "${u.query}", ${u.chars} characters.` }), u.records.length ? _jsx("ul", { children: _jsx(For, { each: u.records, children: (rec) => _jsxs("li", { children: [rec.label, " ", _jsx("span", { class: "quiet", children: rec.kind + (rec.score !== undefined ? `, score ${rec.score.toFixed(2)}` : "") })] }) }) }) : _jsx("p", { class: "quiet", children: "Nothing found." })] }) })] });
 }
 // The inference hosts and their reports (decision record 0016). Magi asks
 // each host that connected to it since it started, and waits 3 s for each.

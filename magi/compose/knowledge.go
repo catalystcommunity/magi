@@ -348,8 +348,10 @@ func (s *System) changeRecord(ctx context.Context, owner, ownerName, id, op, fie
 // text or that the matching facts name, with their facts, and the episodes
 // and procedures that match. With untrusted, it also gives the untrusted
 // records (recall and the apps); else it leaves them out (the prompt
-// context).
-func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, limit int, includeEnded, untrusted bool) ([]magiapi.KnowledgeItem, []magiapi.KnowledgeRecord, error) {
+// context). scores has the best score of the search hits that gave each
+// entity and record; an entity that only a step from the self gave has
+// none.
+func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, limit int, includeEnded, untrusted bool) ([]magiapi.KnowledgeItem, []magiapi.KnowledgeRecord, map[string]float64, error) {
 	hits := uint64(30)
 	if firstPerson.MatchString(text) {
 		// A question about the person: in a big graph, facts of other
@@ -359,7 +361,7 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 	res, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: optional(text), Kind: optional(kind), Limit: ptr(hits),
 		IncludeEnded: &includeEnded, ActFor: &owner})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	claims := map[string]knowledgeapi.Claim{}
 	for _, c := range res.Claims {
@@ -367,8 +369,15 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 			claims[c.Id] = c
 		}
 	}
+	scores := map[string]float64{}
+	keep := func(id string, score float64) {
+		if old, ok := scores[id]; !ok || score > old {
+			scores[id] = score
+		}
+	}
 	var ids []string
-	add := func(id string) {
+	add := func(id string, score float64) {
+		keep(id, score)
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -377,17 +386,18 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 	for _, h := range res.Hits {
 		switch h.Type {
 		case "entity":
-			add(h.Id)
+			add(h.Id, h.Score)
 		case "claim":
 			if c, ok := claims[h.Id]; ok {
-				add(c.Subject)
+				add(c.Subject, h.Score)
 				if c.Object != nil {
-					add(*c.Object)
+					add(*c.Object, h.Score)
 				}
 			}
 		case "episode":
 			for _, e := range res.Episodes {
 				if e.Id == h.Id && (untrusted || trusted(e.Trust)) {
+					keep(e.Id, h.Score)
 					records = append(records, magiapi.KnowledgeRecord{Id: e.Id, Type: "episode", Kind: e.Kind, Title: e.Title, Summary: e.Summary, AtMs: e.StartedMs,
 						Mine: slices.Contains(e.Owners, owner), Trust: trustOf(e.Trust)})
 				}
@@ -395,6 +405,7 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 		case "procedure":
 			for _, p := range res.Procedures {
 				if p.Id == h.Id && (untrusted || trusted(p.Trust)) {
+					keep(p.Id, h.Score)
 					records = append(records, magiapi.KnowledgeRecord{Id: p.Id, Type: "procedure", Kind: "procedure", Title: p.Name, Summary: p.Goal, AtMs: p.UpdatedMs,
 						Mine: slices.Contains(p.Owners, owner), Trust: trustOf(p.Trust)})
 				}
@@ -458,7 +469,7 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 		}
 		items = append(items, knowledgeItem(a, owner, claims, text))
 	}
-	return items, records, nil
+	return items, records, scores, nil
 }
 
 // trustOf is the trust of a record for the API: "own" or "untrusted".
@@ -749,27 +760,68 @@ func (s *System) changedItem(ctx context.Context, owner string, r knowledgeapi.C
 	return &it
 }
 
+// knowledgeUse is what one knowledge context gave a prompt, for the turn
+// log: the words of the search, the records in the order of the prompt,
+// and the length of the text in characters. It keeps no text of a fact: a
+// fact can be a claim of another person.
+type knowledgeUse struct {
+	Query   string       `json:"query"`
+	Records []usedRecord `json:"records"`
+	Chars   int          `json:"chars"`
+}
+
+// usedRecord is an entity, an episode, or a procedure of a knowledge
+// context. Score is the score of the search, when a hit gave the record.
+type usedRecord struct {
+	Id    string   `json:"id"`
+	Type  string   `json:"type"`
+	Kind  string   `json:"kind"`
+	Label string   `json:"label"`
+	Score *float64 `json:"score,omitempty"`
+}
+
 // knowledgeContext is the text of the records that match the words of an
-// utterance, for the prompt of a persona turn. It is short: at most four
-// entities and 30 lines.
-func (s *System) knowledgeContext(ctx context.Context, owner, text string) string {
+// utterance, for the prompt of a persona turn, and what it gave the
+// prompt. It is short: at most four entities and 30 lines.
+func (s *System) knowledgeContext(ctx context.Context, owner, text string) (string, knowledgeUse) {
+	use := knowledgeUse{Query: text, Records: []usedRecord{}}
 	if strings.TrimSpace(text) == "" {
-		return ""
+		return "", use
 	}
 	// A question about the past ("before", "used to") needs the facts
 	// that ended.
 	// No untrusted record: a prompt never shows one (decision record 0026,
 	// decision 4).
-	items, records, err := s.knowledgeView(ctx, owner, text, "", 4, pastWords.MatchString(text), false)
+	items, records, scores, err := s.knowledgeView(ctx, owner, text, "", 4, pastWords.MatchString(text), false)
 	if err != nil {
 		s.Log.Warn("knowledge context", "err", err)
-		return ""
+		return "", use
 	}
 	lines := strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
 	if len(lines) > 30 {
 		lines = lines[:30]
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	kc := strings.TrimSpace(strings.Join(lines, "\n"))
+	// The cut at 30 lines can leave a record out of the prompt: the log
+	// names only the records whose line is in it.
+	used := func(id, typ, kind, label string) {
+		if !strings.Contains(kc, "- ["+id+"] ") {
+			return
+		}
+		r := usedRecord{Id: id, Type: typ, Kind: kind, Label: label}
+		if v, ok := scores[id]; ok {
+			r.Score = &v
+		}
+		use.Records = append(use.Records, r)
+	}
+	for _, it := range items {
+		used(it.Id, "entity", it.Kind, it.Label)
+	}
+	for _, r := range records {
+		used(r.Id, r.Type, r.Kind, r.Title)
+	}
+	use.Chars = utf8.RuneCountInString(kc)
+	return kc, use
 }
 
 var pastWords = regexp.MustCompile(`(?i)\b(before|used to|previous(?:ly)?|earlier|formerly|former|last (?:one|time)|in the past)\b`)

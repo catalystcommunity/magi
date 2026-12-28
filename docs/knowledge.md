@@ -346,6 +346,36 @@ Each read acts for the person, as `recall` does: the person gets the
 records that they own or can read (`queryKnowledge` in
 `magi/compose/lookup.go`).
 
+### What a turn got
+
+Before the model runs, a persona turn puts the records that match the
+newest message into the prompt ("Records that Magi keeps that may
+relate"; `knowledgeContext` in `magi/compose/knowledge.go`). The search
+uses the text of the message. The prompt gets at most four entities and 30
+lines. No untrusted record goes into the prompt.
+
+The turn log keeps these records in the field `context` (`magi/README.md`,
+"How a message flows"). Use it to measure retrieval: compare the records with the
+question. Each entry has these fields:
+
+- `query`: the text that the search used.
+- `records`: the entities, episodes, and procedures in the prompt, in the
+  order of the prompt. Each record has `id`, `type`, `kind`, and `label`.
+  `score` is the best score of the search hits that gave the record. An
+  entity that only a step from the self gave has no score. A record that
+  the cut at 30 lines left out is not in the list.
+- `chars`: the length of the context in characters.
+
+After the note taker changes the records, the turn searches again. Then
+`context` has a second entry. The last entry is the one in the prompt. An
+entry with no records means that the search found nothing. An empty list
+means that the turn did not search: the persona has no `recall` tool. A
+log from before this field has no `context`.
+
+The field has no text of a fact, because a fact can be a claim of another
+person. The labels are those that the person can read. To see the list,
+open the Admin tab, open a `persona-turn` run, and click "Turn log".
+
 The October tests (`~/agent-learning/magi-retrieval-comparison.md`) found
 that explicit links find a correction that text search does not find, and
 that a model that writes the search did not help. Thus links are made when

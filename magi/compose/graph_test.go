@@ -148,7 +148,7 @@ func TestContextFollowsTwoSteps(t *testing.T) {
 		fact{subject: "Birch Lane Animal Clinic", relation: "books-through", object: "PetDesk"},
 		fact{subject: "me", relation: "sister", object: "Dana", objectKind: "person"},
 	)
-	got := s.knowledgeContext(context.Background(), graphOwner, "How do I book the vet?")
+	got, _ := s.knowledgeContext(context.Background(), graphOwner, "How do I book the vet?")
 	if !strings.Contains(got, "Birch Lane Animal Clinic books-through PetDesk") {
 		t.Fatalf("context has no clinic booking:\n%s", got)
 	}
@@ -178,7 +178,7 @@ func TestContextDescribedThing(t *testing.T) {
 		"What front-end framework does the forum project use?": "Ember",
 		"What language is Corndogs written in?":                "Corndogs",
 	} {
-		got := s.knowledgeContext(ctx, graphOwner, text)
+		got, _ := s.knowledgeContext(ctx, graphOwner, text)
 		if !regexp.MustCompile(`^- \[ent_[^\]]+\] ` + want + ` \(`).MatchString(got) {
 			t.Errorf("%q: want %s first:\n%s", text, want, got)
 		}
@@ -190,7 +190,7 @@ func TestFixShapesObject(t *testing.T) {
 	s := graphSystem(t)
 	ctx := context.Background()
 	rememberAll(t, s, fact{subject: "me", relation: "dentist", object: "Dr. Rivera", objectKind: "person"})
-	items, _, err := s.knowledgeView(ctx, graphOwner, "dentist", "", 4, false, false)
+	items, _, _, err := s.knowledgeView(ctx, graphOwner, "dentist", "", 4, false, false)
 	if err != nil || len(items) == 0 {
 		t.Fatal(err)
 	}
@@ -205,12 +205,12 @@ func TestFixShapesObject(t *testing.T) {
 	if _, err := s.changeRecord(ctx, graphOwner, "Kim", id, "update", "", "Dr. Chen at Oak Hill Dental", "switched", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	got := s.knowledgeContext(ctx, graphOwner, "Who is my dentist?")
+	got, _ := s.knowledgeContext(ctx, graphOwner, "Who is my dentist?")
 	// A fact can end with "(since <date>)"; the time of the run decides.
 	if !regexp.MustCompile(`dentist Dr\. Chen( \(since [^)]*\))?(\n|$)`).MatchString(got) || strings.Contains(got, "Chen at Oak") {
 		t.Fatalf("context:\n%s", got)
 	}
-	if got := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Chen work?"); !strings.Contains(got, "Dr. Chen works-at Oak Hill Dental") {
+	if got, _ := s.knowledgeContext(ctx, graphOwner, "Where does Dr. Chen work?"); !strings.Contains(got, "Dr. Chen works-at Oak Hill Dental") {
 		t.Fatalf("context:\n%s", got)
 	}
 }
