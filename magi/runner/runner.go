@@ -79,6 +79,11 @@ type Repo struct {
 	// Public says that the code of the repository is public. Only then can
 	// an outside worker with public_only work on it.
 	Public bool `json:"public"`
+	// ReadOnly says that the repository is for investigations and studies
+	// only. Magi refuses a code change, a task queue item, and a release
+	// for it, and the prepare step of this runner refuses each step that
+	// is not a question.
+	ReadOnly bool `json:"read_only"`
 	// Deploy tells how a merged change gets to its users. With it, the
 	// task waits after the merge and tells the person when the change is
 	// deployed (deploy.go). Without it, the task ends at the merge.
@@ -475,10 +480,11 @@ func shareBrowser(c *Config) {
 	}
 }
 
-// Steps are the steps that a runner runs: those of a code change, and
+// Steps are the steps that a runner runs: those of a code change,
 // "investigate", the step of the apprentice for a question
-// (compose.Investigation).
-var Steps = []string{"prepare", "work", "investigate", "check", "merge", "rebuild", "publish", "pr-check", "pr-merge", "deploy", "keep", "retry", "cleanup"}
+// (compose.Investigation), and "study", the step of the apprentice that
+// reads a repository for the knowledge graph (compose.Study).
+var Steps = []string{"prepare", "work", "investigate", "study", "check", "merge", "rebuild", "publish", "pr-check", "pr-merge", "deploy", "keep", "retry", "cleanup"}
 
 // heartbeatEvery is the time between two heartbeats of a step. Magi gives
 // a lease of some minutes for each heartbeat (compose: runnerLease), so a
@@ -625,7 +631,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		return err
 	}
 	defer stopExec()
-	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "check": r.check,
+	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "study": r.work, "check": r.check,
 		"merge": r.merge, "rebuild": r.rebuild, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "keep": r.keep, "retry": r.retry, "cleanup": r.cleanup}
 	// The list is made before a loop starts: the steps of this process get
 	// their files after it.

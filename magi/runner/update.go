@@ -168,7 +168,7 @@ var updateStepWait = 15 * time.Minute
 // from its start: its result is the same. The update waits for the other
 // steps: a merge, a publish, a release, or a deploy is short, and a stop
 // in its middle is a risk.
-var updateGivesBack = map[string]bool{"work": true, "investigate": true, "check": true}
+var updateGivesBack = map[string]bool{"work": true, "investigate": true, "study": true, "check": true}
 
 // giveBackLong ends each step that runs of updateGivesBack: handle gives
 // it back. It gives the number of these steps.
@@ -349,6 +349,9 @@ func repoFacts(repos map[string]Repo) []magiapi.RepoFacts {
 		}
 		f := magiapi.RepoFacts{Name: name, Description: opt(r.Description), TitlePattern: opt(r.TitlePattern), TitleRule: opt(r.TitleRule),
 			Gate: opt(r.gate()), Gates: r.gates()}
+		if r.ReadOnly {
+			f.ReadOnly = &r.ReadOnly
+		}
 		out = append(out, f)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

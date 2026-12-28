@@ -952,6 +952,20 @@ export interface RetryReleaseRequest {
 }
 
 /**
+ * Operator call (scope "magi:operate", or a subject in MAGI_ADMINS).
+ * Starts a study of repo: an apprentice reads the repository in an
+ * environment, and Magi keeps what it learned in the knowledge graph
+ * (docs/knowledge.md, "Studies"). readers are the subjects and groups
+ * that can read the records; the default is the caller. A connected
+ * runner must have the repository. At most two studies run at one
+ * time; a third is refused with code 409.
+ */
+export interface StartStudyRequest {
+  repo: string;
+  readers?: string[];
+}
+
+/**
  * A fact: one claim, seen from the entity that it is listed under.
  * direction "out": entity relation other (or value); "in": other
  * relation entity. status is "current" or "ended". mine: the caller owns
@@ -1203,6 +1217,8 @@ export interface SpeakResponse {
  * change of the repository: "task" (a person, in Magi), "ci" (the checks
  * of the pull request, and no person), or "review" (a person, on the
  * pull request). gates are the gates that a task can ask for.
+ * read_only: the repository is for investigations and studies only.
+ * Magi refuses a code change, a task queue item, and a release for it.
  */
 export interface RepoFacts {
   name: string;
@@ -1211,6 +1227,7 @@ export interface RepoFacts {
   titleRule?: string;
   gate?: string;
   gates?: string[];
+  readOnly?: boolean;
 }
 
 /**

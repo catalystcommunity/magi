@@ -2676,6 +2676,27 @@ fun retryReleaseRequestFromCborValue(cbor: CborValue): RetryReleaseRequest {
 /** Decode CSIL CBOR bytes into a RetryReleaseRequest. */
 fun retryReleaseRequestFromCbor(bytes: ByteArray): RetryReleaseRequest = retryReleaseRequestFromCborValue(CsilCbor.decode(bytes))
 
+/** The CBOR value tree for a StartStudyRequest (deep, canonical key order). */
+fun StartStudyRequest.toCborValue(): CborValue {
+    val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
+    csilEntries.add(CborValue.CText("repo") to CborValue.CText(this.repo))
+    this.readers?.let { csilV -> csilEntries.add(CborValue.CText("readers") to CborValue.CArray((csilV).map { csilE -> CborValue.CText(csilE) })) }
+    return CborValue.CMap(csilEntries)
+}
+
+/** Encode a StartStudyRequest to canonical CSIL CBOR bytes. */
+fun StartStudyRequest.toCbor(): ByteArray = CsilCbor.encode(this.toCborValue())
+
+/** Reconstruct a StartStudyRequest from a decoded CBOR value tree. */
+fun startStudyRequestFromCborValue(cbor: CborValue): StartStudyRequest {
+    val repo = CsilCbor.asText(CsilCbor.require(cbor, "repo"))
+    val readers = CsilCbor.mapGet(cbor, "readers")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> CsilCbor.asText(csilE) } }
+    return StartStudyRequest(repo = repo, readers = readers)
+}
+
+/** Decode CSIL CBOR bytes into a StartStudyRequest. */
+fun startStudyRequestFromCbor(bytes: ByteArray): StartStudyRequest = startStudyRequestFromCborValue(CsilCbor.decode(bytes))
+
 /** The CBOR value tree for a KnowledgeFact (deep, canonical key order). */
 fun KnowledgeFact.toCborValue(): CborValue {
     val csilEntries = ArrayList<Pair<CborValue, CborValue>>()
@@ -3313,6 +3334,7 @@ fun RepoFacts.toCborValue(): CborValue {
     this.gate?.let { csilV -> csilEntries.add(CborValue.CText("gate") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("name") to CborValue.CText(this.name))
     this.gates?.let { csilV -> csilEntries.add(CborValue.CText("gates") to CborValue.CArray((csilV).map { csilE -> CborValue.CText(csilE) })) }
+    this.readOnly?.let { csilV -> csilEntries.add(CborValue.CText("read_only") to CborValue.CBool(csilV)) }
     this.titleRule?.let { csilV -> csilEntries.add(CborValue.CText("title_rule") to CborValue.CText(csilV)) }
     this.description?.let { csilV -> csilEntries.add(CborValue.CText("description") to CborValue.CText(csilV)) }
     this.titlePattern?.let { csilV -> csilEntries.add(CborValue.CText("title_pattern") to CborValue.CText(csilV)) }
@@ -3330,7 +3352,8 @@ fun repoFactsFromCborValue(cbor: CborValue): RepoFacts {
     val titleRule = CsilCbor.mapGet(cbor, "title_rule")?.let { csilV -> CsilCbor.asText(csilV) }
     val gate = CsilCbor.mapGet(cbor, "gate")?.let { csilV -> CsilCbor.asText(csilV) }
     val gates = CsilCbor.mapGet(cbor, "gates")?.let { csilV -> CsilCbor.asArray(csilV).map { csilE -> CsilCbor.asText(csilE) } }
-    return RepoFacts(name = name, description = description, titlePattern = titlePattern, titleRule = titleRule, gate = gate, gates = gates)
+    val readOnly = CsilCbor.mapGet(cbor, "read_only")?.let { csilV -> CsilCbor.asBoolean(csilV) }
+    return RepoFacts(name = name, description = description, titlePattern = titlePattern, titleRule = titleRule, gate = gate, gates = gates, readOnly = readOnly)
 }
 
 /** Decode CSIL CBOR bytes into a RepoFacts. */
@@ -6558,6 +6581,7 @@ private fun csilToCborValue(value: Any?): CborValue = when (value) {
     is DecideRequest -> value.toCborValue()
     is CancelTaskRequest -> value.toCborValue()
     is RetryReleaseRequest -> value.toCborValue()
+    is StartStudyRequest -> value.toCborValue()
     is KnowledgeFact -> value.toCborValue()
     is KnowledgeItem -> value.toCborValue()
     is KnowledgeRecord -> value.toCborValue()
@@ -6811,6 +6835,7 @@ fun csilFromCborValue(type: kotlin.reflect.KClass<*>, cbor: CborValue): Any = wh
     DecideRequest::class -> decideRequestFromCborValue(cbor)
     CancelTaskRequest::class -> cancelTaskRequestFromCborValue(cbor)
     RetryReleaseRequest::class -> retryReleaseRequestFromCborValue(cbor)
+    StartStudyRequest::class -> startStudyRequestFromCborValue(cbor)
     KnowledgeFact::class -> knowledgeFactFromCborValue(cbor)
     KnowledgeItem::class -> knowledgeItemFromCborValue(cbor)
     KnowledgeRecord::class -> knowledgeRecordFromCborValue(cbor)

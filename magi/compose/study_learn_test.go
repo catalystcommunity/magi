@@ -1,0 +1,412 @@
+package compose
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/catalystcommunity/magi/magi/model"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
+)
+
+// sectionModel is the model of the thing notes for a study: it gives the
+// items of the section that the input names. fail is a section whose call
+// fails.
+type sectionModel struct {
+	mu      sync.Mutex
+	answers map[string]string
+	fail    string
+	inputs  []string
+}
+
+func (m *sectionModel) Chat(context.Context, []model.Message, []model.Tool, int) (model.Message, error) {
+	return model.Message{}, nil
+}
+
+func (m *sectionModel) ChatSchema(_ context.Context, msgs []model.Message, _ map[string]any, _ int) (model.Message, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in := msgs[len(msgs)-1].Content
+	m.inputs = append(m.inputs, in)
+	for _, name := range studySections {
+		if !strings.Contains(in, "section "+strconv.Quote(name)) {
+			continue
+		}
+		if name == m.fail {
+			return model.Message{}, errors.New("HTTP 503: the model is not there")
+		}
+		if a, ok := m.answers[name]; ok {
+			return model.Message{Role: "assistant", Content: `{"items":[` + a + `]}`}, nil
+		}
+		return model.Message{Role: "assistant", Content: `{"items":[]}`}, nil
+	}
+	return model.Message{}, fmt.Errorf("no section in the input: %q", in)
+}
+
+// thingItem is one item of the thing notes as JSON.
+func thingItem(subject, relation, object, value string) string {
+	return fmt.Sprintf(`{"subject":%q,"subject_kind":"","relation":%q,"object":%q,"object_kind":"","value":%q}`, subject, relation, object, value)
+}
+
+const (
+	studyUpstream = "https://git.example.local/team/widgets.git"
+	firstCommit   = "1111111111111111111111111111111111111111"
+	secondCommit  = "2222222222222222222222222222222222222222"
+)
+
+const firstBrief = `## What it is
+Widgets is a shop for garden widgets. Its users are garden clubs.
+
+## Parts
+- widgets-api: the HTTP service that sells widgets.
+- widgets-cli: a command-line tool for the stock.
+
+## Stack
+- Widgets is written in Go.
+- It keeps its data in PostgreSQL, and Go talks to PostgreSQL with pgx.
+- The admin of Widgets is at 10.1.2.3.
+
+## Build and test
+- ` + "`make build`" + `
+- ` + "`make test`" + `
+
+## Deploy
+- Widgets is deployed with a Helm chart.
+- The chart pulls images from https://registry.example.local/widgets.
+
+## Uses
+- Widgets uses Corkboard for its task queue.
+
+## Design
+- Widgets is at version 1.4.
+`
+
+var firstAnswers = map[string]string{
+	"what it is": thingItem("Widgets", "is-a", "", "shop for garden widgets"),
+	"parts":      thingItem("Widgets", "has-part", "widgets-api", "") + "," + thingItem("Widgets", "has-part", "widgets-cli", ""),
+	// A fact with no project on a side is not a fact of this study.
+	"stack":  thingItem("Widgets", "written-in", "Go", "") + "," + thingItem("it", "uses", "PostgreSQL", "") + "," + thingItem("Go", "uses", "PostgreSQL", ""),
+	"deploy": thingItem("Widgets", "deployed-with", "Helm chart", ""),
+	"uses":   thingItem("Widgets", "uses", "Corkboard", ""),
+	"design": thingItem("Widgets", "version", "", "1.4"),
+}
+
+// The second brief: Corkboard is gone, Redis is new, the version changed,
+// the build has one more command, and the rest is the same.
+var secondBrief = strings.NewReplacer(
+	"Widgets is a shop for garden widgets.", "Widgets is a shop for garden widgets and seeds.",
+	"- Widgets uses Corkboard for its task queue.", "- Widgets uses Redis for its cache.",
+	"version 1.4", "version 1.5",
+	"- `make test`\n", "- `make test`\n- `make lint`\n",
+).Replace(firstBrief)
+
+func secondAnswers() map[string]string {
+	a := map[string]string{}
+	for k, v := range firstAnswers {
+		a[k] = v
+	}
+	a["uses"] = thingItem("Widgets", "uses", "Redis", "")
+	a["design"] = thingItem("Widgets", "version", "", "1.5")
+	return a
+}
+
+// facts gives the current facts of the project as "relation other", and
+// the claims.
+func facts(t *testing.T, s *System, project string) ([]string, []knowledgeapi.Claim) {
+	t.Helper()
+	about, err := s.Knowledge.About(s.AsService(context.Background()), knowledgeapi.AboutRequest{Id: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := map[string]string{}
+	for _, e := range about.Related {
+		label[e.Id] = e.Label
+	}
+	var out []string
+	var claims []knowledgeapi.Claim
+	for _, c := range about.Claims {
+		if c.Subject != project || c.Status != "current" {
+			continue
+		}
+		other := deref(c.Value)
+		if c.Object != nil {
+			other = label[*c.Object]
+		}
+		out = append(out, c.Relation+" "+other)
+		claims = append(claims, c)
+	}
+	slices.Sort(out)
+	return out, claims
+}
+
+// The learn step with a fake brief: the records of the project, their
+// owners and readers, the procedures, the episode and the evidence; then a
+// second study that updates them.
+func TestLearnStudy(t *testing.T) {
+	s := turnSystem(t)
+	m := &sectionModel{answers: firstAnswers}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	const starter, kim, lee, zed = "user:op@example.local", "user:kim@example.local", "user:lee@example.local", "user:zed@example.local"
+	n := time.Now().UnixNano()
+	learnRun := func(run, brief, commit, status string) (Result, error) {
+		a := workflowapi.Assignment{Run: run, Step: "learn", Attempt: 1, Owner: starter, Vars: map[string]string{
+			"title": "Study of widgets", "repo": "widgets", "mode": QuestionMode, "readers": lee + "," + kim, "upstream": studyUpstream,
+			"base_commit": commit, "apprentice.summary": brief, "apprentice.status": status}}
+		return s.learn(ctx, a, func(string) {})
+	}
+	run1 := fmt.Sprintf("run_study1_%d", n)
+	res, err := learnRun(run1, firstBrief, firstCommit, "finished")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.Outputs
+	// 7 entities (the project and 6 things), 8 facts, 2 procedures.
+	if out["task.result"] != "learned" || out["study.records"] != "17" || out["brief.page"] == "" || out["study.entity"] == "" || out["study.episode"] == "" {
+		t.Fatalf("outputs = %v", out)
+	}
+	project := out["study.entity"]
+	// The statements with an IP address and with a URL of another host
+	// never reach the model.
+	if len(m.inputs) != 7 {
+		t.Fatalf("model calls = %d, want one for each section with statements (7)", len(m.inputs))
+	}
+	for _, in := range m.inputs {
+		if strings.Contains(in, "10.1.2.3") || strings.Contains(in, "registry.example.local") {
+			t.Fatalf("a dropped statement reached the model: %q", in)
+		}
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := about.Entity
+	readers := []string{kim, lee}
+	if e.Kind != "thing" || e.Label != "widgets" || e.Summary != "Widgets is a shop for garden widgets. Its users are garden clubs." ||
+		!slices.Equal(e.Owners, []string{studyOwner}) || !slices.Equal(e.Readers, readers) || e.Trust != "own" {
+		t.Fatalf("project = %+v", e)
+	}
+	if e.External == nil || e.External.System != "repository" || e.External.Locator != studyUpstream+"@"+firstCommit {
+		t.Fatalf("external = %+v", e.External)
+	}
+	got, claims := facts(t, s, project)
+	want := []string{"deployed-with Helm chart", "has-part widgets-api", "has-part widgets-cli", "is-a shop for garden widgets",
+		"uses Corkboard", "uses PostgreSQL", "version 1.4", "written-in Go"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("facts = %q, want %q", got, want)
+	}
+	for _, c := range claims {
+		if !slices.Equal(c.Owners, []string{studyOwner}) || !slices.Equal(c.Readers, readers) || !c.Supported {
+			t.Fatalf("claim = %+v", c)
+		}
+	}
+	// The fact of two other things is not a fact of the project.
+	for _, r := range about.Related {
+		if r.Label == "Go" {
+			if res, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: r.Id}); err != nil || len(res.Claims) != 1 {
+				t.Fatalf("Go has the facts %+v, %v; want only written-in", res.Claims, err)
+			}
+		}
+	}
+	if len(about.Episodes) != 1 {
+		t.Fatalf("episodes = %+v", about.Episodes)
+	}
+	ep := about.Episodes[0]
+	if ep.Id != out["study.episode"] || ep.Kind != "import" || ep.EndedMs == nil || deref(ep.Outcome) != "17 records" ||
+		!slices.Equal(ep.Owners, []string{studyOwner}) || !slices.Equal(ep.Readers, readers) {
+		t.Fatalf("episode = %+v", ep)
+	}
+	for _, part := range []string{"repository widgets", studyUpstream, firstCommit, run1, "17 records"} {
+		if !strings.Contains(ep.Summary, part) {
+			t.Errorf("the episode summary has no %q: %s", part, ep.Summary)
+		}
+	}
+	refs := map[string]string{}
+	for _, r := range ep.Refs {
+		refs[r.Kind] = r.Ref
+	}
+	if refs["workflow-run"] != run1 || refs["external"] != studyUpstream+"@"+firstCommit || refs["artifact"] != out["brief.page"] {
+		t.Fatalf("episode refs = %+v", ep.Refs)
+	}
+	// Each new record has evidence that points to the episode.
+	toEpisode := map[string]bool{}
+	for _, ev := range about.Evidence {
+		if ev.Ref.Kind == "episode" && ev.Ref.Ref == ep.Id && ev.Stance == "supports" {
+			toEpisode[ev.Subject] = true
+		}
+	}
+	if !toEpisode[project] {
+		t.Error("the project has no evidence of the episode")
+	}
+	for _, c := range claims {
+		if !toEpisode[c.Id] {
+			t.Errorf("the fact %s %s has no evidence of the episode", c.Id, c.Relation)
+		}
+	}
+	procs := map[string]knowledgeapi.Procedure{}
+	for _, p := range about.Procedures {
+		procs[p.Name] = p
+	}
+	build, deploy := procs["widgets: build and test"], procs["widgets: deploy"]
+	if len(procs) != 2 || build.Steps != "- `make build`\n- `make test`" || build.Revision != 1 ||
+		deploy.Steps != "- Widgets is deployed with a Helm chart." || !slices.Equal(deploy.Entities, []string{project}) ||
+		!slices.Equal(build.Owners, []string{studyOwner}) || !slices.Equal(build.Readers, readers) {
+		t.Fatalf("procedures = %+v", about.Procedures)
+	}
+	// A person reads the project only as a reader.
+	for who, can := range map[string]bool{kim: true, lee: true, zed: false} {
+		res, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: ptr("widgets"), ActFor: ptr(who)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := slices.ContainsFunc(res.Entities, func(e knowledgeapi.Entity) bool { return e.Id == project })
+		if found != can {
+			t.Errorf("%s finds the project: %v, want %v", who, found, can)
+		}
+	}
+	// A person states a fact about the project: a study does not change it.
+	club, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: "Garden club", ActFor: ptr(kim)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: club.Id, Relation: "uses", Object: &project, ActFor: ptr(kim)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]knowledgeapi.Claim{}
+	for _, c := range claims {
+		byID[c.Relation+" "+deref(c.Value)+deref(c.Object)] = c
+	}
+
+	// The second study of the same repository.
+	m.answers, m.inputs = secondAnswers(), nil
+	run2 := fmt.Sprintf("run_study2_%d", n)
+	res, err = learnRun(run2, secondBrief, secondCommit, "finished")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1 new thing (Redis), 1 new fact, 1 changed fact, 1 ended fact, 1
+	// new revision of a procedure.
+	if res.Outputs["study.entity"] != project || res.Outputs["study.records"] != "5" {
+		t.Fatalf("second outputs = %v", res.Outputs)
+	}
+	got, claims2 := facts(t, s, project)
+	want = []string{"deployed-with Helm chart", "has-part widgets-api", "has-part widgets-cli", "is-a shop for garden widgets",
+		"uses PostgreSQL", "uses Redis", "version 1.5", "written-in Go"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("second facts = %q, want %q", got, want)
+	}
+	// A fact that stays is the same record, not a copy.
+	kept := 0
+	for _, c := range claims2 {
+		if old, ok := byID[c.Relation+" "+deref(c.Value)+deref(c.Object)]; ok {
+			kept++
+			if old.Id != c.Id {
+				t.Errorf("the fact %s is a new record %s, want %s", c.Relation, c.Id, old.Id)
+			}
+		}
+	}
+	if kept != 6 {
+		t.Fatalf("kept facts = %d, want 6", kept)
+	}
+	all, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: project, IncludeEnded: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corkboard, oldVersion *knowledgeapi.Claim
+	cork := corkboardID(t, all)
+	for i, c := range all.Claims {
+		if c.Relation == "version" && deref(c.Value) == "1.4" {
+			oldVersion = &all.Claims[i]
+		}
+		if c.Object != nil && *c.Object == cork {
+			corkboard = &all.Claims[i]
+		}
+	}
+	if corkboard == nil || corkboard.Status != "ended" || corkboard.ValidToMs == nil || corkboard.ReplacedBy != nil {
+		t.Fatalf("the fact that the second brief does not give: %+v", corkboard)
+	}
+	if oldVersion == nil || oldVersion.Status != "ended" || oldVersion.ReplacedBy == nil {
+		t.Fatalf("the old version: %+v", oldVersion)
+	}
+	if nv := claimByID(claims2, *oldVersion.ReplacedBy); nv == nil || deref(nv.Value) != "1.5" {
+		t.Fatalf("the update of the version gave %+v", nv)
+	}
+	// The fact of the person did not change.
+	if mine, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: own.Id, ActFor: ptr(kim)}); err != nil || mine.Claim == nil ||
+		mine.Claim.Status != "current" || mine.Claim.ValidToMs != nil {
+		t.Fatalf("the fact of the person: %+v, %v", mine.Claim, err)
+	}
+	if all.Entity.Summary != "Widgets is a shop for garden widgets and seeds. Its users are garden clubs." || all.Entity.Properties["commit"] != secondCommit {
+		t.Fatalf("project after the second study = %+v", all.Entity)
+	}
+	procs = map[string]knowledgeapi.Procedure{}
+	for _, p := range all.Procedures {
+		procs[p.Name] = p
+	}
+	if b := procs["widgets: build and test"]; b.Revision != 2 || b.Steps != "- `make build`\n- `make test`\n- `make lint`" {
+		t.Fatalf("build and test = %+v", b)
+	}
+	if d := procs["widgets: deploy"]; d.Revision != 1 {
+		t.Fatalf("deploy got a new revision with the same steps: %+v", d)
+	}
+	if len(all.Episodes) != 2 {
+		t.Fatalf("episodes = %d, want 2", len(all.Episodes))
+	}
+
+	// A model call that fails stops the step before a fact ends: the step
+	// runs again.
+	m.fail = "stack"
+	_, err = learnRun(fmt.Sprintf("run_study3_%d", n), firstBrief, firstCommit, "finished")
+	if err == nil || !strings.Contains(err.Error(), `read the section "stack"`) || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("a failed model call: %v", err)
+	}
+	if after, _ := facts(t, s, project); !slices.Equal(after, want) {
+		t.Fatalf("facts after a failed call = %q, want %q", after, want)
+	}
+	m.fail = ""
+
+	// No brief, and a brief that the apprentice did not finish: no records.
+	res, err = learnRun(fmt.Sprintf("run_study4_%d", n), "", firstCommit, "error")
+	if err != nil || res.Outputs["task.result"] != "no-brief" || res.Outputs["brief.page"] != "" {
+		t.Fatalf("no brief: %+v, %v", res, err)
+	}
+	res, err = learnRun(fmt.Sprintf("run_study5_%d", n), "## What it is\nWidgets is", firstCommit, "max_steps")
+	if err != nil || res.Outputs["task.result"] != "partial-brief" || res.Outputs["brief.page"] == "" {
+		t.Fatalf("a partial brief: %+v, %v", res, err)
+	}
+	if after, _ := facts(t, s, project); !slices.Equal(after, want) {
+		t.Fatalf("facts after a partial brief = %q, want %q", after, want)
+	}
+	if a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: project}); err != nil || len(a.Episodes) != 2 {
+		t.Fatalf("episodes after no brief: %d, %v", len(a.Episodes), err)
+	}
+}
+
+// corkboardID gives the id of the thing Corkboard.
+func corkboardID(t *testing.T, about knowledgeapi.AboutResponse) string {
+	t.Helper()
+	for _, e := range about.Related {
+		if e.Label == "Corkboard" {
+			return e.Id
+		}
+	}
+	t.Fatal("no thing Corkboard")
+	return ""
+}
+
+func claimByID(cs []knowledgeapi.Claim, id string) *knowledgeapi.Claim {
+	for i := range cs {
+		if cs[i].Id == id {
+			return &cs[i]
+		}
+	}
+	return nil
+}

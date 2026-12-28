@@ -246,3 +246,37 @@ func TestRetryReleaseCommand(t *testing.T) {
 		t.Fatalf("no id: %v", err)
 	}
 }
+
+func (f *fakePages) StartStudy(_ context.Context, r magiapi.StartStudyRequest) (magiapi.Task, error) {
+	f.studies = append(f.studies, r)
+	return magiapi.Task{Id: "run_study", Kind: "study", Title: "Study of " + r.Repo, Status: "running", Steps: []magiapi.TaskStep{}, Refs: []magiapi.Ref{}}, nil
+}
+
+// study starts a study and prints the task id; -readers is a list
+// separated by commas.
+func TestStudyCommand(t *testing.T) {
+	f := &fakePages{}
+	c := jsonCLI(t, f)
+	out := capture(t, func() error {
+		return c.run("study", []string{"shop", "-readers", "user:kim@example.local, group:family,"})
+	})
+	if out != "run_study\n" {
+		t.Fatalf("output = %q", out)
+	}
+	if len(f.studies) != 1 || f.studies[0].Repo != "shop" || strings.Join(f.studies[0].Readers, " ") != "user:kim@example.local group:family" {
+		t.Fatalf("requests = %+v", f.studies)
+	}
+	// With no -readers, the request has none: Magi makes the caller the reader.
+	capture(t, func() error { return c.run("study", []string{"shop"}) })
+	if len(f.studies) != 2 || f.studies[1].Readers != nil {
+		t.Fatalf("requests = %+v", f.studies)
+	}
+	for _, args := range [][]string{nil, {"-readers", "user:kim@example.local"}, {"shop", "garden"}} {
+		if err := c.run("study", args); err == nil || err.Error() != "study REPO [-readers a,b,...]" {
+			t.Errorf("study %q: %v", args, err)
+		}
+	}
+	if len(f.studies) != 2 {
+		t.Fatalf("a bad command started a study: %+v", f.studies)
+	}
+}

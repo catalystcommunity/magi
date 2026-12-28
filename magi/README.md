@@ -405,6 +405,51 @@ On a runner, the step of the apprentice has the name `investigate`, not
 it cannot make a change for a question. The run waits until the runner
 has the new release.
 
+## Study workflow
+
+A study reads a repository and keeps what Magi learned in the knowledge
+graph (`compose/study.go`, `docs/knowledge.md`, "Studies"). An operator
+starts it. No persona tool starts a study.
+
+```text
+prepare -> study (apprentice, question mode) -> learn -> cleanup
+   |              |                              ^
+   +---- fail ----+---- fail, blocked -----------+
+```
+
+- `prepare` is the step of an investigation: an environment with a clone
+  of the default branch. The step records the commit (`base_commit`) and
+  the upstream address with no user name and no password (`upstream`).
+- `study` runs the apprentice in question mode with the study prompt of
+  the repository (`studyPrompt`), not with text of the caller. The
+  apprentice reads the README, the docs, the manifests (`go.mod`,
+  `Cargo.toml`, `package.json`, `Dockerfile`, deploy files, CI files), and
+  the top-level layout. Its summary is a project brief in Markdown. The
+  limits are those of an investigation: 60 model calls and 15 minutes.
+- `learn` is a step of Magi. It keeps the brief as a page of the person
+  who started the study. Then it turns the brief into knowledge records
+  and tells the person the counts of the records.
+- `cleanup` removes the environment.
+
+A study keeps no change. Its dispatch has no grants, thus its
+environment gets no secret. At most two studies run at one time, for all
+people. A connected runner must have the repository. On a runner, the
+step of the apprentice has the name `study`. A runner release from
+before this workflow does not claim it, so the run waits until the
+runner has the new release.
+
+Start a study with the operation `start-study` (scope `magi:operate`, or
+a subject in `MAGI_ADMINS`), or with the CLI:
+
+```sh
+magi study widgets                                  # you are the reader
+magi study widgets -readers user:kim@example.local,group:family
+```
+
+The command prints the task id. `magi tasks` lists the study, and
+`magi task ID` shows its steps, as for a code change. `magi cancel ID`
+stops it.
+
 ## Task queue
 
 The workflow `task-queue` does the open tasks of one Longhouse project as
@@ -550,6 +595,12 @@ prepare -> work -> check --> review --> merge (and build) -> release -> publish 
     repository with another title: the persona gets the rule and gives a
     new title. Use it for a repository whose CI checks the commit
     subjects.
+  - `read_only` (default `false`): the repository is for investigations
+    and studies only. Magi refuses a code change, a task queue item, and
+    a release for it, with a message that tells why. The prepare step of
+    the runner also refuses each step that is not a question. The
+    environment of an investigation or a study gets no grants and no
+    secrets.
 
   When the connected runners have more than one repository, each turn of
   a persona that can start a task gets the list of the repositories with
@@ -1903,6 +1954,7 @@ magi tasks; magi task RUN; magi diff RUN; magi decide RUN approve
 magi task -full RUN            # all lines of the output of a failed step
 magi cancel RUN -m "not needed"   # stop a task; asks first at a risky step
 magi retry-release RUN         # operator: release the kept commit again after a failed release
+magi study REPO -readers user:kim@example.local   # operator: learn a repository into the knowledge graph
 magi terminal RUN              # a shell in the sandbox of a running task
 magi know calendar; magi know -past dentist
 magi remember me dentist "Dr. Rivera" -object-kind person

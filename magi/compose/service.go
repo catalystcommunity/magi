@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -153,6 +154,9 @@ func (s *System) startCodeChange(ctx context.Context, owner string, from origin,
 	if repo == "" {
 		repo = s.Cfg.Repo
 	}
+	if err := s.readOnlyRefusal(repo, "a code change"); err != nil {
+		return workflowapi.Run{}, err
+	}
 	runner, publisher, err := s.chooseRunners(runner, repo)
 	if err != nil {
 		return workflowapi.Run{}, err
@@ -205,13 +209,23 @@ func (m *Service) GetTask(ctx context.Context, req magiapi.GetTaskRequest) (magi
 	return task(run), nil
 }
 
+// ListTasks gives the code changes and the studies of the caller, the
+// newest first.
 func (m *Service) ListTasks(ctx context.Context, req magiapi.ListTasksRequest) (magiapi.ListTasksResponse, error) {
-	res, err := m.S.Workflow.ListRuns(AsCaller(ctx), workflowapi.ListRunsRequest{Definition: ptr(CodeChange), Status: req.Status, Limit: req.Limit})
-	if err != nil {
-		return magiapi.ListTasksResponse{}, err
+	var runs []workflowapi.Run
+	for _, def := range []string{CodeChange, Study} {
+		res, err := m.S.Workflow.ListRuns(AsCaller(ctx), workflowapi.ListRunsRequest{Definition: ptr(def), Status: req.Status, Limit: req.Limit})
+		if err != nil {
+			return magiapi.ListTasksResponse{}, err
+		}
+		runs = append(runs, res.Runs...)
+	}
+	slices.SortStableFunc(runs, func(x, y workflowapi.Run) int { return cmp.Compare(y.CreatedMs, x.CreatedMs) })
+	if req.Limit != nil && *req.Limit > 0 && uint64(len(runs)) > *req.Limit {
+		runs = runs[:*req.Limit]
 	}
 	out := magiapi.ListTasksResponse{Tasks: []magiapi.Task{}}
-	for _, r := range res.Runs {
+	for _, r := range runs {
 		out.Tasks = append(out.Tasks, task(r))
 	}
 	return out, nil
@@ -487,6 +501,8 @@ func waitStep(r workflowapi.Run) *workflowapi.Step {
 		d = codeChangeDefinition(false)
 	case Investigation:
 		d = investigationDefinition(false)
+	case Study:
+		d = studyDefinition(false)
 	case TaskQueue:
 		d = taskQueueDefinition()
 	}

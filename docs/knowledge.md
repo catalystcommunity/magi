@@ -3,7 +3,8 @@
 This document tells how Magi keeps what it knows, how it finds it, and how
 a person changes it. The knowledge primitive (`primitives/knowledge`,
 `contracts/knowledge.csil`) keeps the records. The `magi` service uses them
-in the persona tools and in investigations.
+in the persona tools and in investigations. A study fills them from a
+repository (see "Studies").
 
 ## Rules
 
@@ -711,6 +712,87 @@ data. An investigation is a workflow that Magi writes for the question:
    assumptions, and the next questions.
 6. Learn: record an episode. Record the results as claims with
    `derived_from`. When the person approves, keep the plan as a procedure.
+
+## Studies
+
+A study prepares the graph from a repository, as a wiki-style memory
+does. Without it, the graph fills only from conversations and the persona
+tools, and a new installation knows nothing about the projects of its
+people. The workflow `study` (`magi/README.md`, "Study workflow") runs an
+apprentice that reads the repository and writes a project brief. The
+learn step of Magi (`magi/compose/study.go`) turns the brief into records.
+
+The brief has these sections: What it is, Parts, Stack, Build and test,
+Deploy, Uses, Design, and Files. Each section except "What it is" is a
+list of short statements. The study prompt is in the repository, not
+from the caller.
+
+The learn step writes these records:
+
+- One entity of kind `thing` for the project. The label is the name of
+  the repository. The summary is the text of "What it is". The external
+  reference has the system `repository`, and the locator is the upstream
+  address and the commit (`UPSTREAM@COMMIT`). The property `commit` has
+  the commit of the newest study.
+- Claims. The thing notes (see "Thing notes") read the brief, one section
+  at a time. The project is the subject of a statement about the project:
+  "it" and "the project" become the name of the project. A fact must have
+  the project as its subject or its object. The 12-word limit and the
+  name count of the conversation path do not apply. The other checks of
+  the thing notes apply.
+- Procedures: `NAME: build and test` and `NAME: deploy`, when the brief
+  has these sections. The steps are the statements of the section, as
+  text. The procedure is about the project entity.
+- One episode of kind `import`. It has the time, the repository, the
+  upstream, the commit, the workflow run, the page of the brief, and the
+  count of the records.
+- Evidence from each new record to the episode.
+
+Before the model reads a section, Magi drops each statement that has one
+of these:
+
+- an IP address;
+- a URL with a host other than the host of the upstream;
+- a host name of a private network (for example `.local`, `.internal`,
+  `.lan`), except the host of the upstream;
+- an e-mail address;
+- a word that looks like a secret: the form of a known token, a private
+  key, an assignment to a secret name (`API_KEY=...`), or a long word of
+  random letters and digits.
+
+The step note tells the section and the reason of each dropped statement.
+It does not tell the text.
+
+A second study of the same repository updates the records of the first:
+
+- A fact that the new brief gives again stays the same record. Magi does
+  not add it again.
+- A relation with one value (`is-a`, `version`, `port`, and the other
+  relations with one value of the thing notes) gets an `update` when the
+  value changed.
+- A fact of an earlier study that the new brief does not give ends: its
+  `valid_to_ms` is the time of the study. It stays as a past fact.
+- A procedure gets a new revision only when its steps changed.
+- The summary and the property `commit` of the project change to those of
+  the new brief.
+
+The `magi` service (`service:magi`) owns the records. Thus a study changes
+only the records of studies, never a record that a person made. The
+readers are the subjects and groups that the starter gives. The default
+reader is the starter. A person can read the project knowledge only as a
+reader. The prompt context of a persona turn (`knowledgeContext`) then
+gives the records that match a question of that person.
+
+The records are trusted (`own`). An operator starts each study, for a
+repository of a runner of the installation, and the checks above remove
+secrets and private addresses. A fact is short: the thing notes keep a
+name of at most 5 words and a value of at most 14 words.
+
+When the apprentice fails or stops before the brief is done, the learn
+step keeps no records: a part of a brief would end the facts of the
+sections that it does not have. When a model call of the thing notes
+fails, the step fails before it ends a fact, and the workflow runs the
+step again.
 
 ## Read-only runners
 

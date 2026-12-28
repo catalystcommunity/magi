@@ -97,6 +97,9 @@ func (m *Service) RetryRelease(ctx context.Context, req magiapi.RetryReleaseRequ
 	if why := retryRefusal(run); why != "" {
 		return magiapi.Task{}, rpc.Conflict("%s", why)
 	}
+	if err := m.S.readOnlyRefusal(run.Vars["repo"], "a release"); err != nil {
+		return magiapi.Task{}, err
+	}
 	n, _ := strconv.Atoi(run.Vars[releaseRetries])
 	// The run gives back the turn of its repository when it ends, but its
 	// var stays. retry-turn takes the turn again: with the old var, the

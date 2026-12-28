@@ -164,6 +164,9 @@ class MagiClient(private val transport: Transport) {
     fun retryRelease(request: RetryReleaseRequest): Task {
         return decode<Task>(transport.call("MagiService", "retry-release", encode(request)))
     }
+    fun startStudy(request: StartStudyRequest): Task {
+        return decode<Task>(transport.call("MagiService", "start-study", encode(request)))
+    }
     fun queryKnowledge(request: QueryKnowledgeRequest): QueryKnowledgeResponse {
         return decode<QueryKnowledgeResponse>(transport.call("MagiService", "query-knowledge", encode(request)))
     }

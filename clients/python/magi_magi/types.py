@@ -2907,6 +2907,34 @@ class RetryReleaseRequest:
 
 
 @dataclass
+class StartStudyRequest:
+    repo: str
+    readers: Optional[List[str]] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'repo') and self.repo is not None:
+            result['repo'] = self.repo
+        if hasattr(self, 'readers') and self.readers is not None:
+            result['readers'] = self.readers
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'StartStudyRequest':
+        """Create instance from dictionary."""
+        return cls(repo=data.get('repo'), readers=data.get('readers'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'StartStudyRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class KnowledgeFact:
     id: str
     relation: str
@@ -3755,6 +3783,7 @@ class RepoFacts:
     title_rule: Optional[str] = None
     gate: Optional[str] = None
     gates: Optional[List[str]] = None
+    read_only: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3770,12 +3799,14 @@ class RepoFacts:
             result['gate'] = self.gate
         if hasattr(self, 'gates') and self.gates is not None:
             result['gates'] = self.gates
+        if hasattr(self, 'read_only') and self.read_only is not None:
+            result['read_only'] = self.read_only
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RepoFacts':
         """Create instance from dictionary."""
-        return cls(name=data.get('name'), description=data.get('description'), title_pattern=data.get('title_pattern'), title_rule=data.get('title_rule'), gate=data.get('gate'), gates=data.get('gates'))
+        return cls(name=data.get('name'), description=data.get('description'), title_pattern=data.get('title_pattern'), title_rule=data.get('title_rule'), gate=data.get('gate'), gates=data.get('gates'), read_only=data.get('read_only'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

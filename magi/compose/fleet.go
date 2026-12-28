@@ -107,6 +107,20 @@ func keepRepoFacts(facts []magiapi.RepoFacts, repos []string) []magiapi.RepoFact
 	return out
 }
 
+// readOnlyRefusal refuses work of the kind what (a code change, a
+// release) in repo when a connected runner tells that repo is read-only.
+// Such a repository is for investigations and studies only.
+func (s *System) readOnlyRefusal(repo, what string) error {
+	for _, r := range s.fleet.connected() {
+		for _, f := range r.RepoFacts {
+			if f.Name == repo && deref(f.ReadOnly) {
+				return rpc.Invalid("the repository %s is read-only on runner %s: it is for investigations and studies only, so Magi does not start %s for it", repo, r.Name, what)
+			}
+		}
+	}
+	return nil
+}
+
 // repos gives the repositories of the connected runners, by name, each
 // with the facts of the first runner that tells some. A runner that
 // publishes the repository is first.
