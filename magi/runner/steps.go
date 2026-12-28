@@ -80,6 +80,11 @@ func (r *Runner) prepare(ctx context.Context, a magiapi.RunnerAssignment, st mag
 	if err != nil {
 		return Result{}, err
 	}
+	// Magi refuses such a task before it starts. This check holds also
+	// when the configuration of Magi and of the runner do not agree.
+	if repo.ReadOnly && !question(a) {
+		return Result{}, fmt.Errorf("the repository %s is read-only on runner %s: it is for investigations and studies only, not for a code change", name, r.Cfg.Name)
+	}
 	sync, err := r.Source.Sync(sourceCtx(ctx), sourceapi.SyncRequest{Repo: name})
 	if err != nil {
 		return Result{}, fmt.Errorf("sync %s: %w", name, err)
@@ -134,10 +139,17 @@ git rev-parse HEAD`, repo.DefaultBranch, branch, shellQuote(r.Cfg.Author.Name), 
 	if !question(a) {
 		r.post(ctx, st, fmt.Sprintf("I started work on %q on runner %s. The apprentice works on branch %s.", a.Vars["title"], r.Cfg.Name, branch))
 	}
-	return Result{Outcome: "done", Outputs: map[string]string{
+	out := map[string]string{
 		"environment": env, "workdir": w + "/repo", "branch": branch, "base_commit": strings.TrimSpace(string(res.Stdout)),
 		"default_branch": repo.DefaultBranch,
-	}}, nil
+	}
+	// The learn step of a study refers to the repository by its upstream.
+	// Only Magi has the run vars, but a user name or a password of the
+	// address stays on this machine.
+	if question(a) && repo.Upstream != "" {
+		out["upstream"] = compose.PublicUpstream(repo.Upstream)
+	}
+	return Result{Outcome: "done", Outputs: out}, nil
 }
 
 // startEnv starts the environment env of a task, waits until it is
@@ -180,10 +192,10 @@ func envNetworkNote(vm *sandbox.VM, proxy bool) string {
 	}
 }
 
-// question is true for a step of an investigation: the apprentice answers
-// a question about the repository and keeps no change.
+// question is true for a step of an investigation or a study: the
+// apprentice answers a question about the repository and keeps no change.
 func question(a magiapi.RunnerAssignment) bool {
-	return a.Step == "investigate" || a.Vars["mode"] == compose.QuestionMode
+	return a.Step == "investigate" || a.Step == "study" || a.Vars["mode"] == compose.QuestionMode
 }
 
 // Limits of the apprentice for a question. A question needs reading, not

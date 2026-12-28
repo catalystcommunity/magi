@@ -2532,6 +2532,25 @@ export function toRetryReleaseRequestCbor(v) {
 export function fromRetryReleaseRequestCbor(bytes) {
     return fromRetryReleaseRequestCborValue(decode(bytes));
 }
+export function toStartStudyRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("repo", v.repo);
+    if (v.readers !== undefined)
+        csilMap.set("readers", v.readers);
+    return csilMap;
+}
+export function fromStartStudyRequestCborValue(value) {
+    return {
+        repo: asString(requireKey(value, "repo")),
+        readers: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
+    };
+}
+export function toStartStudyRequestCbor(v) {
+    return encodeValue(toStartStudyRequestCborValue(v));
+}
+export function fromStartStudyRequestCbor(bytes) {
+    return fromStartStudyRequestCborValue(decode(bytes));
+}
 export function toKnowledgeFactCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);
@@ -3136,6 +3155,8 @@ export function toRepoFactsCborValue(v) {
     csilMap.set("name", v.name);
     if (v.gates !== undefined)
         csilMap.set("gates", v.gates);
+    if (v.readOnly !== undefined)
+        csilMap.set("read_only", v.readOnly);
     if (v.titleRule !== undefined)
         csilMap.set("title_rule", v.titleRule);
     if (v.description !== undefined)
@@ -3152,6 +3173,7 @@ export function fromRepoFactsCborValue(value) {
         titleRule: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "title_rule")),
         gate: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "gate")),
         gates: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "gates")),
+        readOnly: ((csilV) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "read_only")),
     };
 }
 export function toRepoFactsCbor(v) {

@@ -42,6 +42,8 @@ func (s *System) stepQueue(run workflowapi.Run) string {
 		d = codeChangeDefinition(s.Cfg.Runner != "")
 	case Investigation:
 		d = investigationDefinition(s.Cfg.Runner != "")
+	case Study:
+		d = studyDefinition(s.Cfg.Runner != "")
 	case TaskQueue:
 		d = taskQueueDefinition()
 	default:

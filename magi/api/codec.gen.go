@@ -7105,6 +7105,59 @@ func DecodeRetryReleaseRequest(csilData []byte) (RetryReleaseRequest, error) {
 	return csilDecRetryReleaseRequest(csilRoot)
 }
 
+// csilEncStartStudyRequest builds the canonical CBOR value tree for a StartStudyRequest.
+func csilEncStartStudyRequest(csilV StartStudyRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 2)
+	csilEntries = append(csilEntries, cborEntry{cborText("repo"), cborText(csilV.Repo)})
+	if csilV.Readers != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("readers"), csilE.val(cborEncArray(csilV.Readers, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecStartStudyRequest reconstructs a StartStudyRequest from a decoded CBOR value tree.
+func csilDecStartStudyRequest(csilRoot cborValue) (StartStudyRequest, error) {
+	var csilOut StartStudyRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "repo")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Repo = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "readers"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Readers = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeStartStudyRequest encodes a StartStudyRequest to canonical CSIL CBOR bytes.
+func EncodeStartStudyRequest(csilV StartStudyRequest) ([]byte, error) {
+	return cborEncodeE(csilEncStartStudyRequest(csilV, 0))
+}
+
+// DecodeStartStudyRequest decodes canonical CSIL CBOR bytes into a StartStudyRequest.
+func DecodeStartStudyRequest(csilData []byte) (StartStudyRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero StartStudyRequest
+		return csilZero, csilErr
+	}
+	return csilDecStartStudyRequest(csilRoot)
+}
+
 // csilEncKnowledgeFact builds the canonical CBOR value tree for a KnowledgeFact.
 func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
@@ -9028,13 +9081,16 @@ func csilEncRepoFacts(csilV RepoFacts, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	if csilV.Gate != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("gate"), cborText((*csilV.Gate))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("name"), cborText(csilV.Name)})
 	if csilV.Gates != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("gates"), csilE.val(cborEncArray(csilV.Gates, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
+	if csilV.ReadOnly != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("read_only"), cborBool((*csilV.ReadOnly))})
 	}
 	if csilV.TitleRule != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("title_rule"), cborText((*csilV.TitleRule))})
@@ -9096,6 +9152,13 @@ func csilDecRepoFacts(csilRoot cborValue) (RepoFacts, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Gates = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "read_only"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ReadOnly = &csilVal
 	}
 	return csilOut, nil
 }

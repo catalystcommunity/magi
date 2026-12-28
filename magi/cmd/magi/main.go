@@ -93,6 +93,10 @@ var usage = `usage: magi [--server URL] <command> [args]
                              -base C starts the change at commit C of the
                              default branch: an eval run, which ends at
                              review and never merges (an operator)
+  study REPO [-readers a,b,...]   operator: an apprentice reads the repository,
+                             and Magi keeps what it learned in the knowledge
+                             graph; prints the task id. -readers: the subjects
+                             and groups that can read the records (default: you)
   know [-past] [TEXT]        search your knowledge (-past: also facts that ended)
   remember SUBJECT RELATION [OBJECT] [-value V] [-subject-kind K] [-object-kind K] [-also]
                              record a fact; SUBJECT "me" is you, for example
@@ -1041,6 +1045,26 @@ func (c *cli) run(cmd string, args []string) error {
 			return err
 		}
 		printTask(t)
+	case "study":
+		readers := fs.String("readers", "", "subjects and groups that can read the records, separated by commas (default: you)")
+		if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+			return errors.New("study REPO [-readers a,b,...]")
+		}
+		fs.Parse(args[1:])
+		if fs.NArg() != 0 {
+			return errors.New("study REPO [-readers a,b,...]")
+		}
+		var rs []string
+		for _, r := range strings.Split(*readers, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				rs = append(rs, r)
+			}
+		}
+		t, err := c.magi.StartStudy(c.ctx, magiapi.StartStudyRequest{Repo: args[0], Readers: rs})
+		if err != nil {
+			return err
+		}
+		fmt.Println(t.Id)
 	case "know":
 		past := fs.Bool("past", false, "also facts that are no longer true")
 		asJSON := fs.Bool("json", false, "print JSON")

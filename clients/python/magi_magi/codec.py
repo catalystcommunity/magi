@@ -3255,6 +3255,33 @@ def _retry_release_request_from_cbor(data: bytes) -> "RetryReleaseRequest":
 RetryReleaseRequest.to_cbor = _retry_release_request_to_cbor
 RetryReleaseRequest.from_cbor = staticmethod(_retry_release_request_from_cbor)
 
+def _encode_start_study_request_value(v: "StartStudyRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["repo"] = v.repo
+    csil_x = v.readers
+    if csil_x is not None:
+        csil_m["readers"] = csil_x
+    return csil_m
+
+def _decode_start_study_request_value(tree: Any) -> "StartStudyRequest":
+    tree = _csil_expect_map(tree)
+    return StartStudyRequest(
+        repo=_csil_expect_text(tree["repo"]),
+        readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
+    )
+
+
+def _start_study_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_start_study_request_value(self))
+
+
+def _start_study_request_from_cbor(data: bytes) -> "StartStudyRequest":
+    return _decode_start_study_request_value(cbor_decode(data))
+
+
+StartStudyRequest.to_cbor = _start_study_request_to_cbor
+StartStudyRequest.from_cbor = staticmethod(_start_study_request_from_cbor)
+
 def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
@@ -4076,6 +4103,9 @@ def _encode_repo_facts_value(v: "RepoFacts") -> Dict[Any, Any]:
     csil_x = v.gates
     if csil_x is not None:
         csil_m["gates"] = csil_x
+    csil_x = v.read_only
+    if csil_x is not None:
+        csil_m["read_only"] = csil_x
     csil_x = v.title_rule
     if csil_x is not None:
         csil_m["title_rule"] = csil_x
@@ -4096,6 +4126,7 @@ def _decode_repo_facts_value(tree: Any) -> "RepoFacts":
         title_rule=(None if tree.get("title_rule") is None else _csil_expect_text(tree["title_rule"])),
         gate=(None if tree.get("gate") is None else _csil_expect_text(tree["gate"])),
         gates=(None if tree.get("gates") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["gates"])]),
+        read_only=(None if tree.get("read_only") is None else _csil_expect_bool(tree["read_only"])),
     )
 
 

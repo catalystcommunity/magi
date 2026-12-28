@@ -881,6 +881,12 @@ data class RetryReleaseRequest(
     val task: String
 )
 
+/** StartStudyRequest record. */
+data class StartStudyRequest(
+    val repo: String,
+    val readers: List<String>? = null
+)
+
 /** KnowledgeFact record. */
 data class KnowledgeFact(
     val id: String,
@@ -1124,7 +1130,9 @@ data class RepoFacts(
     // wire key: title_rule
     val titleRule: String? = null,
     val gate: String? = null,
-    val gates: List<String>? = null
+    val gates: List<String>? = null,
+    // wire key: read_only
+    val readOnly: Boolean? = null
 )
 
 /** RunnerInfo record. */

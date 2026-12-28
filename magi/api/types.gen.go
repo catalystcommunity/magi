@@ -699,6 +699,12 @@ type RetryReleaseRequest struct {
 	Task string `json:"task" yaml:"task"`
 }
 
+// StartStudyRequest represents a structured data type
+type StartStudyRequest struct {
+	Repo    string   `json:"repo" yaml:"repo"`
+	Readers []string `json:"readers,omitempty" yaml:"readers,omitempty"`
+}
+
 // KnowledgeFact represents a structured data type
 type KnowledgeFact struct {
 	Id          string  `json:"id" yaml:"id"`
@@ -910,6 +916,7 @@ type RepoFacts struct {
 	TitleRule    *string  `json:"title_rule,omitempty" yaml:"title_rule,omitempty"`
 	Gate         *string  `json:"gate,omitempty" yaml:"gate,omitempty"`
 	Gates        []string `json:"gates,omitempty" yaml:"gates,omitempty"`
+	ReadOnly     *bool    `json:"read_only,omitempty" yaml:"read_only,omitempty"`
 }
 
 // RunnerInfo represents a structured data type

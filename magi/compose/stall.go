@@ -94,7 +94,7 @@ func (s *System) stopAsked(ctx context.Context, runID, step string) string {
 // stallSteps has the step that the check looks at for each kind of task:
 // the step of the apprentice. The other steps are short, or they wait for
 // a person.
-var stallSteps = map[string]string{CodeChange: "work", Investigation: "investigate"}
+var stallSteps = map[string]string{CodeChange: "work", Investigation: "investigate", Study: "study"}
 
 // A question has a limit of 15 minutes in the apprentice (the runner sets
 // it). The stall check finds the apprentice that hangs, so its limit for a
@@ -129,7 +129,7 @@ func stalled(run workflowapi.Run, lim stallLimits, seen, now time.Time) string {
 		return ""
 	}
 	after, repeat := lim.After, lim.Repeat
-	if run.Definition == Investigation && after > questionStall {
+	if (run.Definition == Investigation || run.Definition == Study) && after > questionStall {
 		after = questionStall
 	}
 	if ms, err := strconv.ParseInt(run.Vars["stall_ms"], 10, 64); err == nil && ms > 0 {
@@ -258,6 +258,9 @@ func (s *System) checkStalls(ctx context.Context, now time.Time) []string {
 			// waits for the answer, so they must know that none comes.
 			s.report(ctx, workflowapi.Assignment{Run: got.Id, Owner: got.Owner, Vars: got.Vars}, "normal", "No answer",
 				"I stopped the question \""+clip(got.Vars["title"], 100)+"\": "+why+". There is no answer. Ask again if you still want to know.")
+		} else if run.Definition == Study {
+			s.report(ctx, workflowapi.Assignment{Run: got.Id, Owner: got.Owner, Vars: got.Vars}, "normal", "Study stopped",
+				"I stopped the study: "+why+". Magi learned nothing from it.")
 		} else {
 			s.report(ctx, workflowapi.Assignment{Run: got.Id, Owner: got.Owner, Vars: got.Vars}, "normal", "Task stopped",
 				"I stopped the task: "+why+". The branch stays for reference.")
@@ -352,6 +355,8 @@ func failedText(run workflowapi.Run) string {
 	switch run.Definition {
 	case Investigation:
 		what = "question"
+	case Study:
+		what = "study"
 	case TaskQueue:
 		what = "queue"
 	}

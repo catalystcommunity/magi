@@ -885,6 +885,8 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			switch r.Definition {
 			case Investigation:
 				kind = " (a question, no change)"
+			case Study:
+				kind = " (a study of a repository for the knowledge graph, no change)"
 			case TaskQueue:
 				kind = fmt.Sprintf(" (a queue of Longhouse tasks, %s done)", firstNonEmpty(r.Vars["queue.done"], "0"))
 			}
