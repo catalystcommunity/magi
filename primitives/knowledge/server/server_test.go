@@ -455,6 +455,47 @@ func TestAboutNamedFacts(t *testing.T) {
 	}
 }
 
+// TestAboutNamedFactsCommonLabel: a label of one common word ("Search") is
+// not a name when the text names an other thing whose name weighs more,
+// also when a fact of it has the other words of the text. Only the
+// entities that the caller can read give the names and the weights.
+func TestAboutNamedFactsCommonLabel(t *testing.T) {
+	e := newEnv(t)
+	thing := func(c *api.KnowledgeClient, label string) api.Entity {
+		return must(c.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label}))
+	}
+	pysocha, search := thing(e.alice, "Pysocha"), thing(e.alice, "Search")
+	for i := range 6 {
+		thing(e.alice, fmt.Sprintf("Search tool %d", i))
+	}
+	feature := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: pysocha.Id, Relation: "has-feature", Object: &search.Id}))
+	stork := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: search.Id, Relation: "index-format", Value: ptr("stork")}))
+
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: search.Id, Text: ptr("pysocha search?")})); a.Matched != nil {
+		t.Fatalf("Search for pysocha search: matched %v, want not named", a.Matched)
+	}
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysocha search?")})); !slices.Equal(a.Matched, []string{feature.Id}) {
+		t.Fatalf("Pysocha for pysocha search: matched %v, want %v", a.Matched, []string{feature.Id})
+	}
+	// A thing of an other person does not name: Search is named.
+	thing(e.bob, "Stork")
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: search.Id, Text: ptr("search stork?")})); !slices.Equal(a.Matched, []string{stork.Id}) {
+		t.Fatalf("search stork with the Stork of bob: matched %v, want %v", a.Matched, []string{stork.Id})
+	}
+	thing(e.alice, "Stork")
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: search.Id, Text: ptr("search stork?")})); a.Matched != nil {
+		t.Fatalf("search stork: matched %v, want not named", a.Matched)
+	}
+	// A name of more words weighs more than a name of one word.
+	thing(e.alice, "Pysocha theme")
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysocha theme search?")})); a.Matched != nil {
+		t.Fatalf("pysocha theme search: matched %v, want not named", a.Matched)
+	}
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pysocha.Id, Text: ptr("pysocha search?")})); !slices.Equal(a.Matched, []string{feature.Id}) {
+		t.Fatalf("Pysocha with Pysocha theme: matched %v, want %v", a.Matched, []string{feature.Id})
+	}
+}
+
 // TestSearchLinkedThing: the thing of the person with more links is first.
 // Seven one-off mentions have one more word of the question ("project")
 // and one link each. They do not fill the items: the six links of Daybook

@@ -381,7 +381,9 @@ AboutResponse = {
   ;;; whole words of text), of an entity that is not a document: the ids
   ;;; of at most 20 of its current claims that match the other words of
   ;;; text, the best match first. The best match has the highest sum of
-  ;;; the weights of the words, as in search.
+  ;;; the weights of the words, as in search. A label of one word does not
+  ;;; name the entity when text also names an entity whose name weighs
+  ;;; more, as in search.
   ? matched: [* text],
 }
 

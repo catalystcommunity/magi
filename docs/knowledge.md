@@ -416,8 +416,12 @@ last fact, the later item of two first. Thus the cut at 30 lines does not
 remove the document after an entity with 20 facts.
 
 A message can name a thing: the label of the thing, of 4 or more letters,
-is whole words of the message ("pysocha search?" names Pysocha). Then
-`about` with `text` gives `matched`: the ids of at most 20 current facts of
+is whole words of the message ("pysocha search?" names Pysocha). A label
+of one word does not name the thing when the message also names a thing
+whose name weighs more. A name of more words weighs 1. A name of one word
+weighs as its word in the search. "search" is a common word, so
+"pysocha search?" does not name Search. When the message names the
+thing, `about` with `text` gives `matched`: the ids of at most 20 current facts of
 the thing that match the other words of the message. The facts with the
 highest sum of the word weights of the search come first. The weights
 count only the entities that the person can read. These facts come before

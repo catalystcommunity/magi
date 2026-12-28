@@ -439,65 +439,76 @@ func TestContextRareWordFirst(t *testing.T) {
 // facts of Pysocha with "search" are in the 30 lines, before the thing
 // Search, whose label is the common word. Before (2026-12-28), each fact
 // that points to Pysocha matched its name as well, the newer facts of
-// Pysocha filled its 20, and the answer did not name Pagefind.
+// Pysocha filled its 20, and the answer did not name Pagefind. "search" is
+// a more common word than "pysocha": more things have it. Thus a fact
+// "Pysocha has-feature Search" does not make Search a named thing, and
+// Search does not come before the facts of Pysocha. The summary of Search
+// has the words of the question, so the search gives Search first.
 func TestContextNamedThingFacts(t *testing.T) {
-	s := graphSystem(t)
-	ctx := s.AsService(context.Background())
-	put := func(kind, label, summary string) knowledgeapi.Entity {
-		t.Helper()
-		x, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: label, Summary: optional(summary),
-			Owners: []string{studyOwner}, Readers: []string{graphOwner}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return x
-	}
-	claim := func(subject, relation string, object *string, value string) knowledgeapi.Claim {
-		t.Helper()
-		c, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: subject, Relation: relation, Object: object, Value: optional(value),
-			Owners: []string{studyOwner}, Readers: []string{graphOwner}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	pysocha, pagefind, search := put("thing", "Pysocha", "static site generator"), put("thing", "Pagefind", ""), put("thing", "Search", "")
-	// The parts of Pysocha are newer than its search facts.
-	for i := range 24 {
-		claim(put("thing", fmt.Sprintf("Pysocha module %d", i), "").Id, "part-of", &pysocha.Id, "")
-	}
-	for i := range 20 {
-		claim(put("thing", fmt.Sprintf("Search tool %d", i), "").Id, "uses", &search.Id, "")
-	}
-	put("document", "Retrieval comparison", "A comparison of search tools.")
-	claim(pysocha.Id, "uses", &pagefind.Id, "")
-	searchFacts := []knowledgeapi.Claim{
-		claim(pysocha.Id, "search", &pagefind.Id, ""),
-		claim(pysocha.Id, "built-in-search-provider", &pagefind.Id, ""),
-		claim(pysocha.Id, "search-index", nil, "built at deploy"),
-	}
-	for _, r := range []string{"written-in", "license", "theme", "deploys-to", "config-format", "template-engine", "markup"} {
-		claim(pysocha.Id, r, nil, "value of "+r)
-	}
+	for _, feature := range []bool{false, true} {
+		t.Run(fmt.Sprintf("has-feature %v", feature), func(t *testing.T) {
+			s := graphSystem(t)
+			ctx := s.AsService(context.Background())
+			put := func(kind, label, summary string) knowledgeapi.Entity {
+				t.Helper()
+				x, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: label, Summary: optional(summary),
+					Owners: []string{studyOwner}, Readers: []string{graphOwner}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return x
+			}
+			claim := func(subject, relation string, object *string, value string) knowledgeapi.Claim {
+				t.Helper()
+				c, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: subject, Relation: relation, Object: object, Value: optional(value),
+					Owners: []string{studyOwner}, Readers: []string{graphOwner}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return c
+			}
+			pysocha, pagefind, search := put("thing", "Pysocha", "static site generator"), put("thing", "Pagefind", ""), put("thing", "Search", "the search of Pysocha sites")
+			// The parts of Pysocha are newer than its search facts.
+			for i := range 24 {
+				claim(put("thing", fmt.Sprintf("Pysocha module %d", i), "").Id, "part-of", &pysocha.Id, "")
+			}
+			for i := range 30 {
+				claim(put("thing", fmt.Sprintf("Search tool %d", i), "").Id, "uses", &search.Id, "")
+			}
+			put("document", "Retrieval comparison", "A comparison of search tools.")
+			claim(pysocha.Id, "uses", &pagefind.Id, "")
+			searchFacts := []knowledgeapi.Claim{
+				claim(pysocha.Id, "search", &pagefind.Id, ""),
+				claim(pysocha.Id, "built-in-search-provider", &pagefind.Id, ""),
+				claim(pysocha.Id, "search-index", nil, "built at deploy"),
+			}
+			for _, r := range []string{"written-in", "license", "theme", "deploys-to", "config-format", "template-engine", "markup"} {
+				claim(pysocha.Id, r, nil, "value of "+r)
+			}
+			if feature {
+				claim(pysocha.Id, "has-feature", &search.Id, "")
+			}
 
-	kc, _ := s.knowledgeContext(context.Background(), graphOwner, "pysocha search?")
-	// The items have more than 30 lines: the cut makes them fit. A fact
-	// shows once, so the lines can be fewer than 30.
-	lines := strings.Split(kc, "\n")
-	if len(lines) > 30 || strings.Count(kc, "] Search tool ") >= 20 {
-		t.Fatalf("%d lines, want at most 30 after a cut:\n%s", len(lines), kc)
-	}
-	if !strings.HasPrefix(lines[0], "- ["+pysocha.Id+"] Pysocha (thing)") {
-		t.Fatalf("want Pysocha first:\n%s", kc)
-	}
-	searchAt := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "- ["+search.Id+"] ") })
-	if searchAt < 0 {
-		searchAt = len(lines)
-	}
-	for _, c := range searchFacts {
-		at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  - ["+c.Id+"] Pysocha "+c.Relation+" ") })
-		if at < 0 || at > searchAt {
-			t.Errorf("the fact %s %s is at line %d, the thing Search at %d:\n%s", c.Id, c.Relation, at, searchAt, kc)
-		}
+			kc, _ := s.knowledgeContext(context.Background(), graphOwner, "pysocha search?")
+			// The items have more than 30 lines: the cut makes them fit. A fact
+			// shows once, so the lines can be fewer than 30.
+			lines := strings.Split(kc, "\n")
+			if len(lines) > 30 || strings.Count(kc, "] Search tool ") >= 20 {
+				t.Fatalf("%d lines, want at most 30 after a cut:\n%s", len(lines), kc)
+			}
+			if !strings.HasPrefix(lines[0], "- ["+pysocha.Id+"] Pysocha (thing)") {
+				t.Fatalf("want Pysocha first:\n%s", kc)
+			}
+			searchAt := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "- ["+search.Id+"] ") })
+			if searchAt < 0 {
+				searchAt = len(lines)
+			}
+			for _, c := range searchFacts {
+				at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  - ["+c.Id+"] Pysocha "+c.Relation+" ") })
+				if at < 0 || at > searchAt {
+					t.Errorf("the fact %s %s is at line %d, the thing Search at %d:\n%s", c.Id, c.Relation, at, searchAt, kc)
+				}
+			}
+		})
 	}
 }
