@@ -1041,6 +1041,34 @@ The import keeps its facts and counts the procedure as dropped. The
 summary of the episode and the line of `magi learn` tell the count of the
 dropped procedures.
 
+### Answers of investigations
+
+The graph learns the answer of an investigation. Before, only the persona
+got the answer. On 2026-12-28 the next ask of the same question got the
+same thin records: the answer from the records had a term share of 0.32,
+and the answer of the investigation had 0.83.
+
+When the apprentice finishes with an answer, the step `answer` starts a
+document import (`magi/compose/investigation.go`, `learnAnswer`):
+
+- The title is the title of the investigation.
+- The text is the answer of the apprentice.
+- The source is `investigation RUN, repository REPO`. When the run has no
+  repository, the source is `investigation RUN`.
+- The person who asked is the owner of the import and the only reader.
+  A wider set of readers is a separate decision.
+- The episode of the import refers to the investigation run (a reference
+  of kind `workflow-run`).
+- The key of the run is `answer:RUN`. An answer step that runs again
+  starts no second import.
+
+The records are trusted (`own`), as the records of a study: the
+apprentice read the repository. A failed answer, an empty answer, and a
+partial answer (a limit or a guard stopped the apprentice) start no
+import. A failure of the import does not change what the person gets.
+Magi logs a start that fails. An import that fails after its start is a
+failed run of `document-import`, as each other import.
+
 ## Read-only runners
 
 An investigation reads data on a server (for example the disk array of a

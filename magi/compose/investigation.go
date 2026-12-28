@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/rpc"
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
@@ -234,7 +235,34 @@ func (s *System) answer(ctx context.Context, a workflowapi.Assignment, note func
 	if !s.wakeFor(ctx, ev, answerReport, "has an answer to its question") {
 		s.report(ctx, a, "low", "Answer", "The apprentice answered the question. The answer is on this page: "+s.pageLink(page.Digest))
 	}
+	// A partial answer is what a limit or a guard left: the graph does
+	// not learn it.
+	if status == "finished" {
+		s.learnAnswer(ctx, a, text, note)
+	}
 	return Result{Outcome: "done", Outputs: out}, nil
+}
+
+// learnAnswer imports the answer of a as a document. Before, only the
+// persona got the answer: on 2026-12-28 the next ask of the same question
+// got the thin records again (0.32 term share, 0.83 with the
+// investigation). The records are trusted, as those of a study: the
+// apprentice read the repository. Only the person who asked reads them; a
+// wider set of readers is a separate decision. The person gets the answer
+// also when the import fails: the failure is in the log, as the failure of
+// each import.
+func (s *System) learnAnswer(ctx context.Context, a workflowapi.Assignment, text string, note func(string)) {
+	source := "investigation " + a.Run
+	if repo := a.Vars["repo"]; repo != "" {
+		source += ", repository " + repo
+	}
+	req := magiapi.LearnDocumentRequest{Title: a.Vars["title"], Text: text, Source: source, Readers: []string{a.Owner}}
+	run, err := s.startDocumentImport(s.AsService(ctx), a.Owner, req, a.Run)
+	if err != nil {
+		s.Log.Error("import the answer of an investigation", "run", a.Run, "err", err)
+		return
+	}
+	note("The import " + run.Id + " learns the answer.")
 }
 
 // answerPage is the page of an answer: the question, and the answer as

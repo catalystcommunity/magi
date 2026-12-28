@@ -392,7 +392,9 @@ prepare -> investigate (apprentice, question mode) -> answer -> cleanup
   person. Then it starts a turn of the persona that asked (an event,
   `docs/decisions/0009-events-wake-personas.md`). The turn gets the
   answer and the link to the page, and it tells the person. When no turn
-  can start, the person gets a notice with the link.
+  can start, the person gets a notice with the link. Then the step
+  starts a document import of a finished answer (`docs/knowledge.md`,
+  "Answers of investigations").
 - `cleanup` removes the environment.
 
 An investigation keeps no change. It has no check, no review, no merge,
