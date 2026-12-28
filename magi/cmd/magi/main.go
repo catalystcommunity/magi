@@ -1814,8 +1814,11 @@ func printKnowledge(items []magiapi.KnowledgeItem, records []magiapi.KnowledgeRe
 				other = *f.Other
 			}
 			line := it.Label + " " + f.Relation + " " + other
-			if f.Direction == "in" {
+			switch f.Direction {
+			case "in":
 				line = other + " " + f.Relation + " " + it.Label
+			case "document":
+				line = deref(f.Subject) + " " + f.Relation + " " + other
 			}
 			var notes []string
 			if f.Status != "current" {

@@ -1035,7 +1035,9 @@ export interface LearnDocumentResponse {
 /**
  * A fact: one claim, seen from the entity that it is listed under.
  * direction "out": entity relation other (or value); "in": other
- * relation entity. status is "current" or "ended". mine: the caller owns
+ * relation entity; "document": a fact of the entity, a document, that
+ * matches the question: subject relation other (or value). status is
+ * "current" or "ended". mine: the caller owns
  * it (and can change it). supported: evidence supports it, or a person
  * wrote it. stale: a fact that it was derived from changed. trust is
  * "own" or "untrusted": an untrusted record is text of a web page, of
@@ -1057,6 +1059,11 @@ export interface KnowledgeFact {
   mine: boolean;
   disputed: boolean;
   trust: string;
+  /**
+   * Only for direction "document": the subject of the fact.
+   */
+  subject?: string;
+  subjectId?: string;
 }
 
 export interface KnowledgeItem {

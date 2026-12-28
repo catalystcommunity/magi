@@ -2665,12 +2665,16 @@ export function toKnowledgeFactCborValue(v) {
     if (v.value !== undefined)
         csilMap.set("value", v.value);
     csilMap.set("status", v.status);
+    if (v.subject !== undefined)
+        csilMap.set("subject", v.subject);
     csilMap.set("disputed", v.disputed);
     if (v.otherId !== undefined)
         csilMap.set("other_id", v.otherId);
     csilMap.set("relation", v.relation);
     csilMap.set("direction", v.direction);
     csilMap.set("supported", v.supported);
+    if (v.subjectId !== undefined)
+        csilMap.set("subject_id", v.subjectId);
     if (v.validToMs !== undefined)
         csilMap.set("valid_to_ms", v.validToMs);
     if (v.validFromMs !== undefined)
@@ -2693,6 +2697,8 @@ export function fromKnowledgeFactCborValue(value) {
         mine: asBool(requireKey(value, "mine")),
         disputed: asBool(requireKey(value, "disputed")),
         trust: asString(requireKey(value, "trust")),
+        subject: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "subject")),
+        subjectId: ((csilV) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "subject_id")),
     };
 }
 export function toKnowledgeFactCbor(v) {

@@ -3429,6 +3429,9 @@ def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["value"] = csil_x
     csil_m["status"] = v.status
+    csil_x = v.subject
+    if csil_x is not None:
+        csil_m["subject"] = csil_x
     csil_m["disputed"] = v.disputed
     csil_x = v.other_id
     if csil_x is not None:
@@ -3436,6 +3439,9 @@ def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     csil_m["relation"] = v.relation
     csil_m["direction"] = v.direction
     csil_m["supported"] = v.supported
+    csil_x = v.subject_id
+    if csil_x is not None:
+        csil_m["subject_id"] = csil_x
     csil_x = v.valid_to_ms
     if csil_x is not None:
         csil_m["valid_to_ms"] = csil_x
@@ -3461,6 +3467,8 @@ def _decode_knowledge_fact_value(tree: Any) -> "KnowledgeFact":
         mine=_csil_expect_bool(tree["mine"]),
         disputed=_csil_expect_bool(tree["disputed"]),
         trust=_csil_expect_text(tree["trust"]),
+        subject=(None if tree.get("subject") is None else _csil_expect_text(tree["subject"])),
+        subject_id=(None if tree.get("subject_id") is None else _csil_expect_text(tree["subject_id"])),
     )
 
 

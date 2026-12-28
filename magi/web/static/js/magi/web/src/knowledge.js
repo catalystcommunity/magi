@@ -77,6 +77,8 @@ export function Knowledge() {
     const showHistory = (id) => magi.knowledgeHistory({ id }).then((r) => setHistory({ id, changes: r.changes }), fail("Could not read the history"));
     const factText = (it, f) => {
         const other = f.other ?? f.value ?? "";
+        if (f.direction === "document")
+            return `${f.subject ?? ""} ${f.relation} ${other}`;
         return f.direction === "in" ? `${other} ${f.relation} ${it.label}` : `${f.relation} ${other}`;
     };
     return _jsxs("section", { class: "page", children: [_jsx("h1", { children: "Knowledge" }), _jsxs("form", { class: "search-row", role: "search", onSubmit: (e) => { e.preventDefault(); search(q.value.trim()); }, children: [_jsx("input", { ref: (el) => (q = el), type: "search", placeholder: "Search what Magi knows", "aria-label": "Search what Magi knows" }), _jsx("button", { children: "Search" })] }), _jsxs("label", { class: "quiet", children: [_jsx("input", { type: "checkbox", onChange: (e) => { setPast(e.target.checked); search(query()); } }), " Also facts that are no longer true"] }), _jsx(Show, { when: error, children: _jsxs("p", { class: "error", children: ["Could not search: ", error] }) }), _jsx(Show, { when: items, fallback: _jsx(Show, { when: () => !error(), children: _jsx("p", { class: "quiet", children: "Loading." }) }), children: _jsx(Show, { when: () => items().length + records().length, fallback: _jsx("p", { class: "empty", children: () => query()

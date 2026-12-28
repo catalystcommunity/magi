@@ -210,3 +210,15 @@ func TestLearnDroppedProcedure(t *testing.T) {
 		t.Fatalf("output = %q", out)
 	}
 }
+
+// A fact of a document tells its subject: it is on a thing of the
+// document, not on the document.
+func TestPrintKnowledgeDocumentFact(t *testing.T) {
+	doc := magiapi.KnowledgeItem{Id: "ent_doc", Kind: "document", Label: "Dev Postgres", Mine: true, Facts: []magiapi.KnowledgeFact{
+		{Id: "clm_1", Relation: "listens-on", Direction: "document", Subject: ptr("dev Postgres"), SubjectId: ptr("ent_pg"), Value: ptr("host port 5433"),
+			Status: "current", Supported: true, Mine: true}}}
+	out := capture(t, func() error { printKnowledge([]magiapi.KnowledgeItem{doc}, nil); return nil })
+	if !strings.Contains(out, "dev Postgres listens-on host port 5433") || strings.Contains(out, "Dev Postgres listens-on") {
+		t.Fatalf("output:\n%s", out)
+	}
+}

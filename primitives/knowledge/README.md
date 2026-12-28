@@ -34,8 +34,8 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `link-evidence` | Adds or changes evidence of a record. |
 | `dispute`, `resolve-dispute`, `list-disputes` | A reader disputes a record. An owner accepts or rejects it. |
 | `put-group` | Makes a group, or changes a group that the caller owns. |
-| `search` | Records that have any of the words of the text, and entities whose label is similar to a part of the text. Without text, the records that changed last. |
-| `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. |
+| `search` | Records that have any of the words of the text, and entities whose label is similar to a part of the text. A document also matches by its facts. Without text, the records that changed last. |
+| `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. With `text`, a document also gives at most 20 of its facts that match the text (`facts`), the best match first, and their entities. |
 | `neighbors` | The entities at most `depth` (maximum 3) claims from an entity. |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
@@ -134,6 +134,14 @@ few hundred candidates. The candidates come from indexes:
   is always a candidate.
 - The entities whose label is similar to the whole text (the `%` operator
   of `pg_trgm`).
+- The documents with a fact that matches. A fact of a document is a claim
+  whose evidence points to an import episode that names the document. The
+  index `evidence_ref` finds the evidence of an episode.
+
+Each search counts the entities that the caller can read (N, at most
+10,000) and, for each word of the text, the entities that have the word
+(df, at most 1,000). The weight of a word is ln(1 + N / df) / ln(1 + N)
+(`docs/knowledge.md`, "Queries").
 
 Each entity has two stored columns for the search. `describe` is the
 tsvector of the summary and of the values of the current `is-a` claims.
@@ -182,6 +190,23 @@ tools/test-db.sh -- sh -c 'cd primitives/knowledge && GOWORK=off go test -count=
 `TestSearchSpeed` is a normal database test with the same data and fewer
 rounds. It fails when a p95 is more than 200 ms.
 
+The weights of the words and the document part (2026-12-28) made a
+search slower. The counts are of one run on the same machine, before and
+after the change, p50 / p95 in ms:
+
+| Call | Access | Before | After |
+| --- | --- | --- | --- |
+| search: one word | all | 15.2 / 18.7 | 20.5 / 24.0 |
+| search: two words | all | 11.9 / 25.7 | 17.4 / 32.3 |
+| search: name | all | 2.2 / 9.9 | 5.7 / 16.8 |
+| search: question | all | 50.6 / 53.3 | 55.7 / 65.5 |
+| search: one word | user | 16.1 / 18.2 | 23.3 / 27.5 |
+| search: name | user | 6.0 / 14.0 | 11.4 / 23.3 |
+| search: question | user | 33.8 / 43.7 | 47.8 / 59.3 |
+
+A count of all entities for N added 6 to 8 ms. Thus N counts at most
+10,000 entities.
+
 ## Limits
 
 - The search is full-text (English) and similar-label search. There is no
@@ -196,6 +221,8 @@ rounds. It fails when a p95 is more than 200 ms.
   words of it, can be cut. A name is never cut.
 - A question with many common words is slower. A question that matches
   10,000 entities takes about 50 ms.
+- A weight of a word counts at most 1,000 entities with the word and
+  10,000 entities in all. Past these counts, a weight does not change.
 - `magi` does not yet keep a group for the audience of each shared persona.
 - An investigation does not yet record episodes or procedures (see
   `docs/knowledge.md`, "Investigations").

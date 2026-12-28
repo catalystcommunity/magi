@@ -365,6 +365,7 @@ type AboutRequest struct {
 	IncludeEnded *bool   `json:"include_ended,omitempty" yaml:"include_ended,omitempty"`
 	ActFor       *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
 	All          *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+	Text         *string `json:"text,omitempty" yaml:"text,omitempty"`
 }
 
 // AboutResponse represents a structured data type
@@ -376,6 +377,7 @@ type AboutResponse struct {
 	Procedures []Procedure `json:"procedures" yaml:"procedures"`
 	Evidence   []Evidence  `json:"evidence" yaml:"evidence"`
 	Disputes   []Dispute   `json:"disputes" yaml:"disputes"`
+	Facts      []Claim     `json:"facts,omitempty" yaml:"facts,omitempty"`
 }
 
 // NeighborsRequest represents a structured data type

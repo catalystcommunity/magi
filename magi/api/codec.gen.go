@@ -7543,7 +7543,7 @@ func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error)
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 14)
+	csilEntries := make(cborMap, 0, 16)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	csilEntries = append(csilEntries, cborEntry{cborText("mine"), cborBool(csilV.Mine)})
 	if csilV.Other != nil {
@@ -7555,6 +7555,9 @@ func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error)
 		csilEntries = append(csilEntries, cborEntry{cborText("value"), cborText((*csilV.Value))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("status"), cborText(csilV.Status)})
+	if csilV.Subject != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("subject"), cborText((*csilV.Subject))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("disputed"), cborBool(csilV.Disputed)})
 	if csilV.OtherId != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("other_id"), cborText((*csilV.OtherId))})
@@ -7562,6 +7565,9 @@ func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error)
 	csilEntries = append(csilEntries, cborEntry{cborText("relation"), cborText(csilV.Relation)})
 	csilEntries = append(csilEntries, cborEntry{cborText("direction"), cborText(csilV.Direction)})
 	csilEntries = append(csilEntries, cborEntry{cborText("supported"), cborBool(csilV.Supported)})
+	if csilV.SubjectId != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("subject_id"), cborText((*csilV.SubjectId))})
+	}
 	if csilV.ValidToMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("valid_to_ms"), cborUint((*csilV.ValidToMs))})
 	}
@@ -7707,6 +7713,20 @@ func csilDecKnowledgeFact(csilRoot cborValue) (KnowledgeFact, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Trust = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "subject"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Subject = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "subject_id"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.SubjectId = &csilVal
 	}
 	return csilOut, nil
 }

@@ -23,7 +23,9 @@ type contextKnowledge struct {
 	hits  []knowledgeapi.Hit
 	ents  map[string]knowledgeapi.Entity
 	facts map[string][]knowledgeapi.Claim
-	more  *knowledgeapi.Hit
+	// docFacts are the facts of a document that about gives with a text.
+	docFacts map[string][]knowledgeapi.Claim
+	more     *knowledgeapi.Hit
 }
 
 func (k *contextKnowledge) Search(context.Context, knowledgeapi.SearchRequest) (knowledgeapi.SearchResponse, error) {
@@ -44,7 +46,11 @@ func (k *contextKnowledge) About(_ context.Context, r knowledgeapi.AboutRequest)
 	if !ok {
 		e = knowledgeapi.Entity{Id: r.Id, Kind: "person", Label: r.Id, Owners: []string{turnOwner}}
 	}
-	return knowledgeapi.AboutResponse{Entity: e, Claims: slices.Clone(k.facts[r.Id])}, nil
+	out := knowledgeapi.AboutResponse{Entity: e, Claims: slices.Clone(k.facts[r.Id])}
+	if r.Text != nil {
+		out.Facts = slices.Clone(k.docFacts[r.Id])
+	}
+	return out, nil
 }
 
 func (k *contextKnowledge) Self(context.Context, knowledgeapi.SelfRequest) (knowledgeapi.Entity, error) {
@@ -253,4 +259,69 @@ func TestKnowledgeContextNamesOnlyTheRecordsInThePrompt(t *testing.T) {
 func js(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// docContext is a knowledge service with the things of things (each
+// with 20 facts) and then a document with docFacts facts that match the
+// question.
+func docContext(things []string, docFacts int) *contextKnowledge {
+	k := &contextKnowledge{ents: map[string]knowledgeapi.Entity{}, facts: map[string][]knowledgeapi.Claim{}, docFacts: map[string][]knowledgeapi.Claim{}}
+	for i, id := range things {
+		k.hits = append(k.hits, knowledgeapi.Hit{Type: "entity", Id: id, Score: float64(9 - i)})
+		k.ents[id] = knowledgeapi.Entity{Id: id, Kind: "thing", Label: "thing " + id, Owners: []string{turnOwner}}
+		for j := range 20 {
+			k.facts[id] = append(k.facts[id], knowledgeapi.Claim{Id: fmt.Sprintf("clm_%s_%d", id, j), Subject: id, Relation: fmt.Sprintf("part-%d", j),
+				Value: ptr("x"), Status: "current", Owners: []string{turnOwner}})
+		}
+	}
+	k.hits = append(k.hits, knowledgeapi.Hit{Type: "entity", Id: "ent_doc", Score: 1})
+	k.ents["ent_doc"] = knowledgeapi.Entity{Id: "ent_doc", Kind: "document", Label: "Dev Postgres", Summary: "Notes of the dev setup.", Owners: []string{turnOwner},
+		External: &knowledgeapi.ExternalRef{System: "document", Locator: "dev-postgres.md"}}
+	for j := range docFacts {
+		k.docFacts["ent_doc"] = append(k.docFacts["ent_doc"], knowledgeapi.Claim{Id: fmt.Sprintf("clm_doc_%d", j), Subject: "ent_pg", Relation: "listens-on",
+			Value: ptr(fmt.Sprintf("port %d", 5433+j)), Status: "current", Supported: true, Owners: []string{turnOwner}})
+	}
+	return k
+}
+
+// A document in the context keeps its line and its facts in the 30
+// lines: the item with the most facts gives up its last facts, the later
+// item of two first. At 30 lines nothing goes; at 31 one fact goes. Without
+// a document, the cut at 30 lines stays (TestKnowledgeContextNamesOnlyTheRecordsInThePrompt).
+func TestKnowledgeContextKeepsTheDocument(t *testing.T) {
+	var buf strings.Builder
+	for _, c := range []struct {
+		name     string
+		things   []string
+		docFacts int
+		// keep is the count of the facts of each thing in the context.
+		keep []int
+	}{
+		{"30 lines", []string{"ent_a"}, 8, []int{20}},
+		{"31 lines", []string{"ent_a"}, 9, []int{19}},
+		{"48 lines", []string{"ent_a", "ent_b"}, 5, []int{11, 11}},
+	} {
+		sys := lessonRepoSystem(t, docContext(c.things, c.docFacts), &buf)
+		kc, use := sys.knowledgeContext(context.Background(), turnOwner, "Which port does Postgres use?")
+		if n := len(strings.Split(kc, "\n")); n != 30 {
+			t.Errorf("%s: %d lines, want 30:\n%s", c.name, n, kc)
+		}
+		if !strings.Contains(kc, "- [ent_doc] Dev Postgres (document), source dev-postgres.md: Notes of the dev setup.\n") {
+			t.Errorf("%s: no line of the document:\n%s", c.name, kc)
+		}
+		for j := range c.docFacts {
+			if want := fmt.Sprintf("  - [clm_doc_%d] ent_pg listens-on port %d\n", j, 5433+j); !strings.Contains(kc+"\n", want) {
+				t.Errorf("%s: no fact %q of the document:\n%s", c.name, want, kc)
+			}
+		}
+		for i, id := range c.things {
+			n := strings.Count(kc, fmt.Sprintf("] thing %s part-", id))
+			if n != c.keep[i] || !strings.Contains(kc, fmt.Sprintf("[clm_%s_%d]", id, c.keep[i]-1)) {
+				t.Errorf("%s: %s has %d facts, want the first %d:\n%s", c.name, id, n, c.keep[i], kc)
+			}
+		}
+		if len(use.Records) != len(c.things)+1 || use.Records[len(c.things)].Kind != "document" {
+			t.Errorf("%s: records %s", c.name, js(use))
+		}
+	}
 }

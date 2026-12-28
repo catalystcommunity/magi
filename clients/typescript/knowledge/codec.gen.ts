@@ -1486,6 +1486,7 @@ export function toAboutRequestCborValue(v: AboutRequest): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   csilMap.set("id", v.id);
   if (v.all !== undefined) csilMap.set("all", v.all);
+  if (v.text !== undefined) csilMap.set("text", v.text);
   if (v.atMs !== undefined) csilMap.set("at_ms", v.atMs);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
   if (v.includeEnded !== undefined) csilMap.set("include_ended", v.includeEnded);
@@ -1499,6 +1500,7 @@ export function fromAboutRequestCborValue(value: CborValue): AboutRequest {
     includeEnded: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "include_ended")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
     all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    text: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "text")),
   };
 }
 
@@ -1512,6 +1514,7 @@ export function fromAboutRequestCbor(bytes: Uint8Array): AboutRequest {
 
 export function toAboutResponseCborValue(v: AboutResponse): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
+  if (v.facts !== undefined) csilMap.set("facts", v.facts.map((csilE): CborValue => toClaimCborValue(csilE)));
   csilMap.set("claims", v.claims.map((csilE): CborValue => toClaimCborValue(csilE)));
   csilMap.set("entity", toEntityCborValue(v.entity));
   csilMap.set("related", v.related.map((csilE): CborValue => toEntityCborValue(csilE)));
@@ -1531,6 +1534,7 @@ export function fromAboutResponseCborValue(value: CborValue): AboutResponse {
     procedures: asArray(requireKey(value, "procedures")).map((csilE) => fromProcedureCborValue(csilE)),
     evidence: asArray(requireKey(value, "evidence")).map((csilE) => fromEvidenceCborValue(csilE)),
     disputes: asArray(requireKey(value, "disputes")).map((csilE) => fromDisputeCborValue(csilE)),
+    facts: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => fromClaimCborValue(csilE)))(mapGet(value, "facts")),
   };
 }
 

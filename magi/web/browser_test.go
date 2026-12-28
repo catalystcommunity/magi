@@ -509,6 +509,33 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// knowledgeDocumentCases: the knowledge page shows a fact of a document
+// with its subject, a thing of the document, and not with the label of the
+// document.
+const knowledgeDocumentCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi } from "/s/@/js/magi/web/src/api.js";
+import { Knowledge } from "/s/@/js/magi/web/src/knowledge.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+magi.queryKnowledge = async () => ({
+  items: [{ id: "ent_doc", kind: "document", label: "Dev Postgres", aliases: [], summary: "Notes of the dev setup.", properties: {}, mine: true, trust: "own",
+    facts: [{ id: "clm_1", relation: "listens-on", direction: "document", subject: "dev Postgres", subjectId: "ent_pg", value: "host port 5433",
+      status: "current", supported: true, stale: false, mine: true, disputed: false, trust: "own" }] }],
+  records: [],
+});
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(Knowledge, {}), el);
+const facts = () => [...el.querySelectorAll(".relations li")];
+await until(() => facts().length === 1);
+check(facts().length === 1 && facts()[0].textContent.includes("dev Postgres listens-on host port 5433"), "the fact: " + el.innerHTML);
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // turnLogCases: the admin view of a persona-turn run has the button Turn
 // log. It reads the turn log of the message of the run and shows the
 // records of each knowledge context: label, kind, and score. It says when
@@ -845,6 +872,14 @@ func TestHeldCallsInBrowser(t *testing.T) {
 func TestKnowledgeTrustInBrowser(t *testing.T) {
 	if got := runInBrowser(t, knowledgeTrustCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("knowledge trust cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestKnowledgeDocumentInBrowser(t *testing.T) {
+	if got := runInBrowser(t, knowledgeDocumentCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("knowledge document cases: %s", got)
 	} else {
 		t.Log(got)
 	}

@@ -1786,6 +1786,9 @@ def _encode_about_request_value(v: "AboutRequest") -> Dict[Any, Any]:
     csil_x = v.all
     if csil_x is not None:
         csil_m["all"] = csil_x
+    csil_x = v.text
+    if csil_x is not None:
+        csil_m["text"] = csil_x
     csil_x = v.at_ms
     if csil_x is not None:
         csil_m["at_ms"] = csil_x
@@ -1805,6 +1808,7 @@ def _decode_about_request_value(tree: Any) -> "AboutRequest":
         include_ended=(None if tree.get("include_ended") is None else _csil_expect_bool(tree["include_ended"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
         all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+        text=(None if tree.get("text") is None else _csil_expect_text(tree["text"])),
     )
 
 
@@ -1821,6 +1825,9 @@ AboutRequest.from_cbor = staticmethod(_about_request_from_cbor)
 
 def _encode_about_response_value(v: "AboutResponse") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
+    csil_x = v.facts
+    if csil_x is not None:
+        csil_m["facts"] = [_encode_claim_value(csil_e) for csil_e in csil_x]
     csil_m["claims"] = [_encode_claim_value(csil_e) for csil_e in v.claims]
     csil_m["entity"] = _encode_entity_value(v.entity)
     csil_m["related"] = [_encode_entity_value(csil_e) for csil_e in v.related]
@@ -1840,6 +1847,7 @@ def _decode_about_response_value(tree: Any) -> "AboutResponse":
         procedures=[_decode_procedure_value(csil_e) for csil_e in _csil_expect_array(tree["procedures"])],
         evidence=[_decode_evidence_value(csil_e) for csil_e in _csil_expect_array(tree["evidence"])],
         disputes=[_decode_dispute_value(csil_e) for csil_e in _csil_expect_array(tree["disputes"])],
+        facts=(None if tree.get("facts") is None else [_decode_claim_value(csil_e) for csil_e in _csil_expect_array(tree["facts"])]),
     )
 
 

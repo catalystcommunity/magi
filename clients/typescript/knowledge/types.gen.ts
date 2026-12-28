@@ -463,18 +463,24 @@ export interface SearchResponse {
   procedures: Procedure[];
 }
 
+/**
+ * text: for an entity of kind document, facts has the facts of the
+ * document that match the words of text.
+ */
 export interface AboutRequest {
   id: string;
   atMs?: number;
   includeEnded?: boolean;
   actFor?: string;
   all?: boolean;
+  text?: string;
 }
 
 export interface AboutResponse {
   entity: Entity;
   /**
-   * Claims with the entity as subject or object, and the entities they name.
+   * Claims with the entity as subject or object, and the entities they
+   * name (and the entities that facts name).
    */
   claims: Claim[];
   related: Entity[];
@@ -482,6 +488,12 @@ export interface AboutResponse {
   procedures: Procedure[];
   evidence: Evidence[];
   disputes: Dispute[];
+  /**
+   * With text, of a document: at most 20 of its facts (the claims whose
+   * evidence points to an import episode of the document) that match the
+   * words of text, the best match first.
+   */
+  facts?: Claim[];
 }
 
 export interface NeighborsRequest {

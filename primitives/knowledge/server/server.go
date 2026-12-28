@@ -622,9 +622,38 @@ func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutRes
 	if err != nil {
 		return api.AboutResponse{}, err
 	}
-	r, err := s.Store.About(ctx, w, req.Id, req.AtMs, req.IncludeEnded != nil && *req.IncludeEnded)
+	if err := short("text", req.Text); err != nil {
+		return api.AboutResponse{}, err
+	}
+	ended := req.IncludeEnded != nil && *req.IncludeEnded
+	r, err := s.Store.About(ctx, w, req.Id, req.AtMs, ended)
+	if err != nil || req.Text == nil || r.Entity.Kind != "document" {
+		return r, mapErr(err, "entity")
+	}
+	// The facts of a document are on its things, not on the document.
+	if r.Facts, err = s.Store.DocumentFacts(ctx, w, r.Entity.Id, *req.Text, req.AtMs, ended, documentFacts); err != nil {
+		return r, mapErr(err, "entity")
+	}
+	have := map[string]bool{r.Entity.Id: true}
+	for _, e := range r.Related {
+		have[e.Id] = true
+	}
+	var named []string
+	for _, c := range r.Facts {
+		for _, id := range []*string{&c.Subject, c.Object} {
+			if id != nil && !have[*id] {
+				named = append(named, *id)
+			}
+		}
+	}
+	more, err := s.Store.Entities(ctx, s.Store.DB, w, named)
+	r.Related = append(r.Related, more...)
 	return r, mapErr(err, "entity")
 }
+
+// documentFacts is the most facts of a document that about gives for a
+// text.
+const documentFacts = 20
 
 func (s *Service) Neighbors(ctx context.Context, req api.NeighborsRequest) (api.NeighborsResponse, error) {
 	w, err := s.readWho(ctx, req.ActFor, req.All)

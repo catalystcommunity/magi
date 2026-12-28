@@ -759,6 +759,8 @@ type KnowledgeFact struct {
 	Mine        bool    `json:"mine" yaml:"mine"`
 	Disputed    bool    `json:"disputed" yaml:"disputed"`
 	Trust       string  `json:"trust" yaml:"trust"`
+	Subject     *string `json:"subject,omitempty" yaml:"subject,omitempty"`
+	SubjectId   *string `json:"subject_id,omitempty" yaml:"subject_id,omitempty"`
 }
 
 // KnowledgeItem represents a structured data type

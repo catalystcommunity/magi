@@ -105,6 +105,18 @@ const isaClaims = `FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' 
 // or 1 has the link part 0 for each caller, because a caller sees at most
 // links current links.
 //
+// A label of one word gets the label part and the name part times the
+// weight of that word in the store (iw, questionWords), when the word is a
+// word of the question. A common word ("list", "Solid", "Catalyst") is the
+// label of many one-off things, and the name part of each one filled the
+// items of a question that had the word once (2026-12-28: "solid input
+// loses focus each keystroke in a list" gave "solid()", "list", and
+// "Solid"). A rare word ("Contour", "5433") keeps almost all of it. A label
+// of more words ("Dr. Chen", "tools.sh") keeps the whole part: the words
+// together are rare.
+//
+// A document gets documentPart for its label, summary, and facts.
+//
 // p is one row with the query (q), the text in lower case (t), the text as
 // words with a space before and after each word (n), and the distinct
 // tsqueries of the words (ws). $DESCCOUNT is the count of the ws that the
@@ -114,11 +126,69 @@ var entityScore = `ts_rank(e.search, p.q)
 		SELECT 1 FROM claims c WHERE c.subject = e.id AND c.object <> e.id AND $LINKTIME AND $ISAVIS
 		UNION ALL SELECT 1 FROM claims c WHERE c.object = e.id AND c.subject <> e.id AND $LINKTIME AND $ISAVIS
 		LIMIT 8) l))), 2.0) END
-	+ CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), p.t) ELSE 0 END
-	+ (SELECT CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN p.n) > 0
-		THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END
-		FROM (SELECT ` + nameLabel + ` n) l)
-	+ 1.5 * (SELECT $DESCCOUNT FROM (SELECT $DESCRIBE v) d)`
+	+ (SELECT l.w * (CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), p.t) ELSE 0 END
+		+ CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN p.n) > 0 THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END)
+		FROM (SELECT l0.n, coalesce(CASE WHEN l0.n ~ '^[[:alnum:]]+$' THEN (SELECT iw.w[k] FROM generate_subscripts(p.ws, 1) k
+			WHERE p.ws[k] = to_tsquery('english', l0.n || CASE WHEN length(l0.n) >= 3 THEN ':*' ELSE '' END) LIMIT 1) END, 1) w
+			FROM (SELECT ` + nameLabel + ` n) l0) l)
+	+ 1.5 * (SELECT $DESCCOUNT FROM (SELECT $DESCRIBE v) d)
+	+ CASE WHEN e.kind = 'document' THEN (SELECT ` + strings.ReplaceAll(documentPart, "$DOCTEXT", "d.v") + ` FROM (SELECT e.search || coalesce((SELECT to_tsvector('english', string_agg(c.search_text, ' '))
+		FROM claims c WHERE ` + strings.ReplaceAll(documentFact, "$DOC", "e.id") + ` AND $LINKTIME AND $ISAVIS), ''::tsvector) v) d) ELSE 0 END`
+
+// documentFact is the SQL condition that claim c is a fact of the document
+// $DOC: evidence of c points to a current import episode that names the
+// document. The import of a document makes such an episode, and its facts
+// are on the things of the document, not on the document entity
+// (docs/knowledge.md, "Documents").
+const documentFact = `c.id IN (SELECT v.subject FROM evidence v JOIN episodes ep ON ep.id = v.ref WHERE v.ref_kind = 'episode' AND NOT v.retracted
+	AND ep.kind = 'import' AND ep.status = 'current' AND ep.entities @> ARRAY[$DOC])`
+
+// documentPart ranks a document or a procedure by the match of the whole
+// question against its text ($DOCTEXT): for a document its label, summary,
+// and facts; for a procedure its name, goal, and steps. k is the count of
+// the words of the question (p.ws) in the text, and s the sum of their
+// weights (iw). The part is 1.5 s, and with 2 or more words also
+// (3 + 1.5 n) min(1, s / 2), with n the count of the words of the question.
+// That is the name part of entityScore times min(1, s / 2): two rare words
+// of the question name the document as a whole label names a thing. A thing
+// whose label is one common word gets its name part times the weight of
+// the word, so a document with several words of the question is before it.
+// Before this part, a document ranked only by its label and summary, and
+// the document that answered "503 from envoy after a rollout but the pod
+// is ready" (its facts: 503 from Envoy, pod Ready, Contour OOMKilled) was
+// not in the items.
+const documentPart = `(SELECT CASE WHEN m.k >= 2 THEN (3 + 1.5 * cardinality($WORDS::text[])) * least(1, m.s / 2) ELSE 0 END + 1.5 * m.s
+	FROM (SELECT count(*) k, coalesce(sum(iw.w[i]), 0) s FROM generate_subscripts(p.ws, 1) i WHERE $DOCTEXT @@ p.ws[i]) m)`
+
+// questionWords are the CTEs of the words of a question. p is one row with
+// the query (q), the text in lower case (t), the text as words with a space
+// before and after each word (n), the distinct tsqueries of the words (ws),
+// and the words (words). iw has the weight of each item of ws, in the order
+// of ws: ln(1 + N / df) / ln(1 + N). N is the count of the current entities
+// that the caller can read ($XVIS), at most entityCount, and df the count of
+// those whose search text has the word: at least 1, and at most wordCount.
+// A word of one
+// entity weighs 1, and a word of each entity weighs ln 2 / ln(1 + N). Only
+// the entities of the caller count: a weight must not tell anything about
+// the records of other people.
+var questionWords = `p AS MATERIALIZED (SELECT to_tsquery('english', $Q) q, lower($TEXT) t,
+		' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ' n,
+		ARRAY(SELECT DISTINCT x FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0) ws,
+		string_to_array(trim(regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g')), ' ') words),
+	iw AS MATERIALIZED (SELECT ARRAY(SELECT ln(1 + a.n / greatest(1, (SELECT count(*) FROM (SELECT 1 FROM entities x
+			WHERE x.search @@ u.w AND x.status = 'current' AND $XVIS LIMIT ` + fmt.Sprint(wordCount) + `) f))) / ln(1 + a.n)
+		FROM unnest(p.ws) WITH ORDINALITY u(w, i) ORDER BY u.i) w
+		FROM p, (SELECT greatest(1, count(*))::float8 n FROM (SELECT 1 FROM entities x WHERE x.status = 'current' AND $XVIS LIMIT ` + fmt.Sprint(entityCount) + `) x) a)`
+
+// wordCount is the most entities that df of a word counts, and entityCount
+// the most that N counts (questionWords). A count reads each row, and a
+// weight changes little past these counts: a cut N is 10 times the most df.
+// At 45,000 entities, the count of all entities added 6 to 8 ms to each
+// search.
+const (
+	wordCount   = 1000
+	entityCount = 10 * wordCount
+)
 
 // describeVisible is the description of e for a caller that cannot read
 // all current is-a claims of e.
@@ -161,14 +231,15 @@ func entityCandidates(limit int) int { return max(300, 2*limit) }
 //     words.
 //   - like_label: the entities whose label is similar to the whole text (the
 //     % operator of pg_trgm, with the index on the label).
+//   - documents: the documents with a current fact that the caller can read
+//     and that matches the text (documentFact). The words of the question
+//     are often only in the facts of the document that answers it.
 //
 // entityScore ranks only these. An entity is a candidate only when it
-// matches as before: its search text, a visible is-a claim, or a label
-// similar to a part of the text (word_similarity 0.6 or more).
-var entityQuery = `WITH p AS MATERIALIZED (SELECT to_tsquery('english', $Q) q, lower($TEXT) t,
-		' ' || regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g') || ' ' n,
-		ARRAY(SELECT DISTINCT x FROM unnest($WORDS::text[]) w, to_tsquery('english', w) x WHERE numnode(x) > 0) ws,
-		string_to_array(trim(regexp_replace(lower($TEXT), '[^[:alnum:]]+', ' ', 'g')), ' ') words),
+// matches as before: its search text, a visible is-a claim, a label
+// similar to a part of the text (word_similarity 0.6 or more), or a fact
+// of the document.
+var entityQuery = `WITH ` + questionWords + `,
 	found AS (
 		SELECT e.id, ` + entityPrerank + ` r FROM entities e, p WHERE e.search @@ to_tsquery('english', $Q) AND $COND
 		UNION ALL
@@ -179,10 +250,21 @@ var entityQuery = `WITH p AS MATERIALIZED (SELECT to_tsquery('english', $Q) q, l
 			FROM p, generate_series(1, least(cardinality(p.words), 128)) i, generate_series(i, least(i + 7, cardinality(p.words))) j))
 			AND length(` + nameLabel + `) >= 4 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND),
 	like_label AS (
-		SELECT e.id FROM entities e, p WHERE lower(e.label) % lower($TEXT) AND length(e.label) >= 3 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND)
-	SELECT e.id, ($SCORE)::float8 AS score FROM entities e, p
-	WHERE e.id IN (SELECT id FROM (SELECT id FROM found ORDER BY r DESC LIMIT $CANDIDATES) f UNION SELECT id FROM named UNION SELECT id FROM like_label)
+		SELECT e.id FROM entities e, p WHERE lower(e.label) % lower($TEXT) AND length(e.label) >= 3 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND),
+	documents AS (
+		SELECT e.id FROM entities e WHERE e.kind = 'document' AND $COND AND e.id IN (SELECT d FROM episodes ep, unnest(ep.entities) d
+			WHERE ep.kind = 'import' AND ep.status = 'current' AND ep.id IN (SELECT v.ref FROM evidence v WHERE v.ref_kind = 'episode' AND NOT v.retracted
+				AND v.subject IN (SELECT c.id FROM claims c WHERE c.search @@ to_tsquery('english', $Q) AND $LINKTIME AND $ISAVIS))))
+	SELECT e.id, ($SCORE)::float8 AS score FROM entities e, p, iw
+	WHERE e.id IN (SELECT id FROM (SELECT id FROM found ORDER BY r DESC LIMIT $CANDIDATES) f UNION SELECT id FROM named UNION SELECT id FROM like_label
+		UNION SELECT id FROM documents)
 	ORDER BY score DESC LIMIT $LIMIT`
+
+// procedureQuery ranks the procedures that match a text: ts_rank and
+// documentPart of the name, the goal, and the steps.
+var procedureQuery = `WITH ` + questionWords + `
+	SELECT r.id, (ts_rank(r.search, p.q) + ` + strings.ReplaceAll(documentPart, "$DOCTEXT", "r.search") + `)::float8 AS score FROM procedures r, p, iw
+	WHERE r.search @@ p.q AND $COND ORDER BY score DESC LIMIT $LIMIT`
 
 // latestProcedure is the newest revision of each trust: an untrusted
 // revision does not hide the trusted one.
@@ -222,7 +304,8 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 		parts = append(parts, part{"episode", "episodes", "p", cond, `ts_rank(p.search, to_tsquery('english', $Q))`})
 	}
 	if want("procedure") {
-		parts = append(parts, part{"procedure", "procedures", "r", latestProcedure, `ts_rank(r.search, to_tsquery('english', $Q))`})
+		// procedureQuery has the score.
+		parts = append(parts, part{"procedure", "procedures", "r", latestProcedure, ""})
 	}
 	hits := make([][]api.Hit, len(parts))
 	queries := make([]func() error, len(parts))
@@ -240,6 +323,13 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 			cond = strings.ReplaceAll(cond, "$REL", named(in.Relation))
 		}
 		cond += " AND " + access(w, p.alias, false, &args)
+		// question fills the placeholders of questionWords and documentPart.
+		question := func(sql string) string {
+			sql = strings.ReplaceAll(sql, "$XVIS", access(w, "x", false, &args))
+			sql = strings.ReplaceAll(sql, "$Q", named(q))
+			sql = strings.ReplaceAll(sql, "$TEXT", named(in.Text))
+			return strings.ReplaceAll(sql, "$WORDS", named(strings.Split(q, " | ")))
+		}
 		var sql string
 		switch {
 		case q == "":
@@ -251,12 +341,13 @@ func (s *Store) Search(ctx context.Context, w Who, in SearchInput) (api.SearchRe
 				describe = describeVisible
 			}
 			words := strings.Split(q, " | ")
-			score := strings.NewReplacer("$DESCCOUNT", descCount("d.v", len(words)), "$DESCRIBE", describe, "$LINKTIME", `c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > `+named(s.now())+`)`).Replace(p.score)
+			score := strings.NewReplacer("$DESCCOUNT", descCount("d.v", len(words)), "$DESCRIBE", describe).Replace(p.score)
 			sql = strings.NewReplacer("$SCORE", score, "$PRECOUNT", descCount("e.describe", len(words)), "$COND", cond, "$CANDIDATES", fmt.Sprint(entityCandidates(in.Limit)), "$LIMIT", fmt.Sprint(in.Limit)).Replace(entityQuery)
+			sql = strings.ReplaceAll(sql, "$LINKTIME", `c.status = 'current' AND (c.valid_to_ms IS NULL OR c.valid_to_ms > `+named(s.now())+`)`)
 			sql = strings.ReplaceAll(sql, "$ISAVIS", vis)
-			sql = strings.ReplaceAll(sql, "$Q", named(q))
-			sql = strings.ReplaceAll(sql, "$TEXT", named(in.Text))
-			sql = strings.ReplaceAll(sql, "$WORDS", named(words))
+			sql = question(sql)
+		case p.typ == "procedure":
+			sql = question(strings.NewReplacer("$COND", cond, "$LIMIT", fmt.Sprint(in.Limit)).Replace(procedureQuery))
 		default:
 			score := strings.ReplaceAll(p.score, "$Q", named(q))
 			match := fmt.Sprintf(`%s.search @@ to_tsquery('english', %s)`, p.alias, named(q))
@@ -385,6 +476,26 @@ func (s *Store) About(ctx context.Context, w Who, id string, at *uint64, include
 		return err
 	})
 	return out, err
+}
+
+// DocumentFacts gives at most limit facts of the document id (documentFact)
+// that w can read and that match the words of text. The facts with the
+// highest sum of the weights of the words (questionWords) come first: a
+// fact with a rare word of the question ("5433") is before a fact with a
+// common one ("port"). at and includeEnded are as in About.
+func (s *Store) DocumentFacts(ctx context.Context, w Who, id, text string, at *uint64, includeEnded bool, limit int) ([]api.Claim, error) {
+	q := orQuery(text)
+	if q == "" {
+		return []api.Claim{}, nil
+	}
+	args := []any{id, q, text, strings.Split(q, " | ")}
+	sql := strings.NewReplacer("$Q", "$2", "$TEXT", "$3", "$WORDS", "$4", "$XVIS", access(w, "x", false, &args)).Replace(`WITH ` + questionWords + `
+		SELECT ` + claimCols + ` FROM claims c, p, iw WHERE ` + strings.ReplaceAll(documentFact, "$DOC", "$1::text") + ` AND c.search @@ p.q
+		AND ` + s.claimTime(at, includeEnded, &args) + ` AND ` + access(w, "c", false, &args) + `
+		ORDER BY (SELECT sum(iw.w[i]) FROM generate_subscripts(p.ws, 1) i WHERE c.search @@ p.ws[i]) DESC NULLS LAST,
+			ts_rank(c.search, p.q) DESC, c.created_ms, c.id LIMIT ` + fmt.Sprint(limit))
+	cs, err := collect(ctx, s.DB, scanClaim, sql, args...)
+	return s.ended(cs), err
 }
 
 // parallel runs fs at the same time and returns their errors.
