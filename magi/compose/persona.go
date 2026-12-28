@@ -125,6 +125,15 @@ type modelCall struct {
 // on the server, a budget of 4096 here left no tokens for the answer.
 const personaTokens = 8192
 
+// lastRoundNote asks for the reply of the last model call of a turn,
+// which has no tools. lastRoundOffer is for a persona that can start an
+// investigation.
+const (
+	lastRoundNote = "(Magi check) You have no more tool calls in this turn. Answer the person now from what the tool results and the records said. " +
+		"Name what is not known. Do not apologize, and do not mention this check."
+	lastRoundOffer = "Offer an investigation of what is not known: ask the person if you should start one."
+)
+
 // personaAttempts is the number of times that a turn can start.
 const personaAttempts = 2
 
@@ -485,13 +494,9 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		}
 		return waitClaim(reply, log.Calls, prof.tools, func() bool { return s.tasksRun(ctx, a.Owner) })
 	}
-	for round := 0; round < 8; round++ {
-		ph.mark("tools")
-		if round == 0 {
-			say("thinking")
-		} else {
-			say("putting the answer together")
-		}
+	// ask makes one model call of the turn with the given tools. The log of
+	// the turn keeps each call.
+	ask := func(tools []model.Tool) (model.Message, error) {
 		start := time.Now()
 		m, err := s.Model.Chat(ctx, msgs, tools, personaTokens)
 		if err == nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 {
@@ -506,6 +511,17 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			call.Error = err.Error()
 		}
 		log.Models = append(log.Models, call)
+		return m, err
+	}
+	round := 0
+	for ; round < 8; round++ {
+		ph.mark("tools")
+		if round == 0 {
+			say("thinking")
+		} else {
+			say("putting the answer together")
+		}
+		m, err := ask(tools)
 		if err != nil {
 			// Tell the person instead of leaving the message without a reply.
 			s.Log.Error("persona model", "run", a.Run, "err", err)
@@ -598,6 +614,26 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			msgs = append(msgs, model.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: fc.wrap("", res.Out)})
 		}
 	}
+	// The rounds are used up with no reply: a local model called a tool in
+	// each round, and the person got no answer (knowledge experiment,
+	// 2026-12-28). One last call with no tools answers from what the turn
+	// found. No correction can follow it, so the checks after the loop tell
+	// the person what is not true.
+	last := false
+	if round == 8 && reply == "" {
+		ph.mark("tools")
+		say("putting the answer together")
+		text := lastRoundNote
+		if slices.Contains(prof.tools, "investigate") {
+			text += " " + lastRoundOffer
+		}
+		msgs = append(msgs, model.Message{Role: "user", Content: text})
+		if m, err := ask(nil); err != nil {
+			s.Log.Error("persona model", "run", a.Run, "err", err)
+		} else {
+			reply, last = strings.TrimSpace(m.Content), true
+		}
+	}
 	// A small model can copy the mark of its earlier answers.
 	reply = strings.TrimSpace(strings.ReplaceAll(reply, strings.TrimSpace(staleMark), ""))
 	reply = strings.TrimSpace(supersededCopy.ReplaceAllString(reply, ""))
@@ -623,15 +659,15 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		reply = decidedReply(d, res.Out)
 	}
 	// The claim is still there after the correction: say what is true.
-	if tool := claim(reply); tool != "" && claimFixed && !personSaid(utt.Text, tool) {
+	if tool := claim(reply); tool != "" && (claimFixed || last) && !personSaid(utt.Text, tool) {
 		reply += "\n\n(Magi check: " + claimNote[tool] + " Ask again, please.)"
 	}
-	if emptyPromise(reply) && corrected && !investigating(log.Calls) {
+	if emptyPromise(reply) && (corrected || last) && !investigating(log.Calls) {
 		reply += "\n\n(Magi check: that is not done yet. Ask again, please.)"
 	}
 	// The persona still did not look it up: the person must know that the
 	// answer is not from the records of the installation.
-	if what, tool := unread(utt.Text, log.Calls, prof.tools); tool != "" && unreadPush {
+	if what, tool := unread(utt.Text, log.Calls, prof.tools); tool != "" && (unreadPush || last && !isEvent) {
 		reply += "\n\n(Magi check: this answer is not from a look-up of " + what + ". Ask again, please.)"
 	}
 	// The reply still does not name a change of this turn: the person

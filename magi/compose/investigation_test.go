@@ -472,6 +472,9 @@ func TestInvestigateClaims(t *testing.T) {
 const (
 	waitReplyDatabase = "I'm looking into catalystcal's database. The answer will come back in a few minutes, and I'll give it to you when I have it."
 	waitReplyK3s      = "I'm looking into what sets up k3s on your servers. The answer will come back in a few minutes, and I'll give it to you when I have it."
+	// The two replies of the knowledge experiment of the same day.
+	waitReplyZest    = "I'll look into the Zest repository to find out how tests work there. I'll let you know when I have the answer."
+	waitReplyPysocha = "I'll investigate the Pysocha repository to find out how search works there. I'll let you know when I have the answer."
 )
 
 // A reply that says that an answer comes later is a claim of an
@@ -520,6 +523,33 @@ func TestWaitClaims(t *testing.T) {
 		{"I can look into how the gate works.", nil, false, ""},
 		// The note of an earlier check is not a part of the reply.
 		{"The limit is 4.\n\n(Magi check: I'm looking into it. Ask again, please.)", nil, false, ""},
+		// The forms of the knowledge experiment, with the same rules.
+		{waitReplyZest, nil, false, "investigate"},
+		{waitReplyPysocha, nil, false, "investigate"},
+		{waitReplyZest, investigated, false, ""},
+		{waitReplyPysocha, investigated, false, ""},
+		{waitReplyZest, changed, false, ""},
+		{waitReplyPysocha, nil, true, ""},
+		{waitReplyZest, failed, false, "investigate"},
+		{"I'll look into it.", nil, false, "investigate"},
+		{"I will investigate the gate.", nil, false, "investigate"},
+		{"I'll check the deploy files.", nil, false, "investigate"},
+		{"I'll check this.", nil, false, "investigate"},
+		{"I'll check that.", nil, false, "investigate"},
+		{"I'll check it.", nil, false, "investigate"},
+		{"I'll find out which service writes the file.", nil, false, "investigate"},
+		{"You get the details when I have the answer.", nil, false, "investigate"},
+		{"I can tell you more when I know.", nil, false, "investigate"},
+		{"I can tell you when I find out.", nil, false, "investigate"},
+		{"Once I have the results, you get them.", nil, false, "investigate"},
+		{"You get them once I have.", nil, false, "investigate"},
+		{"I'll look into it.", investigated, false, ""},
+		{"I'll find out which service writes the file.", reminded, false, ""},
+		// An offer or a request to the person is no wait.
+		{"I can investigate the Zest repository if you want.", nil, false, ""},
+		{"Should I look into the Zest repository?", nil, false, ""},
+		{"Once I have your agreement, I start the change.", nil, false, ""},
+		{"Once I have you on the call, we can decide.", nil, false, ""},
 	}
 	for _, tc := range cases {
 		looked := false
@@ -623,6 +653,38 @@ func TestWaitClaimTurn(t *testing.T) {
 	want := waitReplyK3s + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
 	if _, reply := s.readTurn(t, ctx, ost.Id, u3, other, Engineering); m3.calls != 2 || reply != want {
 		t.Fatalf("%d model calls, reply = %q, want %q", m3.calls, reply, want)
+	}
+}
+
+// The two replies of the knowledge experiment with no call get the
+// correction and then the note. The same replies after an investigate
+// call get none.
+func TestWaitClaimForms(t *testing.T) {
+	for _, reply := range []string{waitReplyZest, waitReplyPysocha} {
+		for _, call := range []bool{false, true} {
+			m := &scriptModel{}
+			m.reply = func(n int, _ []model.Message) (model.Message, error) {
+				if call && n == 1 {
+					return toolCall("investigate", `{"question":"How do tests work in the repository?","title":"tests"}`), nil
+				}
+				return model.Message{Role: "assistant", Content: reply}, nil
+			}
+			sys, w, a := turnEnv(t, "How do tests work in that repository?", m)
+			a.Vars["persona"], a.Vars[dispatchVar] = Engineering, testDispatch(turnOwner, Engineering)
+			if _, err := run(sys, context.Background(), a); err != nil {
+				t.Fatal(err)
+			}
+			want := reply + "\n\n(Magi check: " + claimNote["investigate"] + " Ask again, please.)"
+			if call {
+				want = reply
+			}
+			if got := w.replies(); m.calls != 2 || len(got) != 1 || got[0] != want {
+				t.Errorf("call %v: %d model calls, replies %q, want %q", call, m.calls, got, want)
+			}
+			if !call && !strings.Contains(fmt.Sprint(m.seen[1]), `"investigate"`) {
+				t.Errorf("the second model call got no correction: %v", m.seen[1])
+			}
+		}
 	}
 }
 
