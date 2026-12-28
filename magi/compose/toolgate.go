@@ -48,7 +48,8 @@ const (
 	trustOther
 	// trustOtherSometimes: the handler marks the turn when its result has
 	// such text (magi_system: the logs of a diagnosis; recall: an untrusted
-	// record).
+	// record; search_conversation: a message that is not the words of the
+	// person or of this persona alone, othersIn).
 	trustOtherSometimes
 )
 
@@ -81,8 +82,9 @@ var (
 // toolRules has the rule of each tool.
 var toolRules = map[string]toolRule{
 	// recall shows the untrusted records, quoted; its handler marks the
-	// turn when it shows one.
-	"recall": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "query_knowledge": readRule, "search_conversation": readOther, "remember": heldRule, "change_knowledge": heldRule,
+	// turn when it shows one. The handler of search_conversation marks it
+	// for a message of others (othersIn).
+	"recall": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "query_knowledge": readRule, "search_conversation": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "remember": heldRule, "change_knowledge": heldRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      heldRule,
 	"start_code_change": heldRule, "investigate": heldRule, "decide_task": writeRule, "cancel_task": writeRule,
@@ -485,6 +487,61 @@ func (ts *turnState) mark(source string) {
 
 // marked is true when this turn or the turn before it read text of others.
 func (ts *turnState) marked() bool { return len(ts.untrusted)+len(ts.carried) > 0 }
+
+// othersIn is true when one of the messages us can carry text of others:
+// a message of another person or persona, an event or task output, or a
+// reply of this persona from a turn that read such text. A reply can
+// repeat what its turn read (docs/prompt-injection.md), so only a reply
+// whose turn log has no mark is the words of the persona alone.
+func (s *System) othersIn(ctx context.Context, as conversationLens, us []conversationapi.Utterance) bool {
+	for _, u := range us {
+		switch {
+		case u.AuthorKind == "human" && u.Author == as.person:
+		case u.AuthorKind == "persona" && u.Author == as.persona:
+			if s.replyMarked(ctx, as, u.Id) {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// replyMarked is true when the turn of a persona reply read text of others
+// or got a mark from the turn before it. The turn log is on the message
+// that the reply answers. When Magi cannot find or read the log, it cannot
+// tell what the turn read, and the reply counts as marked.
+func (s *System) replyMarked(ctx context.Context, as conversationLens, reply string) bool {
+	links, err := s.Conversation.ListLinks(ctx, conversationapi.ListLinksRequest{Utterance: reply, Person: as.p(), Persona: as.v()})
+	if err != nil {
+		s.Log.Warn("read the links of a reply", "utterance", reply, "err", err)
+		return true
+	}
+	for _, l := range links.Links {
+		if l.Kind != "reply-to" || l.Utterance != reply || l.Target.Kind != "utterance" {
+			continue
+		}
+		res, err := s.Conversation.ListAnnotations(ctx, conversationapi.ListAnnotationsRequest{Utterance: l.Target.Ref})
+		if err != nil {
+			s.Log.Warn("read the turn log of a reply", "utterance", l.Target.Ref, "err", err)
+			return true
+		}
+		found := false
+		for _, an := range res.Annotations {
+			var log turnLog
+			if an.Kind != "interpretation" || json.Unmarshal([]byte(an.Body), &log) != nil {
+				continue
+			}
+			found = true
+			if len(log.Untrusted)+len(log.Carried) > 0 {
+				return true
+			}
+		}
+		return !found
+	}
+	return true
+}
 
 // holds is true when the gate holds the call: the turn is marked, and the
 // rule of the tool holds it (owner decision O6). Text of others can ask
