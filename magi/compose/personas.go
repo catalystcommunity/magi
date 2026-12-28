@@ -1062,9 +1062,13 @@ func emptyPromise(reply string) bool {
 // Only the event of an investigation or a task of the person brings that
 // answer (Archimedes, 2026-12-28: the reply with no call, and the person
 // waited for nothing). It is not in claims: a task of the person that
-// still runs from an earlier turn makes it true.
+// still runs from an earlier turn makes it true. "I'll look into the Zest
+// repository" and "when I have the answer" are the forms of the same day.
+// "Once I have your agreement" asks the person and is no wait.
 var waits = regexp.MustCompile(`(?i)\bI(?:'m| am) (?:now )?(?:looking into|checking|finding out)\b|\bthe answer (?:will come|comes) back\b|\bI(?:'ll| will) let you know what I find\b|` +
-	`\bI(?:'ll| will)\b[^.!?\n]{0,40}\bwhen (?:I have it|the answer comes|(?:it|the \w+|your \w+)(?:'s| is) (?:ready|done|finished))\b`)
+	`\bI(?:'ll| will)\b[^.!?\n]{0,40}\bwhen (?:I have it|the answer comes|(?:it|the \w+|your \w+)(?:'s| is) (?:ready|done|finished))\b|` +
+	`\bI(?:'ll| will) (?:look into|investigate|find out|check (?:the|this|that|it))\b|` +
+	`\b(?:when I (?:have the answer|know|find out)\b|once I have(?:\s+(?:[^y\s]|y[^o])|[^\w\s]|$))`)
 
 // waitClaim returns "investigate" when reply says that an answer comes
 // later and nothing brings it: no investigation or task started in this
