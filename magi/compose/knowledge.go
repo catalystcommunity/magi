@@ -34,7 +34,11 @@ Knowledge:
   - "update": it was true and now it is different ("we moved", "now", "we switched", "it changed to").
   - "retract": it was never true, or the person wants it forgotten ("there is no", "forget").
   When the words do not make clear if it changed or was wrong, ask "Did it change, or was it wrong?" and wait.
-- Say that you recorded or changed something only after the tool succeeded.`
+- Say that you recorded or changed something only after the tool succeeded.
+Answer from the records:
+- When the records in the context match the question, answer from them first. Name the document or the project that the answer comes from. Then offer to look further (an investigation) if the person wants the details of one repository.
+- A question that names no repository is a general question. Answer it from the records or from general knowledge. Ask "which repository?" only when the person asks for an action on one repository (run, change, or investigate it) and no record and no earlier message names it.
+- "run X" or "how do I X", when a record tells how to do X, is a question about how to do X: give the steps from the record. Do not ask which repository or which job.`
 
 func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func(string) map[string]any) []model.Tool {
 	boolean := func(d string) map[string]any { return map[string]any{"type": "boolean", "description": d} }
