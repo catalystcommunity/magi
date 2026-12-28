@@ -910,6 +910,29 @@ func TestLearnDocumentIncomplete(t *testing.T) {
 	}
 }
 
+// A cut answer of the model for one section: the section calls the model
+// again, and the import is done with all its facts. Two cut answers fail
+// the import as before, with the section and the reason.
+func TestLearnDocumentCutAnswer(t *testing.T) {
+	s := turnSystem(t)
+	m := &cutModel{sectionModel: &sectionModel{answers: shedAnswers, sections: shedSections}, section: "Parts", bad: 1}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	const op = "user:op@example.local"
+	n := time.Now().UnixNano()
+	res, err := s.learnDocument(ctx, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: fmt.Sprintf("notes/cut-once-%d.md", n)})
+	if err != nil || res.Entities != 7 || res.Facts != 5 || m.calls != 2 {
+		t.Fatalf("one cut answer: %+v, %d calls of the section, %v", res, m.calls, err)
+	}
+	m.cmu.Lock()
+	m.bad, m.calls = 2, 0
+	m.cmu.Unlock()
+	_, err = s.learnDocument(ctx, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: fmt.Sprintf("notes/cut-twice-%d.md", n)})
+	if err == nil || err.Error() != `read the section "Parts": thing notes answer is not JSON: unexpected end of JSON input` || m.calls != 2 {
+		t.Fatalf("two cut answers: %d calls of the section, %v", m.calls, err)
+	}
+}
+
 // An import has 30 minutes. An import in its time is done; an import past
 // it fails with the limit as the reason, and its episode tells it.
 func TestLearnDocumentTimeLimit(t *testing.T) {

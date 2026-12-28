@@ -519,7 +519,7 @@ func (s *System) documentLabel(ctx context.Context, title, source string) (strin
 // document.
 func (s *System) documentFacts(ctx context.Context, title, heading string, statements []string, named string) ([]noteItem, error) {
 	text := fmt.Sprintf("Notes of the document %q, section %q.\n- %s", title, firstNonEmpty(heading, title), strings.Join(statements, "\n- "))
-	raw, _, err := s.takeThingNotes(ctx, text, nil)
+	raw, err := s.importThingNotes(ctx, text)
 	if err != nil {
 		return nil, err
 	}

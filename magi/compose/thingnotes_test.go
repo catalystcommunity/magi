@@ -2,8 +2,12 @@ package compose
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,8 +53,8 @@ func TestTakeThingNotes(t *testing.T) {
 
 // The checks keep an item that is complete, about a thing that the message
 // names, in the words of the person. They drop an item about the person
-// (the note taker has it), a sentence as the object, a subject or a value
-// that the message does not have, and a copy.
+// (the note taker has it), a subject or a value that the message does not
+// have, and a copy. A sentence as the object stays as the value.
 func TestGuardThingNotes(t *testing.T) {
 	in := []noteItem{
 		{Subject: "Corndogs", Relation: "is-a", Value: "task-state service"},
@@ -66,7 +70,7 @@ func TestGuardThingNotes(t *testing.T) {
 		{Subject: "Corndogs", Relation: "written-in", Object: "Haskell"},                                               // an object that the message does not name
 		{Subject: "Corndogs", Relation: "uses", Object: "Corndogs"},                                                    // itself
 		{Subject: "Corndogs", Relation: "uses", Object: "not Reactorcide"},                                             // what is not the case
-		{Subject: "Corndogs", Relation: "described-as", Object: "Go server with a CLI and it speaks RPC on port 5080"}, // a sentence
+		{Subject: "Corndogs", Relation: "described-as", Object: "Go server with a CLI and it speaks RPC on port 5080"}, // a sentence: a value
 	}
 	out := guardThingNotes(in, projectMessage, "Tod")
 	var got []string
@@ -76,9 +80,12 @@ func TestGuardThingNotes(t *testing.T) {
 		}
 		got = append(got, it.Subject+" "+it.Relation+" "+it.Object+it.Value)
 	}
-	want := "Corndogs is-a task-state service; Corndogs written-in Go; Corndogs port 5080; Reactorcide uses Corndogs; TallyOwl uses Corndogs"
+	want := "Corndogs is-a task-state service; Corndogs written-in Go; Corndogs port 5080; Reactorcide uses Corndogs; TallyOwl uses Corndogs; Corndogs described-as Go server with a CLI and it speaks RPC on port 5080"
 	if strings.Join(got, "; ") != want {
 		t.Fatalf("kept:\n%s\nwant:\n%s", strings.Join(got, "; "), want)
+	}
+	if last := out[len(out)-1]; last.Object != "" || last.Value != "Go server with a CLI and it speaks RPC on port 5080" {
+		t.Fatalf("a sentence is not the value: %+v", last)
 	}
 	// The other side of a fact is a thing when it is a short name, also when
 	// the model gave it as the value, and a text after is-a, for a number,
@@ -264,5 +271,230 @@ func TestThingNotesNone(t *testing.T) {
 	}
 	if line := factLine(knowledgeapi.Claim{Subject: "ent_m", Relation: "deployed-at", Value: ptr("miticase.example.local"), Supported: true, Owners: []string{"me"}}, map[string]string{"ent_m": "Miticase"}, "me", time.Now()); strings.Contains(line, "no such thing") {
 		t.Fatalf("line %q", line)
+	}
+}
+
+// cutAnswer is an answer that the model cut before its end.
+const cutAnswer = `{"items":[{"subject":"Potting","subject_kind":"","rela`
+
+// cutModel gives bad answers for the section with the name section: a cut
+// answer, or err when it is set. The first bad calls of the section get
+// them. The other calls get the answers of sectionModel.
+type cutModel struct {
+	*sectionModel
+	section string
+	bad     int
+	err     error
+	cmu     sync.Mutex
+	calls   int
+}
+
+func (m *cutModel) ChatSchema(ctx context.Context, msgs []model.Message, schema map[string]any, maxTokens int) (model.Message, error) {
+	if strings.Contains(msgs[len(msgs)-1].Content, "section "+strconv.Quote(m.section)) {
+		m.cmu.Lock()
+		m.calls++
+		bad := m.bad > 0
+		if bad {
+			m.bad--
+		}
+		m.cmu.Unlock()
+		if bad && m.err != nil {
+			return model.Message{}, m.err
+		}
+		if bad {
+			return model.Message{Role: "assistant", Content: cutAnswer}, nil
+		}
+	}
+	return m.sectionModel.ChatSchema(ctx, msgs, schema, maxTokens)
+}
+
+// A section of an import (a document, a study) calls the model one more
+// time after a cut answer or a model error that a second call can pass.
+// Two bad answers fail the section as before, and a refused request gets
+// no second call. The conversation path does not call again.
+func TestImportThingNotesCallsAgain(t *testing.T) {
+	ctx := context.Background()
+	parts := []string{"Potting keeps the seed list in SQLite.", "Potting uses Trowel for its mail."}
+	named := foldText(shedNotes)
+	const notJSON = "thing notes answer is not JSON: unexpected end of JSON input"
+	facts := func(items []noteItem) string {
+		var got []string
+		for _, it := range items {
+			got = append(got, it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+		}
+		return strings.Join(got, "; ")
+	}
+	document := func(bad int, err error) (*cutModel, []noteItem, error) {
+		m := &cutModel{sectionModel: &sectionModel{answers: shedAnswers, sections: shedSections}, section: "Parts", bad: bad, err: err}
+		s := &System{LibrarianModel: m, Log: slog.New(slog.DiscardHandler)}
+		items, ferr := s.documentFacts(ctx, "Shed notes", "Parts", parts, named)
+		return m, items, ferr
+	}
+	study := func(bad int) (*cutModel, []noteItem, error) {
+		m := &cutModel{sectionModel: &sectionModel{answers: map[string]string{"stack": thingItem("Potting", "written-in", "Go", "")}}, section: "stack", bad: bad}
+		s := &System{LibrarianModel: m, Log: slog.New(slog.DiscardHandler)}
+		items, ferr := s.studyFacts(ctx, "Potting", "stack", []string{"Potting is written in Go."})
+		return m, items, ferr
+	}
+
+	m, items, err := document(1, nil)
+	if err != nil || facts(items) != "Potting uses SQLite; Potting uses Trowel" || m.calls != 2 {
+		t.Fatalf("document, one cut answer: %q, %d calls, %v", facts(items), m.calls, err)
+	}
+	m, items, err = study(1)
+	if err != nil || facts(items) != "Potting written-in Go" || m.calls != 2 {
+		t.Fatalf("study, one cut answer: %q, %d calls, %v", facts(items), m.calls, err)
+	}
+	m, items, err = document(1, errors.New("model: status 503: the host is busy"))
+	if err != nil || facts(items) != "Potting uses SQLite; Potting uses Trowel" || m.calls != 2 {
+		t.Fatalf("document, one busy host: %q, %d calls, %v", facts(items), m.calls, err)
+	}
+	m, items, err = document(2, nil)
+	if err == nil || err.Error() != notJSON || items != nil || m.calls != 2 {
+		t.Fatalf("document, two cut answers: %+v, %d calls, %v", items, m.calls, err)
+	}
+	m, items, err = study(2)
+	if err == nil || err.Error() != notJSON || items != nil || m.calls != 2 {
+		t.Fatalf("study, two cut answers: %+v, %d calls, %v", items, m.calls, err)
+	}
+	m, _, err = document(1, errors.New("model: status 400: bad request"))
+	if err == nil || err.Error() != "model: status 400: bad request" || m.calls != 1 {
+		t.Fatalf("document, a refused request: %d calls, %v", m.calls, err)
+	}
+	m, _, err = document(2, errors.New("model: status 503: the host is busy"))
+	if err == nil || err.Error() != "model: status 503: the host is busy" || m.calls != 2 {
+		t.Fatalf("document, two busy hosts: %d calls, %v", m.calls, err)
+	}
+	// The note taker of a conversation: one call, and the error.
+	f := &seqFake{answers: []string{cutAnswer, `{"items":[]}`}}
+	s := &System{LibrarianModel: f, Log: slog.New(slog.DiscardHandler)}
+	if _, _, err := s.takeThingNotes(ctx, projectMessage, nil); err == nil || err.Error() != notJSON || len(f.got) != 1 {
+		t.Fatalf("conversation: %d calls, %v", len(f.got), err)
+	}
+}
+
+// noiseText is a section of the kind that gave the entity noise of the
+// seeding of 2026-12-28.
+const noiseText = "LinkKeys signs act-as grants. crates/linkkeys/src/services/act_as.rs defines SignedActAsScopeSet. SignedActAsScopeSet keeps the key in a static Mutex. ACT_AS_GRANT_MAX_LIFETIME_SECONDS limits a grant to about 31 days after consent. The settings of catalystcal start with CATALYSTCAL_ and catalystcal stores its data in Postgres. Run ./tools.sh test before a release. Grant D ends after 31 days or two weeks. LinkKeys has a UI and an API written in Go."
+
+// A value is the value of the fact, not a thing: an amount, a duration, a
+// number with a unit, a date, a phrase that starts with an article or
+// "about", a fragment, a sentence. A label of one or two characters (but
+// "Go"), and a label that ends with "_" or "-", is dropped. A cut name
+// becomes the longer label of the same reading when the text never has
+// it alone. Code symbols, file paths, commands, and product names stay.
+func TestGuardThingNotesNoise(t *testing.T) {
+	cases := []struct {
+		name  string
+		text  string
+		items []noteItem
+		want  string
+	}{
+		{"a file path and a symbol", "", []noteItem{{Subject: "crates/linkkeys/src/services/act_as.rs", Relation: "defines", Object: "SignedActAsScopeSet"}},
+			"crates/linkkeys/src/services/act_as.rs defines object=SignedActAsScopeSet"},
+		{"a constant", "", []noteItem{{Subject: "ACT_AS_GRANT_MAX_LIFETIME_SECONDS", Relation: "limits", Value: "SignedActAsScopeSet"}},
+			"ACT_AS_GRANT_MAX_LIFETIME_SECONDS limits object=SignedActAsScopeSet"},
+		{"a command", "", []noteItem{{Subject: "LinkKeys", Relation: "tested-with", Object: "./tools.sh test"}}, "LinkKeys tested-with object=./tools.sh test"},
+		{"a product", "", []noteItem{{Subject: "catalystcal", Relation: "stores-in", Object: "Postgres"}}, "catalystcal stores-in object=Postgres"},
+		{"a name of two characters", "", []noteItem{{Subject: "LinkKeys", Relation: "written-in", Object: "Go"}}, "LinkKeys written-in object=Go"},
+		{"a label of three characters", "", []noteItem{{Subject: "LinkKeys", Relation: "has-part", Object: "API"}}, "LinkKeys has-part object=API"},
+		{"a label of two characters", "", []noteItem{{Subject: "LinkKeys", Relation: "has-part", Object: "UI"}}, ""},
+		{"a subject of one character", "", []noteItem{{Subject: "D", Relation: "ends-after", Value: "31 days"}}, ""},
+		{"an object of one character", "", []noteItem{{Subject: "Grant", Relation: "ends-after", Object: "D"}}, ""},
+		{"an object that ends with _", "", []noteItem{{Subject: "catalystcal", Relation: "settings-prefix", Object: "CATALYSTCAL_"}}, ""},
+		{"a subject that ends with _", "", []noteItem{{Subject: "CATALYSTCAL_", Relation: "prefix-of", Object: "catalystcal"}}, ""},
+		{"an object that ends with -", "LinkKeys names its keys with lk- at the start.", []noteItem{{Subject: "LinkKeys", Relation: "key-prefix", Object: "lk-"}}, ""},
+		{"about", "", []noteItem{{Subject: "ACT_AS_GRANT_MAX_LIFETIME_SECONDS", Relation: "limits", Object: "about 31 days after consent"}},
+			"ACT_AS_GRANT_MAX_LIFETIME_SECONDS limits value=about 31 days after consent"},
+		{"a subject with about", "", []noteItem{{Subject: "about 31 days after consent", Relation: "limits", Object: "Grant"}}, ""},
+		{"an article", "", []noteItem{{Subject: "SignedActAsScopeSet", Relation: "keeps-key-in", Object: "a static Mutex"}},
+			"SignedActAsScopeSet keeps-key-in value=a static Mutex"},
+		{"a fragment", "", []noteItem{{Subject: "SignedActAsScopeSet", Relation: "keeps-key-in", Object: "static Mutex"}},
+			"SignedActAsScopeSet keeps-key-in value=static Mutex"},
+		{"a fragment as the subject", "", []noteItem{{Subject: "static Mutex", Relation: "holds", Object: "SignedActAsScopeSet"}}, ""},
+		{"a number with a unit", "", []noteItem{{Subject: "Grant", Relation: "ends-after", Object: "31 days"}}, "Grant ends-after value=31 days"},
+		{"a duration in words", "", []noteItem{{Subject: "Grant", Relation: "ends-after", Object: "two weeks"}}, "Grant ends-after value=two weeks"},
+		{"a date", "LinkKeys got its first grant on 2026-12-28.", []noteItem{{Subject: "LinkKeys", Relation: "first-grant", Object: "2026-12-28"}},
+			"LinkKeys first-grant value=2026-12-28"},
+		{"a sentence", "", []noteItem{{Subject: "catalystcal", Relation: "settings", Object: "The settings of catalystcal start with CATALYSTCAL_"}},
+			"catalystcal settings value=The settings of catalystcal start with CATALYSTCAL_"},
+		{"a cut name", "", []noteItem{{Subject: "Catalyst", Relation: "uses", Object: "Postgres"}, {Subject: "catalystcal", Relation: "stores-in", Object: "Postgres"}},
+			"catalystcal uses object=Postgres; catalystcal stores-in object=Postgres"},
+		{"a cut name as the object", "", []noteItem{{Subject: "Postgres", Relation: "stores-data-of", Object: "Catalyst"}, {Subject: "catalystcal", Relation: "stores-in", Object: "Postgres"}},
+			"Postgres stores-data-of object=catalystcal; catalystcal stores-in object=Postgres"},
+		{"a cut name of itself", "", []noteItem{{Subject: "Catalyst", Relation: "has-part", Object: "catalystcal"}}, ""},
+		{"a short name that the text has alone", "Catalyst runs catalystcal on Postgres for the team.", []noteItem{{Subject: "Catalyst", Relation: "runs", Object: "catalystcal"}},
+			"Catalyst runs object=catalystcal"},
+		{"two longer labels", "Catalystcal and catalystmail run on Postgres for the team.", []noteItem{{Subject: "Catalyst", Relation: "uses", Object: "Postgres"},
+			{Subject: "catalystcal", Relation: "uses", Object: "Postgres"}, {Subject: "catalystmail", Relation: "uses", Object: "Postgres"}},
+			"Catalyst uses object=Postgres; catalystcal uses object=Postgres; catalystmail uses object=Postgres"},
+	}
+	for _, c := range cases {
+		text := firstNonEmpty(c.text, noiseText)
+		var got []string
+		for _, it := range guardThingNotes(c.items, text) {
+			side := "object=" + it.Object
+			if it.Object == "" {
+				side = "value=" + it.Value
+			}
+			got = append(got, it.Subject+" "+it.Relation+" "+side)
+		}
+		if strings.Join(got, "; ") != c.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", c.name, strings.Join(got, "; "), c.want)
+		}
+	}
+}
+
+// The entities of one fixed section through the reading of a document,
+// with the answer of a model that gives the noise of the seeding of
+// 2026-12-28. Before this change: 14 entities (with "D", "Grant",
+// "Catalyst", "CATALYSTCAL_", "static Mutex", "about 31 days after
+// consent"). After: the 8 things below.
+func TestThingNotesNoiseSample(t *testing.T) {
+	answer := strings.Join([]string{
+		thingItem("crates/linkkeys/src/services/act_as.rs", "defines", "SignedActAsScopeSet", ""),
+		thingItem("SignedActAsScopeSet", "keeps-key-in", "static Mutex", ""),
+		thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "about 31 days after consent", ""),
+		thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "SignedActAsScopeSet", ""),
+		thingItem("catalystcal", "settings-prefix", "CATALYSTCAL_", ""),
+		thingItem("catalystcal", "stores-in", "Postgres", ""),
+		thingItem("Catalyst", "has-part", "catalystcal", ""),
+		thingItem("Catalyst", "uses", "Postgres", ""),
+		thingItem("LinkKeys", "tested-with", "./tools.sh test", ""),
+		thingItem("D", "ends-after", "31 days", ""),
+		thingItem("Grant", "ends-after", "D", ""),
+		thingItem("LinkKeys", "signs", "act-as grants", ""),
+	}, ",")
+	const heading = "Signing Over Opaque Bytes"
+	m := &sectionModel{sections: []string{heading}, answers: map[string]string{heading: answer}}
+	s := &System{LibrarianModel: m, Log: slog.New(slog.DiscardHandler)}
+	items, err := s.documentFacts(context.Background(), "LinkKeys act-as", heading, []string{noiseText}, foldText("# "+heading+"\n"+noiseText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entities := map[string]bool{}
+	for _, it := range items {
+		entities[it.Subject] = true
+		if it.Object != "" {
+			entities[it.Object] = true
+		}
+	}
+	var got []string
+	for e := range entities {
+		got = append(got, e)
+	}
+	slices.Sort(got)
+	want := []string{"./tools.sh test", "ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "Postgres", "SignedActAsScopeSet", "act-as grants", "catalystcal", "crates/linkkeys/src/services/act_as.rs", "LinkKeys"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("entities %d: %q\nwant %d: %q", len(got), got, len(want), want)
+	}
+	// The values stay as the values of their facts.
+	values := map[string]bool{}
+	for _, it := range items {
+		values[it.Value] = true
+	}
+	if !values["static Mutex"] || !values["about 31 days after consent"] || len(items) != 8 {
+		t.Fatalf("items %+v", items)
 	}
 }
