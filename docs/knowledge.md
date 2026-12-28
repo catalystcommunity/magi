@@ -545,9 +545,11 @@ same message, at the same time:
   or two characters ("D", "UI"), except a capital and a lower-case letter
   ("Go"). They drop a label that ends with `_` or `-` ("CATALYSTCAL_").
   A subject that is a text drops too.
-- A label can be the start of a longer label of the same reading
-  ("Catalyst" and "catalystcal"). When the text never has the short label
-  as a word of its own, the short label becomes the longer label.
+- In an import (a document, a study), a label can be the start of a
+  longer label of the same import ("Catalyst" and "catalystcal"). The
+  longer label can be in another section. When the text of the import
+  never has the short label as a word of its own, the short label becomes
+  the longer label. The import reads all its sections before this step.
 - Code symbols, file paths, commands, packages, and product names stay
   things. The knowledge seeding of 2026-12-28 made 83 entities from one
   document of 158 lines. Values and fragments took the 4 places of

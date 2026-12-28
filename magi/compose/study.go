@@ -491,19 +491,34 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	// it: earlier takes only the facts of the studies of this repository.
 	im.earlier(about)
 	im.things[foldText(repo)] = project.Id
-	for _, name := range studySections {
+	// A cut label of one section can have its longer label in another
+	// section (mergeCutLabels): all readings come before the first fact.
+	read := make([][]noteItem, len(studySections))
+	text := []string{repo}
+	for i, name := range studySections {
 		if len(b[name]) == 0 {
 			continue
 		}
 		items, err := s.studyFacts(ctx, repo, name, b[name])
 		if err != nil {
 			// A section with no reading would end its facts of an earlier
-			// study. The step runs again; the facts that it recorded now
-			// are not recorded two times.
+			// study. The step fails before its first fact, and runs again.
 			return im.got, fmt.Errorf("read the section %q: %w", name, err)
 		}
-		note(fmt.Sprintf("Section %q: %d statements, %d facts.", name, len(b[name]), len(items)))
-		for _, it := range items {
+		read[i] = items
+		text = append(text, b[name]...)
+	}
+	// A fact must have the project on one side: a later study of the
+	// project can then end it.
+	mergeCutLabels(read, foldText(strings.Join(text, "\n")), func(it noteItem) bool {
+		return strings.EqualFold(it.Subject, repo) || strings.EqualFold(it.Object, repo)
+	})
+	for i, name := range studySections {
+		if len(b[name]) == 0 {
+			continue
+		}
+		note(fmt.Sprintf("Section %q: %d statements, %d facts.", name, len(b[name]), len(read[i])))
+		for _, it := range read[i] {
 			if err := im.fact(it); err != nil {
 				return im.got, err
 			}
@@ -838,8 +853,8 @@ func sameFact(c knowledgeapi.Claim, r knowledgeapi.AssertClaimRequest) bool {
 // (thingnotes.go). The conversation path reads only a message of 12
 // words or more with two names, and uses the items only when 3 or more
 // stay; a section of a brief is about the project, also when it is short.
-// The other checks of the thing notes apply. A fact must have the project
-// on one side: a later study of the project can then end it.
+// The other checks of the thing notes apply. learnBrief keeps only the
+// facts with the project on one side, after mergeCutLabels.
 func (s *System) studyFacts(ctx context.Context, project, section string, statements []string) ([]noteItem, error) {
 	text := fmt.Sprintf("Notes about the project %s, section %q. A statement with no other subject is about %s.\n- %s",
 		project, section, project, strings.Join(statements, "\n- "))
@@ -852,11 +867,5 @@ func (s *System) studyFacts(ctx context.Context, project, section string, statem
 			raw[i].Subject = project
 		}
 	}
-	var out []noteItem
-	for _, it := range guardThingNotes(raw, text) {
-		if strings.EqualFold(it.Subject, project) || strings.EqualFold(it.Object, project) {
-			out = append(out, it)
-		}
-	}
-	return out, nil
+	return guardThingNotes(raw, text), nil
 }

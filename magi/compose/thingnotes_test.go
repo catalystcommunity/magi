@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -11,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
+	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
 const projectMessage = "Corndogs is our task-state service. It is a Go server with a CLI, and it speaks RPC on port 5080. Reactorcide and TallyOwl use Corndogs. The current version is 0.8.1."
@@ -315,7 +318,6 @@ func (m *cutModel) ChatSchema(ctx context.Context, msgs []model.Message, schema 
 func TestImportThingNotesCallsAgain(t *testing.T) {
 	ctx := context.Background()
 	parts := []string{"Potting keeps the seed list in SQLite.", "Potting uses Trowel for its mail."}
-	named := foldText(shedNotes)
 	const notJSON = "thing notes answer is not JSON: unexpected end of JSON input"
 	facts := func(items []noteItem) string {
 		var got []string
@@ -327,7 +329,7 @@ func TestImportThingNotesCallsAgain(t *testing.T) {
 	document := func(bad int, err error) (*cutModel, []noteItem, error) {
 		m := &cutModel{sectionModel: &sectionModel{answers: shedAnswers, sections: shedSections}, section: "Parts", bad: bad, err: err}
 		s := &System{LibrarianModel: m, Log: slog.New(slog.DiscardHandler)}
-		items, ferr := s.documentFacts(ctx, "Shed notes", "Parts", parts, named)
+		items, ferr := s.documentFacts(ctx, "Shed notes", "Parts", parts)
 		return m, items, ferr
 	}
 	study := func(bad int) (*cutModel, []noteItem, error) {
@@ -380,9 +382,9 @@ const noiseText = "LinkKeys signs act-as grants. crates/linkkeys/src/services/ac
 // A value is the value of the fact, not a thing: an amount, a duration, a
 // number with a unit, a date, a phrase that starts with an article or
 // "about", a fragment, a sentence. A label of one or two characters (but
-// "Go"), and a label that ends with "_" or "-", is dropped. A cut name
-// becomes the longer label of the same reading when the text never has
-// it alone. Code symbols, file paths, commands, and product names stay.
+// "Go"), and a label that ends with "_" or "-", is dropped. Code symbols,
+// file paths, commands, and product names stay. The merge of a cut name
+// is a step of the import (TestMergeCutLabels).
 func TestGuardThingNotesNoise(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -418,16 +420,7 @@ func TestGuardThingNotesNoise(t *testing.T) {
 			"LinkKeys first-grant value=2026-12-28"},
 		{"a sentence", "", []noteItem{{Subject: "catalystcal", Relation: "settings", Object: "The settings of catalystcal start with CATALYSTCAL_"}},
 			"catalystcal settings value=The settings of catalystcal start with CATALYSTCAL_"},
-		{"a cut name", "", []noteItem{{Subject: "Catalyst", Relation: "uses", Object: "Postgres"}, {Subject: "catalystcal", Relation: "stores-in", Object: "Postgres"}},
-			"catalystcal uses object=Postgres; catalystcal stores-in object=Postgres"},
-		{"a cut name as the object", "", []noteItem{{Subject: "Postgres", Relation: "stores-data-of", Object: "Catalyst"}, {Subject: "catalystcal", Relation: "stores-in", Object: "Postgres"}},
-			"Postgres stores-data-of object=catalystcal; catalystcal stores-in object=Postgres"},
-		{"a cut name of itself", "", []noteItem{{Subject: "Catalyst", Relation: "has-part", Object: "catalystcal"}}, ""},
-		{"a short name that the text has alone", "Catalyst runs catalystcal on Postgres for the team.", []noteItem{{Subject: "Catalyst", Relation: "runs", Object: "catalystcal"}},
-			"Catalyst runs object=catalystcal"},
-		{"two longer labels", "Catalystcal and catalystmail run on Postgres for the team.", []noteItem{{Subject: "Catalyst", Relation: "uses", Object: "Postgres"},
-			{Subject: "catalystcal", Relation: "uses", Object: "Postgres"}, {Subject: "catalystmail", Relation: "uses", Object: "Postgres"}},
-			"Catalyst uses object=Postgres; catalystcal uses object=Postgres; catalystmail uses object=Postgres"},
+		{"a cut name stays for the import", "", []noteItem{{Subject: "Catalyst", Relation: "uses", Object: "Postgres"}}, "Catalyst uses object=Postgres"},
 	}
 	for _, c := range cases {
 		text := firstNonEmpty(c.text, noiseText)
@@ -445,56 +438,173 @@ func TestGuardThingNotesNoise(t *testing.T) {
 	}
 }
 
-// The entities of one fixed section through the reading of a document,
-// with the answer of a model that gives the noise of the seeding of
-// 2026-12-28. Before this change: 14 entities (with "D", "Grant",
-// "Catalyst", "CATALYSTCAL_", "static Mutex", "about 31 days after
-// consent"). After: the 8 things below.
+// A cut name becomes the longer label of the same import when the text of
+// the import never has it alone. The longer label can be in another
+// section. keep decides after the merge, and a section has no copy.
+func TestMergeCutLabels(t *testing.T) {
+	const settings = "each setting starts with catalystcal_ and postgres keeps the data."
+	const calendar = "catalystcal stores its data in postgres."
+	item := func(subject, relation, object string) noteItem {
+		return noteItem{Subject: subject, Relation: relation, Object: object}
+	}
+	cases := []struct {
+		name string
+		text string
+		read [][]noteItem
+		keep string
+		want []string
+	}{
+		{"a cut name in one section, the long name in another", settings + " " + calendar,
+			[][]noteItem{{item("Catalyst", "uses", "Postgres")}, {item("catalystcal", "stores-in", "Postgres")}}, "",
+			[]string{"catalystcal uses Postgres", "catalystcal stores-in Postgres"}},
+		{"a cut name as the object", settings + " " + calendar,
+			[][]noteItem{{item("Postgres", "stores-data-of", "Catalyst")}, {item("catalystcal", "stores-in", "Postgres")}}, "",
+			[]string{"Postgres stores-data-of catalystcal", "catalystcal stores-in Postgres"}},
+		{"a cut name of itself", settings + " " + calendar,
+			[][]noteItem{{item("Catalyst", "has-part", "catalystcal")}, {item("catalystcal", "stores-in", "Postgres")}}, "",
+			[]string{"", "catalystcal stores-in Postgres"}},
+		{"another section has the short name alone", settings + " " + calendar + " catalyst runs catalystcal.",
+			[][]noteItem{{item("Catalyst", "uses", "Postgres")}, {item("catalystcal", "stores-in", "Postgres")}}, "",
+			[]string{"Catalyst uses Postgres", "catalystcal stores-in Postgres"}},
+		{"two longer labels", settings + " " + calendar + " catalystmail sends mail.",
+			[][]noteItem{{item("Catalyst", "uses", "Postgres")}, {item("catalystcal", "stores-in", "Postgres"), item("catalystmail", "uses", "Postgres")}}, "",
+			[]string{"Catalyst uses Postgres", "catalystcal stores-in Postgres; catalystmail uses Postgres"}},
+		{"a longer label that is no name", settings,
+			[][]noteItem{{item("Catalyst", "uses", "Postgres")}, {item("Postgres", "reads", "CATALYSTCAL_")}}, "",
+			[]string{"Catalyst uses Postgres", "Postgres reads CATALYSTCAL_"}},
+		{"a copy in a section after the merge", settings + " " + calendar,
+			[][]noteItem{{item("Catalyst", "uses", "Postgres"), item("catalystcal", "uses", "Postgres")}, {item("catalystcal", "uses", "Postgres")}}, "",
+			[]string{"catalystcal uses Postgres", "catalystcal uses Postgres"}},
+		{"keep after the merge", settings + " " + calendar + " postgres runs on linux.",
+			[][]noteItem{{item("Catalyst", "uses", "Postgres"), item("Postgres", "runs-on", "Linux")}, {item("catalystcal", "stores-in", "Postgres")}}, "catalystcal",
+			[]string{"catalystcal uses Postgres", "catalystcal stores-in Postgres"}},
+		{"a section with no items", settings + " " + calendar,
+			[][]noteItem{nil, {item("catalystcal", "stores-in", "Postgres")}, {item("Catalyst", "uses", "Postgres")}}, "",
+			[]string{"", "catalystcal stores-in Postgres", "catalystcal uses Postgres"}},
+	}
+	for _, c := range cases {
+		keep := func(it noteItem) bool { return c.keep == "" || it.Subject == c.keep || it.Object == c.keep }
+		mergeCutLabels(c.read, c.text, keep)
+		var got []string
+		for _, items := range c.read {
+			var facts []string
+			for _, it := range items {
+				facts = append(facts, it.Subject+" "+it.Relation+" "+it.Object+it.Value)
+			}
+			got = append(got, strings.Join(facts, "; "))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n%q\nwant:\n%q", c.name, got, c.want)
+		}
+	}
+}
+
+// noiseDocument is a fixed sample document of the kind that gave the
+// entity noise of the seeding of 2026-12-28. The long name "catalystcal"
+// is only in its second section.
+const noiseDocument = `# LinkKeys act-as
+
+## Signing Over Opaque Bytes
+- LinkKeys signs act-as grants.
+- crates/linkkeys/src/services/act_as.rs defines SignedActAsScopeSet.
+- SignedActAsScopeSet keeps the key in a static Mutex.
+- ACT_AS_GRANT_MAX_LIFETIME_SECONDS limits a grant to about 31 days after consent.
+- Each setting starts with CATALYSTCAL_ and Postgres keeps the data.
+- Run ./tools.sh test before a release.
+- Grant D ends after 31 days or two weeks.
+
+## Calendar
+- catalystcal stores its data in Postgres.
+`
+
+// The entities of the fixed sample document through learn-document, with
+// the answers of a model that gives the noise of the seeding of
+// 2026-12-28. Before this change: 15 entities (the document and 14
+// things, with "D", "Grant", "Catalyst", "CATALYSTCAL_", "static Mutex",
+// "about 31 days after consent"). After: the document and the 8 things
+// below. "Catalyst" of the first section is "catalystcal", a label of
+// the second section only.
 func TestThingNotesNoiseSample(t *testing.T) {
-	answer := strings.Join([]string{
-		thingItem("crates/linkkeys/src/services/act_as.rs", "defines", "SignedActAsScopeSet", ""),
-		thingItem("SignedActAsScopeSet", "keeps-key-in", "static Mutex", ""),
-		thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "about 31 days after consent", ""),
-		thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "SignedActAsScopeSet", ""),
-		thingItem("catalystcal", "settings-prefix", "CATALYSTCAL_", ""),
-		thingItem("catalystcal", "stores-in", "Postgres", ""),
-		thingItem("Catalyst", "has-part", "catalystcal", ""),
-		thingItem("Catalyst", "uses", "Postgres", ""),
-		thingItem("LinkKeys", "tested-with", "./tools.sh test", ""),
-		thingItem("D", "ends-after", "31 days", ""),
-		thingItem("Grant", "ends-after", "D", ""),
-		thingItem("LinkKeys", "signs", "act-as grants", ""),
-	}, ",")
-	const heading = "Signing Over Opaque Bytes"
-	m := &sectionModel{sections: []string{heading}, answers: map[string]string{heading: answer}}
-	s := &System{LibrarianModel: m, Log: slog.New(slog.DiscardHandler)}
-	items, err := s.documentFacts(context.Background(), "LinkKeys act-as", heading, []string{noiseText}, foldText("# "+heading+"\n"+noiseText))
+	s := turnSystem(t)
+	const first, second = "Signing Over Opaque Bytes", "Calendar"
+	m := &sectionModel{sections: []string{first, second}, answers: map[string]string{
+		first: strings.Join([]string{
+			thingItem("crates/linkkeys/src/services/act_as.rs", "defines", "SignedActAsScopeSet", ""),
+			thingItem("SignedActAsScopeSet", "keeps-key-in", "static Mutex", ""),
+			thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "about 31 days after consent", ""),
+			thingItem("ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "limits", "SignedActAsScopeSet", ""),
+			thingItem("Catalyst", "settings-prefix", "CATALYSTCAL_", ""),
+			thingItem("Catalyst", "uses", "Postgres", ""),
+			thingItem("LinkKeys", "tested-with", "./tools.sh test", ""),
+			thingItem("D", "ends-after", "31 days", ""),
+			thingItem("Grant", "ends-after", "D", ""),
+			thingItem("LinkKeys", "signs", "act-as grants", ""),
+		}, ","),
+		second: thingItem("catalystcal", "stores-in", "Postgres", "") + "," + thingItem("Catalyst", "has-part", "catalystcal", ""),
+	}}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	source := fmt.Sprintf("notes/act-as-%d.md", time.Now().UnixNano())
+	res, err := s.learnDocument(ctx, "user:op@example.local", magiapi.LearnDocumentRequest{Title: "LinkKeys act-as", Text: noiseDocument, Source: source})
 	if err != nil {
 		t.Fatal(err)
 	}
-	entities := map[string]bool{}
-	for _, it := range items {
-		entities[it.Subject] = true
-		if it.Object != "" {
-			entities[it.Object] = true
-		}
+	if res.Entities != 9 || res.Facts != 8 {
+		t.Fatalf("result = %+v", res)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: res.Document})
+	if err != nil || len(about.Episodes) != 1 {
+		t.Fatalf("about = %+v, %v", about.Episodes, err)
 	}
 	var got []string
-	for e := range entities {
-		got = append(got, e)
+	ids := map[string]string{}
+	for _, id := range about.Episodes[0].Entities {
+		e, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id})
+		if err != nil || e.Entity == nil {
+			t.Fatalf("get %s: %+v, %v", id, e, err)
+		}
+		got = append(got, e.Entity.Label)
+		ids[e.Entity.Label] = id
 	}
 	slices.Sort(got)
-	want := []string{"./tools.sh test", "ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "Postgres", "SignedActAsScopeSet", "act-as grants", "catalystcal", "crates/linkkeys/src/services/act_as.rs", "LinkKeys"}
-	slices.Sort(want)
+	want := []string{"./tools.sh test", "ACT_AS_GRANT_MAX_LIFETIME_SECONDS", "LinkKeys", "LinkKeys act-as", "Postgres", "SignedActAsScopeSet", "act-as grants", "catalystcal", "crates/linkkeys/src/services/act_as.rs"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("entities %d: %q\nwant %d: %q", len(got), got, len(want), want)
 	}
-	// The values stay as the values of their facts.
-	values := map[string]bool{}
-	for _, it := range items {
-		values[it.Value] = true
+	// The values stay as the values of their facts, and the fact of the
+	// cut name of the first section is a fact of catalystcal.
+	if got := relations(t, s, ids["SignedActAsScopeSet"]); !slices.Contains(got, "SignedActAsScopeSet keeps-key-in static Mutex") {
+		t.Fatalf("facts of SignedActAsScopeSet = %q", got)
 	}
-	if !values["static Mutex"] || !values["about 31 days after consent"] || len(items) != 8 {
-		t.Fatalf("items %+v", items)
+	if got := relations(t, s, ids["ACT_AS_GRANT_MAX_LIFETIME_SECONDS"]); !slices.Contains(got, "ACT_AS_GRANT_MAX_LIFETIME_SECONDS limits about 31 days after consent") {
+		t.Fatalf("facts of ACT_AS_GRANT_MAX_LIFETIME_SECONDS = %q", got)
+	}
+	if got := relations(t, s, ids["catalystcal"]); !slices.Equal(got, []string{"catalystcal stores-in Postgres", "catalystcal uses Postgres"}) {
+		t.Fatalf("facts of catalystcal = %q", got)
+	}
+}
+
+// A study merges a cut name of one section into the project that another
+// section names. The fact then has the project on one side, and the
+// study keeps it.
+func TestLearnStudyCutLabel(t *testing.T) {
+	s := turnSystem(t)
+	n := time.Now().UnixNano()
+	repo := fmt.Sprintf("catalystcal%d", n)
+	s.LibrarianModel = &sectionModel{answers: map[string]string{
+		"what it is": thingItem(repo, "is-a", "", "calendar service"),
+		"stack":      thingItem("Catalyst", "uses", "Postgres", ""),
+	}}
+	ctx := s.AsService(context.Background())
+	brief := "## What it is\n" + repo + " is a calendar service.\n\n## Stack\n- Each setting starts with CATALYSTCAL_ and Postgres keeps the data.\n"
+	a := workflowapi.Assignment{Run: fmt.Sprintf("run_cut_%d", n), Step: "learn", Attempt: 1, Owner: "user:op@example.local", Vars: map[string]string{
+		"title": "Study of " + repo, "repo": repo, "mode": QuestionMode, "readers": "user:op@example.local", "upstream": "https://git.example.local/team/" + repo + ".git",
+		"base_commit": firstCommit, "apprentice.summary": brief, "apprentice.status": "finished"}}
+	res, err := s.learn(ctx, a, func(string) {})
+	if err != nil || res.Outputs["task.result"] != "learned" {
+		t.Fatalf("study: %+v, %v", res, err)
+	}
+	if got, _ := facts(t, s, res.Outputs["study.entity"]); !slices.Equal(got, []string{"is-a calendar service", "uses Postgres"}) {
+		t.Fatalf("facts = %q", got)
 	}
 }

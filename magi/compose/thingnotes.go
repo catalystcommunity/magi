@@ -249,10 +249,10 @@ func noiseLabel(label string) bool {
 }
 
 // longerLabel gives the label of labels that label is the start of, when
-// the text never has label as a word of its own ("Catalyst" in a text
-// that has only "catalystcal"): the model cut the name. It gives label
-// when the text has it alone, when it has spaces, or when more than one
-// longer label starts with it.
+// the folded text of the import never has label as a word of its own
+// ("Catalyst" in a text that has only "catalystcal"): the model cut the
+// name. It gives label when the text has it alone, when it has spaces, or
+// when more than one longer label starts with it.
 func longerLabel(label string, labels []string, folded string) string {
 	l := foldText(label)
 	if l == "" || strings.Contains(l, " ") || documentNames(folded, label) {
@@ -270,6 +270,38 @@ func longerLabel(label string, labels []string, folded string) string {
 		found = o
 	}
 	return firstNonEmpty(found, label)
+}
+
+// mergeCutLabels folds each cut label of the items of one import (a
+// document, a study) into its longer label (longerLabel). read[i] are the
+// items of section i, and folded is the folded text of the whole import:
+// the longer label can come from another section, and a short label that
+// one section has alone is a name in each section. Then it keeps the items
+// that keep accepts, with no fact of a thing about itself and no copy in
+// a section. keep runs after the merge: a fact of "Catalyst" names the
+// thing "catalystcal" of the import.
+func mergeCutLabels(read [][]noteItem, folded string, keep func(noteItem) bool) {
+	var labels []string
+	for _, items := range read {
+		for _, it := range items {
+			labels = append(labels, it.Subject, it.Object)
+		}
+	}
+	for i, items := range read {
+		seen := map[string]bool{}
+		var out []noteItem
+		for _, it := range items {
+			it.Subject = longerLabel(it.Subject, labels, folded)
+			it.Object = longerLabel(it.Object, labels, folded)
+			key := foldText(it.Subject) + "|" + it.Relation + "|" + foldText(it.Object+it.Value)
+			if strings.EqualFold(it.Subject, it.Object) || seen[key] || !keep(it) {
+				continue
+			}
+			seen[key] = true
+			out = append(out, it)
+		}
+		read[i] = out
+	}
 }
 
 // thingSingle are the other relations with one value. A second value is
@@ -313,10 +345,6 @@ func inWords(text, v string) bool {
 // the note taker.
 func guardThingNotes(items []noteItem, text string, selfLabels ...string) []noteItem {
 	folded := foldText(text)
-	var labels []string
-	for _, it := range items {
-		labels = append(labels, strings.TrimSpace(it.Subject), strings.TrimSpace(it.Object))
-	}
 	seen := map[string]bool{}
 	var out []noteItem
 	for _, it := range items {
@@ -332,7 +360,6 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		if noiseLabel(it.Subject) || valueFirst.MatchString(it.Subject) || fragmentWords.MatchString(it.Subject) {
 			continue
 		}
-		it.Subject = longerLabel(it.Subject, labels, folded)
 		// Code decides if the other side of the fact is a thing or a text:
 		// a model puts a name in the value as often as in the object, and a
 		// fact with a text links nothing ("What uses Corndogs?" needs the
@@ -361,7 +388,7 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		case noiseLabel(other):
 			continue
 		default:
-			it.Object, it.Value = longerLabel(other, labels, folded), ""
+			it.Object, it.Value = other, ""
 		}
 		// One thing for one name: the kind of a model differs from message
 		// to message ("project", then "system"), and the store keeps a
