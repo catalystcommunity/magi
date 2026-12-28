@@ -946,7 +946,10 @@ data class KnowledgeFact(
     val stale: Boolean,
     val mine: Boolean,
     val disputed: Boolean,
-    val trust: String
+    val trust: String,
+    val subject: String? = null,
+    // wire key: subject_id
+    val subjectId: String? = null
 )
 
 /** KnowledgeItem record. */

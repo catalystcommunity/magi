@@ -3104,6 +3104,8 @@ class KnowledgeFact:
     value: Optional[str] = None
     valid_from_ms: Optional[int] = None
     valid_to_ms: Optional[int] = None
+    subject: Optional[str] = None
+    subject_id: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3135,12 +3137,16 @@ class KnowledgeFact:
             result['disputed'] = self.disputed
         if hasattr(self, 'trust') and self.trust is not None:
             result['trust'] = self.trust
+        if hasattr(self, 'subject') and self.subject is not None:
+            result['subject'] = self.subject
+        if hasattr(self, 'subject_id') and self.subject_id is not None:
+            result['subject_id'] = self.subject_id
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'KnowledgeFact':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), relation=data.get('relation'), direction=data.get('direction'), other=data.get('other'), other_id=data.get('other_id'), value=data.get('value'), status=data.get('status'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), supported=data.get('supported'), stale=data.get('stale'), mine=data.get('mine'), disputed=data.get('disputed'), trust=data.get('trust'))
+        return cls(id=data.get('id'), relation=data.get('relation'), direction=data.get('direction'), other=data.get('other'), other_id=data.get('other_id'), value=data.get('value'), status=data.get('status'), valid_from_ms=data.get('valid_from_ms'), valid_to_ms=data.get('valid_to_ms'), supported=data.get('supported'), stale=data.get('stale'), mine=data.get('mine'), disputed=data.get('disputed'), trust=data.get('trust'), subject=data.get('subject'), subject_id=data.get('subject_id'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

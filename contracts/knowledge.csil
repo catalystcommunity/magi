@@ -359,16 +359,23 @@ SearchResponse = {
   procedures: [* Procedure],
 }
 
-AboutRequest = { id: text, ? at_ms: uint, ? include_ended: bool, ? act_for: text, ? all: bool }
+;;; text: for an entity of kind document, facts has the facts of the
+;;; document that match the words of text.
+AboutRequest = { id: text, ? at_ms: uint, ? include_ended: bool, ? act_for: text, ? all: bool, ? text: text }
 AboutResponse = {
   entity: Entity,
-  ;;; Claims with the entity as subject or object, and the entities they name.
+  ;;; Claims with the entity as subject or object, and the entities they
+  ;;; name (and the entities that facts name).
   claims: [* Claim],
   related: [* Entity],
   episodes: [* Episode],
   procedures: [* Procedure],
   evidence: [* Evidence],
   disputes: [* Dispute],
+  ;;; With text, of a document: at most 20 of its facts (the claims whose
+  ;;; evidence points to an import episode of the document) that match the
+  ;;; words of text, the best match first.
+  ? facts: [* Claim],
 }
 
 NeighborsRequest = { id: text, ? relation: text, ? depth: uint, ? limit: uint, ? act_for: text, ? all: bool }

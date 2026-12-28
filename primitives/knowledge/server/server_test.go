@@ -344,6 +344,54 @@ func TestSearchNamedThing(t *testing.T) {
 	}
 }
 
+// TestAboutDocumentFacts: about with text gives the facts of a document
+// that match the text, at most 20, with the entities that they name. The
+// facts are on the things of the document, with evidence that points to
+// its import episode. Only a document has them.
+func TestAboutDocumentFacts(t *testing.T) {
+	e := newEnv(t)
+	doc := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "document", Label: "Dev Postgres", Summary: ptr("Notes of the dev setup.")}))
+	ep := must(e.alice.RecordEpisode(ctx, api.RecordEpisodeRequest{Kind: "import", Title: "Import of dev-postgres.md"}))
+	pg := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: "Postgres"}))
+	fact := func(relation, value string) api.Claim {
+		return must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: pg.Id, Relation: relation, Value: ptr(value),
+			Evidence: []api.Ref{{Kind: "episode", Ref: ep.Id}}}))
+	}
+	var ports []api.Claim
+	for i := range 20 {
+		ports = append(ports, fact(fmt.Sprintf("port-%d", i), "a port in use"))
+	}
+	host := fact("listens-on", "host port 5433")
+	must(e.alice.RecordEpisode(ctx, api.RecordEpisodeRequest{Id: &ep.Id, Kind: "import", Title: ep.Title, Entities: []string{doc.Id, pg.Id}}))
+
+	text := ptr("Which port is 5433?")
+	// 21 facts match: about gives 20, the fact with the rare word first.
+	a := must(e.alice.About(ctx, api.AboutRequest{Id: doc.Id, Text: text}))
+	if len(a.Facts) != 20 || a.Facts[0].Id != host.Id {
+		t.Fatalf("21 facts: %d facts, want 20 with %s first: %+v", len(a.Facts), host.Id, a.Facts)
+	}
+	if !slices.ContainsFunc(a.Related, func(x api.Entity) bool { return x.Id == pg.Id }) {
+		t.Fatalf("the thing of the facts is not in related: %+v", a.Related)
+	}
+	// 20 facts match: about gives each one.
+	must(e.alice.Change(ctx, api.ChangeRequest{Id: ports[0].Id, Operation: "retract"}))
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: doc.Id, Text: text})); len(a.Facts) != 20 || slices.ContainsFunc(a.Facts, func(c api.Claim) bool { return c.Id == ports[0].Id }) {
+		t.Fatalf("20 facts: %d facts, or the retracted one: %+v", len(a.Facts), a.Facts)
+	}
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: doc.Id})); a.Facts != nil {
+		t.Fatalf("no text: facts %+v", a.Facts)
+	}
+	// The thing is not a document: its facts are its claims.
+	if a := must(e.alice.About(ctx, api.AboutRequest{Id: pg.Id, Text: text})); a.Facts != nil || len(a.Claims) != 20 {
+		t.Fatalf("a thing with text: %d facts, %d claims", len(a.Facts), len(a.Claims))
+	}
+	_, err := e.alice.About(ctx, api.AboutRequest{Id: doc.Id, Text: ptr(strings.Repeat("x", 4097))})
+	code(t, err, 400)
+	if !strings.Contains(err.Error(), "text is too long") {
+		t.Fatalf("long text: %v", err)
+	}
+}
+
 // TestSearchLinkedThing: the thing of the person with more links is first.
 // Seven one-off mentions have one more word of the question ("project")
 // and one link each. They do not fill the items: the six links of Daybook

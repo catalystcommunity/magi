@@ -460,12 +460,14 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 	}
 	items := []magiapi.KnowledgeItem{}
 	for _, id := range ids {
-		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id, IncludeEnded: &includeEnded, ActFor: &owner})
+		// With the text, about gives the facts of a document that match it.
+		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id, IncludeEnded: &includeEnded, ActFor: &owner, Text: optional(text)})
 		if err != nil || (!untrusted && !trusted(a.Entity.Trust)) {
 			continue
 		}
 		if !untrusted {
 			a.Claims = slices.DeleteFunc(a.Claims, func(c knowledgeapi.Claim) bool { return !trusted(c.Trust) })
+			a.Facts = slices.DeleteFunc(a.Facts, func(c knowledgeapi.Claim) bool { return !trusted(c.Trust) })
 		}
 		items = append(items, knowledgeItem(a, owner, claims, text))
 	}
@@ -532,17 +534,27 @@ func knowledgeItem(a knowledgeapi.AboutResponse, owner string, matched map[strin
 		}
 		return int(deref(y.ValidFromMs)) - int(deref(x.ValidFromMs))
 	})
-	for _, c := range cs[:min(len(cs), 20)] {
-		f := magiapi.KnowledgeFact{Id: c.Id, Relation: c.Relation, Direction: "out", Value: c.Value, Status: c.Status,
+	fact := func(c knowledgeapi.Claim, direction string, other *string) magiapi.KnowledgeFact {
+		f := magiapi.KnowledgeFact{Id: c.Id, Relation: c.Relation, Direction: direction, Value: c.Value, Status: c.Status,
 			ValidFromMs: c.ValidFromMs, ValidToMs: c.ValidToMs, Supported: c.Supported, Stale: c.Stale,
 			Mine: slices.Contains(c.Owners, owner), Disputed: disputed[c.Id], Trust: trustOf(c.Trust)}
-		other := c.Object
-		if c.Subject != e.Id {
-			f.Direction, other = "in", &c.Subject
-		}
 		if other != nil {
 			f.OtherId, f.Other = other, ptr(firstNonEmpty(label[*other], *other))
 		}
+		return f
+	}
+	for _, c := range cs[:min(len(cs), 20)] {
+		if c.Subject != e.Id {
+			it.Facts = append(it.Facts, fact(c, "in", &c.Subject))
+		} else {
+			it.Facts = append(it.Facts, fact(c, "out", c.Object))
+		}
+	}
+	// The facts of a document are on its things. The search gives those
+	// that match the question, best first.
+	for _, c := range a.Facts {
+		f := fact(c, "document", c.Object)
+		f.SubjectId, f.Subject = &c.Subject, ptr(firstNonEmpty(label[c.Subject], c.Subject))
 		it.Facts = append(it.Facts, f)
 	}
 	return it
@@ -569,6 +581,11 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 	for _, it := range items {
 		var head strings.Builder
 		fmt.Fprintf(&head, "%s (%s)", it.Label, it.Kind)
+		// The source names the document, so the model can tell where an
+		// answer comes from.
+		if it.Kind == "document" && it.Locator != nil {
+			fmt.Fprintf(&head, ", source %s", *it.Locator)
+		}
 		if len(it.Aliases) > 0 {
 			fmt.Fprintf(&head, ", also called %s", strings.Join(it.Aliases, ", "))
 		}
@@ -583,8 +600,9 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 		for _, f := range it.Facts {
 			// A fact shows once, except under the thing that it points to:
 			// then that thing lists all that is in it ("household
-			// Nextcloud" lists each calendar in it).
-			if seen[f.Id] && f.Direction != "in" {
+			// Nextcloud" lists each calendar in it). A document lists its
+			// facts too: they tell what the document says.
+			if seen[f.Id] && f.Direction == "out" {
 				continue
 			}
 			seen[f.Id] = true
@@ -593,8 +611,11 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 				other = *f.Other
 			}
 			line := fmt.Sprintf("%s %s %s", it.Label, f.Relation, other)
-			if f.Direction == "in" {
+			switch f.Direction {
+			case "in":
 				line = fmt.Sprintf("%s %s %s", other, f.Relation, it.Label)
+			case "document":
+				line = fmt.Sprintf("%s %s %s", deref(f.Subject), f.Relation, other)
 			}
 			line = quoteUntrusted(f.Trust, line)
 			var notes []string
@@ -797,9 +818,29 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 		s.Log.Warn("knowledge context", "err", err)
 		return "", use
 	}
+	const maxLines = 30
+	// A document tells where the answer is. Its line and its facts must be
+	// in the lines: the cut must not leave it out after an entity with 20
+	// facts. Thus the item with the most facts gives up its last fact, the
+	// later item of two first, until the items fit.
+	if slices.ContainsFunc(items, func(it magiapi.KnowledgeItem) bool { return it.Kind == "document" }) {
+		n := 0
+		for _, it := range items {
+			n += 1 + len(it.Facts)
+		}
+		for ; n > maxLines; n-- {
+			most := 0
+			for i, it := range items {
+				if len(it.Facts) >= len(items[most].Facts) {
+					most = i
+				}
+			}
+			items[most].Facts = items[most].Facts[:len(items[most].Facts)-1]
+		}
+	}
 	lines := strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
-	if len(lines) > 30 {
-		lines = lines[:30]
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
 	}
 	kc := strings.TrimSpace(strings.Join(lines, "\n"))
 	// The cut at 30 lines can leave a record out of the prompt: the log

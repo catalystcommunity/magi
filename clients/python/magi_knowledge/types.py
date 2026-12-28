@@ -1378,6 +1378,7 @@ class AboutRequest:
     include_ended: Optional[bool] = None
     act_for: Optional[str] = None
     all: Optional[bool] = None
+    text: Optional[str] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1391,12 +1392,14 @@ class AboutRequest:
             result['act_for'] = self.act_for
         if hasattr(self, 'all') and self.all is not None:
             result['all'] = self.all
+        if hasattr(self, 'text') and self.text is not None:
+            result['text'] = self.text
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AboutRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), act_for=data.get('act_for'), all=data.get('all'))
+        return cls(id=data.get('id'), at_ms=data.get('at_ms'), include_ended=data.get('include_ended'), act_for=data.get('act_for'), all=data.get('all'), text=data.get('text'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -1417,6 +1420,7 @@ class AboutResponse:
     procedures: List[Procedure]
     evidence: List[Evidence]
     disputes: List[Dispute]
+    facts: Optional[List[Claim]] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1434,12 +1438,14 @@ class AboutResponse:
             result['evidence'] = [item0.to_dict() for item0 in self.evidence]
         if hasattr(self, 'disputes') and self.disputes is not None:
             result['disputes'] = [item0.to_dict() for item0 in self.disputes]
+        if hasattr(self, 'facts') and self.facts is not None:
+            result['facts'] = [item0.to_dict() for item0 in self.facts]
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AboutResponse':
         """Create instance from dictionary."""
-        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claims=(None if data.get('claims') is None else [Claim.from_dict(item0) for item0 in data['claims']]), related=(None if data.get('related') is None else [Entity.from_dict(item0) for item0 in data['related']]), episodes=(None if data.get('episodes') is None else [Episode.from_dict(item0) for item0 in data['episodes']]), procedures=(None if data.get('procedures') is None else [Procedure.from_dict(item0) for item0 in data['procedures']]), evidence=(None if data.get('evidence') is None else [Evidence.from_dict(item0) for item0 in data['evidence']]), disputes=(None if data.get('disputes') is None else [Dispute.from_dict(item0) for item0 in data['disputes']]))
+        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claims=(None if data.get('claims') is None else [Claim.from_dict(item0) for item0 in data['claims']]), related=(None if data.get('related') is None else [Entity.from_dict(item0) for item0 in data['related']]), episodes=(None if data.get('episodes') is None else [Episode.from_dict(item0) for item0 in data['episodes']]), procedures=(None if data.get('procedures') is None else [Procedure.from_dict(item0) for item0 in data['procedures']]), evidence=(None if data.get('evidence') is None else [Evidence.from_dict(item0) for item0 in data['evidence']]), disputes=(None if data.get('disputes') is None else [Dispute.from_dict(item0) for item0 in data['disputes']]), facts=(None if data.get('facts') is None else [Claim.from_dict(item0) for item0 in data['facts']]))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

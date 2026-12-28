@@ -302,6 +302,37 @@ before a thing with a short label that shares one word. A thing that the
 question names is first, also when many other words of the question
 describe an other thing. A label of fewer than 4 letters ("CLI") is often
 a common word. It does not get the name part.
+
+These rules change the parts (2026-12-28):
+
+- The weight of a word. Each word of the question has the weight
+  ln(1 + N / df) / ln(1 + N). N is the count of the entities that the
+  caller can read. df is the count of those entities that have the word.
+  A word of one entity weighs 1. A word of many entities weighs less.
+  Only the entities of the caller count, so that a weight tells nothing
+  about the records of other people.
+- A label of one word that is a word of the question gets the label part
+  and the name part times the weight of the word. A common word ("list",
+  "Solid", "Catalyst") is the label of many one-off things. A rare word
+  ("Contour", "5433") keeps almost all of the parts. A label of more words
+  ("Dr. Chen", "tools.sh") keeps all of the parts.
+- The document part. A document (kind `document`) matches by its label,
+  its summary, and its facts. A fact of a document is a claim whose
+  evidence points to an import episode that names the document (see
+  "Documents"). k is the count of the words of the question in this text,
+  and s the sum of their weights. The part is 1.5 s. With 2 or more words,
+  it also adds (3 + 1.5 n) min(1, s / 2), with n the count of the words of
+  the question. That is the name part times min(1, s / 2). Thus a document
+  with several words of the question is before a thing whose label is one
+  common word of it. A procedure gets the same part for its name, goal,
+  and steps.
+
+A retrieval eval on a seeded graph (2026-12-28: 18 repository studies,
+108 imported notes, 4451 entities) found the reason. For three of 12
+sparse questions, the context had only things that matched one common
+word ("solid()", "list", and "Solid" for "solid input loses focus each
+keystroke in a list"). The document that answered each question was not
+in the context, because its words were only in its facts.
 Search also finds an entity when only its `is-a` claims match. It uses
 only the claims that the caller can read.
 
@@ -355,6 +386,14 @@ newest message into the prompt ("Records that Magi keeps that may
 relate"; `knowledgeContext` in `magi/compose/knowledge.go`). The search
 uses the text of the message. The prompt gets at most four entities and 30
 lines. No untrusted record goes into the prompt.
+
+A document in the prompt has its source, its summary, and its facts that
+match the message (`about` with `text`, at most 20). Each fact has its
+subject: the fact is on a thing of the document. The model can thus tell
+where an answer comes from. When the prompt has a document, the lines of
+the items must fit the 30 lines: the item with the most facts gives up its
+last fact, the later item of two first. Thus the cut at 30 lines does not
+remove the document after an entity with 20 facts.
 
 The turn log keeps these records in the field `context` (`magi/README.md`,
 "How a message flows"). Use it to measure retrieval: compare the records with the
@@ -905,6 +944,8 @@ The step writes these records:
   procedures").
 - One episode of kind `import` with the title `Import of SOURCE`. Its
   entities are the document and the things of the facts of the import.
+  The search uses it: the facts with evidence to this episode are the
+  facts of the document (see "Queries").
 - Evidence from each new record to the episode.
 
 The result of a done import has the id of the document entity and of

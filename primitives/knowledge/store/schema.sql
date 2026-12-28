@@ -121,6 +121,9 @@ CREATE TABLE IF NOT EXISTS evidence (
   UNIQUE (subject, ref_kind, ref)
 );
 CREATE INDEX IF NOT EXISTS evidence_subject ON evidence (subject);
+-- The search reads the facts of a document by the episode of its import
+-- (documentFact in query.go).
+CREATE INDEX IF NOT EXISTS evidence_ref ON evidence (ref);
 
 CREATE TABLE IF NOT EXISTS changes (
   id        text PRIMARY KEY,

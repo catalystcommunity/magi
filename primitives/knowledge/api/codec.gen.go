@@ -4084,10 +4084,13 @@ func csilEncAboutRequest(csilV AboutRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	if csilV.All != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
+	if csilV.Text != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText((*csilV.Text))})
 	}
 	if csilV.AtMs != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("at_ms"), cborUint((*csilV.AtMs))})
@@ -4143,6 +4146,13 @@ func csilDecAboutRequest(csilRoot cborValue) (AboutRequest, error) {
 		}
 		csilOut.All = &csilVal
 	}
+	if csilField, csilOk := cborMapGet(csilRoot, "text"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Text = &csilVal
+	}
 	return csilOut, nil
 }
 
@@ -4167,7 +4177,10 @@ func csilEncAboutResponse(csilV AboutResponse, csilDepth int) (cborValue, error)
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 7)
+	csilEntries := make(cborMap, 0, 8)
+	if csilV.Facts != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("facts"), csilE.val(cborEncArray(csilV.Facts, func(csilElem Claim) (cborValue, error) { return csilEncClaim(csilElem, csilDepth+1) }))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("claims"), csilE.val(cborEncArray(csilV.Claims, func(csilElem Claim) (cborValue, error) { return csilEncClaim(csilElem, csilDepth+1) }))})
 	csilEntries = append(csilEntries, cborEntry{cborText("entity"), csilE.val(csilEncEntity(csilV.Entity, csilDepth+1))})
 	csilEntries = append(csilEntries, cborEntry{cborText("related"), csilE.val(cborEncArray(csilV.Related, func(csilElem Entity) (cborValue, error) { return csilEncEntity(csilElem, csilDepth+1) }))})
@@ -4257,6 +4270,13 @@ func csilDecAboutResponse(csilRoot cborValue) (AboutResponse, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Disputes = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "facts"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]Claim, error) { return cborDecArray(csilV, csilDecClaim) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Facts = csilVal
 	}
 	return csilOut, nil
 }

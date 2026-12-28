@@ -2819,11 +2819,13 @@ fun KnowledgeFact.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("trust") to CborValue.CText(this.trust))
     this.value?.let { csilV -> csilEntries.add(CborValue.CText("value") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("status") to CborValue.CText(this.status))
+    this.subject?.let { csilV -> csilEntries.add(CborValue.CText("subject") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("disputed") to CborValue.CBool(this.disputed))
     this.otherId?.let { csilV -> csilEntries.add(CborValue.CText("other_id") to CborValue.CText(csilV)) }
     csilEntries.add(CborValue.CText("relation") to CborValue.CText(this.relation))
     csilEntries.add(CborValue.CText("direction") to CborValue.CText(this.direction))
     csilEntries.add(CborValue.CText("supported") to CborValue.CBool(this.supported))
+    this.subjectId?.let { csilV -> csilEntries.add(CborValue.CText("subject_id") to CborValue.CText(csilV)) }
     this.validToMs?.let { csilV -> csilEntries.add(CborValue.CText("valid_to_ms") to CborValue.CUint(csilV)) }
     this.validFromMs?.let { csilV -> csilEntries.add(CborValue.CText("valid_from_ms") to CborValue.CUint(csilV)) }
     return CborValue.CMap(csilEntries)
@@ -2848,7 +2850,9 @@ fun knowledgeFactFromCborValue(cbor: CborValue): KnowledgeFact {
     val mine = CsilCbor.asBoolean(CsilCbor.require(cbor, "mine"))
     val disputed = CsilCbor.asBoolean(CsilCbor.require(cbor, "disputed"))
     val trust = CsilCbor.asText(CsilCbor.require(cbor, "trust"))
-    return KnowledgeFact(id = id, relation = relation, direction = direction, other = other, otherId = otherId, value = value, status = status, validFromMs = validFromMs, validToMs = validToMs, supported = supported, stale = stale, mine = mine, disputed = disputed, trust = trust)
+    val subject = CsilCbor.mapGet(cbor, "subject")?.let { csilV -> CsilCbor.asText(csilV) }
+    val subjectId = CsilCbor.mapGet(cbor, "subject_id")?.let { csilV -> CsilCbor.asText(csilV) }
+    return KnowledgeFact(id = id, relation = relation, direction = direction, other = other, otherId = otherId, value = value, status = status, validFromMs = validFromMs, validToMs = validToMs, supported = supported, stale = stale, mine = mine, disputed = disputed, trust = trust, subject = subject, subjectId = subjectId)
 }
 
 /** Decode CSIL CBOR bytes into a KnowledgeFact. */

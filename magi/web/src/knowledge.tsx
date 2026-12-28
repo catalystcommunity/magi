@@ -64,6 +64,7 @@ export function Knowledge() {
   const showHistory = (id: string) => magi.knowledgeHistory({ id }).then((r) => setHistory({ id, changes: r.changes }), fail("Could not read the history"));
   const factText = (it: KnowledgeItem, f: KnowledgeFact) => {
     const other = f.other ?? f.value ?? "";
+    if (f.direction === "document") return `${f.subject ?? ""} ${f.relation} ${other}`;
     return f.direction === "in" ? `${other} ${f.relation} ${it.label}` : `${f.relation} ${other}`;
   };
   return <section class="page">

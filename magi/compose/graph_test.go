@@ -314,3 +314,123 @@ func TestKnowledgeAuditLog(t *testing.T) {
 		}
 	}
 }
+
+// docQuestions are the sparse questions of a retrieval eval (2026-12-28)
+// that got no help: the document that answers each one, with its source.
+var docQuestions = []struct{ question, title, source, fact string }{
+	{"503 from envoy after a rollout but the pod is ready", "Catalyst cluster: Contour OOM stops route updates", "catalyst-contour.md", "Envoy answers 503 after a rollout"},
+	{"solid input loses focus each keystroke in a list", "SolidJS: inputs inside <For> lose focus when the array is rebuilt", "solidjs-for-focus.md", "focus on each keystroke"},
+	{"catalystlinkkeys tools.sh up fails: port already in use", "Dev Postgres on host port 5433 (catalystlinkkeys)", "catalystlinkkeys-postgres.md", "port already in use"},
+}
+
+// docGraph is the shape of the eval graph: the three documents of
+// docQuestions, imported as learn-document does, and noise. The noise is
+// the things of the turn log (Envoy, solid(), list, Solid, csilctl,
+// tools.sh, CatalystLinkKeys), one-off things whose labels and summaries
+// have the common words of the questions, and three unrelated documents.
+func docGraph(t *testing.T) *System {
+	t.Helper()
+	s := graphSystem(t)
+	ctx := s.AsService(context.Background())
+	put := func(kind, label, summary string, links int) {
+		t.Helper()
+		x, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: kind, Label: label, Summary: optional(summary),
+			Owners: []string{studyOwner}, Readers: []string{graphOwner}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range links {
+			to, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("%s part %d", label, i),
+				Owners: []string{studyOwner}, Readers: []string{graphOwner}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: x.Id, Relation: "uses", Object: &to.Id,
+				Owners: []string{studyOwner}, Readers: []string{graphOwner}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	put("thing", "Envoy", "proxy of the cluster", 6)
+	put("thing", "Catalyst", "", 8)
+	for _, l := range []string{"solid()", "Solid", "list", "tools.sh", "CatalystLinkKeys"} {
+		put("thing", l, "", 3)
+	}
+	put("thing", "csilctl", "", 0)
+	for i := range 12 {
+		put("thing", fmt.Sprintf("Catalyst service %d", i), "a service of the Catalyst cluster with a list of pods that are ready", 0)
+	}
+	for i := range 10 {
+		put("thing", fmt.Sprintf("Solid widget %d", i), "solid input widget for a list", 0)
+		put("thing", fmt.Sprintf("Port map %d", i), "port in use by a tool that fails", 0)
+	}
+	put("document", "Rollout notes", "How a rollout of the web app goes.", 0)
+	put("document", "Reading list", "Books to read next.", 0)
+	put("document", "Router ports", "Which port each router uses.", 0)
+
+	s.LibrarianModel = &sectionModel{
+		sections: []string{docQuestions[0].title, "Symptoms", "Cause", docQuestions[1].title, "Why focus goes", "Keep focus", docQuestions[2].title, "Ports"},
+		answers: map[string]string{
+			"Symptoms": thingItem("Envoy", "answers", "503 after a rollout", "") + "," + thingItem("pod", "is", "Ready", ""),
+			"Cause":    thingItem("Contour", "status", "OOMKilled", "") + "," + thingItem("Envoy", "gets-route-updates-from", "Contour", ""),
+			"Why focus goes": thingItem("For component", "keys-rows-by", "reference", "") + "," +
+				thingItem("input element", "loses", "focus on each keystroke", ""),
+			"Keep focus": thingItem("array", "keeps", "the same objects", ""),
+			"Ports": thingItem("dev Postgres", "listens-on", "host port 5433", "") + "," +
+				thingItem("tools.sh", "fails-with", "port already in use", ""),
+		}}
+	texts := []string{
+		"# " + docQuestions[0].title + "\n\nNotes from the incident review.\n\n## Symptoms\n- Envoy answers 503 after a rollout.\n- The pod is Ready.\n\n" +
+			"## Cause\n- Contour was OOMKilled.\n- Envoy gets no route updates from Contour.\n",
+		"# " + docQuestions[1].title + "\n\nNotes from the admin app.\n\n## Why focus goes\n- The For component keys each row by reference.\n" +
+			"- The input element loses focus on each keystroke in the list.\n\n## Keep focus\n- The array keeps the same objects.\n",
+		"# " + docQuestions[2].title + "\n\nNotes for the dev setup.\n\n## Ports\n- The dev Postgres listens on host port 5433.\n" +
+			"- tools.sh up fails with port already in use.\n",
+	}
+	for i, q := range docQuestions {
+		if _, err := s.learnDocument(ctx, graphOwner, magiapi.LearnDocumentRequest{Title: q.title, Text: texts[i], Source: q.source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// The document that answers a sparse question is in the context, with
+// its source and its fact that answers the question, in the 30 lines.
+// Before, the context had only things that matched one word of the
+// question (2026-12-28), and the facts of the document did not count.
+func TestContextFindsTheDocument(t *testing.T) {
+	s := docGraph(t)
+	ctx := context.Background()
+	for _, q := range docQuestions {
+		kc, use := s.knowledgeContext(ctx, graphOwner, q.question)
+		head := regexp.MustCompile(`(?m)^- \[ent_[^\]]+\] ` + regexp.QuoteMeta(q.title+" (document), source "+q.source+": ") + `.*\n((?:  - .*\n?)*)`).FindStringSubmatch(kc)
+		if head == nil {
+			t.Errorf("%q: the context has no line of the document %q:\n%s", q.question, q.title, kc)
+			continue
+		}
+		if !strings.Contains(head[1], q.fact) {
+			t.Errorf("%q: the document has no fact with %q:\n%s", q.question, q.fact, kc)
+		}
+		if n := len(strings.Split(kc, "\n")); n > 30 {
+			t.Errorf("%q: %d lines", q.question, n)
+		}
+		if !slices.ContainsFunc(use.Records, func(r usedRecord) bool { return r.Kind == "document" && r.Label == q.title }) {
+			t.Errorf("%q: the turn log does not name the document: %s", q.question, js(use))
+		}
+	}
+}
+
+// A question with a rare word and a common word, each the label of a
+// thing: the rare thing is first. Catalyst has more links and its word is
+// in many entities; Contour is a thing of one document.
+func TestContextRareWordFirst(t *testing.T) {
+	s := docGraph(t)
+	kc, _ := s.knowledgeContext(context.Background(), graphOwner, "Why does Contour restart on Catalyst?")
+	if !regexp.MustCompile(`^- \[ent_[^\]]+\] Contour \(`).MatchString(kc) {
+		t.Fatalf("want Contour first:\n%s", kc)
+	}
+	if !strings.Contains(kc, "] Catalyst (thing)") {
+		t.Fatalf("Catalyst is not in the context:\n%s", kc)
+	}
+}
