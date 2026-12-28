@@ -4,7 +4,8 @@ This document tells how Magi keeps what it knows, how it finds it, and how
 a person changes it. The knowledge primitive (`primitives/knowledge`,
 `contracts/knowledge.csil`) keeps the records. The `magi` service uses them
 in the persona tools and in investigations. A study fills them from a
-repository (see "Studies").
+repository (see "Studies"), and the operation `learn-document` from a
+document (see "Documents").
 
 ## Rules
 
@@ -812,6 +813,89 @@ it is" is a failure too (`no-sections`): the learn step keeps no records
 and tells the person. When a model call of the thing notes
 fails, the step fails before it ends a fact, and the workflow runs the
 step again.
+
+## Documents
+
+People also keep notes outside a repository: how-to notes, lessons
+learned, and setup notes of tools. The operation `learn-document` (scope
+`magi:operate`, or a subject in `MAGI_ADMINS`) prepares the graph from
+such a document, the same way as a study. The step is in Magi
+(`magi/compose/document.go`). It has no environment and no apprentice.
+The CLI command is `magi learn` (`magi/README.md`).
+
+The request has the title, the text, the source, and the readers. The
+source is a short locator of the document, for example a file name. It
+identifies the document for a later import. The text has at most 200 KB
+(204800 bytes). Magi refuses a longer text with code 400.
+
+The step reads the document as follows:
+
+1. It splits the document into sections at its Markdown headings. The
+   text before the first heading is a section too.
+2. Each list item is one statement. Each sentence of a paragraph is one
+   statement. Each line of a code block is one command.
+3. It drops each statement that the checks of a study refuse (see
+   "Studies"). A document has no upstream. Thus the step drops each
+   statement with a URL. A heading that the checks refuse is dropped too,
+   and the statements of its section stay. Magi refuses a title that the
+   checks refuse. The result tells the count of the dropped statements.
+4. The thing notes read each section, as they read a section of a
+   brief. The text names the document and the section.
+
+The step writes these records:
+
+- One entity of kind `document`. The label is the title. The summary is
+  the first paragraph, or the first three statements when the document
+  has no paragraph. The summary has at most 1000 characters. The external
+  reference has the system `document`, and the locator is the source.
+  When an other entity of the magi service has the title as its label or
+  alias, the label is `TITLE (SOURCE)`. Without this, `put-entity` makes
+  a second document with the same title the same entity, and changes a
+  thing with the same name into a document.
+- Claims. A fact must name a thing of the document as its subject or its
+  object: the document has the name as whole words. "It" and "the
+  project" name no thing. A fact is not limited to one project.
+- Procedures. A section is a procedure when its heading starts with "How
+  to", "Run", "Deploy", "Build", "Install", "Set up", "Fix", or "Release",
+  or when more than half of its items are commands. The name is
+  `LABEL: HEADING`. The steps are the statements of the section, as text.
+  The procedure is about the document entity and the things of the facts
+  of its section.
+- One episode of kind `import` with the title `Import of SOURCE`. Its
+  entities are the document and the things of the facts of the import.
+- Evidence from each new record to the episode.
+
+The result has the id of the document entity and of the episode, and
+these counts: the new or changed entities, the new facts, the changed
+facts, the ended facts, the new procedures and procedure revisions, and
+the dropped statements. A fact that an other import or a study made
+before counts as new when no import of the same source gave it.
+
+A second import of the same source updates the records of the first. The
+study and the document use the same code for this (`importer` in
+`magi/compose/study.go`):
+
+- The step finds the episodes of the earlier imports of the source on the
+  document entity. It reads the facts of the things of these episodes.
+- A fact whose oldest evidence points to an episode `Import of SOURCE`
+  is a fact of an earlier import. When the new text does not give it, it
+  ends, as a fact of a study.
+- A relation with one value gets an `update` when the value changed.
+- A procedure with the same name gets a new revision when its steps
+  changed.
+- The facts of other imports, of studies, and of people never change.
+- The summary of the document changes to that of the new text. A new
+  title of the same source changes the label.
+
+The magi service (`service:magi`) owns the records. The readers are the
+subjects and groups of the request. The default reader is the caller. A
+thing that a study or an other import made gets the readers of this
+import too, as for a study. The records are trusted (`own`): an operator
+sends the document, and the document is a note of the people of the
+installation, not text from a web page, from mail, or from other people.
+
+When a model call of the thing notes fails, the step fails before it
+ends a fact. Send the document again.
 
 ## Read-only runners
 

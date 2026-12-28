@@ -966,6 +966,41 @@ export interface StartStudyRequest {
 }
 
 /**
+ * Operator call (scope "magi:operate", or a subject in MAGI_ADMINS).
+ * Learns a document (for example a Markdown file of notes) into the
+ * knowledge graph (docs/knowledge.md, "Documents"). source is a short
+ * locator of the document, for example a file name: a later import of
+ * the same source updates the records of the earlier one. text has at
+ * most 200 KB (204800 bytes); a longer text is refused with code 400.
+ * readers are the subjects and groups that can read the records; the
+ * default is the caller.
+ */
+export interface LearnDocumentRequest {
+  title: string;
+  text: string;
+  source: string;
+  readers?: string[];
+}
+
+/**
+ * The counts of the records of one import of a document: new or changed
+ * entities, new facts, changed facts, ended facts, new procedures and
+ * procedure revisions, and the statements that the safety checks
+ * dropped. episode is the id of the episode of the import, and document
+ * the id of the entity of the document.
+ */
+export interface LearnDocumentResponse {
+  document: string;
+  episode: string;
+  entities: number;
+  facts: number;
+  changed: number;
+  ended: number;
+  procedures: number;
+  dropped: number;
+}
+
+/**
  * A fact: one claim, seen from the entity that it is listed under.
  * direction "out": entity relation other (or value); "in": other
  * relation entity. status is "current" or "ended". mine: the caller owns

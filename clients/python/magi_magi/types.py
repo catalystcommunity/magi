@@ -2935,6 +2935,86 @@ class StartStudyRequest:
 
 
 @dataclass
+class LearnDocumentRequest:
+    title: str
+    text: str
+    source: str
+    readers: Optional[List[str]] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'title') and self.title is not None:
+            result['title'] = self.title
+        if hasattr(self, 'text') and self.text is not None:
+            result['text'] = self.text
+        if hasattr(self, 'source') and self.source is not None:
+            result['source'] = self.source
+        if hasattr(self, 'readers') and self.readers is not None:
+            result['readers'] = self.readers
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'LearnDocumentRequest':
+        """Create instance from dictionary."""
+        return cls(title=data.get('title'), text=data.get('text'), source=data.get('source'), readers=data.get('readers'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'LearnDocumentRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class LearnDocumentResponse:
+    document: str
+    episode: str
+    entities: int
+    facts: int
+    changed: int
+    ended: int
+    procedures: int
+    dropped: int
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'document') and self.document is not None:
+            result['document'] = self.document
+        if hasattr(self, 'episode') and self.episode is not None:
+            result['episode'] = self.episode
+        if hasattr(self, 'entities') and self.entities is not None:
+            result['entities'] = self.entities
+        if hasattr(self, 'facts') and self.facts is not None:
+            result['facts'] = self.facts
+        if hasattr(self, 'changed') and self.changed is not None:
+            result['changed'] = self.changed
+        if hasattr(self, 'ended') and self.ended is not None:
+            result['ended'] = self.ended
+        if hasattr(self, 'procedures') and self.procedures is not None:
+            result['procedures'] = self.procedures
+        if hasattr(self, 'dropped') and self.dropped is not None:
+            result['dropped'] = self.dropped
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'LearnDocumentResponse':
+        """Create instance from dictionary."""
+        return cls(document=data.get('document'), episode=data.get('episode'), entities=data.get('entities'), facts=data.get('facts'), changed=data.get('changed'), ended=data.get('ended'), procedures=data.get('procedures'), dropped=data.get('dropped'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'LearnDocumentResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class KnowledgeFact:
     id: str
     relation: str

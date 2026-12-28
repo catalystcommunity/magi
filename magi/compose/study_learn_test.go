@@ -20,12 +20,14 @@ import (
 
 // sectionModel is the model of the thing notes for a study: it gives the
 // items of the section that the input names. fail is a section whose call
-// fails.
+// fails. sections are the names of the sections (default: the sections
+// of a brief).
 type sectionModel struct {
-	mu      sync.Mutex
-	answers map[string]string
-	fail    string
-	inputs  []string
+	mu       sync.Mutex
+	answers  map[string]string
+	fail     string
+	inputs   []string
+	sections []string
 }
 
 func (m *sectionModel) Chat(context.Context, []model.Message, []model.Tool, int) (model.Message, error) {
@@ -37,7 +39,11 @@ func (m *sectionModel) ChatSchema(_ context.Context, msgs []model.Message, _ map
 	defer m.mu.Unlock()
 	in := msgs[len(msgs)-1].Content
 	m.inputs = append(m.inputs, in)
-	for _, name := range studySections {
+	names := m.sections
+	if names == nil {
+		names = studySections
+	}
+	for _, name := range names {
 		if !strings.Contains(in, "section "+strconv.Quote(name)) {
 			continue
 		}

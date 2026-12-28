@@ -219,6 +219,10 @@ class MagiClient:
         """start-study"""
         return Task.from_cbor(self._transport.call("MagiService", "start-study", req.to_cbor()))
 
+    def learn_document(self, req: LearnDocumentRequest) -> LearnDocumentResponse:
+        """learn-document"""
+        return LearnDocumentResponse.from_cbor(self._transport.call("MagiService", "learn-document", req.to_cbor()))
+
     def query_knowledge(self, req: QueryKnowledgeRequest) -> QueryKnowledgeResponse:
         """query-knowledge"""
         return QueryKnowledgeResponse.from_cbor(self._transport.call("MagiService", "query-knowledge", req.to_cbor()))

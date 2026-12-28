@@ -887,6 +887,26 @@ data class StartStudyRequest(
     val readers: List<String>? = null
 )
 
+/** LearnDocumentRequest record. */
+data class LearnDocumentRequest(
+    val title: String,
+    val text: String,
+    val source: String,
+    val readers: List<String>? = null
+)
+
+/** LearnDocumentResponse record. */
+data class LearnDocumentResponse(
+    val document: String,
+    val episode: String,
+    val entities: ULong,
+    val facts: ULong,
+    val changed: ULong,
+    val ended: ULong,
+    val procedures: ULong,
+    val dropped: ULong
+)
+
 /** KnowledgeFact record. */
 data class KnowledgeFact(
     val id: String,

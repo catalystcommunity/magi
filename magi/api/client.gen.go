@@ -654,6 +654,19 @@ func (c *MagiClient) StartStudy(ctx context.Context, req StartStudyRequest) (Tas
 	return DecodeTask(csilResp)
 }
 
+func (c *MagiClient) LearnDocument(ctx context.Context, req LearnDocumentRequest) (LearnDocumentResponse, error) {
+	var csilZero LearnDocumentResponse
+	csilReq, csilErr := EncodeLearnDocumentRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "MagiService", "learn-document", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeLearnDocumentResponse(csilResp)
+}
+
 func (c *MagiClient) QueryKnowledge(ctx context.Context, req QueryKnowledgeRequest) (QueryKnowledgeResponse, error) {
 	var csilZero QueryKnowledgeResponse
 	csilReq, csilErr := EncodeQueryKnowledgeRequest(req)

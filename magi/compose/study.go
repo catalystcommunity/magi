@@ -314,21 +314,9 @@ func (s *System) startStudy(ctx context.Context, owner, repo string, readers []s
 	if repo == "" {
 		return workflowapi.Run{}, rpc.Invalid("a repository is required")
 	}
-	var clean []string
-	for _, r := range readers {
-		if r = strings.TrimSpace(r); r == "" {
-			continue
-		}
-		kind, name, _ := strings.Cut(r, ":")
-		if !slices.Contains([]string{"user", "group", "service"}, kind) || name == "" || strings.ContainsAny(r, " ,\t\n") {
-			return workflowapi.Run{}, rpc.Invalid("the reader %q is not a subject or a group: use user:NAME, group:NAME, or service:NAME", r)
-		}
-		if !slices.Contains(clean, r) {
-			clean = append(clean, r)
-		}
-	}
-	if len(clean) == 0 {
-		clean = []string{owner}
+	clean, err := importReaders(readers, owner)
+	if err != nil {
+		return workflowapi.Run{}, err
 	}
 	// Only a runner reads the repository: Magi itself has no copy of it.
 	runner := ""
@@ -358,6 +346,28 @@ func (s *System) startStudy(ctx context.Context, owner, repo string, readers []s
 	vars := map[string]string{"title": "Study of " + repo, "instructions": studyPrompt, "mode": QuestionMode, "repo": repo, "runner": runner,
 		"readers": strings.Join(clean, ","), dispatchVar: d.encode()}
 	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: Study, Vars: vars, Owner: ptr(owner)})
+}
+
+// importReaders checks the readers of the records of an import (a study
+// or a document) and removes the copies. The default reader is owner.
+func importReaders(readers []string, owner string) ([]string, error) {
+	var clean []string
+	for _, r := range readers {
+		if r = strings.TrimSpace(r); r == "" {
+			continue
+		}
+		kind, name, _ := strings.Cut(r, ":")
+		if !slices.Contains([]string{"user", "group", "service"}, kind) || name == "" || strings.ContainsAny(r, " ,\t\n") {
+			return nil, rpc.Invalid("the reader %q is not a subject or a group: use user:NAME, group:NAME, or service:NAME", r)
+		}
+		if !slices.Contains(clean, r) {
+			clean = append(clean, r)
+		}
+	}
+	if len(clean) == 0 {
+		clean = []string{owner}
+	}
+	return clean, nil
 }
 
 // learn is the step after the apprentice. It keeps the brief as a page of
@@ -437,113 +447,44 @@ var projectWords = regexp.MustCompile(`(?i)^(it|this|this project|the project|th
 
 // learnBrief turns a brief into the records of the project of a.
 func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b brief, pageDigest string, note func(string)) (learned, error) {
-	var got learned
 	ctx = s.AsService(ctx)
 	repo, run := a.Vars["repo"], a.Run
-	// The title of the episode, also on the evidence of each record: it
-	// tells the facts of the studies of this repository.
-	title := "Study of " + repo
 	upstream := a.Vars["upstream"]
 	readers := strings.Split(a.Vars["readers"], ",")
 	if a.Vars["readers"] == "" {
 		readers = []string{a.Owner}
 	}
-	owners := []string{studyOwner}
 	origin := knowledgeOrigin(withKnowledgeOrigin(ctx, map[string]string{"by": "study", "run": run, "repo": repo}))
 	b, dropped := safeBrief(b, upstreamHost(upstream))
 	for _, d := range dropped {
 		note("Dropped " + d + ".")
 	}
 	locator := firstNonEmpty(upstream, repo) + "@" + a.Vars["base_commit"]
-	// The episode comes first: each new record gets evidence that points
-	// to it. The key gives the same episode when the step runs again.
-	ep, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Key: optional("study:" + run), Kind: "import", Title: title,
-		StartedMs: ptr(uint64(time.Now().UnixMilli())), Participants: []string{a.Owner},
-		Refs:   []knowledgeapi.Ref{{Kind: "workflow-run", Ref: run}, {Kind: "external", Ref: locator, Title: ptr(studySystem)}, {Kind: "artifact", Ref: pageDigest, Title: ptr("brief")}},
-		Owners: owners, Readers: readers, Origin: origin})
-	if err != nil {
-		return got, fmt.Errorf("record the episode: %w", err)
-	}
-	got.episode = ep.Id
-	evidence := []knowledgeapi.Ref{{Kind: "episode", Ref: ep.Id, Title: &title}}
-	link := func(id string) error {
-		_, err := s.Knowledge.LinkEvidence(ctx, knowledgeapi.LinkEvidenceRequest{Subject: id, Ref: evidence[0], Stance: ptr("supports"), Origin: origin})
-		return err
+	// The title of the episode, also on the evidence of each record: it
+	// tells the facts of the studies of this repository.
+	im := newImporter(s, ctx, "Study of "+repo, "study "+run, readers, origin)
+	// The key gives the same episode when the step runs again.
+	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Key: optional("study:" + run), Participants: []string{a.Owner},
+		Refs: []knowledgeapi.Ref{{Kind: "workflow-run", Ref: run}, {Kind: "external", Ref: locator, Title: ptr(studySystem)}, {Kind: "artifact", Ref: pageDigest, Title: ptr("brief")}}}); err != nil {
+		return im.got, err
 	}
 	what := strings.Join(b["what it is"], " ")
-	project, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: repo, Summary: optional(what),
+	project, err := im.source(knowledgeapi.PutEntityRequest{Kind: "thing", Label: repo, Summary: optional(what),
 		Properties: map[string]string{"commit": a.Vars["base_commit"]},
-		External:   &knowledgeapi.ExternalRef{System: studySystem, Locator: locator, Context: optional("upstream and commit of the study " + run)},
-		Owners:     owners, Readers: readers, Origin: origin})
+		External:   &knowledgeapi.ExternalRef{System: studySystem, Locator: locator, Context: optional("upstream and commit of the study " + run)}})
 	if err != nil {
-		return got, fmt.Errorf("put the project: %w", err)
+		return im.got, err
 	}
-	got.entity = project.Id
-	// put-entity keeps the fields of an entity that was there. The newest
-	// study is the authority for the summary and the commit.
-	set := map[string]string{}
-	if what != "" && project.Summary != what {
-		set["summary"] = what
-	}
-	if project.Properties["commit"] != a.Vars["base_commit"] {
-		set["property.commit"] = a.Vars["base_commit"]
-	}
-	if len(set) > 0 {
-		if _, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: project.Id, Operation: "fix", Set: set, Reason: optional("study " + run), Origin: origin}); err != nil {
-			return got, fmt.Errorf("fix the project: %w", err)
-		}
-	}
-	if !deref(project.Unchanged) {
-		got.entities++
-		if err := link(project.Id); err != nil {
-			return got, fmt.Errorf("link the project to the episode: %w", err)
-		}
-	}
+	im.got.entity = project.Id
 	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: project.Id})
 	if err != nil {
-		return got, fmt.Errorf("read the project: %w", err)
+		return im.got, fmt.Errorf("read the project: %w", err)
 	}
-	// The facts that an earlier study of this repository made: the oldest
-	// evidence of the fact points to the episode of such a study. The
-	// project can be the object of a fact of a study of another repository
-	// ("other uses this"), and that study is the authority for it. The
-	// records of a person have other owners. A study never changes these.
-	first := map[string]knowledgeapi.Ref{}
-	for _, ev := range about.Evidence {
-		if _, ok := first[ev.Subject]; !ok {
-			first[ev.Subject] = ev.Ref
-		}
-	}
-	before := map[string]knowledgeapi.Claim{}
-	for _, c := range about.Claims {
-		made, ok := first[c.Id]
-		if c.Status == "current" && slices.Equal(c.Owners, owners) && ok && made.Kind == "episode" && deref(made.Title) == title {
-			before[c.Id] = c
-		}
-	}
-	keep := map[string]bool{}
-	things := map[string]string{foldText(repo): project.Id}
-	// put-entity adds the readers of the request to the readers of an
-	// entity that is there, and removes none. Thus a thing that a study
-	// with other readers made (and the project of an earlier study) gets
-	// the readers of this study too.
-	thing := func(label string) (string, error) {
-		if id, ok := things[foldText(label)]; ok {
-			return id, nil
-		}
-		e, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: label, Owners: owners, Readers: readers, Origin: origin})
-		if err != nil {
-			return "", err
-		}
-		if !deref(e.Unchanged) {
-			got.entities++
-			if err := link(e.Id); err != nil {
-				return "", err
-			}
-		}
-		things[foldText(label)] = e.Id
-		return e.Id, nil
-	}
+	// The project can be the object of a fact of a study of another
+	// repository ("other uses this"), and that study is the authority for
+	// it: earlier takes only the facts of the studies of this repository.
+	im.earlier(about)
+	im.things[foldText(repo)] = project.Id
 	for _, name := range studySections {
 		if len(b[name]) == 0 {
 			continue
@@ -553,75 +494,17 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 			// A section with no reading would end its facts of an earlier
 			// study. The step runs again; the facts that it recorded now
 			// are not recorded two times.
-			return got, fmt.Errorf("read the section %q: %w", name, err)
+			return im.got, fmt.Errorf("read the section %q: %w", name, err)
 		}
 		note(fmt.Sprintf("Section %q: %d statements, %d facts.", name, len(b[name]), len(items)))
 		for _, it := range items {
-			subject, err := thing(it.Subject)
-			if err != nil {
-				return got, fmt.Errorf("put %q: %w", it.Subject, err)
+			if err := im.fact(it); err != nil {
+				return im.got, err
 			}
-			req := knowledgeapi.AssertClaimRequest{Subject: subject, Relation: it.Relation, Evidence: evidence, Owners: owners, Readers: readers, Origin: origin}
-			if it.Object != "" {
-				obj, err := thing(it.Object)
-				if err != nil {
-					return got, fmt.Errorf("put %q: %w", it.Object, err)
-				}
-				req.Object = &obj
-			} else {
-				req.Value = &it.Value
-			}
-			// A relation with one value: a new value of the project is a
-			// change of the fact of an earlier study.
-			if !it.Also {
-				if old, ok := singleFact(before, keep, subject, it.Relation); ok && !sameFact(old, req) {
-					set := map[string]string{"value": deref(req.Value)}
-					if req.Object != nil {
-						set = map[string]string{"object": *req.Object}
-					}
-					res, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: old.Id, Operation: "update", Set: set, Reason: optional("study " + run), Origin: origin})
-					if err != nil {
-						return got, fmt.Errorf("update %s: %w", old.Id, err)
-					}
-					if res.Claim != nil {
-						keep[res.Claim.Id] = true
-						if err := link(res.Claim.Id); err != nil {
-							return got, err
-						}
-					}
-					keep[old.Id] = true
-					got.updated++
-					continue
-				}
-			}
-			c, err := s.Knowledge.AssertClaim(ctx, req)
-			if err != nil {
-				return got, fmt.Errorf("assert %s %s: %w", it.Subject, it.Relation, err)
-			}
-			if _, was := before[c.Id]; was || keep[c.Id] {
-				if was && !keep[c.Id] {
-					got.kept++
-				}
-			} else {
-				got.added++
-			}
-			keep[c.Id] = true
 		}
 	}
-	// A fact of an earlier study that this brief does not give stopped
-	// being true: it ends and stays as a past fact. The knowledge primitive
-	// has no operation "end" (only fix, update, retract): an end is a fix
-	// of valid_to_ms, as the "end" of the note taker (changeRecord).
-	now := fmt.Sprint(time.Now().UnixMilli())
-	for id := range before {
-		if keep[id] {
-			continue
-		}
-		if _, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: id, Operation: "fix", Set: map[string]string{"valid_to_ms": now},
-			Reason: optional("not in the brief of study " + run), Origin: origin}); err != nil {
-			return got, fmt.Errorf("end %s: %w", id, err)
-		}
-		got.ended++
+	if err := im.end("not in the brief of study " + run); err != nil {
+		return im.got, err
 	}
 	for _, p := range []struct{ section, name, goal string }{
 		{"build and test", repo + ": build and test", "Build and test the project " + repo + "."},
@@ -630,31 +513,252 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 		if len(b[p.section]) == 0 {
 			continue
 		}
-		steps := "- " + strings.Join(b[p.section], "\n- ")
-		same := false
-		for _, have := range about.Procedures {
-			same = same || (have.Name == p.name && slices.Equal(have.Owners, owners) && have.Steps == steps)
+		req := knowledgeapi.PutProcedureRequest{Name: p.name, Goal: p.goal, Steps: "- " + strings.Join(b[p.section], "\n- "), Entities: []string{project.Id}}
+		if err := im.procedure(req, about.Procedures); err != nil {
+			return im.got, err
 		}
-		if same {
-			continue
-		}
-		proc, err := s.Knowledge.PutProcedure(ctx, knowledgeapi.PutProcedureRequest{Name: p.name, Goal: p.goal, Steps: steps, Entities: []string{project.Id},
-			Owners: owners, Readers: readers, Origin: origin, Reason: optional("study " + run)})
-		if err != nil {
-			return got, fmt.Errorf("put the procedure %q: %w", p.name, err)
-		}
-		if err := link(proc.Id); err != nil {
-			return got, err
-		}
-		got.procedures++
 	}
+	got := im.got
 	summary := fmt.Sprintf("Magi studied the repository %s (%s) at commit %s in the workflow run %s. %d records: %s.",
 		repo, firstNonEmpty(upstream, "no upstream"), firstNonEmpty(a.Vars["base_commit"], "(not known)"), run, got.records(), got.counts())
-	if _, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Id: &ep.Id, Kind: "import", Title: title, Summary: &summary,
-		EndedMs: ptr(uint64(time.Now().UnixMilli())), Entities: []string{project.Id}, Outcome: ptr(fmt.Sprintf("%d records", got.records())), Origin: origin}); err != nil {
-		return got, fmt.Errorf("complete the episode: %w", err)
+	return got, im.finish(summary, []string{project.Id})
+}
+
+// importer writes the records of one import into the knowledge graph: a
+// study of a repository, or a document (document.go). The magi service
+// owns the records. The evidence of each new record points to the episode
+// of the import, and the title of the episode tells the import. Thus an
+// import changes or ends only the facts of earlier imports with the same
+// title, never a fact of another import or of a person. Make one importer
+// for each import.
+type importer struct {
+	s               *System
+	ctx             context.Context
+	title, reason   string
+	owners, readers []string
+	origin          *string
+	evidence        []knowledgeapi.Ref
+	// things are the ids of the things of the import, by folded label.
+	things map[string]string
+	// before are the current facts of earlier imports with the same
+	// title, and keep are the facts that this import gives.
+	before map[string]knowledgeapi.Claim
+	keep   map[string]bool
+	got    learned
+}
+
+// newImporter makes the importer of one import. title is the title of its
+// episode, and reason is the reason of each change. ctx must carry the
+// service token.
+func newImporter(s *System, ctx context.Context, title, reason string, readers []string, origin *string) *importer {
+	return &importer{s: s, ctx: ctx, title: title, reason: reason, owners: []string{studyOwner}, readers: readers, origin: origin,
+		things: map[string]string{}, before: map[string]knowledgeapi.Claim{}, keep: map[string]bool{}}
+}
+
+// begin records the episode of the import. It comes first: each new
+// record gets evidence that points to it.
+func (im *importer) begin(req knowledgeapi.RecordEpisodeRequest) error {
+	req.Kind, req.Title, req.Owners, req.Readers, req.Origin = "import", im.title, im.owners, im.readers, im.origin
+	req.StartedMs = ptr(uint64(time.Now().UnixMilli()))
+	ep, err := im.s.Knowledge.RecordEpisode(im.ctx, req)
+	if err != nil {
+		return fmt.Errorf("record the episode: %w", err)
 	}
-	return got, nil
+	im.got.episode = ep.Id
+	im.evidence = []knowledgeapi.Ref{{Kind: "episode", Ref: ep.Id, Title: &im.title}}
+	return nil
+}
+
+func (im *importer) link(id string) error {
+	_, err := im.s.Knowledge.LinkEvidence(im.ctx, knowledgeapi.LinkEvidenceRequest{Subject: id, Ref: im.evidence[0], Stance: ptr("supports"), Origin: im.origin})
+	return err
+}
+
+// source puts the entity that the import is about: the project of a
+// study, or a document. put-entity keeps the fields of an entity that was
+// there. The newest import is the authority for the summary and the
+// properties.
+func (im *importer) source(req knowledgeapi.PutEntityRequest) (knowledgeapi.Entity, error) {
+	req.Owners, req.Readers, req.Origin = im.owners, im.readers, im.origin
+	e, err := im.s.Knowledge.PutEntity(im.ctx, req)
+	if err != nil {
+		return e, fmt.Errorf("put %s: %w", req.Label, err)
+	}
+	set := map[string]string{}
+	if what := deref(req.Summary); what != "" && e.Summary != what {
+		set["summary"] = what
+	}
+	for k, v := range req.Properties {
+		if e.Properties[k] != v {
+			set["property."+k] = v
+		}
+	}
+	if len(set) > 0 {
+		if _, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set, Reason: optional(im.reason), Origin: im.origin}); err != nil {
+			return e, fmt.Errorf("fix %s: %w", req.Label, err)
+		}
+	}
+	if !deref(e.Unchanged) {
+		im.got.entities++
+		if err := im.link(e.Id); err != nil {
+			return e, fmt.Errorf("link %s to the episode: %w", req.Label, err)
+		}
+	}
+	return e, nil
+}
+
+// earlier adds the facts of about that an earlier import with the same
+// title made: the oldest evidence of the fact points to the episode of
+// such an import. The records of a person have other owners.
+func (im *importer) earlier(about knowledgeapi.AboutResponse) {
+	first := map[string]knowledgeapi.Ref{}
+	for _, ev := range about.Evidence {
+		if _, ok := first[ev.Subject]; !ok {
+			first[ev.Subject] = ev.Ref
+		}
+	}
+	for _, c := range about.Claims {
+		made, ok := first[c.Id]
+		if c.Status == "current" && slices.Equal(c.Owners, im.owners) && ok && made.Kind == "episode" && deref(made.Title) == im.title {
+			im.before[c.Id] = c
+		}
+	}
+}
+
+// thing gives the id of the thing with the label. put-entity adds the
+// readers of the request to the readers of an entity that is there, and
+// removes none. Thus a thing that an import with other readers made (and
+// the project of an earlier study) gets the readers of this import too.
+func (im *importer) thing(label string) (string, error) {
+	if id, ok := im.things[foldText(label)]; ok {
+		return id, nil
+	}
+	e, err := im.s.Knowledge.PutEntity(im.ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: label, Owners: im.owners, Readers: im.readers, Origin: im.origin})
+	if err != nil {
+		return "", fmt.Errorf("put %q: %w", label, err)
+	}
+	if !deref(e.Unchanged) {
+		im.got.entities++
+		if err := im.link(e.Id); err != nil {
+			return "", err
+		}
+	}
+	im.things[foldText(label)] = e.Id
+	return e.Id, nil
+}
+
+// fact records one item of the thing notes. A fact that an earlier import
+// made stays the same record.
+func (im *importer) fact(it noteItem) error {
+	subject, err := im.thing(it.Subject)
+	if err != nil {
+		return err
+	}
+	req := knowledgeapi.AssertClaimRequest{Subject: subject, Relation: it.Relation, Evidence: im.evidence, Owners: im.owners, Readers: im.readers, Origin: im.origin}
+	if it.Object != "" {
+		obj, err := im.thing(it.Object)
+		if err != nil {
+			return err
+		}
+		req.Object = &obj
+	} else {
+		req.Value = &it.Value
+	}
+	// A relation with one value: a new value is a change of the fact of an
+	// earlier import.
+	if !it.Also {
+		if old, ok := singleFact(im.before, im.keep, subject, it.Relation); ok && !sameFact(old, req) {
+			set := map[string]string{"value": deref(req.Value)}
+			if req.Object != nil {
+				set = map[string]string{"object": *req.Object}
+			}
+			res, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: old.Id, Operation: "update", Set: set, Reason: optional(im.reason), Origin: im.origin})
+			if err != nil {
+				return fmt.Errorf("update %s: %w", old.Id, err)
+			}
+			if res.Claim != nil {
+				im.keep[res.Claim.Id] = true
+				if err := im.link(res.Claim.Id); err != nil {
+					return err
+				}
+			}
+			im.keep[old.Id] = true
+			im.got.updated++
+			return nil
+		}
+	}
+	c, err := im.s.Knowledge.AssertClaim(im.ctx, req)
+	if err != nil {
+		return fmt.Errorf("assert %s %s: %w", it.Subject, it.Relation, err)
+	}
+	if _, was := im.before[c.Id]; was || im.keep[c.Id] {
+		if was && !im.keep[c.Id] {
+			im.got.kept++
+		}
+	} else {
+		im.got.added++
+	}
+	im.keep[c.Id] = true
+	return nil
+}
+
+// end ends each fact of an earlier import that this import does not give:
+// it stopped being true, and it stays as a past fact. The knowledge
+// primitive has no operation "end" (only fix, update, retract): an end is a
+// fix of valid_to_ms, as the "end" of the note taker (changeRecord).
+func (im *importer) end(reason string) error {
+	now := fmt.Sprint(time.Now().UnixMilli())
+	for id := range im.before {
+		if im.keep[id] {
+			continue
+		}
+		if _, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: id, Operation: "fix", Set: map[string]string{"valid_to_ms": now},
+			Reason: optional(reason), Origin: im.origin}); err != nil {
+			return fmt.Errorf("end %s: %w", id, err)
+		}
+		im.got.ended++
+	}
+	return nil
+}
+
+// procedure puts the next revision of a procedure when its steps are not
+// those of the procedure with the same name in have.
+func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowledgeapi.Procedure) error {
+	for _, p := range have {
+		if p.Name == req.Name && slices.Equal(p.Owners, im.owners) && p.Steps == req.Steps {
+			return nil
+		}
+	}
+	req.Owners, req.Readers, req.Origin, req.Reason = im.owners, im.readers, im.origin, optional(im.reason)
+	proc, err := im.s.Knowledge.PutProcedure(im.ctx, req)
+	if err != nil {
+		return fmt.Errorf("put the procedure %q: %w", req.Name, err)
+	}
+	if err := im.link(proc.Id); err != nil {
+		return err
+	}
+	im.got.procedures++
+	return nil
+}
+
+// episodeEntities is the most entities of one record-episode request (the
+// knowledge server refuses a longer list). The episode of a long document
+// names more things: record-episode adds the entities of each request.
+const episodeEntities = 256
+
+// finish completes the episode with its summary and the entities of the
+// import.
+func (im *importer) finish(summary string, entities []string) error {
+	req := knowledgeapi.RecordEpisodeRequest{Id: &im.got.episode, Kind: "import", Title: im.title, Summary: &summary,
+		EndedMs: ptr(uint64(time.Now().UnixMilli())), Outcome: ptr(fmt.Sprintf("%d records", im.got.records())), Origin: im.origin}
+	for first := true; first || len(entities) > 0; first = false {
+		n := min(episodeEntities, len(entities))
+		req.Entities, entities = entities[:n], entities[n:]
+		if _, err := im.s.Knowledge.RecordEpisode(im.ctx, req); err != nil {
+			return fmt.Errorf("complete the episode: %w", err)
+		}
+	}
+	return nil
 }
 
 // singleFact gives the current fact of an earlier study with subject and

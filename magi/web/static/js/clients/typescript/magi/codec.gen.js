@@ -2551,6 +2551,59 @@ export function toStartStudyRequestCbor(v) {
 export function fromStartStudyRequestCbor(bytes) {
     return fromStartStudyRequestCborValue(decode(bytes));
 }
+export function toLearnDocumentRequestCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("text", v.text);
+    csilMap.set("title", v.title);
+    csilMap.set("source", v.source);
+    if (v.readers !== undefined)
+        csilMap.set("readers", v.readers);
+    return csilMap;
+}
+export function fromLearnDocumentRequestCborValue(value) {
+    return {
+        title: asString(requireKey(value, "title")),
+        text: asString(requireKey(value, "text")),
+        source: asString(requireKey(value, "source")),
+        readers: ((csilV) => csilV === undefined ? undefined : asArray(csilV).map((csilE) => asString(csilE)))(mapGet(value, "readers")),
+    };
+}
+export function toLearnDocumentRequestCbor(v) {
+    return encodeValue(toLearnDocumentRequestCborValue(v));
+}
+export function fromLearnDocumentRequestCbor(bytes) {
+    return fromLearnDocumentRequestCborValue(decode(bytes));
+}
+export function toLearnDocumentResponseCborValue(v) {
+    const csilMap = new Map();
+    csilMap.set("ended", v.ended);
+    csilMap.set("facts", v.facts);
+    csilMap.set("changed", v.changed);
+    csilMap.set("dropped", v.dropped);
+    csilMap.set("episode", v.episode);
+    csilMap.set("document", v.document);
+    csilMap.set("entities", v.entities);
+    csilMap.set("procedures", v.procedures);
+    return csilMap;
+}
+export function fromLearnDocumentResponseCborValue(value) {
+    return {
+        document: asString(requireKey(value, "document")),
+        episode: asString(requireKey(value, "episode")),
+        entities: asNumber(requireKey(value, "entities")),
+        facts: asNumber(requireKey(value, "facts")),
+        changed: asNumber(requireKey(value, "changed")),
+        ended: asNumber(requireKey(value, "ended")),
+        procedures: asNumber(requireKey(value, "procedures")),
+        dropped: asNumber(requireKey(value, "dropped")),
+    };
+}
+export function toLearnDocumentResponseCbor(v) {
+    return encodeValue(toLearnDocumentResponseCborValue(v));
+}
+export function fromLearnDocumentResponseCbor(bytes) {
+    return fromLearnDocumentResponseCborValue(decode(bytes));
+}
 export function toKnowledgeFactCborValue(v) {
     const csilMap = new Map();
     csilMap.set("id", v.id);

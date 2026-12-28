@@ -7158,6 +7158,209 @@ func DecodeStartStudyRequest(csilData []byte) (StartStudyRequest, error) {
 	return csilDecStartStudyRequest(csilRoot)
 }
 
+// csilEncLearnDocumentRequest builds the canonical CBOR value tree for a LearnDocumentRequest.
+func csilEncLearnDocumentRequest(csilV LearnDocumentRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 4)
+	csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText(csilV.Text)})
+	csilEntries = append(csilEntries, cborEntry{cborText("title"), cborText(csilV.Title)})
+	csilEntries = append(csilEntries, cborEntry{cborText("source"), cborText(csilV.Source)})
+	if csilV.Readers != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("readers"), csilE.val(cborEncArray(csilV.Readers, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	}
+	return csilE.result(csilEntries)
+}
+
+// csilDecLearnDocumentRequest reconstructs a LearnDocumentRequest from a decoded CBOR value tree.
+func csilDecLearnDocumentRequest(csilRoot cborValue) (LearnDocumentRequest, error) {
+	var csilOut LearnDocumentRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "title")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Title = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "text")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Text = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "source")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Source = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "readers"); csilOk {
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Readers = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeLearnDocumentRequest encodes a LearnDocumentRequest to canonical CSIL CBOR bytes.
+func EncodeLearnDocumentRequest(csilV LearnDocumentRequest) ([]byte, error) {
+	return cborEncodeE(csilEncLearnDocumentRequest(csilV, 0))
+}
+
+// DecodeLearnDocumentRequest decodes canonical CSIL CBOR bytes into a LearnDocumentRequest.
+func DecodeLearnDocumentRequest(csilData []byte) (LearnDocumentRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero LearnDocumentRequest
+		return csilZero, csilErr
+	}
+	return csilDecLearnDocumentRequest(csilRoot)
+}
+
+// csilEncLearnDocumentResponse builds the canonical CBOR value tree for a LearnDocumentResponse.
+func csilEncLearnDocumentResponse(csilV LearnDocumentResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 8)
+	csilEntries = append(csilEntries, cborEntry{cborText("ended"), cborUint(csilV.Ended)})
+	csilEntries = append(csilEntries, cborEntry{cborText("facts"), cborUint(csilV.Facts)})
+	csilEntries = append(csilEntries, cborEntry{cborText("changed"), cborUint(csilV.Changed)})
+	csilEntries = append(csilEntries, cborEntry{cborText("dropped"), cborUint(csilV.Dropped)})
+	csilEntries = append(csilEntries, cborEntry{cborText("episode"), cborText(csilV.Episode)})
+	csilEntries = append(csilEntries, cborEntry{cborText("document"), cborText(csilV.Document)})
+	csilEntries = append(csilEntries, cborEntry{cborText("entities"), cborUint(csilV.Entities)})
+	csilEntries = append(csilEntries, cborEntry{cborText("procedures"), cborUint(csilV.Procedures)})
+	return csilEntries, nil
+}
+
+// csilDecLearnDocumentResponse reconstructs a LearnDocumentResponse from a decoded CBOR value tree.
+func csilDecLearnDocumentResponse(csilRoot cborValue) (LearnDocumentResponse, error) {
+	var csilOut LearnDocumentResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "document")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Document = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "episode")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Episode = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "entities")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Entities = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "facts")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Facts = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "changed")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Changed = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "ended")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Ended = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "procedures")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Procedures = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "dropped")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Dropped = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeLearnDocumentResponse encodes a LearnDocumentResponse to canonical CSIL CBOR bytes.
+func EncodeLearnDocumentResponse(csilV LearnDocumentResponse) ([]byte, error) {
+	return cborEncodeE(csilEncLearnDocumentResponse(csilV, 0))
+}
+
+// DecodeLearnDocumentResponse decodes canonical CSIL CBOR bytes into a LearnDocumentResponse.
+func DecodeLearnDocumentResponse(csilData []byte) (LearnDocumentResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero LearnDocumentResponse
+		return csilZero, csilErr
+	}
+	return csilDecLearnDocumentResponse(csilRoot)
+}
+
 // csilEncKnowledgeFact builds the canonical CBOR value tree for a KnowledgeFact.
 func csilEncKnowledgeFact(csilV KnowledgeFact, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
