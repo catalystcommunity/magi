@@ -210,7 +210,9 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 		all = append(all, sections[i].heading)
 		all = append(all, sections[i].statements...)
 	}
-	summary := safe(first)
+	// The statements of the first paragraph are in a section too, and the
+	// loop above counted each refused one.
+	summary := slices.DeleteFunc(first, func(st string) bool { return unsafeStatement(st, "") != "" })
 	if len(summary) == 0 {
 		for _, d := range sections {
 			summary = append(summary, d.statements...)
