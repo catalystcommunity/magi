@@ -384,6 +384,9 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	var got learned
 	ctx = s.AsService(ctx)
 	repo, run := a.Vars["repo"], a.Run
+	// The title of the episode, also on the evidence of each record: it
+	// tells the facts of the studies of this repository.
+	title := "Study of " + repo
 	upstream := a.Vars["upstream"]
 	readers := strings.Split(a.Vars["readers"], ",")
 	if a.Vars["readers"] == "" {
@@ -398,7 +401,7 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	locator := firstNonEmpty(upstream, repo) + "@" + a.Vars["base_commit"]
 	// The episode comes first: each new record gets evidence that points
 	// to it. The key gives the same episode when the step runs again.
-	ep, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Key: optional("study:" + run), Kind: "import", Title: "Study of " + repo,
+	ep, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Key: optional("study:" + run), Kind: "import", Title: title,
 		StartedMs: ptr(uint64(time.Now().UnixMilli())), Participants: []string{a.Owner},
 		Refs:   []knowledgeapi.Ref{{Kind: "workflow-run", Ref: run}, {Kind: "external", Ref: locator, Title: ptr(studySystem)}, {Kind: "artifact", Ref: pageDigest, Title: ptr("brief")}},
 		Owners: owners, Readers: readers, Origin: origin})
@@ -406,7 +409,7 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 		return got, fmt.Errorf("record the episode: %w", err)
 	}
 	got.episode = ep.Id
-	evidence := []knowledgeapi.Ref{{Kind: "episode", Ref: ep.Id, Title: ptr("Study of " + repo)}}
+	evidence := []knowledgeapi.Ref{{Kind: "episode", Ref: ep.Id, Title: &title}}
 	link := func(id string) error {
 		_, err := s.Knowledge.LinkEvidence(ctx, knowledgeapi.LinkEvidenceRequest{Subject: id, Ref: evidence[0], Stance: ptr("supports"), Origin: origin})
 		return err
@@ -444,16 +447,30 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	if err != nil {
 		return got, fmt.Errorf("read the project: %w", err)
 	}
-	// The facts of earlier studies: the records of a person are not in
-	// this list, so a study never changes them.
+	// The facts that an earlier study of this repository made: the oldest
+	// evidence of the fact points to the episode of such a study. The
+	// project can be the object of a fact of a study of another repository
+	// ("other uses this"), and that study is the authority for it. The
+	// records of a person have other owners. A study never changes these.
+	first := map[string]knowledgeapi.Ref{}
+	for _, ev := range about.Evidence {
+		if _, ok := first[ev.Subject]; !ok {
+			first[ev.Subject] = ev.Ref
+		}
+	}
 	before := map[string]knowledgeapi.Claim{}
 	for _, c := range about.Claims {
-		if c.Status == "current" && slices.Equal(c.Owners, owners) {
+		made, ok := first[c.Id]
+		if c.Status == "current" && slices.Equal(c.Owners, owners) && ok && made.Kind == "episode" && deref(made.Title) == title {
 			before[c.Id] = c
 		}
 	}
 	keep := map[string]bool{}
 	things := map[string]string{foldText(repo): project.Id}
+	// put-entity adds the readers of the request to the readers of an
+	// entity that is there, and removes none. Thus a thing that a study
+	// with other readers made (and the project of an earlier study) gets
+	// the readers of this study too.
 	thing := func(label string) (string, error) {
 		if id, ok := things[foldText(label)]; ok {
 			return id, nil
@@ -536,7 +553,9 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 		}
 	}
 	// A fact of an earlier study that this brief does not give stopped
-	// being true: it ends and stays as a past fact.
+	// being true: it ends and stays as a past fact. The knowledge primitive
+	// has no operation "end" (only fix, update, retract): an end is a fix
+	// of valid_to_ms, as the "end" of the note taker (changeRecord).
 	now := fmt.Sprint(time.Now().UnixMilli())
 	for id := range before {
 		if keep[id] {
@@ -575,7 +594,7 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	}
 	summary := fmt.Sprintf("Magi studied the repository %s (%s) at commit %s in the workflow run %s. %d records: %s.",
 		repo, firstNonEmpty(upstream, "no upstream"), firstNonEmpty(a.Vars["base_commit"], "(not known)"), run, got.records(), got.counts())
-	if _, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Id: &ep.Id, Kind: "import", Title: "Study of " + repo, Summary: &summary,
+	if _, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Id: &ep.Id, Kind: "import", Title: title, Summary: &summary,
 		EndedMs: ptr(uint64(time.Now().UnixMilli())), Entities: []string{project.Id}, Outcome: ptr(fmt.Sprintf("%d records", got.records())), Origin: origin}); err != nil {
 		return got, fmt.Errorf("complete the episode: %w", err)
 	}
