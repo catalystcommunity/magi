@@ -2,7 +2,7 @@
 // caller on the server again; the Admin tab only shows the links.
 import { createSignal } from "solid-js";
 import { For, Show } from "./flow.ts";
-import type { RunnerInfo, AdminRunSummary, AdminRun, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload, AdminPlacedModel, AdminModelHost, AdminPlacement, AdminRolePlacement, AdminPlacementMove, AdminPlacementIncident } from "../../../clients/typescript/magi/types.gen.ts";
+import type { RunnerInfo, AdminRunSummary, AdminRun, AdminTurnLogResponse, TaskOutput, TaskDiff, AdminInferenceHost, AdminInferenceStatus, AdminInferenceGpu, AdminModelFile, AdminInferenceEngine, AdminInferenceDownload, AdminPlacedModel, AdminModelHost, AdminPlacement, AdminRolePlacement, AdminPlacementMove, AdminPlacementIncident } from "../../../clients/typescript/magi/types.gen.ts";
 import { magi, errText, time, shortDay, who, fail, store, RpcError } from "./api.ts";
 import { Status, Steps } from "./tasks.tsx";
 
@@ -98,6 +98,8 @@ export function AdminRunView(props: { id: string }) {
   const [run, setRun] = createSignal<AdminRun | null>(null);
   const [error, setError] = createSignal("");
   const [text, setText] = createSignal<string | null>(null);
+  // The knowledge context of the turn log; undefined when no turn log shows.
+  const [uses, setUses] = createSignal<KnowledgeUse[] | null | undefined>(undefined);
   const load = () => magi.adminGetRun({ id: props.id }).then(setRun, (e) => setError(errText(e)));
   load();
   // A 404 means that this run has no such output; the other errors are real.
@@ -106,8 +108,16 @@ export function AdminRunView(props: { id: string }) {
     fail(`Could not read the ${label}`)(e);
   };
   const output = (name: string, label: string) => magi.adminGetRunOutput({ id: props.id, name }).then(
-    (o: TaskOutput) => setText(o.text), show(label));
-  const change = () => magi.adminGetRunDiff({ id: props.id }).then((d: TaskDiff) => setText(d.patch), show("change"));
+    (o: TaskOutput) => { setUses(undefined); setText(o.text); }, show(label));
+  const change = () => magi.adminGetRunDiff({ id: props.id }).then((d: TaskDiff) => { setUses(undefined); setText(d.patch); }, show("change"));
+  // The turn log is on the message of the person that the turn answered.
+  const turnLog = (message: string) => magi.adminTurnLog({ message }).then((t: AdminTurnLogResponse) => {
+    if (!t.log) { setUses(undefined); setText("The message has no turn log."); return; }
+    let log: { context?: KnowledgeUse[] | null };
+    try { log = JSON.parse(t.log); } catch { setUses(undefined); setText(t.log); return; }
+    setUses(log.context ?? null);
+    setText(JSON.stringify(log, null, 2));
+  }, fail("Could not read the turn log"));
   return <section class="page">
     <a class="back" href="#/admin-runs">All runs</a>
     <Show when={error}><p class="error">Could not read the run: {error}</p></Show>
@@ -128,11 +138,43 @@ export function AdminRunView(props: { id: string }) {
         <button onClick={() => output("check.output", "check output")}>Check output</button>
         <button onClick={() => output("apprentice.transcript", "transcript")}>Transcript</button>
         <button onClick={change}>Change</button>
+        {() => r().summary.definition === "persona-turn" && r().vars.utterance ?
+          <button onClick={() => turnLog(r().vars.utterance)}>Turn log</button> : ""}
         <button onClick={load}>Refresh</button>
       </div>
+      {() => uses() === undefined ? "" : turnContext(uses())}
       <Show when={() => text() !== null}><pre class="output">{() => text()}</pre></Show>
     </>}</Show>
   </section>;
+}
+
+// KnowledgeUse is an entry of the field "context" of a turn log: the
+// records that a knowledge context put into the prompt of the turn
+// (magi/compose/knowledge.go, knowledgeUse).
+interface KnowledgeUse {
+  query: string;
+  records: { id: string; type: string; kind: string; label: string; score?: number }[];
+  chars: number;
+}
+
+// turnContext shows the records of each knowledge context of a turn as a
+// short list: label, kind, and score. The last entry is the one in the
+// prompt. A log from before the field (null) and a turn that did not search
+// (an empty list) say so.
+function turnContext(uses: KnowledgeUse[] | null | undefined) {
+  if (!uses) return <p class="quiet turn-context">The turn log does not name the records of the turn.</p>;
+  if (!uses.length) return <p class="quiet turn-context">The turn did not search the records.</p>;
+  return <div class="turn-context">
+    <h2>Records in the prompt</h2>
+    <For each={uses}>{(u: KnowledgeUse, i: () => number) => <>
+      <p class="quiet">{`${i() < uses.length - 1 ? "Before the notes" : "In the prompt"}: the search for "${u.query}", ${u.chars} characters.`}</p>
+      {u.records.length ? <ul>
+        <For each={u.records}>{(rec) =>
+          <li>{rec.label} <span class="quiet">{rec.kind + (rec.score !== undefined ? `, score ${rec.score.toFixed(2)}` : "")}</span></li>}
+        </For>
+      </ul> : <p class="quiet">Nothing found.</p>}
+    </>}</For>
+  </div>;
 }
 
 // The inference hosts and their reports (decision record 0016). Magi asks

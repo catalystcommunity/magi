@@ -509,6 +509,69 @@ const bad = out.filter((x) => x !== "ok");
 document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
 `
 
+// turnLogCases: the admin view of a persona-turn run has the button Turn
+// log. It reads the turn log of the message of the run and shows the
+// records of each knowledge context: label, kind, and score. It says when
+// the turn did not search, when the search found nothing, and when the log
+// has no field "context". A run of another kind has no button.
+const turnLogCases = `
+import { render } from "solid-js/web";
+import { jsx } from "solid-js/h/jsx-runtime";
+import { magi } from "/s/@/js/magi/web/src/api.js";
+import { AdminRunView } from "/s/@/js/magi/web/src/admin.js";
+const out = [];
+const check = (ok, what) => out.push(ok ? "ok" : what);
+const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const run = (definition, vars) => ({ summary: { id: "run_t", definition, title: definition, status: "succeeded", owner: "user:kim@example.local", currentStep: "", updatedMs: 1 },
+  steps: [], vars });
+const q = "Where does Dr. Okafor work?";
+let log = JSON.stringify({ reply: "hi", context: [
+  { query: q, records: [{ id: "ent_a", type: "entity", kind: "person", label: "Dr. Okafor" }], chars: 40 },
+  { query: q, records: [{ id: "ent_a", type: "entity", kind: "person", label: "Dr. Okafor", score: 0.92 },
+    { id: "ent_b", type: "entity", kind: "organization", label: "Oak Hill Clinic", score: 0.41 }], chars: 80 },
+] });
+const asked = [];
+magi.adminTurnLog = async (r) => { asked.push(r.message); return { message: r.message, log }; };
+magi.adminGetRun = async () => run("persona-turn", { utterance: "utt_1", stream: "str_1" });
+const el = document.createElement("div");
+document.documentElement.append(el);
+render(() => jsx(AdminRunView, { id: "run_t" }), el);
+const button = (node) => [...node.querySelectorAll("button")].find((b) => b.textContent === "Turn log");
+await until(() => button(el));
+const box = () => el.querySelector(".turn-context");
+const shown = () => box() ? box().textContent : "";
+button(el).click();
+await until(() => el.querySelectorAll(".turn-context li").length === 3);
+check(asked.join() === "utt_1", "asked: " + asked.join());
+const lists = [...el.querySelectorAll(".turn-context ul")].map((ul) => [...ul.querySelectorAll("li")].map((li) => li.textContent).join("|"));
+check(lists.length === 2 && lists[0] === "Dr. Okafor person" && lists[1] === "Dr. Okafor person, score 0.92|Oak Hill Clinic organization, score 0.41",
+  "the lists: " + JSON.stringify(lists));
+const notes = [...box().querySelectorAll("p")].map((p) => p.textContent);
+check(notes.length === 2 && notes[0] === "Before the notes: the search for \"" + q + "\", 40 characters." &&
+  notes[1] === "In the prompt: the search for \"" + q + "\", 80 characters.", "the notes: " + JSON.stringify(notes));
+check(el.querySelector("pre.output")?.textContent.includes("\"reply\": \"hi\""), "the log: " + el.querySelector("pre.output")?.textContent);
+log = JSON.stringify({ reply: "hi", context: [{ query: q, records: [], chars: 0 }] });
+button(el).click();
+await until(() => shown().includes("Nothing found."));
+check(shown().includes("Nothing found.") && el.querySelectorAll(".turn-context li").length === 0, "nothing found: " + shown());
+log = JSON.stringify({ reply: "hi", context: [] });
+button(el).click();
+await until(() => shown() === "The turn did not search the records.");
+check(shown() === "The turn did not search the records.", "not searched: " + shown());
+log = JSON.stringify({ reply: "hi" });
+button(el).click();
+await until(() => shown() === "The turn log does not name the records of the turn.");
+check(shown() === "The turn log does not name the records of the turn.", "no field: " + shown());
+magi.adminGetRun = async () => run("code-change", { utterance: "utt_1" });
+const el2 = document.createElement("div");
+document.documentElement.append(el2);
+render(() => jsx(AdminRunView, { id: "run_t" }), el2);
+await until(() => el2.querySelector("h1"));
+check(el2.querySelector("h1") && !button(el2), "a code-change run has the button Turn log");
+const bad = out.filter((x) => x !== "ok");
+document.body.textContent = bad.length ? "FAIL " + bad.join("; ") : "PASS " + out.length;
+`
+
 // personaMenuCases: the menu of a persona in the conversation view. A
 // person gets "Model for me" with the enabled models and the thinking
 // levels; a save sends the choice of the person (set-persona-model), and
@@ -782,6 +845,14 @@ func TestHeldCallsInBrowser(t *testing.T) {
 func TestKnowledgeTrustInBrowser(t *testing.T) {
 	if got := runInBrowser(t, knowledgeTrustCases); !strings.HasPrefix(got, "PASS") {
 		t.Fatalf("knowledge trust cases: %s", got)
+	} else {
+		t.Log(got)
+	}
+}
+
+func TestTurnLogInBrowser(t *testing.T) {
+	if got := runInBrowser(t, turnLogCases); !strings.HasPrefix(got, "PASS") {
+		t.Fatalf("turn log cases: %s", got)
 	} else {
 		t.Log(got)
 	}

@@ -350,7 +350,7 @@ func (s *System) retryNotes(a workflowapi.Assignment, as conversationLens, utt c
 			time.Sleep(wait)
 			var log turnLog
 			var refs []conversationapi.Ref
-			kc := s.knowledgeContext(ctx, a.Owner, utt.Text)
+			kc, _ := s.knowledgeContext(ctx, a.Owner, utt.Text)
 			// No "conversation before": the person said more after this
 			// message, and those words are not before it.
 			done, missed := s.applyNotes(ctx, a, as, utt, kc, nil, s.effectsOf(ctx, utt.Id), &log, &refs)
