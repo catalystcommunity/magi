@@ -483,7 +483,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		if slices.Contains(prof.tools, "start_code_change") && madeUpTask(reply, msgs, given) != "" {
 			return "start_code_change"
 		}
-		return ""
+		return waitClaim(reply, log.Calls, prof.tools, func() bool { return s.tasksRun(ctx, a.Owner) })
 	}
 	for round := 0; round < 8; round++ {
 		ph.mark("tools")
@@ -1035,6 +1035,26 @@ func investigating(calls []map[string]any) bool {
 		res, _ := c["result"].(string)
 		if c["tool"] == "investigate" && toolDone(res) {
 			return true
+		}
+	}
+	return false
+}
+
+// tasksRun is true when a task or an investigation of owner runs or waits:
+// its event wakes the persona, so a promise for its result is kept. A
+// look-up that fails is true, so that a failure of the workflow service
+// does not make a true reply a claim.
+func (s *System) tasksRun(ctx context.Context, owner string) bool {
+	for _, kind := range taskKinds {
+		res, err := s.Workflow.ListRuns(ctx, workflowapi.ListRunsRequest{Definition: ptr(kind), Active: ptr(true), Limit: ptr(uint64(200))})
+		if err != nil {
+			s.Log.Warn("list the tasks of the person", "err", err)
+			return true
+		}
+		for _, r := range res.Runs {
+			if r.Owner == owner {
+				return true
+			}
 		}
 	}
 	return false

@@ -1057,6 +1057,35 @@ func emptyPromise(reply string) bool {
 	return promise.MatchString(last) && !strings.HasSuffix(last, "?") && !later.MatchString(last)
 }
 
+// waits is a reply that says that an answer comes later: "I'm looking into
+// it", "the answer will come back", "I'll give it to you when I have it".
+// Only the event of an investigation or a task of the person brings that
+// answer (Archimedes, 2026-12-28: the reply with no call, and the person
+// waited for nothing). It is not in claims: a task of the person that
+// still runs from an earlier turn makes it true.
+var waits = regexp.MustCompile(`(?i)\bI(?:'m| am) (?:now )?(?:looking into|checking|finding out)\b|\bthe answer (?:will come|comes) back\b|\bI(?:'ll| will) let you know what I find\b|` +
+	`\bI(?:'ll| will)\b[^.!?\n]{0,40}\bwhen (?:I have it|the answer comes|(?:it|the \w+|your \w+)(?:'s| is) (?:ready|done|finished))\b`)
+
+// waitClaim returns "investigate" when reply says that an answer comes
+// later and nothing brings it: no investigation or task started in this
+// turn, no reminder or calendar event was set, and running (a look-up of
+// the tasks of the person that still run) is false.
+func waitClaim(reply string, calls []map[string]any, tools []string, running func() bool) string {
+	if !slices.Contains(tools, "investigate") || !waits.MatchString(checkNote.ReplaceAllString(reply, "")) {
+		return ""
+	}
+	for _, c := range calls {
+		res, _ := c["result"].(string)
+		if toolDone(res) && (sameAction(c["tool"], "investigate") || planWrite(c["tool"]) && c["tool"] != "finish_todo" || c["tool"] == "create_event") {
+			return ""
+		}
+	}
+	if running() {
+		return ""
+	}
+	return "investigate"
+}
+
 // runID is the id of a run in a text.
 var runID = regexp.MustCompile(`\brun_[A-Za-z0-9_-]{12,}`)
 
