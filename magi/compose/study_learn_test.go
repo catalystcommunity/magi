@@ -511,6 +511,63 @@ func TestLearnStudyLongBrief(t *testing.T) {
 	}
 }
 
+// A brief with a build-and-test section over the limit of the store: the
+// study is learned, and the procedure has the first whole steps and the
+// note that tells how many are left out and the page of the brief.
+func TestLearnStudyLongBuildAndTest(t *testing.T) {
+	s := turnSystem(t)
+	n := time.Now().UnixNano()
+	repo := fmt.Sprintf("longbuild%d", n)
+	s.LibrarianModel = &sectionModel{answers: map[string]string{"parts": thingItem(repo, "has-part", "widgets-api", "")}}
+	ctx := s.AsService(context.Background())
+	var build strings.Builder
+	var sts []string
+	for i := range 200 {
+		st := fmt.Sprintf("`make test-part-%03d`", i+1)
+		sts = append(sts, st)
+		fmt.Fprintf(&build, "- %s\n", st)
+	}
+	if l := len("- " + strings.Join(sts, "\n- ")); l <= procedureSteps {
+		t.Fatalf("the steps have %d bytes: the test needs more than %d", l, procedureSteps)
+	}
+	brief := "## What it is\nWidgets is a shop for garden widgets.\n\n## Parts\n- widgets-api: the HTTP service.\n\n## Build and test\n" + build.String()
+	a := workflowapi.Assignment{Run: fmt.Sprintf("run_longbuild_%d", n), Step: "learn", Attempt: 1, Owner: "user:op@example.local", Vars: map[string]string{
+		"title": "Study of " + repo, "repo": repo, "mode": QuestionMode, "upstream": studyUpstream, "base_commit": firstCommit,
+		"apprentice.summary": brief, "apprentice.status": "finished"}}
+	res, err := s.learn(ctx, a, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outputs["task.result"] != "learned" || res.Outputs["study.entity"] == "" {
+		t.Fatalf("outputs = %v", res.Outputs)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: res.Outputs["study.entity"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(about.Procedures) != 1 || about.Procedures[0].Name != repo+": build and test" {
+		t.Fatalf("procedures = %+v", about.Procedures)
+	}
+	steps := strings.Split(about.Procedures[0].Steps, "\n")
+	// Each step has 20 bytes, and 23 with its mark and its line end. The
+	// note has 241 bytes: 167 steps and the note are 4082 bytes, and one
+	// more step does not fit.
+	const kept = 167
+	if len(steps) != kept+1 || len(about.Procedures[0].Steps) != 4082 {
+		t.Fatalf("steps = %d lines, %d bytes, want %d lines, 4082 bytes", len(steps), len(about.Procedures[0].Steps), kept+1)
+	}
+	for i, line := range steps[:kept] {
+		if line != "- "+sts[i] {
+			t.Fatalf("step %d = %q, want %q", i+1, line, "- "+sts[i])
+		}
+	}
+	want := `- 33 more steps are not here: the knowledge store keeps at most 4096 bytes of steps. Read all the steps in the section "build and test" of the brief on the page ` +
+		s.pageLink(res.Outputs["brief.page"]) + "."
+	if steps[kept] != want {
+		t.Fatalf("the last step = %q, want %q", steps[kept], want)
+	}
+}
+
 // corkboardID gives the id of the thing Corkboard.
 func corkboardID(t *testing.T, about knowledgeapi.AboutResponse) string {
 	t.Helper()

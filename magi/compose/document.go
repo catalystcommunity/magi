@@ -471,7 +471,8 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 	}
 	for _, p := range procs {
 		name := label + ": " + firstNonEmpty(p.section.heading, title)
-		req := knowledgeapi.PutProcedureRequest{Name: name, Goal: firstNonEmpty(p.section.heading, title), Steps: "- " + strings.Join(p.section.statements, "\n- "),
+		steps := fitSteps(p.section.statements, fmt.Sprintf("the section %q of the document %q (%s)", firstNonEmpty(p.section.heading, title), title, source))
+		req := knowledgeapi.PutProcedureRequest{Name: name, Goal: firstNonEmpty(p.section.heading, title), Steps: steps,
 			Entities: append([]string{doc.Id}, p.things...)}
 		if err := im.procedure(req, about.Procedures); err != nil {
 			return out, err
@@ -485,7 +486,8 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 		return out, err
 	}
 	return magiapi.LearnDocumentResponse{Document: doc.Id, Episode: got.episode, Entities: uint64(got.entities), Facts: uint64(got.added),
-		Changed: uint64(got.updated), Ended: uint64(got.ended), Procedures: uint64(got.procedures), Dropped: uint64(dropped)}, nil
+		Changed: uint64(got.updated), Ended: uint64(got.ended), Procedures: uint64(got.procedures), Dropped: uint64(dropped),
+		DroppedProcedures: uint64(got.droppedProcedures)}, nil
 }
 
 // documentLabel gives the label of the entity of a document. When no

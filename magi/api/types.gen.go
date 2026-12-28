@@ -732,14 +732,15 @@ type DocumentImport struct {
 
 // LearnDocumentResponse represents a structured data type
 type LearnDocumentResponse struct {
-	Document   string `json:"document" yaml:"document"`
-	Episode    string `json:"episode" yaml:"episode"`
-	Entities   uint64 `json:"entities" yaml:"entities"`
-	Facts      uint64 `json:"facts" yaml:"facts"`
-	Changed    uint64 `json:"changed" yaml:"changed"`
-	Ended      uint64 `json:"ended" yaml:"ended"`
-	Procedures uint64 `json:"procedures" yaml:"procedures"`
-	Dropped    uint64 `json:"dropped" yaml:"dropped"`
+	Document          string `json:"document" yaml:"document"`
+	Episode           string `json:"episode" yaml:"episode"`
+	Entities          uint64 `json:"entities" yaml:"entities"`
+	Facts             uint64 `json:"facts" yaml:"facts"`
+	Changed           uint64 `json:"changed" yaml:"changed"`
+	Ended             uint64 `json:"ended" yaml:"ended"`
+	Procedures        uint64 `json:"procedures" yaml:"procedures"`
+	Dropped           uint64 `json:"dropped" yaml:"dropped"`
+	DroppedProcedures uint64 `json:"dropped_procedures" yaml:"dropped_procedures"`
 }
 
 // KnowledgeFact represents a structured data type

@@ -3387,6 +3387,7 @@ def _encode_learn_document_response_value(v: "LearnDocumentResponse") -> Dict[An
     csil_m["document"] = v.document
     csil_m["entities"] = v.entities
     csil_m["procedures"] = v.procedures
+    csil_m["dropped_procedures"] = v.dropped_procedures
     return csil_m
 
 def _decode_learn_document_response_value(tree: Any) -> "LearnDocumentResponse":
@@ -3400,6 +3401,7 @@ def _decode_learn_document_response_value(tree: Any) -> "LearnDocumentResponse":
         ended=_csil_expect_uint(tree["ended"]),
         procedures=_csil_expect_uint(tree["procedures"]),
         dropped=_csil_expect_uint(tree["dropped"]),
+        dropped_procedures=_csil_expect_uint(tree["dropped_procedures"]),
     )
 
 

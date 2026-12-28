@@ -2846,6 +2846,7 @@ export function toLearnDocumentResponseCborValue(v: LearnDocumentResponse): Cbor
   csilMap.set("document", v.document);
   csilMap.set("entities", v.entities);
   csilMap.set("procedures", v.procedures);
+  csilMap.set("dropped_procedures", v.droppedProcedures);
   return csilMap;
 }
 
@@ -2859,6 +2860,7 @@ export function fromLearnDocumentResponseCborValue(value: CborValue): LearnDocum
     ended: asNumber(requireKey(value, "ended")),
     procedures: asNumber(requireKey(value, "procedures")),
     dropped: asNumber(requireKey(value, "dropped")),
+    droppedProcedures: asNumber(requireKey(value, "dropped_procedures")),
   };
 }
 

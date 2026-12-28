@@ -7405,7 +7405,7 @@ func csilEncLearnDocumentResponse(csilV LearnDocumentResponse, csilDepth int) (c
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 8)
+	csilEntries := make(cborMap, 0, 9)
 	csilEntries = append(csilEntries, cborEntry{cborText("ended"), cborUint(csilV.Ended)})
 	csilEntries = append(csilEntries, cborEntry{cborText("facts"), cborUint(csilV.Facts)})
 	csilEntries = append(csilEntries, cborEntry{cborText("changed"), cborUint(csilV.Changed)})
@@ -7414,6 +7414,7 @@ func csilEncLearnDocumentResponse(csilV LearnDocumentResponse, csilDepth int) (c
 	csilEntries = append(csilEntries, cborEntry{cborText("document"), cborText(csilV.Document)})
 	csilEntries = append(csilEntries, cborEntry{cborText("entities"), cborUint(csilV.Entities)})
 	csilEntries = append(csilEntries, cborEntry{cborText("procedures"), cborUint(csilV.Procedures)})
+	csilEntries = append(csilEntries, cborEntry{cborText("dropped_procedures"), cborUint(csilV.DroppedProcedures)})
 	return csilEntries, nil
 }
 
@@ -7507,6 +7508,17 @@ func csilDecLearnDocumentResponse(csilRoot cborValue) (LearnDocumentResponse, er
 			return csilOut, csilErr
 		}
 		csilOut.Dropped = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "dropped_procedures")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.DroppedProcedures = csilVal
 	}
 	return csilOut, nil
 }

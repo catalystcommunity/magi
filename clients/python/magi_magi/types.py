@@ -3049,6 +3049,7 @@ class LearnDocumentResponse:
     ended: int
     procedures: int
     dropped: int
+    dropped_procedures: int
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -3068,12 +3069,14 @@ class LearnDocumentResponse:
             result['procedures'] = self.procedures
         if hasattr(self, 'dropped') and self.dropped is not None:
             result['dropped'] = self.dropped
+        if hasattr(self, 'dropped_procedures') and self.dropped_procedures is not None:
+            result['dropped_procedures'] = self.dropped_procedures
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'LearnDocumentResponse':
         """Create instance from dictionary."""
-        return cls(document=data.get('document'), episode=data.get('episode'), entities=data.get('entities'), facts=data.get('facts'), changed=data.get('changed'), ended=data.get('ended'), procedures=data.get('procedures'), dropped=data.get('dropped'))
+        return cls(document=data.get('document'), episode=data.get('episode'), entities=data.get('entities'), facts=data.get('facts'), changed=data.get('changed'), ended=data.get('ended'), procedures=data.get('procedures'), dropped=data.get('dropped'), dropped_procedures=data.get('dropped_procedures'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
