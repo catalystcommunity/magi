@@ -5,15 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/catalystcommunity/magi/lib/authn"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -1110,5 +1113,145 @@ func TestUnreadAnswerIsPushed(t *testing.T) {
 	}
 	if !flagged || !kept {
 		t.Fatalf("history: flagged %v, kept %v", flagged, kept)
+	}
+}
+
+// invImports are the document imports of owner.
+func invImports(t *testing.T, s *System, owner string) []workflowapi.Run {
+	t.Helper()
+	res, err := s.Workflow.ListRuns(s.AsService(context.Background()), workflowapi.ListRunsRequest{Definition: ptr(DocumentImport), Limit: ptr(uint64(200))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(res.Runs, func(r workflowapi.Run) bool { return r.Owner != owner })
+}
+
+// A finished answer is learned as a document that only the person who
+// asked reads, and the episode of the import refers to the investigation.
+// The next ask of the same question then finds it in the knowledge
+// context.
+func TestInvestigationAnswerIsLearned(t *testing.T) {
+	s, runner := invSystem(t)
+	ctx := s.AsService(context.Background())
+	if _, err := s.Workflow.PutDefinition(ctx, documentImportDefinition()); err != nil {
+		t.Fatal(err)
+	}
+	const title = "Pysocha search"
+	const answer = "Pysocha search uses Pagefind. The browser provider loads the Pagefind index of the site."
+	s.LibrarianModel = &sectionModel{sections: []string{title}, answers: map[string]string{
+		title: thingItem("Pysocha search", "uses", "Pagefind", "") + "," + thingItem("browser provider", "loads", "Pagefind index", "")}}
+	person := fmt.Sprintf("user:inv-learn-%d@example.local", time.Now().UnixNano())
+	other := fmt.Sprintf("user:inv-learn-other-%d@example.local", time.Now().UnixNano())
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &person})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := origin{stream: st.Id, persona: Engineering, dispatch: s.newDispatch(person, Engineering, st.Id, "").encode()}
+	run, err := s.startInvestigation(ctx, person, from, title, "How does the search of pysocha work?", "pysocha", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invStep(t, s, "runner."+runner+".prepare", "done", map[string]string{"environment": run.Id})
+	invStep(t, s, "runner."+runner+".investigate", "done", map[string]string{"apprentice.summary": answer, "apprentice.status": "finished"})
+	invAnswer(t, s)
+
+	imps := invImports(t, s, person)
+	if len(imps) != 1 {
+		t.Fatalf("%d imports, want 1: %+v", len(imps), imps)
+	}
+	imp := imps[0]
+	source := "investigation " + run.Id + ", repository pysocha"
+	if imp.Vars["document.title"] != title || imp.Vars["source"] != source || imp.Vars["readers"] != person || imp.Vars["investigation"] != run.Id {
+		t.Fatalf("the vars of the import = %+v", imp.Vars)
+	}
+	text, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: imp.Vars["document.text"]})
+	if err != nil || string(text.Body) != answer {
+		t.Fatalf("the text of the import = %q, %v", text.Body, err)
+	}
+	// The answer step that runs again starts no second import.
+	again, _ := s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: run.Id})
+	if _, err := s.answer(ctx, workflowapi.Assignment{Run: run.Id, Step: "answer", Claim: "other", Owner: person, Vars: again.Vars}, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(invImports(t, s, person)); n != 1 {
+		t.Fatalf("%d imports after a second answer step, want 1", n)
+	}
+
+	// The import runs in the background; the person reads its state
+	// through the real HTTP transport.
+	documentWorker(t, s)
+	mc := documentClient(t, s)
+	done := waitImport(t, mc, startTaskCtx(t, testIssuer, person, authn.KindUser, ScopeOperate), imp.Id)
+	if done.Status != "done" || done.Result == nil || done.Title != title || done.Source != source {
+		t.Fatalf("the import = %+v", done)
+	}
+	doc, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Document})
+	if err != nil || doc.Entity == nil || !slices.Equal(doc.Entity.Readers, []string{person}) || doc.Entity.Label != title {
+		t.Fatalf("the document = %+v, %v: want the person as the only reader", doc.Entity, err)
+	}
+	ep, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Episode})
+	if err != nil || ep.Episode == nil || !slices.Equal(ep.Episode.Readers, []string{person}) ||
+		!slices.ContainsFunc(ep.Episode.Refs, func(r knowledgeapi.Ref) bool { return r.Kind == "workflow-run" && r.Ref == run.Id }) {
+		t.Fatalf("the episode = %+v, %v: want a reference to the investigation %s", ep.Episode, err, run.Id)
+	}
+
+	const question = "pysocha search?"
+	if kc, _ := s.knowledgeContext(context.Background(), person, question); !strings.Contains(kc, "] "+title+" (document), source "+source+": ") ||
+		!strings.Contains(kc, "Pagefind") {
+		t.Fatalf("the context of the person has no answer:\n%s", kc)
+	}
+	if kc, _ := s.knowledgeContext(context.Background(), other, question); strings.Contains(kc, source) || strings.Contains(kc, "Pagefind") {
+		t.Fatalf("the context of another person has the answer:\n%s", kc)
+	}
+}
+
+// A failed answer and a partial answer start no import. An import that
+// cannot start is in the log, and the person gets the answer all the
+// same.
+func TestInvestigationAnswerNotLearned(t *testing.T) {
+	s, runner := invSystem(t)
+	ctx := s.AsService(context.Background())
+	if _, err := s.Workflow.PutDefinition(ctx, documentImportDefinition()); err != nil {
+		t.Fatal(err)
+	}
+	logs := &logBuffer{}
+	s.Log = slog.New(slog.NewJSONHandler(logs, nil))
+	person := fmt.Sprintf("user:inv-nolearn-%d@example.local", time.Now().UnixNano())
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &person})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := origin{stream: st.Id, persona: Engineering, dispatch: s.newDispatch(person, Engineering, st.Id, "").encode()}
+	for _, c := range []struct {
+		name, title, result string
+		outputs             map[string]string
+	}{
+		{"failed", "Failed", "no-answer", map[string]string{"apprentice.status": "error", "apprentice.summary": "The model call failed.", "apprentice.error": "HTTP 500"}},
+		{"partial", "Partial", "partial-answer", map[string]string{"apprentice.status": "step_limit", "apprentice.summary": "I found a.go:1. The rest is open."}},
+		// The checks of a document refuse the title: the start fails.
+		{"refused", "Shed at 10.0.0.9", "answered", map[string]string{"apprentice.status": "finished", "apprentice.summary": "The shed is at the end of the garden."}},
+	} {
+		run, err := s.startInvestigation(ctx, person, from, c.title, "Why "+c.name+"?", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		invStep(t, s, "runner."+runner+".prepare", "done", map[string]string{"environment": run.Id})
+		invStep(t, s, "runner."+runner+".investigate", "done", c.outputs)
+		invAnswer(t, s)
+		run, _ = s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: run.Id})
+		if run.Vars["task.result"] != c.result || run.CurrentStep != "cleanup" {
+			t.Fatalf("%s: %+v, step %s", c.name, run.Vars, run.CurrentStep)
+		}
+		if imps := invImports(t, s, person); len(imps) != 0 {
+			t.Fatalf("%s: imports %+v, want none", c.name, imps)
+		}
+		evs, err := s.eventRuns(ctx, person)
+		if err != nil || !slices.ContainsFunc(evs, func(r workflowapi.Run) bool { return r.Vars["event.source"] == run.Id }) {
+			t.Fatalf("%s: no answer event: %+v, %v", c.name, evs, err)
+		}
+		invStep(t, s, "runner."+runner+".cleanup", "done", nil)
+	}
+	if l := logs.take(); !strings.Contains(l, "import the answer of an investigation") || !strings.Contains(l, "the title has an IP address") {
+		t.Fatalf("the log has no failed import:\n%s", l)
 	}
 }

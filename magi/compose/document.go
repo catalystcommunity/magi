@@ -75,7 +75,7 @@ func (m *Service) LearnDocument(ctx context.Context, req magiapi.LearnDocumentRe
 	if err != nil {
 		return magiapi.DocumentImport{}, err
 	}
-	run, err := m.S.startDocumentImport(m.S.AsService(ctx), caller.Subject, req)
+	run, err := m.S.startDocumentImport(m.S.AsService(ctx), caller.Subject, req, "")
 	if err != nil {
 		return magiapi.DocumentImport{}, err
 	}
@@ -120,8 +120,9 @@ func documentImport(r workflowapi.Run) magiapi.DocumentImport {
 }
 
 // startDocumentImport checks the request and starts the import as a run
-// of caller. ctx must carry the service token.
-func (s *System) startDocumentImport(ctx context.Context, caller string, req magiapi.LearnDocumentRequest) (workflowapi.Run, error) {
+// of caller. ctx must carry the service token. investigation is the run of
+// the investigation whose answer is the document, or "".
+func (s *System) startDocumentImport(ctx context.Context, caller string, req magiapi.LearnDocumentRequest, investigation string) (workflowapi.Run, error) {
 	title, source, readers, err := checkDocument(req, caller)
 	if err != nil {
 		return workflowapi.Run{}, err
@@ -138,7 +139,12 @@ func (s *System) startDocumentImport(ctx context.Context, caller string, req mag
 	d.Grants = nil
 	vars := map[string]string{"title": "Import of " + source, "document.title": title, "source": source, "readers": strings.Join(readers, ","),
 		"document.text": text.Digest, dispatchVar: d.encode()}
-	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: DocumentImport, Vars: vars, Owner: ptr(caller)})
+	var key *string
+	if investigation != "" {
+		// The answer step can run again: the key gives the same import.
+		vars["investigation"], key = investigation, ptr("answer:"+investigation)
+	}
+	return s.Workflow.Start(ctx, workflowapi.StartRequest{Definition: DocumentImport, Vars: vars, Owner: ptr(caller), Key: key})
 }
 
 // importDocument is the step of an import. Its context is that of the
@@ -148,8 +154,12 @@ func (s *System) importDocument(ctx context.Context, a workflowapi.Assignment, _
 	if err != nil {
 		return Result{}, fmt.Errorf("read the text of the document: %w", err)
 	}
+	var refs []knowledgeapi.Ref
+	if run := a.Vars["investigation"]; run != "" {
+		refs = append(refs, knowledgeapi.Ref{Kind: "workflow-run", Ref: run})
+	}
 	res, err := s.learnDocument(ctx, a.Owner, magiapi.LearnDocumentRequest{Title: a.Vars["document.title"], Text: string(text.Body),
-		Source: a.Vars["source"], Readers: strings.Split(a.Vars["readers"], ",")})
+		Source: a.Vars["source"], Readers: strings.Split(a.Vars["readers"], ",")}, refs...)
 	if err != nil {
 		return Result{}, err
 	}
@@ -309,8 +319,9 @@ func checkDocument(req magiapi.LearnDocumentRequest, caller string) (title, sour
 // "Documents"). ctx must carry the service token. caller is the default
 // reader. An import that fails after its episode completes the episode
 // with the reason and the things until then: the next import of the
-// source finds their facts there.
-func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.LearnDocumentRequest) (out magiapi.LearnDocumentResponse, err error) {
+// source finds their facts there. refs are more references of the episode,
+// for example the investigation run of an answer.
+func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.LearnDocumentRequest, refs ...knowledgeapi.Ref) (out magiapi.LearnDocumentResponse, err error) {
 	title, source, readers, err := checkDocument(req, caller)
 	if err != nil {
 		return out, err
@@ -385,7 +396,7 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 	}
 	im = newImporter(s, ctx, "Import of "+source, "import of "+source, readers, origin)
 	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Participants: []string{caller},
-		Refs: []knowledgeapi.Ref{{Kind: "external", Ref: source, Title: ptr(documentSystem)}}}); err != nil {
+		Refs: append([]knowledgeapi.Ref{{Kind: "external", Ref: source, Title: ptr(documentSystem)}}, refs...)}); err != nil {
 		return out, err
 	}
 	doc, err := im.source(knowledgeapi.PutEntityRequest{Kind: "document", Label: label, Summary: optional(clipText(strings.Join(summary, " "), documentSummary)),
