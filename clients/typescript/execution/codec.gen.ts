@@ -815,6 +815,7 @@ export function toWriteFileRequestCborValue(v: WriteFileRequest): CborValue {
   csilMap.set("body", v.body);
   if (v.mode !== undefined) csilMap.set("mode", v.mode);
   csilMap.set("path", v.path);
+  if (v.append !== undefined) csilMap.set("append", v.append);
   csilMap.set("environment", v.environment);
   return csilMap;
 }
@@ -825,6 +826,7 @@ export function fromWriteFileRequestCborValue(value: CborValue): WriteFileReques
     path: asString(requireKey(value, "path")),
     body: asBytes(requireKey(value, "body")),
     mode: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "mode")),
+    append: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "append")),
   };
 }
 

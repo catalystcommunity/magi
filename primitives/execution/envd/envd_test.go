@@ -1,7 +1,10 @@
 package envd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -163,5 +166,125 @@ func TestFiles(t *testing.T) {
 		if _, err := c.ListFiles(ctx, api.ListFilesRequest{Path: p}); code(err) != 400 {
 			t.Fatalf("path %q list: %v", p, err)
 		}
+	}
+}
+
+// A large file goes in parts: the first write replaces the file, and each
+// write with append adds its body to the end.
+func TestWriteAppend(t *testing.T) {
+	c, dir := setup(t)
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(dir, "f"), []byte("old content"), 0o644)
+	w, err := c.WriteFile(ctx, api.WriteFileRequest{Path: "f", Body: []byte("hello ")})
+	if err != nil || w.Size != 6 {
+		t.Fatalf("first part: %+v %v", w, err)
+	}
+	w, err = c.WriteFile(ctx, api.WriteFileRequest{Path: "f", Body: []byte("world"), Append: ptrBool(true)})
+	if err != nil || w.Size != 11 || w.Path != filepath.Join(dir, "f") {
+		t.Fatalf("second part: %+v %v", w, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "hello world" {
+		t.Fatalf("file %q, want the two parts", b)
+	}
+	// Append false replaces the file.
+	if w, err := c.WriteFile(ctx, api.WriteFileRequest{Path: "f", Body: []byte("new"), Append: ptrBool(false)}); err != nil || w.Size != 3 {
+		t.Fatalf("append false: %+v %v", w, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "new" {
+		t.Fatalf("append false: file %q", b)
+	}
+	// Append makes a missing file and its directories, with the mode.
+	w, err = c.WriteFile(ctx, api.WriteFileRequest{Path: "d/e/g", Body: []byte("x"), Mode: u64(0o600), Append: ptrBool(true)})
+	if err != nil || w.Size != 1 {
+		t.Fatalf("append to a new file: %+v %v", w, err)
+	}
+	if st, _ := os.Stat(w.Path); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+}
+
+func ptrBool(v bool) *bool { return &v }
+
+// One write takes at most MaxWriteBytes; a larger one is refused with
+// the size and the limit, also when a part comes with append.
+func TestWriteLimit(t *testing.T) {
+	c, dir := setup(t)
+	ctx := context.Background()
+	body := make([]byte, MaxWriteBytes)
+	w, err := c.WriteFile(ctx, api.WriteFileRequest{Path: "at", Body: body})
+	if err != nil || w.Size != MaxWriteBytes {
+		t.Fatalf("a write of MaxWriteBytes: %+v %v", w, err)
+	}
+	w, err = c.WriteFile(ctx, api.WriteFileRequest{Path: "at", Body: body, Append: ptrBool(true)})
+	if err != nil || w.Size != 2*MaxWriteBytes {
+		t.Fatalf("a part of MaxWriteBytes with append: %+v %v", w, err)
+	}
+
+	want := "envd 413: the body of 50331649 bytes is larger than the limit of 50331648 bytes of one write; write a large file in parts with append"
+	big := append(body, 'x')
+	// The client refuses before it sends the body.
+	if _, err := c.WriteFile(ctx, api.WriteFileRequest{Path: "over", Body: big, Append: ptrBool(true)}); err == nil || err.Error() != want {
+		t.Fatalf("client: got %v\nwant %s", err, want)
+	}
+	// envd refuses it too, for a caller that sends it.
+	for _, req := range []api.WriteFileRequest{{Path: "over", Body: big}, {Path: "over", Body: big, Append: ptrBool(true)}} {
+		b, _ := json.Marshal(req)
+		r, _ := http.NewRequest(http.MethodPost, c.Base+PathWrite, bytes.NewReader(b))
+		r.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e Error
+		json.NewDecoder(res.Body).Decode(&e)
+		res.Body.Close()
+		if res.StatusCode != http.StatusRequestEntityTooLarge || e.Error() != want {
+			t.Fatalf("envd, append %v: %d %v\nwant %s", req.Append != nil, res.StatusCode, e.Error(), want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "over")); !os.IsNotExist(err) {
+		t.Fatalf("a refused write made the file: %v", err)
+	}
+}
+
+// A request body over maxRequest gives its size and the limit, not the
+// "unexpected EOF" of a cut JSON body.
+func TestRequestLimit(t *testing.T) {
+	srv := &Server{Token: token, Dir: t.TempDir()}
+	// request is the JSON of a write of exactly n bytes.
+	request := func(n int) string {
+		const head, mid, tail = `{"path":"`, `","body":"`, `"}`
+		b64 := (n - len(head) - len(mid) - len(tail) - 1) / 4 * 4
+		path := strings.Repeat("p", n-len(head)-len(mid)-len(tail)-b64)
+		return head + path + mid + strings.Repeat("A", b64) + tail
+	}
+	serve := func(body string) *Error {
+		if len(body) == 0 {
+			t.Fatal("empty request")
+		}
+		r := httptest.NewRequest(http.MethodPost, PathWrite, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		var e Error
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Code != rec.Code {
+			t.Fatalf("response %d %q: %v", rec.Code, rec.Body.String(), err)
+		}
+		return &e
+	}
+	// At the limit envd reads the whole request: the body is too large for
+	// one write, and WriteFile refuses it.
+	at := request(maxRequest)
+	if len(at) != maxRequest {
+		t.Fatalf("request of %d bytes, want %d", len(at), maxRequest)
+	}
+	n := (maxRequest - len(`{"path":"`) - len(`","body":"`) - len(`"}`) - 1) / 4 * 3
+	if e := serve(at); e.Error() != fmt.Sprintf("envd 413: the body of %d bytes is larger than the limit of 50331648 bytes of one write; write a large file in parts with append", n) {
+		t.Fatalf("at the limit: %v", e)
+	}
+	past := request(maxRequest + 1)
+	want := "envd 413: the request body of 75497473 bytes is larger than the limit of 75497472 bytes of envd; write a large file in parts with append"
+	if e := serve(past); len(past) != maxRequest+1 || e.Error() != want {
+		t.Fatalf("past the limit (%d bytes): %v\nwant %s", len(past), e, want)
 	}
 }

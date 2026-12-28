@@ -120,11 +120,18 @@ export interface FileContent {
   truncated: boolean;
 }
 
+/**
+ * One write takes at most 48 MiB of body. To write a larger file, write
+ * the first part without append, and each next part with append true.
+ * Append adds body to the end of the file. Mode applies only when append
+ * makes a new file. size is the size of the file after the write.
+ */
 export interface WriteFileRequest {
   environment: string;
   path: string;
   body: Uint8Array;
   mode?: number;
+  append?: boolean;
 }
 
 export interface WriteFileResponse {

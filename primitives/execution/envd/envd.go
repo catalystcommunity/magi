@@ -37,12 +37,17 @@ const (
 	DefaultReadBytes = 1 << 20
 	MaxReadBytes     = 48 << 20
 	MaxWriteBytes    = 48 << 20
+	// WritePartBytes is the part size of a caller that writes a larger
+	// file in parts (append): well under MaxWriteBytes.
+	WritePartBytes   = 16 << 20
 	MaxStdin         = 8 << 20
 	DefaultListLimit = 1000
 	MaxListLimit     = 10000
 	DefaultListDepth = 1
 	MaxListDepth     = 16
-	maxRequest       = 72 << 20
+	// The JSON of a write of MaxWriteBytes: the base64 of the body is
+	// 4/3 of its size. A read of MaxReadBytes gives the same response.
+	maxRequest = 72 << 20
 )
 
 // Paths of the API.
@@ -95,6 +100,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.servePTY(w, r)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequest)
 	var resp any
 	var err error
 	switch r.URL.Path {
@@ -124,11 +130,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func handle[Req, Resp any](r *http.Request, f func(context.Context, Req) (Resp, error)) (any, error) {
 	var req Req
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxRequest))
+	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&req); err != nil {
+		// A cut body is not valid JSON, and the decoder tells only
+		// "unexpected EOF": tell the size and the limit.
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			size := "the request body"
+			if r.ContentLength > 0 {
+				size = fmt.Sprintf("the request body of %d bytes", r.ContentLength)
+			}
+			return nil, errorf(http.StatusRequestEntityTooLarge, "%s is larger than the limit of %d bytes of envd; %s", size, big.Limit, inParts)
+		}
 		return nil, errorf(http.StatusBadRequest, "bad request: %v", err)
 	}
 	return f(r.Context(), req)
+}
+
+const inParts = "write a large file in parts with append"
+
+// tooLarge is the refusal of a write body of n bytes.
+func tooLarge(n int) *Error {
+	return errorf(http.StatusRequestEntityTooLarge, "the body of %d bytes is larger than the limit of %d bytes of one write; %s", n, MaxWriteBytes, inParts)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -304,13 +327,15 @@ func (s *Server) ReadFile(_ context.Context, req api.ReadFileRequest) (api.FileC
 }
 
 // WriteFile replaces a file atomically and makes missing parent directories.
+// With append, it adds the body to the end of the file: a file larger than
+// MaxWriteBytes goes in parts. The parts after the first are not atomic.
 func (s *Server) WriteFile(_ context.Context, req api.WriteFileRequest) (api.WriteFileResponse, error) {
 	p, err := s.resolve(req.Path)
 	if err != nil {
 		return api.WriteFileResponse{}, err
 	}
 	if len(req.Body) > MaxWriteBytes {
-		return api.WriteFileResponse{}, errorf(http.StatusBadRequest, "body is larger than %d bytes", MaxWriteBytes)
+		return api.WriteFileResponse{}, tooLarge(len(req.Body))
 	}
 	mode := fs.FileMode(0o644)
 	if req.Mode != nil && *req.Mode != 0 {
@@ -321,6 +346,9 @@ func (s *Server) WriteFile(_ context.Context, req api.WriteFileRequest) (api.Wri
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return api.WriteFileResponse{}, fsError(err)
+	}
+	if req.Append != nil && *req.Append {
+		return appendFile(p, req.Body, mode)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), ".envd-*")
 	if err != nil {
@@ -341,6 +369,25 @@ func (s *Server) WriteFile(_ context.Context, req api.WriteFileRequest) (api.Wri
 		return api.WriteFileResponse{}, fsError(err)
 	}
 	return api.WriteFileResponse{Path: p, Size: uint64(len(req.Body))}, nil
+}
+
+func appendFile(p string, body []byte, mode fs.FileMode) (api.WriteFileResponse, error) {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, mode)
+	if err != nil {
+		return api.WriteFileResponse{}, fsError(err)
+	}
+	_, err = f.Write(body)
+	var st fs.FileInfo
+	if err == nil {
+		st, err = f.Stat()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return api.WriteFileResponse{}, fsError(err)
+	}
+	return api.WriteFileResponse{Path: p, Size: uint64(st.Size())}, nil
 }
 
 // ListFiles walks a directory to depth levels. It does not follow links.

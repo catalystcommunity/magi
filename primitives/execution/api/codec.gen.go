@@ -1563,12 +1563,15 @@ func csilEncWriteFileRequest(csilV WriteFileRequest, csilDepth int) (cborValue, 
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	csilEntries = append(csilEntries, cborEntry{cborText("body"), cborBytes(csilV.Body)})
 	if csilV.Mode != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("mode"), cborUint((*csilV.Mode))})
 	}
 	csilEntries = append(csilEntries, cborEntry{cborText("path"), cborText(csilV.Path)})
+	if csilV.Append != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("append"), cborBool((*csilV.Append))})
+	}
 	csilEntries = append(csilEntries, cborEntry{cborText("environment"), cborText(csilV.Environment)})
 	return csilEntries, nil
 }
@@ -1615,6 +1618,13 @@ func csilDecWriteFileRequest(csilRoot cborValue) (WriteFileRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Mode = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "append"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Append = &csilVal
 	}
 	return csilOut, nil
 }

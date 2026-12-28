@@ -33,6 +33,29 @@ envd does not depend on a container. A VM backend starts the same envd from
 the VM init system. A host backend starts it as a host service. Only the
 start and the connection change. Callers and the API do not change.
 
+### Large files (`POST /v1/write-file`)
+
+One write takes at most 48 MiB of body (`MaxWriteBytes`). One request
+body takes at most 72 MiB of JSON. envd refuses a larger write or request
+with code 413. The message gives the size and the limit.
+
+A write without `append` replaces the file atomically. A write with
+`append: true` adds the body to the end of the file. When the file is not
+there, the write makes it with `mode`. The response `size` is the size of
+the file after the write.
+
+To write a larger file, send it in parts of 16 MiB (`WritePartBytes`):
+
+1. Send the first part without `append`.
+2. Send each next part with `append: true`.
+3. Compare the `size` of the last response with the size of the file.
+4. Compare the sha256 of the file in the environment with the sha256 of
+   the data.
+
+The parts after the first are not atomic. Until the last part, a reader
+sees only a part of the file. The runner writes each file larger than
+16 MiB, such as a Git bundle, in this way.
+
 ### Terminal (`POST /v1/pty`)
 
 The request has `Connection: Upgrade`, `Upgrade: magi-pty`, the bearer

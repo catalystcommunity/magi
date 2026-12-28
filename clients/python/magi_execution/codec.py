@@ -866,6 +866,9 @@ def _encode_write_file_request_value(v: "WriteFileRequest") -> Dict[Any, Any]:
     if csil_x is not None:
         csil_m["mode"] = csil_x
     csil_m["path"] = v.path
+    csil_x = v.append
+    if csil_x is not None:
+        csil_m["append"] = csil_x
     csil_m["environment"] = v.environment
     return csil_m
 
@@ -876,6 +879,7 @@ def _decode_write_file_request_value(tree: Any) -> "WriteFileRequest":
         path=_csil_expect_text(tree["path"]),
         body=_csil_expect_bytes(tree["body"]),
         mode=(None if tree.get("mode") is None else _csil_expect_uint(tree["mode"])),
+        append=(None if tree.get("append") is None else _csil_expect_bool(tree["append"])),
     )
 
 

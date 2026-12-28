@@ -69,7 +69,11 @@ ExecResult = {
 
 ReadFileRequest = { environment: text, path: text, ? max_bytes: uint }
 FileContent = { path: text, body: bytes, size: uint, truncated: bool }
-WriteFileRequest = { environment: text, path: text, body: bytes, ? mode: uint }
+;;; One write takes at most 48 MiB of body. To write a larger file, write
+;;; the first part without append, and each next part with append true.
+;;; Append adds body to the end of the file. Mode applies only when append
+;;; makes a new file. size is the size of the file after the write.
+WriteFileRequest = { environment: text, path: text, body: bytes, ? mode: uint, ? append: bool }
 WriteFileResponse = { path: text, size: uint }
 FileEntry = { path: text, size: uint, dir: bool }
 ListFilesRequest = { environment: text, path: text, ? depth: uint, ? limit: uint }

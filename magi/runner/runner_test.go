@@ -38,6 +38,10 @@ func TestMain(m *testing.M) {
 		envd.Main(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "fake-envd" {
+		fakeEnvd(os.Args[2], os.Args[3:])
+		return
+	}
 	os.Exit(m.Run())
 }
 
