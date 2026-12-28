@@ -410,3 +410,120 @@ func claimByID(cs []knowledgeapi.Claim, id string) *knowledgeapi.Claim {
 	}
 	return nil
 }
+
+// Two studies of two repositories with different readers: the study of
+// one repository does not end a fact of the study of the other, and a
+// thing that both name gets the readers of each study.
+func TestLearnStudyOfTwoRepositories(t *testing.T) {
+	s := turnSystem(t)
+	m := &sectionModel{}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	const starter, kim, zed = "user:op@example.local", "user:kim@example.local", "user:zed@example.local"
+	n := time.Now().UnixNano()
+	learnRun := func(run, repo, readers, brief string, answers map[string]string) Result {
+		t.Helper()
+		m.answers = answers
+		a := workflowapi.Assignment{Run: run, Step: "learn", Attempt: 1, Owner: starter, Vars: map[string]string{
+			"title": "Study of " + repo, "repo": repo, "mode": QuestionMode, "readers": readers, "upstream": "https://git.example.local/team/" + repo + ".git",
+			"base_commit": firstCommit, "apprentice.summary": brief, "apprentice.status": "finished"}}
+		res, err := s.learn(ctx, a, func(string) {})
+		if err != nil || res.Outputs["task.result"] != "learned" {
+			t.Fatalf("study of %s: %+v, %v", repo, res, err)
+		}
+		return res
+	}
+	sprockets := learnRun(fmt.Sprintf("run_sprockets_%d", n), "sprockets", kim, `## What it is
+Sprockets is a shop for bicycle parts.
+
+## Uses
+- Sprockets uses Gears for its price lists.
+- Sprockets keeps its data in PostgreSQL.
+`, map[string]string{
+		"what it is": thingItem("Sprockets", "is-a", "", "shop for bicycle parts"),
+		"uses":       thingItem("Sprockets", "uses", "Gears", "") + "," + thingItem("Sprockets", "uses", "PostgreSQL", ""),
+	}).Outputs["study.entity"]
+	// The study of Gears says nothing of Sprockets: the fact "Sprockets
+	// uses Gears" is about Gears too, and it is not a fact of this study.
+	gearsRes := learnRun(fmt.Sprintf("run_gears_%d", n), "gears", zed, `## What it is
+Gears is a price list service.
+
+## Stack
+- Gears keeps its prices in PostgreSQL.
+`, map[string]string{
+		"what it is": thingItem("Gears", "is-a", "", "price list service"),
+		"stack":      thingItem("Gears", "uses", "PostgreSQL", ""),
+	})
+	gears := gearsRes.Outputs["study.entity"]
+	if gears == "" || gears == sprockets {
+		t.Fatalf("gears outputs = %v", gearsRes.Outputs)
+	}
+	got, _ := facts(t, s, sprockets)
+	if want := []string{"is-a shop for bicycle parts", "uses Gears", "uses PostgreSQL"}; !slices.Equal(got, want) {
+		t.Fatalf("facts of sprockets after the study of gears = %q, want %q", got, want)
+	}
+	all, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: gears, IncludeEnded: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usedBy := 0
+	for _, c := range all.Claims {
+		if c.Subject == sprockets && c.Relation == "uses" && deref(c.Object) == gears {
+			usedBy++
+			if c.Status != "current" || c.ValidToMs != nil {
+				t.Fatalf("the study of gears ended the fact of the study of sprockets: %+v", c)
+			}
+		}
+	}
+	if usedBy != 1 {
+		t.Fatalf("facts sprockets uses gears = %d, want 1", usedBy)
+	}
+	// The thing Gears that the study of Sprockets made is the project of the
+	// study of Gears, and PostgreSQL is in both: each has the readers of the
+	// two studies.
+	var postgres string
+	for _, r := range all.Related {
+		if r.Label == "PostgreSQL" {
+			postgres = r.Id
+		}
+	}
+	if postgres == "" {
+		t.Fatalf("gears has no fact with PostgreSQL: %+v", all.Related)
+	}
+	for _, id := range []string{gears, postgres} {
+		e, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id})
+		if err != nil || e.Entity == nil {
+			t.Fatalf("get %s: %+v, %v", id, e, err)
+		}
+		if !slices.Equal(e.Entity.Readers, []string{kim, zed}) || !slices.Equal(e.Entity.Owners, []string{studyOwner}) {
+			t.Errorf("%s: owners %q, readers %q; want the readers of the two studies", e.Entity.Label, e.Entity.Owners, e.Entity.Readers)
+		}
+		for _, who := range []string{kim, zed} {
+			if _, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id, ActFor: ptr(who)}); err != nil {
+				t.Errorf("%s cannot read %s: %v", who, e.Entity.Label, err)
+			}
+		}
+	}
+	// A reader of one study only does not read the project of the other.
+	if _, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: sprockets, ActFor: ptr(zed)}); err == nil {
+		t.Error("a reader of the study of gears reads the project sprockets")
+	}
+
+	// A second study of Sprockets with no fact of Gears ends its own fact.
+	learnRun(fmt.Sprintf("run_sprockets2_%d", n), "sprockets", kim, `## What it is
+Sprockets is a shop for bicycle parts.
+
+## Uses
+- Sprockets keeps its data in PostgreSQL.
+`, map[string]string{
+		"what it is": thingItem("Sprockets", "is-a", "", "shop for bicycle parts"),
+		"uses":       thingItem("Sprockets", "uses", "PostgreSQL", ""),
+	})
+	if got, _ := facts(t, s, sprockets); !slices.Equal(got, []string{"is-a shop for bicycle parts", "uses PostgreSQL"}) {
+		t.Fatalf("facts of sprockets after its second study = %q", got)
+	}
+	// The fact of Gears stays: the study of Sprockets does not end it.
+	if got, _ := facts(t, s, gears); !slices.Equal(got, []string{"is-a price list service", "uses PostgreSQL"}) {
+		t.Fatalf("facts of gears after the second study of sprockets = %q", got)
+	}
+}

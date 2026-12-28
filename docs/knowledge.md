@@ -771,16 +771,29 @@ A second study of the same repository updates the records of the first:
   relations with one value of the thing notes) gets an `update` when the
   value changed.
 - A fact of an earlier study that the new brief does not give ends: its
-  `valid_to_ms` is the time of the study. It stays as a past fact.
+  `valid_to_ms` is the time of the study. It stays as a past fact. The
+  knowledge primitive has no operation `end`. Thus the end is a `fix` of
+  `valid_to_ms`, as the `end` of the note taker.
 - A procedure gets a new revision only when its steps changed.
 - The summary and the property `commit` of the project change to those of
   the new brief.
+
+A study changes or ends only the facts that an earlier study of the same
+repository made. The evidence of each record points to the episode of its
+study, with the title "Study of REPO". The oldest evidence of a fact tells
+the study that made it. The project can be the object of a fact of a
+study of another repository, for example "other-project uses
+this-project". A study of this project does not change that fact, also
+when its brief does not give it.
 
 The `magi` service (`service:magi`) owns the records. Thus a study changes
 only the records of studies, never a record that a person made. The
 readers are the subjects and groups that the starter gives. The default
 reader is the starter. A person can read the project knowledge only as a
-reader. The prompt context of a persona turn (`knowledgeContext`) then
+reader. Two studies can name the same thing (for example a database), and
+a later study finds the project of an earlier study. Then `put-entity`
+adds the readers of the new study to the readers of the entity. It never
+removes a reader. The prompt context of a persona turn (`knowledgeContext`) then
 gives the records that match a question of that person.
 
 The records are trusted (`own`). An operator starts each study, for a
