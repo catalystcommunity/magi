@@ -725,7 +725,11 @@ learn step of Magi (`magi/compose/study.go`) turns the brief into records.
 The brief has these sections: What it is, Parts, Stack, Build and test,
 Deploy, Uses, Design, and Files. Each section except "What it is" is a
 list of short statements. The study prompt is in the repository, not
-from the caller.
+from the caller. The apprentice writes the brief to the file `BRIEF.md`
+in the clone, because the runner keeps only the end of a long final
+message. Each section has a `##` heading. The learn step also reads a
+brief with no `##` heading of a section: a bold line (`**Parts**`) or a
+list item `Parts: text` then starts a section.
 
 The learn step writes these records:
 
@@ -803,7 +807,9 @@ name of at most 5 words and a value of at most 14 words.
 
 When the apprentice fails or stops before the brief is done, the learn
 step keeps no records: a part of a brief would end the facts of the
-sections that it does not have. When a model call of the thing notes
+sections that it does not have. A brief with no section other than "What
+it is" is a failure too (`no-sections`): the learn step keeps no records
+and tells the person. When a model call of the thing notes
 fails, the step fails before it ends a fact, and the workflow runs the
 step again.
 

@@ -98,6 +98,78 @@ func TestParseBrief(t *testing.T) {
 	}
 }
 
+// A brief in a slightly other format still parses: a list item
+// "Section name: text", and a bold heading line. A bold line that is not a
+// section ends the section before it, as a heading does.
+func TestParseBriefOtherFormats(t *testing.T) {
+	for _, c := range []struct{ name, text string }{
+		{"list items", `Here is the brief of Widgets.
+
+- What it is: Widgets is a shop for garden widgets.
+- **Parts**: widgets-api, the HTTP service.
+  - widgets-cli: a command-line tool
+    for the stock.
+- Build and test:
+  - ` + "`make test`" + `
+* Files: api/ has the HTTP service.
+`},
+		{"bold headings", `**What it is**
+Widgets is a shop for garden widgets.
+
+**Parts:**
+- widgets-api, the HTTP service.
+- widgets-cli: a command-line tool
+  for the stock.
+
+**Notes of the apprentice**
+- This is not a section of the brief.
+
+**Build and test**: ` + "`make test`" + `
+
+__Files__
+- api/ has the HTTP service.
+`},
+	} {
+		b := parseBrief(c.text)
+		want := brief{
+			"what it is":     {"Widgets is a shop for garden widgets."},
+			"parts":          {"widgets-api, the HTTP service.", "widgets-cli: a command-line tool for the stock."},
+			"build and test": {"`make test`"},
+			"files":          {"api/ has the HTTP service."},
+		}
+		if len(b) != len(want) {
+			t.Errorf("%s: sections = %q", c.name, b)
+			continue
+		}
+		for k, v := range want {
+			if !slices.Equal(b[k], v) {
+				t.Errorf("%s: %s = %q, want %q", c.name, k, b[k], v)
+			}
+		}
+	}
+	// In a brief with "##" headings, an item that starts with the name of a
+	// section stays an item of its section, and a bold line is a line of
+	// the item before it.
+	b := parseBrief("## Files\n- Deploy: deploy/base has the manifests.\n**Stack**\n- api/: the HTTP service.\n")
+	if want := []string{"Deploy: deploy/base has the manifests. Stack", "api/: the HTTP service."}; len(b) != 1 || !slices.Equal(b["files"], want) {
+		t.Fatalf("a brief with headings = %q, want only files %q", b, want)
+	}
+}
+
+// The prompt asks for the brief in the file BRIEF.md and for a short final
+// message, not for the brief in the final message.
+func TestStudyPromptAsksForTheFile(t *testing.T) {
+	for _, want := range []string{"Write the brief to the file BRIEF.md at the root of the repository clone", "Create the file, or replace it when it is there.",
+		"each with a \"##\" heading", "end with a short final message", "Do not put the brief in the final message.", "Do not change other files."} {
+		if !strings.Contains(studyPrompt, want) {
+			t.Errorf("the study prompt has no %q", want)
+		}
+	}
+	if strings.Contains(studyPrompt, "Your answer is the brief") || strings.Contains(studyPrompt, "Do not change files.") {
+		t.Errorf("the study prompt still asks for the brief in the answer:\n%s", studyPrompt)
+	}
+}
+
 func TestUnsafeStatement(t *testing.T) {
 	const up = "git.example.local"
 	for _, c := range []struct{ text, want string }{

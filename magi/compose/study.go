@@ -58,13 +58,19 @@ func studyDefinition(runners bool) workflowapi.Definition {
 	}
 }
 
+// BriefFile is the file of the project brief of a study, at the root of
+// the repository clone. The runner reads it after the study step and gives
+// it in study.brief: a final message of a worker is short, and the runner
+// keeps only the end of a long one.
+const BriefFile = "BRIEF.md"
+
 // studyPrompt is the question of each study. It is in the repository,
 // not from the caller: the learn step reads the sections that it names.
 const studyPrompt = `Study this repository and write a project brief: what the project is, its parts, and how it is built, tested, and deployed.
 
-Read these first: the README files, the docs directory, the manifests (go.mod, Cargo.toml, package.json, pyproject.toml, Dockerfile, deploy files, Helm charts, CI files), the files with rules for contributors or coding agents (for example CLAUDE.md, AGENTS.md, CONTRIBUTING.md, docs/decisions), and the top-level layout. Read code only when these do not tell you enough. Do not change files.
+Read these first: the README files, the docs directory, the manifests (go.mod, Cargo.toml, package.json, pyproject.toml, Dockerfile, deploy files, Helm charts, CI files), the files with rules for contributors or coding agents (for example CLAUDE.md, AGENTS.md, CONTRIBUTING.md, docs/decisions), and the top-level layout. Read code only when these do not tell you enough. Do not change other files.
 
-Your answer is the brief in Markdown, with exactly these sections, in this order, each with a "##" heading:
+Write the brief to the file ` + BriefFile + ` at the root of the repository clone (the work directory). Create the file, or replace it when it is there. The brief is in Markdown, with exactly these sections, in this order, each with a "##" heading:
 
 ## What it is
 One or two sentences: the purpose of the project and its users.
@@ -94,7 +100,9 @@ Rules:
 - Each section except "What it is" is a list. Each item starts with "- " and is one short, plain statement about one thing.
 - Use the name of the project, not "it", when a statement is about the project.
 - Write only what the repository says. Leave a section empty when the repository does not tell it.
-- Never write a secret, a token, a password, a key, an IP address, an e-mail address, or a host name of a private network. Write no URL except the address of the repository itself.`
+- Never write a secret, a token, a password, a key, an IP address, an e-mail address, or a host name of a private network. Write no URL except the address of the repository itself.
+
+When ` + BriefFile + ` is complete, end with a short final message: one sentence that tells that you wrote ` + BriefFile + `. Do not put the brief in the final message.`
 
 // studySections are the sections of a brief, in order, by the lower-case
 // text of their heading.
@@ -106,23 +114,63 @@ type brief map[string][]string
 // briefItem matches an item of a list: "- ", "* ", or "1. ".
 var briefItem = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.+)$`)
 
+// briefBold matches a line that starts with a bold label: "**Parts**",
+// "**Parts:**", or "**Parts**: text".
+var briefBold = regexp.MustCompile(`^(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*(.*)$`)
+
+// briefSection gives the section of the brief that a heading or a label
+// names, or "".
+func briefSection(label string) string {
+	h := strings.ToLower(strings.TrimSpace(strings.Trim(label, " *_:`")))
+	if slices.Contains(studySections, h) {
+		return h
+	}
+	return ""
+}
+
 // parseBrief reads the sections of a brief. A heading of any level starts
 // a section; a heading that is not a section of the brief ends the section
 // before it. Text in "What it is" can be sentences with no list.
+//
+// The "##" headings of the prompt are the main format. A worker once wrote
+// a brief in another format, and the study learned nothing. So a brief with
+// no heading of a section also reads a bold heading line ("**Parts**") and
+// a list item "Parts: text" as the start of a section. A brief with
+// headings does not: there an item of "Files" can start with "Deploy:".
 func parseBrief(text string) brief {
 	out := brief{}
 	cur := ""
-	for _, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	headings := slices.ContainsFunc(lines, func(l string) bool {
+		t := strings.TrimSpace(l)
+		return strings.HasPrefix(t, "#") && briefSection(strings.TrimLeft(t, "#")) != ""
+	})
+	add := func(s string) {
+		if s = cleanStatement(s); cur != "" && s != "" {
+			out[cur] = append(out[cur], s)
+		}
+	}
+	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "#") {
-			h := strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimLeft(trimmed, "#"), " *:")))
-			cur = ""
-			for _, name := range studySections {
-				if h == name {
-					cur = name
+			cur = briefSection(strings.TrimLeft(trimmed, "#"))
+			continue
+		}
+		if !headings {
+			// A bold line alone is a heading. A bold label with text is a
+			// heading only when it names a section.
+			if m := briefBold.FindStringSubmatch(trimmed); m != nil && (m[2] == "" || briefSection(m[1]) != "") {
+				cur = briefSection(m[1])
+				add(m[2])
+				continue
+			}
+			if m := briefItem.FindStringSubmatch(line); m != nil {
+				if label, rest, ok := strings.Cut(cleanStatement(m[1]), ":"); ok && briefSection(label) != "" {
+					cur = briefSection(label)
+					add(rest)
+					continue
 				}
 			}
-			continue
 		}
 		if cur == "" || trimmed == "" {
 			continue
@@ -137,9 +185,7 @@ func parseBrief(text string) brief {
 			}
 			continue
 		}
-		if item = cleanStatement(item); item != "" {
-			out[cur] = append(out[cur], item)
-		}
+		add(item)
 	}
 	return out
 }
@@ -316,8 +362,10 @@ func (s *System) startStudy(ctx context.Context, owner, repo string, readers []s
 
 // learn is the step after the apprentice. It keeps the brief as a page of
 // the person who started the study and turns it into knowledge records.
+// The brief is the file that the runner read (study.brief), else the final
+// message of the worker.
 func (s *System) learn(ctx context.Context, a workflowapi.Assignment, note func(string)) (Result, error) {
-	text := strings.TrimSpace(a.Vars["apprentice.summary"])
+	text := strings.TrimSpace(firstNonEmpty(a.Vars["study.brief"], a.Vars["apprentice.summary"]))
 	status := a.Vars["apprentice.status"]
 	repo := a.Vars["repo"]
 	if text == "" || status == "error" || status == "" {
@@ -325,7 +373,7 @@ func (s *System) learn(ctx context.Context, a workflowapi.Assignment, note func(
 		s.report(ctx, a, "low", "Study failed", "I could not study the repository "+repo+": "+neutralize(why)+". Magi learned nothing from it.")
 		return Result{Outcome: "done", Outputs: map[string]string{"task.result": "no-brief"}}, nil
 	}
-	page, err := s.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: pageMedia, Body: []byte(briefPage(a.Vars, status)), Owner: ptr(a.Owner),
+	page, err := s.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: pageMedia, Body: []byte(briefPage(a.Vars, text, status)), Owner: ptr(a.Owner),
 		Labels: map[string]string{"kind": "page", "title": clip("Study: "+repo, 200), "persona": firstNonEmpty(a.Vars["persona"], Persona)}})
 	if err != nil {
 		return Result{}, fmt.Errorf("keep the brief: %w", err)
@@ -340,7 +388,15 @@ func (s *System) learn(ctx context.Context, a workflowapi.Assignment, note func(
 		s.report(ctx, a, "low", "Study stopped", fmt.Sprintf("The apprentice stopped before the brief of %s was done (%s). Magi kept no records. What it found is on this page: %s", repo, status, s.pageLink(page.Digest)))
 		return Result{Outcome: "done", Outputs: out}, nil
 	}
-	got, err := s.learnBrief(ctx, a, parseBrief(text), page.Digest, note)
+	b := parseBrief(text)
+	if !slices.ContainsFunc(studySections, func(name string) bool { return name != "what it is" && len(b[name]) > 0 }) {
+		// A brief in a format that parseBrief does not read gave only the
+		// project entity, and the study reported "learned" (2026-12-28).
+		out["task.result"] = "no-sections"
+		s.report(ctx, a, "low", "Study failed", fmt.Sprintf("The brief of %s has none of the sections that Magi reads (Parts, Stack, Build and test, Deploy, Uses, Design, Files). Magi kept no records. The text of the worker is on this page: %s", repo, s.pageLink(page.Digest)))
+		return Result{Outcome: "done", Outputs: out}, nil
+	}
+	got, err := s.learnBrief(ctx, a, b, page.Digest, note)
 	if err != nil {
 		return Result{}, err
 	}
@@ -352,14 +408,14 @@ func (s *System) learn(ctx context.Context, a workflowapi.Assignment, note func(
 }
 
 // briefPage is the page of a study: the repository, the commit, and the
-// brief as the apprentice wrote it.
-func briefPage(vars map[string]string, status string) string {
+// brief text as the apprentice wrote it.
+func briefPage(vars map[string]string, text, status string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Study of %s\n\nCommit %s of the default branch.\n\n", vars["repo"], firstNonEmpty(vars["base_commit"], "(not known)"))
 	if status != "finished" {
 		fmt.Fprintf(&b, "**The apprentice stopped before it was done (%s). This is what it found until then.**\n\n", status)
 	}
-	b.WriteString(strings.TrimSpace(vars["apprentice.summary"]) + "\n")
+	b.WriteString(text + "\n")
 	return b.String()
 }
 
