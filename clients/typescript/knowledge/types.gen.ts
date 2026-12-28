@@ -465,7 +465,8 @@ export interface SearchResponse {
 
 /**
  * text: for an entity of kind document, facts has the facts of the
- * document that match the words of text.
+ * document that match the words of text. For an entity that text names,
+ * matched has the claims that match the other words of text.
  */
 export interface AboutRequest {
   id: string;
@@ -494,6 +495,14 @@ export interface AboutResponse {
    * words of text, the best match first.
    */
   facts?: Claim[];
+  /**
+   * With text that names the entity (its label, of 4 or more letters, is
+   * whole words of text), of an entity that is not a document: the ids
+   * of at most 20 of its current claims that match the other words of
+   * text, the best match first. The best match has the highest sum of
+   * the weights of the words, as in search.
+   */
+  matched?: string[];
 }
 
 export interface NeighborsRequest {

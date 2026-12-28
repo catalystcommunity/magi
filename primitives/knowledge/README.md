@@ -35,7 +35,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `dispute`, `resolve-dispute`, `list-disputes` | A reader disputes a record. An owner accepts or rejects it. |
 | `put-group` | Makes a group, or changes a group that the caller owns. |
 | `search` | Records that have any of the words of the text, and entities whose label is similar to a part of the text. A document also matches by its facts. Without text, the records that changed last. |
-| `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. With `text`, a document also gives at most 20 of its facts that match the text (`facts`), the best match first, and their entities. |
+| `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. With `text`, a document also gives at most 20 of its facts that match the text (`facts`), the best match first, and their entities. With a `text` that names an other entity (its label, of 4 or more letters, is whole words of the text), `matched` has the ids of at most 20 of its current claims that match the other words of the text, the best match first. |
 | `neighbors` | The entities at most `depth` (maximum 3) claims from an entity. |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |

@@ -463,8 +463,14 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 		ids = ids[:limit]
 	}
 	items := []magiapi.KnowledgeItem{}
+	// A thing that the question names, with facts that match the other
+	// words of the question, comes before the other items. A generic thing
+	// whose label is one word of the question ("Search" for "pysocha
+	// search?") must not take the lines of those facts.
+	named := []magiapi.KnowledgeItem{}
 	for _, id := range ids {
-		// With the text, about gives the facts of a document that match it.
+		// With the text, about gives the facts of a document that match it,
+		// and the matching facts of a thing that the text names.
 		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id, IncludeEnded: &includeEnded, ActFor: &owner, Text: optional(text)})
 		if err != nil || (!untrusted && !trusted(a.Entity.Trust)) {
 			continue
@@ -473,9 +479,14 @@ func (s *System) knowledgeView(ctx context.Context, owner, text, kind string, li
 			a.Claims = slices.DeleteFunc(a.Claims, func(c knowledgeapi.Claim) bool { return !trusted(c.Trust) })
 			a.Facts = slices.DeleteFunc(a.Facts, func(c knowledgeapi.Claim) bool { return !trusted(c.Trust) })
 		}
-		items = append(items, knowledgeItem(a, owner, claims, text))
+		it := knowledgeItem(a, owner, claims, text)
+		if slices.ContainsFunc(a.Claims, func(c knowledgeapi.Claim) bool { return slices.Contains(a.Matched, c.Id) }) {
+			named = append(named, it)
+		} else {
+			items = append(items, it)
+		}
 	}
-	return items, records, scores, nil
+	return append(named, items...), records, scores, nil
 }
 
 // trustOf is the trust of a record for the API: "own" or "untrusted".
@@ -487,7 +498,8 @@ func trustOf(trust string) string {
 }
 
 // knowledgeItem is an entity with its facts; an entity with many facts
-// (the self) gives at most 20. The facts go in order of: found by the
+// (the self) gives at most 20. The facts go in order of: matched by about
+// (the other words of a question that names the thing), found by the
 // search, words of the question in the relation or the other side ("live"
 // in lives-in), current before ended, then newer first. In a big graph
 // the self has hundreds of facts, and the oldest ones filled the 20 (the
@@ -531,8 +543,19 @@ func knowledgeItem(a knowledgeapi.AboutResponse, owner string, matched map[strin
 		}
 		return n
 	}
+	// The facts that match the other words of a question that names the
+	// thing (about gives them, best first) come before all others. The
+	// score cannot tell them: the label of the thing has the name, so each
+	// fact that points to the thing matches it.
+	first := map[string]int{}
+	for i, id := range a.Matched {
+		first[id] = len(a.Matched) - i
+	}
 	cs := slices.Clone(a.Claims)
 	slices.SortStableFunc(cs, func(x, y knowledgeapi.Claim) int {
+		if d := first[y.Id] - first[x.Id]; d != 0 {
+			return d
+		}
 		if d := score(y) - score(x); d != 0 {
 			return d
 		}

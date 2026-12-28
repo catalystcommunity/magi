@@ -415,6 +415,16 @@ the items must fit the 30 lines: the item with the most facts gives up its
 last fact, the later item of two first. Thus the cut at 30 lines does not
 remove the document after an entity with 20 facts.
 
+A message can name a thing: the label of the thing, of 4 or more letters,
+is whole words of the message ("pysocha search?" names Pysocha). Then
+`about` with `text` gives `matched`: the ids of at most 20 current facts of
+the thing that match the other words of the message. The facts with the
+highest sum of the word weights of the search come first. The weights
+count only the entities that the person can read. These facts come before
+the other facts of the thing, and the thing comes before the other items.
+Thus a generic thing whose label is one word of the message ("Search")
+does not take the lines of these facts.
+
 The turn log keeps these records in the field `context` (`magi/README.md`,
 "How a message flows"). Use it to measure retrieval: compare the records with the
 question. Each entry has these fields:

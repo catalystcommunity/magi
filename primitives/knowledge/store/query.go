@@ -523,13 +523,45 @@ func (s *Store) About(ctx context.Context, w Who, id string, at *uint64, include
 // fact with a rare word of the question ("5433") is before a fact with a
 // common one ("port"). at and includeEnded are as in About.
 func (s *Store) DocumentFacts(ctx context.Context, w Who, id, text string, at *uint64, includeEnded bool, limit int) ([]api.Claim, error) {
-	q := orQuery(text)
+	return s.weightedFacts(ctx, w, strings.ReplaceAll(documentFact, "$DOC", "$1::text"), id, orQuery(text), text, at, includeEnded, limit)
+}
+
+// NamedFacts gives the ids of at most limit current claims of the entity e
+// that w can read and that match the words of text that are not words of
+// the label of e. It gives them only when text names e: the label, of 4 or
+// more letters, is whole words of text (the name part of entityScore). The
+// claims with the highest sum of the weights of those words (questionWords)
+// come first. The label words match each claim of e: only the other words
+// tell which facts answer the question. Thus "pysocha search?" gives the
+// facts of Pysocha with "search" (2026-12-28: the context had other facts
+// of Pysocha and the generic thing Search, and the answer did not name
+// Pagefind).
+func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string, at *uint64, limit int) ([]string, error) {
+	label := word.FindAllString(strings.ToLower(e.Label), -1)
+	name := strings.Join(label, " ")
+	words := word.FindAllString(strings.ToLower(text), -1)
+	if len([]rune(name)) < 4 || !strings.Contains(" "+strings.Join(words, " ")+" ", " "+name+" ") {
+		return nil, nil
+	}
+	other := slices.DeleteFunc(words, func(x string) bool { return slices.Contains(label, x) })
+	cs, err := s.weightedFacts(ctx, w, `(c.subject = $1 OR c.object = $1)`, e.Id, orQuery(strings.Join(other, " ")), text, at, false, limit)
+	ids := []string{}
+	for _, c := range cs {
+		ids = append(ids, c.Id)
+	}
+	return ids, err
+}
+
+// weightedFacts gives at most limit claims c that meet cond ($1 is id), that
+// w can read, and that match the words of q (orQuery). The claims with the
+// highest sum of the weights of the words (questionWords) come first.
+func (s *Store) weightedFacts(ctx context.Context, w Who, cond, id, q, text string, at *uint64, includeEnded bool, limit int) ([]api.Claim, error) {
 	if q == "" {
 		return []api.Claim{}, nil
 	}
 	args := []any{id, q, text, strings.Split(q, " | ")}
 	sql := strings.NewReplacer("$Q", "$2", "$TEXT", "$3", "$WORDS", "$4", "$XVIS", access(w, "x", false, &args)).Replace(`WITH ` + questionWords + `
-		SELECT ` + claimCols + ` FROM claims c, p, iw WHERE ` + strings.ReplaceAll(documentFact, "$DOC", "$1::text") + ` AND c.search @@ p.q
+		SELECT ` + claimCols + ` FROM claims c, p, iw WHERE ` + cond + ` AND c.search @@ p.q
 		AND ` + s.claimTime(at, includeEnded, &args) + ` AND ` + access(w, "c", false, &args) + `
 		ORDER BY (SELECT sum(iw.w[i]) FROM generate_subscripts(p.ws, 1) i WHERE c.search @@ p.ws[i]) DESC NULLS LAST,
 			ts_rank(c.search, p.q) DESC, c.created_ms, c.id LIMIT ` + fmt.Sprint(limit))
