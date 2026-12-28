@@ -437,7 +437,13 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 		things  []string
 	}
 	var procs []procedure
-	reads := s.readSections(ctx, title, sections, named)
+	reads := s.readSections(ctx, title, sections)
+	// A cut label of one section can have its longer label in another
+	// section: all readings come before the first fact. The facts of the
+	// sections before a failed one are recorded, as before.
+	read := make([][]noteItem, len(sections))
+	var readErr error
+	failed := len(sections)
 	for i, d := range sections {
 		if len(d.statements) == 0 {
 			continue
@@ -446,10 +452,25 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 		if r.err != nil {
 			// A section with no reading would end its facts of an earlier
 			// import. The import fails before a fact ends.
-			return out, fmt.Errorf("read the section %q: %w", firstNonEmpty(d.heading, title), r.err)
+			readErr, failed = fmt.Errorf("read the section %q: %w", firstNonEmpty(d.heading, title), r.err), i
+			break
+		}
+		read[i] = r.items
+	}
+	// A fact must name a thing of the document on one side: its subject,
+	// or an object that is a thing.
+	mergeCutLabels(read, named, func(it noteItem) bool {
+		return documentNames(named, it.Subject) || (it.Object != "" && documentNames(named, it.Object))
+	})
+	for i, d := range sections {
+		if i == failed {
+			return out, readErr
+		}
+		if len(d.statements) == 0 {
+			continue
 		}
 		var things []string
-		for _, it := range r.items {
+		for _, it := range read[i] {
 			if err := im.fact(it); err != nil {
 				return out, err
 			}
@@ -514,22 +535,15 @@ func (s *System) documentLabel(ctx context.Context, title, source string) (strin
 
 // documentFacts reads one section of a document with the thing notes, as
 // studyFacts reads a section of a brief. The text names the document and
-// the section. A fact must name a thing of the document on one side: its
-// subject, or an object that is a thing. named is the folded text of the
-// document.
-func (s *System) documentFacts(ctx context.Context, title, heading string, statements []string, named string) ([]noteItem, error) {
+// the section. learnDocument keeps only the facts that name a thing of the
+// document, after mergeCutLabels.
+func (s *System) documentFacts(ctx context.Context, title, heading string, statements []string) ([]noteItem, error) {
 	text := fmt.Sprintf("Notes of the document %q, section %q.\n- %s", title, firstNonEmpty(heading, title), strings.Join(statements, "\n- "))
 	raw, err := s.importThingNotes(ctx, text)
 	if err != nil {
 		return nil, err
 	}
-	var out []noteItem
-	for _, it := range guardThingNotes(raw, text) {
-		if documentNames(named, it.Subject) || (it.Object != "" && documentNames(named, it.Object)) {
-			out = append(out, it)
-		}
-	}
-	return out, nil
+	return guardThingNotes(raw, text), nil
 }
 
 // sectionRead is the reading of one section by the thing notes.
@@ -542,7 +556,7 @@ type sectionRead struct {
 // notes, in order, with at most documentReadsAtOnce calls at one time. The
 // reading of section i comes on reads[i]. The caller ends ctx when it
 // stops before the end: the calls that remain then fail at once.
-func (s *System) readSections(ctx context.Context, title string, sections []docSection, named string) (reads []chan sectionRead) {
+func (s *System) readSections(ctx context.Context, title string, sections []docSection) (reads []chan sectionRead) {
 	for range sections {
 		reads = append(reads, make(chan sectionRead, 1))
 	}
@@ -560,7 +574,7 @@ func (s *System) readSections(ctx context.Context, title string, sections []docS
 			}
 			go func() {
 				defer func() { <-slots }()
-				items, err := s.documentFacts(ctx, title, d.heading, d.statements, named)
+				items, err := s.documentFacts(ctx, title, d.heading, d.statements)
 				reads[i] <- sectionRead{items: items, err: err}
 			}()
 		}
