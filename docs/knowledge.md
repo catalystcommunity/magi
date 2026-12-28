@@ -537,7 +537,21 @@ same message, at the same time:
   text links nothing: "What uses Corndogs?" needs the facts that point to
   the thing Corndogs. A name of 5 words or fewer is a thing. The other
   side of `is-a`, `version`, `port`, `started-on`, and `formerly-named` is
-  a text, and so is a number or a date.
+  a text, and so is a number or a date. A text that starts with an
+  article or "about" ("about 31 days after consent") is a text. A
+  duration in words ("two weeks") is a text. A fragment ("static Mutex")
+  and a sentence are texts too.
+- Some labels are no names. The checks drop a subject or an object of one
+  or two characters ("D", "UI"), except a capital and a lower-case letter
+  ("Go"). They drop a label that ends with `_` or `-` ("CATALYSTCAL_").
+  A subject that is a text drops too.
+- A label can be the start of a longer label of the same reading
+  ("Catalyst" and "catalystcal"). When the text never has the short label
+  as a word of its own, the short label becomes the longer label.
+- Code symbols, file paths, commands, packages, and product names stay
+  things. The knowledge seeding of 2026-12-28 made 83 entities from one
+  document of 158 lines. Values and fragments took the 4 places of
+  entities in the prompt of a persona turn.
 - Each thing has the kind `thing`. A model gives one name the kind
   `project` in one message and `system` in the next, and the store keeps
   a second thing for a second kind.
@@ -811,9 +825,10 @@ When the apprentice fails or stops before the brief is done, the learn
 step keeps no records: a part of a brief would end the facts of the
 sections that it does not have. A brief with no section other than "What
 it is" is a failure too (`no-sections`): the learn step keeps no records
-and tells the person. When a model call of the thing notes
-fails, the step fails before it ends a fact, and the workflow runs the
-step again.
+and tells the person. A section calls the model one more time after a
+bad answer, as a section of a document does (see "Documents"). When a
+model call of the thing notes fails again, the step fails before it ends
+a fact, and the workflow runs the step again.
 
 ## Documents
 
@@ -931,6 +946,11 @@ An import that fails part way says so:
 - No fact of an earlier import ends. The step ends facts only after it
   read all sections. When a model call of the thing notes fails, the
   import fails before it ends a fact.
+- A section calls the model one more time after an answer that is not
+  JSON. A cut answer is such an answer. A section also calls again after
+  a model error that a second call can pass: status 429 or 5xx, a broken
+  connection, or a timeout. A second failure fails the import. The
+  conversation note taker does not call again.
 - An import has at most 30 minutes. After that time it stops, and the
   reason is `the import took more than 30m0s, the limit of one import`.
 

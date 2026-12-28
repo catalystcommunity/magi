@@ -3,10 +3,13 @@ package compose
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/catalystcommunity/magi/magi/model"
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
@@ -123,7 +126,7 @@ func takeThingNotesWith(ctx context.Context, sc model.SchemaChatter, text string
 			Items []noteItem `json:"items"`
 		}
 		if err := json.Unmarshal([]byte(strings.TrimSpace(m.Content)), &out); err != nil {
-			return nil, m.Served, fmt.Errorf("thing notes answer is not JSON: %w", err)
+			return nil, m.Served, fmt.Errorf("%w: %w", errThingNotesJSON, err)
 		}
 		if try > 0 || !blob(out.Items, text) {
 			return out.Items, m.Served, nil
@@ -131,6 +134,39 @@ func takeThingNotesWith(ctx context.Context, sc model.SchemaChatter, text string
 		msgs = append(msgs, model.Message{Role: "assistant", Content: m.Content}, model.Message{Role: "user", Content: blobFixed})
 	}
 }
+
+// errThingNotesJSON marks an answer that is not JSON. An answer that the
+// model cut before its end is such an answer too.
+var errThingNotesJSON = errors.New("thing notes answer is not JSON")
+
+// importThingNotes is takeThingNotes for one section of an import (a
+// document, a study). In the knowledge seeding of 2026-12-28, a bad answer
+// ("thing notes answer is not JSON: unexpected end of JSON input") failed
+// the import of a document of 440 lines, and the next import of the same
+// document passed. A section gets one more call after a bad answer or a
+// model error that a second call can pass. A second failure fails the
+// section as before. The note taker of a conversation does not use this:
+// the turn of the person must not wait for a second call.
+func (s *System) importThingNotes(ctx context.Context, text string) ([]noteItem, error) {
+	for try := 0; ; try++ {
+		items, _, err := s.takeThingNotes(ctx, text, nil)
+		if err == nil || try > 0 || ctx.Err() != nil {
+			return items, err
+		}
+		var ne net.Error
+		if !errors.Is(err, errThingNotesJSON) && !errors.As(err, &ne) && !modelAgainText.MatchString(err.Error()) {
+			return items, err
+		}
+		s.Log.Warn("the thing notes of an import section call the model again", "err", err)
+	}
+}
+
+// modelAgainText matches the text of a model error that a second call can
+// pass: a busy or failed host (429, 5xx), a body that broke off, or a
+// connection that broke or timed out. A chain of models (model.Chain)
+// keeps only the text of the errors of its endpoints. A refused request
+// (400) stays the same.
+var modelAgainText = regexp.MustCompile(`(?i)\b(status|HTTP) (429|5\d\d)\b|bad response|\bEOF\b|connection (refused|reset)|timeout`)
 
 // A model that usually gives one item for each fact sometimes gave one item
 // with most of the message as its value (live, 2026-12-04: a message about
@@ -181,6 +217,61 @@ var thingText = map[string]bool{"is-a": true, "version": true, "port": true, "st
 // date: it is a value.
 var numberFirst = regexp.MustCompile(`(?i)^(v?\d|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d)`)
 
+// The knowledge seeding of 2026-12-28 made 83 entities from one document
+// of 158 lines, with values and fragments as things: "D", "about 31 days
+// after consent", "static Mutex", "CATALYSTCAL_", "Catalyst". A persona
+// turn puts at most 4 entities into its prompt, and such entities took
+// the places of the real ones. The rules below keep code symbols, file
+// paths, commands, packages, and product names as things.
+
+// valueFirst matches a text that starts with an article or a word of an
+// amount ("about 31 days after consent"), or a duration in words ("two
+// weeks"): it is a value, not a name.
+var valueFirst = regexp.MustCompile(`(?i)^((a|an|the|about|around|approximately|roughly|nearly|almost|some)\s|(one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|sixty|ninety|a few|several)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b)`)
+
+// fragmentWords matches words of plain letters where the first word is
+// lower case and a later word starts with a capital ("static Mutex"): a
+// piece of a sentence or of code, not a name. A command has a path, a
+// flag, or a dot ("./tools.sh test", "cargo test -p LinkKeys") and does
+// not match.
+var fragmentWords = regexp.MustCompile(`^\p{Ll}+(\s+\p{L}+)*\s+\p{Lu}\p{L}*(\s+\p{L}+)*$`)
+
+// shortName matches the only names of one or two characters that stay:
+// a capital and a lower-case letter ("Go"). Other labels of one or two
+// characters ("D", "UI") were noise.
+var shortName = regexp.MustCompile(`^\p{Lu}\p{Ll}$`)
+
+// noiseLabel tells if a label of a thing is no name: one or two
+// characters, or the start of a name that ends with "_" or "-"
+// ("CATALYSTCAL_").
+func noiseLabel(label string) bool {
+	return (utf8.RuneCountInString(label) <= 2 && !shortName.MatchString(label)) || strings.HasSuffix(label, "_") || strings.HasSuffix(label, "-")
+}
+
+// longerLabel gives the label of labels that label is the start of, when
+// the text never has label as a word of its own ("Catalyst" in a text
+// that has only "catalystcal"): the model cut the name. It gives label
+// when the text has it alone, when it has spaces, or when more than one
+// longer label starts with it.
+func longerLabel(label string, labels []string, folded string) string {
+	l := foldText(label)
+	if l == "" || strings.Contains(l, " ") || documentNames(folded, label) {
+		return label
+	}
+	found := ""
+	for _, o := range labels {
+		f := foldText(o)
+		if len(f) <= len(l) || !strings.HasPrefix(f, l) || noiseLabel(o) {
+			continue
+		}
+		if found != "" && foldText(found) != f {
+			return label
+		}
+		found = o
+	}
+	return firstNonEmpty(found, label)
+}
+
 // thingSingle are the other relations with one value. A second value is
 // not recorded: the first stays until the person changes it.
 var thingSingle = map[string]bool{"is-a": true, "started-on": true, "formerly-named": true, "origin": true}
@@ -222,6 +313,10 @@ func inWords(text, v string) bool {
 // the note taker.
 func guardThingNotes(items []noteItem, text string, selfLabels ...string) []noteItem {
 	folded := foldText(text)
+	var labels []string
+	for _, it := range items {
+		labels = append(labels, strings.TrimSpace(it.Subject), strings.TrimSpace(it.Object))
+	}
 	seen := map[string]bool{}
 	var out []noteItem
 	for _, it := range items {
@@ -234,12 +329,17 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		if isSelf(it.Subject) || slicesContainsFold(selfLabels, it.Subject) {
 			continue
 		}
+		if noiseLabel(it.Subject) || valueFirst.MatchString(it.Subject) || fragmentWords.MatchString(it.Subject) {
+			continue
+		}
+		it.Subject = longerLabel(it.Subject, labels, folded)
 		// Code decides if the other side of the fact is a thing or a text:
 		// a model puts a name in the value as often as in the object, and a
 		// fact with a text links nothing ("What uses Corndogs?" needs the
 		// facts that point to the thing Corndogs). A short text is a name,
-		// except after a relation that takes a text (is-a, version, port)
-		// and except a number or a date.
+		// except after a relation that takes a text (is-a, version, port),
+		// except a number, a date, an amount, or a fragment, and except a
+		// label that is no name (noiseLabel).
 		other := it.Object
 		if other == "" {
 			other = it.Value
@@ -252,13 +352,16 @@ func guardThingNotes(items []noteItem, text string, selfLabels ...string) []note
 		switch {
 		case none:
 			it.Object, it.Value = "", "none"
-		case thingText[it.Relation] || numberFirst.MatchString(other):
+		case thingText[it.Relation] || numberFirst.MatchString(other) || valueFirst.MatchString(other) || fragmentWords.MatchString(other):
 			it.Object, it.Value = "", other
 		case len(strings.Fields(other)) > 5:
-			// A sentence where a name must be: it links nothing.
+			// A sentence where a name must be: it links nothing as a thing,
+			// and it stays as a value.
+			it.Object, it.Value = "", other
+		case noiseLabel(other):
 			continue
 		default:
-			it.Object, it.Value = other, ""
+			it.Object, it.Value = longerLabel(other, labels, folded), ""
 		}
 		// One thing for one name: the kind of a model differs from message
 		// to message ("project", then "system"), and the store keeps a

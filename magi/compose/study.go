@@ -843,7 +843,7 @@ func sameFact(c knowledgeapi.Claim, r knowledgeapi.AssertClaimRequest) bool {
 func (s *System) studyFacts(ctx context.Context, project, section string, statements []string) ([]noteItem, error) {
 	text := fmt.Sprintf("Notes about the project %s, section %q. A statement with no other subject is about %s.\n- %s",
 		project, section, project, strings.Join(statements, "\n- "))
-	raw, _, err := s.takeThingNotes(ctx, text, nil)
+	raw, err := s.importThingNotes(ctx, text)
 	if err != nil {
 		return nil, err
 	}
