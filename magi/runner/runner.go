@@ -631,7 +631,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		return err
 	}
 	defer stopExec()
-	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "study": r.work, "check": r.check,
+	handlers := map[string]handler{"prepare": r.prepare, "work": r.work, "investigate": r.work, "study": r.study, "check": r.check,
 		"merge": r.merge, "rebuild": r.rebuild, "publish": r.publish, "pr-check": r.prCheck, "pr-merge": r.prMerge, "deploy": r.deploy, "keep": r.keep, "retry": r.retry, "cleanup": r.cleanup}
 	// The list is made before a loop starts: the steps of this process get
 	// their files after it.

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/catalystcommunity/magi/magi/model"
+	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
@@ -387,6 +389,119 @@ func TestLearnStudy(t *testing.T) {
 	}
 	if a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: project}); err != nil || len(a.Episodes) != 2 {
 		t.Fatalf("episodes after no brief: %d, %v", len(a.Episodes), err)
+	}
+}
+
+// A brief with no section that the learn step reads is a failure: the
+// first real studies (2026-12-28) gave a short summary of a file with no
+// "##" sections, and the step reported "learned" with only the project. A
+// brief with only "What it is" is the same failure. The step keeps the page,
+// makes no records, and tells the person with the link to the page.
+func TestLearnStudyNoSections(t *testing.T) {
+	s := turnSystem(t)
+	m := &sectionModel{answers: firstAnswers}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	n := time.Now().UnixNano()
+	starter := fmt.Sprintf("user:nosections-%d@example.local", n)
+	for i, text := range []string{
+		"I wrote the project brief to /work/repo/PROJECT_BRIEF.md. It tells what Widgets is, its parts, and how it is built, tested, and deployed.",
+		"## What it is\nWidgets is a shop for garden widgets.\n\n## Notes\n- Widgets has a test suite.\n",
+	} {
+		repo := fmt.Sprintf("nosections%d-%d", i, n)
+		a := workflowapi.Assignment{Run: fmt.Sprintf("run_nosections%d_%d", i, n), Step: "learn", Attempt: 1, Owner: starter, Vars: map[string]string{
+			"title": "Study of " + repo, "repo": repo, "mode": QuestionMode, "upstream": studyUpstream,
+			"base_commit": firstCommit, "apprentice.summary": text, "apprentice.status": "finished"}}
+		res, err := s.learn(ctx, a, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := res.Outputs
+		if res.Outcome != "done" || out["task.result"] != "no-sections" || out["brief.page"] == "" || out["study.entity"] != "" || out["study.records"] != "" {
+			t.Fatalf("brief %d: %+v", i, res)
+		}
+		if len(m.inputs) != 0 {
+			t.Fatalf("brief %d: the step read sections with the model: %q", i, m.inputs)
+		}
+		found, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: ptr(repo)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(found.Entities) != 0 || len(found.Claims) != 0 {
+			t.Fatalf("brief %d: records = %+v", i, found)
+		}
+		page, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: out["brief.page"]})
+		if err != nil || !strings.Contains(string(page.Body), text) {
+			t.Fatalf("brief %d: page = %q, %v", i, page.Body, err)
+		}
+		notices, err := s.Conversation.ListNotices(ctx, conversationapi.ListNoticesRequest{Person: ptr(starter)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := ""
+		for _, no := range notices.Notices {
+			if no.Title == "Study failed: Study of "+repo {
+				report = no.Text
+			}
+		}
+		if !strings.Contains(report, "The brief of "+repo+" has none of the sections that Magi reads") || !strings.Contains(report, "Magi kept no records.") ||
+			!strings.Contains(report, "/#/page/"+out["brief.page"]) || strings.Contains(report, "learned") {
+			t.Fatalf("brief %d: the report = %q, notices %+v", i, report, notices.Notices)
+		}
+	}
+}
+
+// The learn step reads study.brief, the file that the runner read, and not
+// the short final message of the worker. A brief of more than 4000
+// characters (the summary that the runner keeps of an outside worker)
+// reaches the step whole: its first and its last section give records.
+func TestLearnStudyLongBrief(t *testing.T) {
+	s := turnSystem(t)
+	n := time.Now().UnixNano()
+	repo := fmt.Sprintf("longbrief%d", n)
+	m := &sectionModel{answers: map[string]string{
+		"parts": thingItem(repo, "has-part", "widgets-api", ""),
+		"files": thingItem(repo, "has-file", "", "api/"),
+	}}
+	s.LibrarianModel = m
+	ctx := s.AsService(context.Background())
+	var design strings.Builder
+	for i := range 80 {
+		fmt.Fprintf(&design, "- Widgets keeps the rule number %d of its design in the docs.\n", i+1)
+	}
+	long := "## What it is\nWidgets is a shop for garden widgets.\n\n## Parts\n- widgets-api: the HTTP service.\n\n## Design\n" + design.String() +
+		"\n## Files\n- api/: the HTTP service.\n"
+	if len(long) <= 4000 {
+		t.Fatalf("the brief has %d characters: the test needs more than 4000", len(long))
+	}
+	a := workflowapi.Assignment{Run: fmt.Sprintf("run_longbrief_%d", n), Step: "learn", Attempt: 1, Owner: "user:op@example.local", Vars: map[string]string{
+		"title": "Study of " + repo, "repo": repo, "mode": QuestionMode, "upstream": studyUpstream, "base_commit": firstCommit,
+		"apprentice.summary": "I wrote BRIEF.md.", "study.brief": long, "apprentice.status": "finished"}}
+	res, err := s.learn(ctx, a, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outputs["task.result"] != "learned" || res.Outputs["study.entity"] == "" {
+		t.Fatalf("outputs = %v", res.Outputs)
+	}
+	page, err := s.Artifacts.Get(ctx, artifactsapi.GetRequest{Digest: res.Outputs["brief.page"]})
+	if err != nil || !strings.Contains(string(page.Body), long) || strings.Contains(string(page.Body), "I wrote BRIEF.md.") {
+		t.Fatalf("the page does not have the whole brief: %v", err)
+	}
+	// The sections in the order of the brief: what it is, parts, design,
+	// files.
+	if len(m.inputs) != 4 || !strings.Contains(m.inputs[2], "rule number 1 ") || !strings.Contains(m.inputs[2], "rule number 80 ") {
+		t.Fatalf("model calls = %d, want one for each section (4) with each statement: %q", len(m.inputs), m.inputs)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: res.Outputs["study.entity"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if about.Entity.Summary != "Widgets is a shop for garden widgets." {
+		t.Fatalf("project = %+v", about.Entity)
+	}
+	if got, _ := facts(t, s, about.Entity.Id); !slices.Equal(got, []string{"has-file api/", "has-part widgets-api"}) {
+		t.Fatalf("facts = %q", got)
 	}
 }
 

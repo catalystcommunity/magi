@@ -427,11 +427,19 @@ prepare -> study (apprentice, question mode) -> learn -> cleanup
   the repository (`studyPrompt`), not with text of the caller. The
   apprentice reads the README, the docs, the manifests (`go.mod`,
   `Cargo.toml`, `package.json`, `Dockerfile`, deploy files, CI files), and
-  the top-level layout. Its summary is a project brief in Markdown. The
-  limits are those of an investigation: 60 model calls and 15 minutes.
-- `learn` is a step of Magi. It keeps the brief as a page of the person
+  the top-level layout. It writes a project brief in Markdown to the file
+  `BRIEF.md` at the root of the clone, and ends with a short final
+  message. The limits are those of an investigation: 60 model calls and
+  15 minutes. After the apprentice, the runner reads `BRIEF.md` from the
+  environment and gives it in the output `study.brief`. The runner keeps
+  at most 100 KB of the file and tells in a note when it cut the file.
+  When the file is not there, `study.brief` is the summary.
+- `learn` is a step of Magi. It reads `study.brief`, or the summary when
+  `study.brief` is not there. It keeps the brief as a page of the person
   who started the study. Then it turns the brief into knowledge records
-  and tells the person the counts of the records.
+  and tells the person the counts of the records. A brief with no section
+  other than "What it is" is a failure: the result is `no-sections`, Magi
+  keeps no records, and it tells the person with the link to the page.
 - `cleanup` removes the environment.
 
 A study keeps no change. Its dispatch has no grants, thus its

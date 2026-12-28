@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -228,6 +230,52 @@ func envNetworkNote(vm *sandbox.VM, proxy bool) string {
 // apprentice answers a question about the repository and keeps no change.
 func question(a magiapi.RunnerAssignment) bool {
 	return a.Step == "investigate" || a.Step == "study" || a.Vars["mode"] == compose.QuestionMode
+}
+
+// studyBriefBytes is the most of the brief file that goes to the learn
+// step. The output of a step goes into the run vars of Magi.
+const studyBriefBytes = 100 << 10
+
+// study is the work step of a study. The worker writes the brief to a file
+// in the repository clone (compose.BriefFile), because a final message is
+// short and the runner keeps only the end of a long one (summaryTail). The
+// step reads the file before the cleanup removes the environment and gives
+// it in study.brief. With no file, study.brief is the summary.
+func (r *Runner) study(ctx context.Context, a magiapi.RunnerAssignment, st magiapi.RunnerStep) (Result, error) {
+	res, err := r.work(ctx, a, st)
+	if err != nil {
+		return res, err
+	}
+	if res.Outputs == nil {
+		res.Outputs = map[string]string{}
+	}
+	res.Outputs["study.brief"] = res.Outputs["apprentice.summary"]
+	file := a.Vars["workdir"] + "/" + compose.BriefFile
+	c, err := r.envd(a.Vars["environment"])
+	var f executionapi.FileContent
+	if err == nil {
+		f, err = c.ReadFile(ctx, executionapi.ReadFileRequest{Environment: a.Vars["environment"], Path: file, MaxBytes: ptr(uint64(studyBriefBytes))})
+	}
+	var missing *envd.Error
+	switch {
+	case errors.As(err, &missing) && missing.Code == http.StatusNotFound, err == nil && strings.TrimSpace(string(f.Body)) == "":
+		r.note(ctx, st, "The worker wrote no "+compose.BriefFile+". The learn step reads its final message as the brief.")
+		return res, nil
+	case err != nil:
+		r.note(ctx, st, fmt.Sprintf("The runner could not read %s (%s). The learn step reads the final message of the worker as the brief.", compose.BriefFile, tail(err.Error(), 300)))
+		return res, nil
+	}
+	body := f.Body
+	if f.Truncated {
+		// The cut is at the start of a line: a heading stays whole or goes.
+		if i := bytes.LastIndexByte(body, '\n'); i >= 0 {
+			body = body[:i+1]
+		}
+		r.note(ctx, st, fmt.Sprintf("%s has %d bytes, more than the limit of %d. The learn step gets only its first %d bytes.",
+			compose.BriefFile, f.Size, studyBriefBytes, len(body)))
+	}
+	res.Outputs["study.brief"] = string(body)
+	return res, nil
 }
 
 // Limits of the apprentice for a question. A question needs reading, not
