@@ -129,9 +129,7 @@ var entityScore = `ts_rank(e.search, p.q)
 		LIMIT 8) l))), 2.0) END
 	+ (SELECT l.w * (CASE WHEN length(e.label) >= 3 THEN 2 * word_similarity(lower(e.label), p.t) ELSE 0 END
 		+ CASE WHEN length(l.n) >= 4 AND position(' ' || l.n || ' ' IN p.n) > 0 THEN 3 + 1.5 * cardinality($WORDS::text[]) ELSE 0 END)
-		FROM (SELECT l0.n, coalesce(CASE WHEN l0.n ~ '^[[:alnum:]]+$' THEN (SELECT iw.w[k] FROM generate_subscripts(p.ws, 1) k
-			WHERE p.ws[k] = to_tsquery('english', l0.n || CASE WHEN length(l0.n) >= 3 THEN ':*' ELSE '' END) LIMIT 1) END, 1) w
-			FROM (SELECT ` + nameLabel + ` n) l0) l)
+		FROM (SELECT l0.n, ` + strings.ReplaceAll(nameWeight, "$NAME", "l0.n") + ` w FROM (SELECT ` + nameLabel + ` n) l0) l)
 	+ 1.5 * (SELECT $DESCCOUNT FROM (SELECT $DESCRIBE v) d)
 	+ CASE WHEN e.kind = 'document' THEN (SELECT ` + strings.NewReplacer("$DOCTEXT", "d.v", "$FIELDTEXT", "e.search", "$DOCLEN", "d.n").Replace(documentPart) + `
 		FROM (SELECT e.search || coalesce(to_tsvector('english', string_agg(c.search_text, ' ')), ''::tsvector) v, ` + documentLength + ` n ` + visibleFacts + `) d) ELSE 0 END`
@@ -224,6 +222,17 @@ const (
 var describeVisible = `CASE WHEN NOT EXISTS (SELECT 1 FROM claims c WHERE c.subject = e.id AND c.relation = 'is-a' AND c.status = 'current' AND NOT $ISAVIS)
 	THEN e.describe ELSE to_tsvector('english', ` + withSlashParts(`concat_ws(' ', e.summary, (SELECT string_agg(c.value, ' ') `+isaClaims+`))`) + `) END`
 
+// nameWeight is the weight of the name $NAME (nameLabel) in the name part
+// of entityScore: for one word of the question, the weight of that word
+// (iw, questionWords); else 1.
+const nameWeight = `coalesce(CASE WHEN $NAME ~ '^[[:alnum:]]+$' THEN (SELECT iw.w[k] FROM generate_subscripts(p.ws, 1) k
+	WHERE p.ws[k] = to_tsquery('english', $NAME || CASE WHEN length($NAME) >= 3 THEN ':*' ELSE '' END) LIMIT 1) END, 1)`
+
+// textNames are the names in the text of p (questionWords): the parts of
+// at most 8 words of its first 128 words.
+const textNames = `ARRAY(SELECT array_to_string(p.words[i:j], ' ')
+	FROM p, generate_series(1, least(cardinality(p.words), 128)) i, generate_series(i, least(i + 7, cardinality(p.words))) j)`
+
 // nameLabel is the label of e as words: lower case, one space between the
 // alphanumeric parts. The index entities_name has the same expression.
 const nameLabel = `trim(regexp_replace(lower(e.label), '[^[:alnum:]]+', ' ', 'g'))`
@@ -281,8 +290,7 @@ var entityQuery = `WITH ` + questionWords + `,
 		SELECT e.id, ` + entityPrerank + ` FROM entities e, p WHERE e.id IN (SELECT c.subject FROM claims c WHERE c.relation = 'is-a'
 			AND c.status = 'current' AND c.search @@ to_tsquery('english', $Q) AND $ISAVIS) AND NOT e.search @@ to_tsquery('english', $Q) AND $COND),
 	named AS (
-		SELECT e.id FROM entities e, p WHERE ` + nameLabel + ` = ANY(ARRAY(SELECT array_to_string(p.words[i:j], ' ')
-			FROM p, generate_series(1, least(cardinality(p.words), 128)) i, generate_series(i, least(i + 7, cardinality(p.words))) j))
+		SELECT e.id FROM entities e, p WHERE ` + nameLabel + ` = ANY(` + textNames + `)
 			AND length(` + nameLabel + `) >= 4 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND),
 	like_label AS (
 		SELECT e.id FROM entities e, p WHERE lower(e.label) % lower($TEXT) AND length(e.label) >= 3 AND word_similarity(lower(e.label), p.t) >= 0.6 AND $COND),
@@ -536,12 +544,31 @@ func (s *Store) DocumentFacts(ctx context.Context, w Who, id, text string, at *u
 // facts of Pysocha with "search" (2026-12-28: the context had other facts
 // of Pysocha and the generic thing Search, and the answer did not name
 // Pagefind).
+//
+// A label of one word is a name only when the text does not name an other
+// thing whose name weighs more (nameWeight, the weight of the name part of
+// entityScore). "Search" is a common word: for "pysocha search?" the text
+// names Pysocha, and Search is not named. Else a claim "Pysocha
+// has-feature Search" matched, and the generic thing Search with its facts
+// took the lines before the facts of Pysocha.
 func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string, at *uint64, limit int) ([]string, error) {
 	label := word.FindAllString(strings.ToLower(e.Label), -1)
 	name := strings.Join(label, " ")
 	words := word.FindAllString(strings.ToLower(text), -1)
 	if len([]rune(name)) < 4 || !strings.Contains(" "+strings.Join(words, " ")+" ", " "+name+" ") {
 		return nil, nil
+	}
+	if len(label) == 1 {
+		q := orQuery(text)
+		args := []any{e.Id, q, text, strings.Split(q, " | "), name}
+		sql := strings.NewReplacer("$Q", "$2", "$TEXT", "$3", "$WORDS", "$4", "$XVIS", access(w, "x", false, &args)).Replace(`WITH ` + questionWords + `
+			SELECT EXISTS (SELECT 1 FROM entities e, p, iw WHERE ` + nameLabel + ` = ANY(` + textNames + `) AND length(` + nameLabel + `) >= 4
+				AND ` + nameLabel + ` <> $5 AND e.id <> $1 AND e.status = 'current' AND ` + access(w, "e", false, &args) + `
+				AND ` + strings.ReplaceAll(nameWeight, "$NAME", nameLabel) + ` > ` + strings.ReplaceAll(nameWeight, "$NAME", "$5::text") + `)`)
+		var outweighed bool
+		if err := s.DB.QueryRow(ctx, sql, args...).Scan(&outweighed); err != nil || outweighed {
+			return nil, err
+		}
 	}
 	other := slices.DeleteFunc(words, func(x string) bool { return slices.Contains(label, x) })
 	cs, err := s.weightedFacts(ctx, w, `(c.subject = $1 OR c.object = $1)`, e.Id, orQuery(strings.Join(other, " ")), text, at, false, limit)
