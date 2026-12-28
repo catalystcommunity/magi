@@ -157,6 +157,9 @@ class MagiAsyncClient(private val transport: AsyncTransport) {
     suspend fun startStudy(request: StartStudyRequest): Task {
         return decode<Task>(transport.call("MagiService", "start-study", encode(request)))
     }
+    suspend fun learnDocument(request: LearnDocumentRequest): LearnDocumentResponse {
+        return decode<LearnDocumentResponse>(transport.call("MagiService", "learn-document", encode(request)))
+    }
     suspend fun queryKnowledge(request: QueryKnowledgeRequest): QueryKnowledgeResponse {
         return decode<QueryKnowledgeResponse>(transport.call("MagiService", "query-knowledge", encode(request)))
     }

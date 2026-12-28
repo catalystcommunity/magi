@@ -97,6 +97,14 @@ var usage = `usage: magi [--server URL] <command> [args]
                              and Magi keeps what it learned in the knowledge
                              graph; prints the task id. -readers: the subjects
                              and groups that can read the records (default: you)
+  learn -file F [-title T] [-readers a,b,...] [-source S]
+                             operator: Magi keeps what it learned from the
+                             Markdown document F in the knowledge graph. The
+                             title is the first heading or the file name; the
+                             source (default: the file name) tells a later
+                             import of the same document
+  learn -dir D [-readers a,b,...]   operator: learn each .md file of D, one
+                             line for each file (the records or the error)
   know [-past] [TEXT]        search your knowledge (-past: also facts that ended)
   remember SUBJECT RELATION [OBJECT] [-value V] [-subject-kind K] [-object-kind K] [-also]
                              record a fact; SUBJECT "me" is you, for example
@@ -1054,13 +1062,7 @@ func (c *cli) run(cmd string, args []string) error {
 		if fs.NArg() != 0 {
 			return errors.New("study REPO [-readers a,b,...]")
 		}
-		var rs []string
-		for _, r := range strings.Split(*readers, ",") {
-			if r = strings.TrimSpace(r); r != "" {
-				rs = append(rs, r)
-			}
-		}
-		t, err := c.magi.StartStudy(c.ctx, magiapi.StartStudyRequest{Repo: args[0], Readers: rs})
+		t, err := c.magi.StartStudy(c.ctx, magiapi.StartStudyRequest{Repo: args[0], Readers: commaList(*readers)})
 		if err != nil {
 			return err
 		}
@@ -1251,14 +1253,8 @@ func (c *cli) run(cmd string, args []string) error {
 			return errors.New("word WRITTEN [-say S] [-ipa P] [-heard A,B] [-m NOTE]")
 		}
 		fs.Parse(args[1:])
-		var hs []string
-		for _, h := range strings.Split(*heard, ",") {
-			if h = strings.TrimSpace(h); h != "" {
-				hs = append(hs, h)
-			}
-		}
 		w, err := c.magi.PutLexiconWord(c.ctx, magiapi.PutLexiconWordRequest{Written: args[0], Spoken: optional(*say),
-			Ipa: optional(strings.Trim(*ipa, "/")), HeardAs: hs, Note: optional(*note)})
+			Ipa: optional(strings.Trim(*ipa, "/")), HeardAs: commaList(*heard), Note: optional(*note)})
 		if err != nil {
 			return err
 		}
@@ -1324,6 +1320,8 @@ func (c *cli) run(cmd string, args []string) error {
 		} else {
 			fmt.Printf("%s: %s\n", res.Id, res.Decision)
 		}
+	case "learn":
+		return c.learn(args)
 	case "admin":
 		return c.admin(args)
 	default:

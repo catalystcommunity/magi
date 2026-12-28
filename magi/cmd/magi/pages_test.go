@@ -30,7 +30,8 @@ type fakePages struct {
 	said    magiapi.SayResponse
 	msgs    []magiapi.Message // the stream that read gives
 	tasks   []magiapi.Task
-	studies []magiapi.StartStudyRequest // the calls of start-study
+	studies []magiapi.StartStudyRequest    // the calls of start-study
+	learned []magiapi.LearnDocumentRequest // the calls of learn-document
 	know    magiapi.QueryKnowledgeResponse
 	hosts   []magiapi.AdminInferenceHost
 	// hostRelease is the inference host release of admin-inference-hosts,

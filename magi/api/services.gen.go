@@ -56,6 +56,7 @@ type MagiService interface {
 	CancelTask(ctx context.Context, req CancelTaskRequest) (Task, error)
 	RetryRelease(ctx context.Context, req RetryReleaseRequest) (Task, error)
 	StartStudy(ctx context.Context, req StartStudyRequest) (Task, error)
+	LearnDocument(ctx context.Context, req LearnDocumentRequest) (LearnDocumentResponse, error)
 	QueryKnowledge(ctx context.Context, req QueryKnowledgeRequest) (QueryKnowledgeResponse, error)
 	Remember(ctx context.Context, req RememberRequest) (RememberResponse, error)
 	ChangeKnowledge(ctx context.Context, req ChangeKnowledgeRequest) (ChangeKnowledgeResponse, error)

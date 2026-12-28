@@ -705,6 +705,26 @@ type StartStudyRequest struct {
 	Readers []string `json:"readers,omitempty" yaml:"readers,omitempty"`
 }
 
+// LearnDocumentRequest represents a structured data type
+type LearnDocumentRequest struct {
+	Title   string   `json:"title" yaml:"title"`
+	Text    string   `json:"text" yaml:"text"`
+	Source  string   `json:"source" yaml:"source"`
+	Readers []string `json:"readers,omitempty" yaml:"readers,omitempty"`
+}
+
+// LearnDocumentResponse represents a structured data type
+type LearnDocumentResponse struct {
+	Document   string `json:"document" yaml:"document"`
+	Episode    string `json:"episode" yaml:"episode"`
+	Entities   uint64 `json:"entities" yaml:"entities"`
+	Facts      uint64 `json:"facts" yaml:"facts"`
+	Changed    uint64 `json:"changed" yaml:"changed"`
+	Ended      uint64 `json:"ended" yaml:"ended"`
+	Procedures uint64 `json:"procedures" yaml:"procedures"`
+	Dropped    uint64 `json:"dropped" yaml:"dropped"`
+}
+
 // KnowledgeFact represents a structured data type
 type KnowledgeFact struct {
 	Id          string  `json:"id" yaml:"id"`

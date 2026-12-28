@@ -461,6 +461,36 @@ The command prints the task id. `magi tasks` lists the study, and
 `magi task ID` shows its steps, as for a code change. `magi cancel ID`
 stops it.
 
+## Documents
+
+Magi learns a document (for example a Markdown file of notes) into the
+knowledge graph with the operation `learn-document` (scope
+`magi:operate`, or a subject in `MAGI_ADMINS`). The step is in Magi
+(`compose/document.go`, `docs/knowledge.md`, "Documents"). It needs no
+runner.
+
+```sh
+magi learn -file notes/hose.md                       # you are the reader
+magi learn -file notes/hose.md -title "Garden hose" -source garden/hose.md
+magi learn -file notes/hose.md -readers user:kim@example.local,group:family
+magi learn -dir notes                                # each .md file of notes
+```
+
+- The title is the first Markdown heading of the file. When the file
+  has no heading, the title is the file name.
+- The source is the file name. Give the same source again to update the
+  records of an earlier import of the document.
+- `-dir` sends each `.md` file of the directory, one call for each file,
+  in the order of the names. It prints one line for each file: the
+  records, or the error. When a file fails, the command continues with
+  the next file and exits with an error at the end.
+
+The line of a file is, for example:
+
+```text
+hose.md: 13 records (7 entities, 5 new facts, 0 changed facts, 0 ended facts, 1 procedures), 1 statements dropped, episode epi_...
+```
+
 ## Task queue
 
 The workflow `task-queue` does the open tasks of one Longhouse project as
@@ -1966,6 +1996,7 @@ magi task -full RUN            # all lines of the output of a failed step
 magi cancel RUN -m "not needed"   # stop a task; asks first at a risky step
 magi retry-release RUN         # operator: release the kept commit again after a failed release
 magi study REPO -readers user:kim@example.local   # operator: learn a repository into the knowledge graph
+magi learn -file notes.md; magi learn -dir notes   # operator: learn documents into the knowledge graph
 magi terminal RUN              # a shell in the sandbox of a running task
 magi know calendar; magi know -past dentist
 magi remember me dentist "Dr. Rivera" -object-kind person

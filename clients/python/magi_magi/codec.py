@@ -3282,6 +3282,74 @@ def _start_study_request_from_cbor(data: bytes) -> "StartStudyRequest":
 StartStudyRequest.to_cbor = _start_study_request_to_cbor
 StartStudyRequest.from_cbor = staticmethod(_start_study_request_from_cbor)
 
+def _encode_learn_document_request_value(v: "LearnDocumentRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["text"] = v.text
+    csil_m["title"] = v.title
+    csil_m["source"] = v.source
+    csil_x = v.readers
+    if csil_x is not None:
+        csil_m["readers"] = csil_x
+    return csil_m
+
+def _decode_learn_document_request_value(tree: Any) -> "LearnDocumentRequest":
+    tree = _csil_expect_map(tree)
+    return LearnDocumentRequest(
+        title=_csil_expect_text(tree["title"]),
+        text=_csil_expect_text(tree["text"]),
+        source=_csil_expect_text(tree["source"]),
+        readers=(None if tree.get("readers") is None else [_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["readers"])]),
+    )
+
+
+def _learn_document_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_learn_document_request_value(self))
+
+
+def _learn_document_request_from_cbor(data: bytes) -> "LearnDocumentRequest":
+    return _decode_learn_document_request_value(cbor_decode(data))
+
+
+LearnDocumentRequest.to_cbor = _learn_document_request_to_cbor
+LearnDocumentRequest.from_cbor = staticmethod(_learn_document_request_from_cbor)
+
+def _encode_learn_document_response_value(v: "LearnDocumentResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["ended"] = v.ended
+    csil_m["facts"] = v.facts
+    csil_m["changed"] = v.changed
+    csil_m["dropped"] = v.dropped
+    csil_m["episode"] = v.episode
+    csil_m["document"] = v.document
+    csil_m["entities"] = v.entities
+    csil_m["procedures"] = v.procedures
+    return csil_m
+
+def _decode_learn_document_response_value(tree: Any) -> "LearnDocumentResponse":
+    tree = _csil_expect_map(tree)
+    return LearnDocumentResponse(
+        document=_csil_expect_text(tree["document"]),
+        episode=_csil_expect_text(tree["episode"]),
+        entities=_csil_expect_uint(tree["entities"]),
+        facts=_csil_expect_uint(tree["facts"]),
+        changed=_csil_expect_uint(tree["changed"]),
+        ended=_csil_expect_uint(tree["ended"]),
+        procedures=_csil_expect_uint(tree["procedures"]),
+        dropped=_csil_expect_uint(tree["dropped"]),
+    )
+
+
+def _learn_document_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_learn_document_response_value(self))
+
+
+def _learn_document_response_from_cbor(data: bytes) -> "LearnDocumentResponse":
+    return _decode_learn_document_response_value(cbor_decode(data))
+
+
+LearnDocumentResponse.to_cbor = _learn_document_response_to_cbor
+LearnDocumentResponse.from_cbor = staticmethod(_learn_document_response_from_cbor)
+
 def _encode_knowledge_fact_value(v: "KnowledgeFact") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id
