@@ -433,13 +433,19 @@ func briefPage(vars map[string]string, text, status string) string {
 type learned struct {
 	entity, episode                                   string
 	entities, added, updated, ended, kept, procedures int
+	// droppedProcedures are the procedures that the store refused.
+	droppedProcedures int
 }
 
 func (l learned) records() int { return l.entities + l.added + l.updated + l.ended + l.procedures }
 
 func (l learned) counts() string {
-	return fmt.Sprintf("%d entities, %d new facts, %d changed facts, %d ended facts, %d procedures; %d facts stay as they were",
+	out := fmt.Sprintf("%d entities, %d new facts, %d changed facts, %d ended facts, %d procedures; %d facts stay as they were",
 		l.entities, l.added, l.updated, l.ended, l.procedures, l.kept)
+	if l.droppedProcedures > 0 {
+		out += fmt.Sprintf("; %d procedures dropped", l.droppedProcedures)
+	}
+	return out
 }
 
 // projectWords are the subjects of a statement that mean the project.
@@ -513,7 +519,8 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 		if len(b[p.section]) == 0 {
 			continue
 		}
-		req := knowledgeapi.PutProcedureRequest{Name: p.name, Goal: p.goal, Steps: "- " + strings.Join(b[p.section], "\n- "), Entities: []string{project.Id}}
+		req := knowledgeapi.PutProcedureRequest{Name: p.name, Goal: p.goal, Steps: fitSteps(b[p.section], fmt.Sprintf("the section %q of the brief on the page %s", p.section, s.pageLink(pageDigest))),
+			Entities: []string{project.Id}}
 		if err := im.procedure(req, about.Procedures); err != nil {
 			return im.got, err
 		}
@@ -723,8 +730,43 @@ func (im *importer) end(reason string) error {
 	return nil
 }
 
+// procedureSteps is the most bytes of the steps of a procedure. The
+// knowledge server checks steps as a required text, and a required text has
+// at most maxText (4096) bytes (primitives/knowledge/server/server.go). On
+// 2026-12-28 a note of 239 lines failed with "rpc 400: steps is too long".
+const procedureSteps = 4096
+
+// fitSteps gives the statements as the steps of a procedure, one list item
+// for each statement, in at most procedureSteps bytes. When all of them do
+// not fit, it keeps whole statements in order while they fit, and the last
+// step tells how many steps it left out and that rest has all of them. It
+// never cuts a statement: a cut command does a different thing.
+func fitSteps(statements []string, rest string) string {
+	all := "- " + strings.Join(statements, "\n- ")
+	if len(all) <= procedureSteps {
+		return all
+	}
+	note := func(left int) string {
+		return fmt.Sprintf("- %d more steps are not here: the knowledge store keeps at most %d bytes of steps. Read all the steps in %s.", left, procedureSteps, rest)
+	}
+	var b strings.Builder
+	kept := 0
+	for _, st := range statements {
+		// A shorter count of the steps that are left gives a shorter note:
+		// the note after one more step is at most this long.
+		if b.Len()+len("- "+st+"\n")+len(note(len(statements)-kept-1)) > procedureSteps {
+			break
+		}
+		b.WriteString("- " + st + "\n")
+		kept++
+	}
+	return b.String() + note(len(statements)-kept)
+}
+
 // procedure puts the next revision of a procedure when its steps are not
-// those of the procedure with the same name in have.
+// those of the procedure with the same name in have. A procedure that the
+// store refuses does not stop the import: the facts of the import stay,
+// and the counts tell the dropped procedure.
 func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowledgeapi.Procedure) error {
 	for _, p := range have {
 		if p.Name == req.Name && slices.Equal(p.Owners, im.owners) && p.Steps == req.Steps {
@@ -734,7 +776,13 @@ func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowl
 	req.Owners, req.Readers, req.Origin, req.Reason = im.owners, im.readers, im.origin, optional(im.reason)
 	proc, err := im.s.Knowledge.PutProcedure(im.ctx, req)
 	if err != nil {
-		return fmt.Errorf("put the procedure %q: %w", req.Name, err)
+		// An import out of time is not a refused procedure: the import fails.
+		if im.ctx.Err() != nil {
+			return fmt.Errorf("put the procedure %q: %w", req.Name, err)
+		}
+		im.s.Log.Warn("drop a procedure of an import", "episode", im.got.episode, "procedure", req.Name, "err", err)
+		im.got.droppedProcedures++
+		return nil
 	}
 	if err := im.link(proc.Id); err != nil {
 		return err

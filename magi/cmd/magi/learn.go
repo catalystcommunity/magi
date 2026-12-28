@@ -142,11 +142,16 @@ func firstHeading(text string) string {
 	return ""
 }
 
-// learnedLine is the line of one learned document.
+// learnedLine is the line of one learned document. It tells the procedures
+// that the knowledge store refused only when there are some.
 func learnedLine(name string, r magiapi.LearnDocumentResponse) string {
 	records := r.Entities + r.Facts + r.Changed + r.Ended + r.Procedures
-	return fmt.Sprintf("%s: %d records (%d entities, %d new facts, %d changed facts, %d ended facts, %d procedures), %d statements dropped, episode %s",
-		name, records, r.Entities, r.Facts, r.Changed, r.Ended, r.Procedures, r.Dropped, r.Episode)
+	procs := ""
+	if r.DroppedProcedures > 0 {
+		procs = fmt.Sprintf(", %d procedures dropped", r.DroppedProcedures)
+	}
+	return fmt.Sprintf("%s: %d records (%d entities, %d new facts, %d changed facts, %d ended facts, %d procedures), %d statements dropped%s, episode %s",
+		name, records, r.Entities, r.Facts, r.Changed, r.Ended, r.Procedures, r.Dropped, procs, r.Episode)
 }
 
 // commaList splits a list separated by commas and removes the empty items.

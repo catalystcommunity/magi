@@ -2785,6 +2785,7 @@ fun LearnDocumentResponse.toCborValue(): CborValue {
     csilEntries.add(CborValue.CText("document") to CborValue.CText(this.document))
     csilEntries.add(CborValue.CText("entities") to CborValue.CUint(this.entities))
     csilEntries.add(CborValue.CText("procedures") to CborValue.CUint(this.procedures))
+    csilEntries.add(CborValue.CText("dropped_procedures") to CborValue.CUint(this.droppedProcedures))
     return CborValue.CMap(csilEntries)
 }
 
@@ -2801,7 +2802,8 @@ fun learnDocumentResponseFromCborValue(cbor: CborValue): LearnDocumentResponse {
     val ended = CsilCbor.asULong(CsilCbor.require(cbor, "ended"))
     val procedures = CsilCbor.asULong(CsilCbor.require(cbor, "procedures"))
     val dropped = CsilCbor.asULong(CsilCbor.require(cbor, "dropped"))
-    return LearnDocumentResponse(document = document, episode = episode, entities = entities, facts = facts, changed = changed, ended = ended, procedures = procedures, dropped = dropped)
+    val droppedProcedures = CsilCbor.asULong(CsilCbor.require(cbor, "dropped_procedures"))
+    return LearnDocumentResponse(document = document, episode = episode, entities = entities, facts = facts, changed = changed, ended = ended, procedures = procedures, dropped = dropped, droppedProcedures = droppedProcedures)
 }
 
 /** Decode CSIL CBOR bytes into a LearnDocumentResponse. */

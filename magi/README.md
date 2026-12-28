@@ -507,6 +507,10 @@ The line of a file is, for example:
 hose.md: 13 records (7 entities, 5 new facts, 0 changed facts, 0 ended facts, 1 procedures), 1 statements dropped, episode epi_...
 ```
 
+When the knowledge store refused a procedure, the line tells it, for
+example `..., 1 statements dropped, 1 procedures dropped, episode epi_...`.
+The import keeps its facts (`docs/knowledge.md`, "Long procedures").
+
 The line of a failed import is, for example:
 
 ```text

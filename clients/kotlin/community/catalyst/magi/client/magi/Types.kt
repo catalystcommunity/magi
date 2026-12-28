@@ -923,7 +923,9 @@ data class LearnDocumentResponse(
     val changed: ULong,
     val ended: ULong,
     val procedures: ULong,
-    val dropped: ULong
+    val dropped: ULong,
+    // wire key: dropped_procedures
+    val droppedProcedures: ULong
 )
 
 /** KnowledgeFact record. */

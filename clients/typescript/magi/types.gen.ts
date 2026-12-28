@@ -1015,8 +1015,10 @@ export interface DocumentImport {
  * The counts of the records of one import of a document: new or changed
  * entities, new facts, changed facts, ended facts, new procedures and
  * procedure revisions, and the statements that the safety checks
- * dropped. episode is the id of the episode of the import, and document
- * the id of the entity of the document.
+ * dropped. dropped_procedures are the procedures that the knowledge store
+ * refused: the import keeps its facts without them. episode is the id of
+ * the episode of the import, and document the id of the entity of the
+ * document.
  */
 export interface LearnDocumentResponse {
   document: string;
@@ -1027,6 +1029,7 @@ export interface LearnDocumentResponse {
   ended: number;
   procedures: number;
   dropped: number;
+  droppedProcedures: number;
 }
 
 /**

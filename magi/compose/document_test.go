@@ -1004,3 +1004,165 @@ func TestLearnDocumentReadsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// pumpRest is where the rest of the steps of the tests of fitSteps is.
+const pumpRest = `the section "Deploy" of the document "Pump notes" (pump.md)`
+
+// Steps of 4096 bytes (the limit of the store) stay whole. Steps of 4097
+// bytes keep the first whole statements and end with the note of the
+// steps that are left out. A statement longer than the limit is never cut.
+func TestFitSteps(t *testing.T) {
+	var sts []string
+	for i := range 39 {
+		sts = append(sts, fmt.Sprintf("`pump-ctl step %02d %s`", i+1, strings.Repeat("x", 81)))
+	}
+	if len(sts[0]) != 100 {
+		t.Fatalf("a statement has %d bytes, want 100", len(sts[0]))
+	}
+	// 39 statements of 100 bytes and their list marks are 4016 bytes; the
+	// last one with "\n- " makes 4096.
+	at := append(slices.Clone(sts), strings.Repeat("y", 77))
+	got := fitSteps(at, pumpRest)
+	if want := "- " + strings.Join(at, "\n- "); len(got) != procedureSteps || got != want {
+		t.Fatalf("steps at the limit: %d bytes, want %d bytes, the same text", len(got), len(want))
+	}
+
+	past := append(slices.Clone(sts), strings.Repeat("y", 78))
+	if n := len("- " + strings.Join(past, "\n- ")); n != procedureSteps+1 {
+		t.Fatalf("the steps past the limit have %d bytes", n)
+	}
+	got = fitSteps(past, pumpRest)
+	note := "- 2 more steps are not here: the knowledge store keeps at most 4096 bytes of steps. Read all the steps in " + pumpRest + "."
+	want := "- " + strings.Join(sts[:38], "\n- ") + "\n" + note
+	if got != want || len(got) != 4080 {
+		t.Fatalf("steps past the limit (%d bytes) = %q\nwant %q", len(got), got, want)
+	}
+	// One more statement does not fit with the note.
+	if len(got)-len(note)+len("- "+sts[38]+"\n")+len(strings.Replace(note, "2 more", "1 more", 1)) <= procedureSteps {
+		t.Fatal("fitSteps left out a statement that fits")
+	}
+
+	// A command longer than the limit is not cut: the steps are only the
+	// note.
+	long := "`pump-ctl load " + strings.Repeat("z", procedureSteps) + "`"
+	got = fitSteps([]string{long, "Check the log."}, pumpRest)
+	if want := "- 2 more steps are not here: the knowledge store keeps at most 4096 bytes of steps. Read all the steps in " + pumpRest + "."; got != want {
+		t.Fatalf("a command over the limit: %q", got)
+	}
+}
+
+// pumpNotes is a note with a procedure section of 239 commands: its steps
+// are more than the store keeps.
+func pumpNotes() (string, []string) {
+	var text strings.Builder
+	var sts []string
+	text.WriteString("# Pump notes\n\n## How to deploy the pump\n")
+	for i := range 239 {
+		st := fmt.Sprintf("`pump-ctl apply --stage %03d --wait`", i+1)
+		sts = append(sts, st)
+		fmt.Fprintf(&text, "- %s\n", st)
+	}
+	return text.String(), sts
+}
+
+// A document with a procedure section over the limit of the store: the
+// import is done, and the procedure has the first whole steps and the note
+// that tells how many are left out and where they are.
+func TestLearnDocumentLongProcedure(t *testing.T) {
+	s := turnSystem(t)
+	s.LibrarianModel = &sectionModel{sections: []string{"How to deploy the pump"}, answers: map[string]string{}}
+	ctx := s.AsService(context.Background())
+	text, sts := pumpNotes()
+	if n := len("- " + strings.Join(sts, "\n- ")); n <= procedureSteps {
+		t.Fatalf("the steps have %d bytes: the test needs more than %d", n, procedureSteps)
+	}
+	source := fmt.Sprintf("notes/pump-%d.md", time.Now().UnixNano())
+	res, err := s.learnDocument(ctx, "user:op@example.local", magiapi.LearnDocumentRequest{Title: "Pump notes", Text: text, Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Procedures != 1 || res.DroppedProcedures != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: res.Document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(about.Procedures) != 1 {
+		t.Fatalf("procedures = %+v", about.Procedures)
+	}
+	steps := strings.Split(about.Procedures[0].Steps, "\n")
+	// Each step has 35 bytes, and 38 with its mark and its line end. The
+	// note has 210 bytes: 102 steps and the note are 4086 bytes.
+	const kept = 102
+	if len(steps) != kept+1 || len(about.Procedures[0].Steps) > procedureSteps {
+		t.Fatalf("steps = %d lines, %d bytes, want %d lines", len(steps), len(about.Procedures[0].Steps), kept+1)
+	}
+	for i, line := range steps[:kept] {
+		if line != "- "+sts[i] {
+			t.Fatalf("step %d = %q, want %q", i+1, line, "- "+sts[i])
+		}
+	}
+	want := fmt.Sprintf(`- 137 more steps are not here: the knowledge store keeps at most 4096 bytes of steps. Read all the steps in the section "How to deploy the pump" of the document "Pump notes" (%s).`, source)
+	if steps[kept] != want {
+		t.Fatalf("the last step = %q, want %q", steps[kept], want)
+	}
+}
+
+// refusingKnowledge is the knowledge service of a test that refuses each
+// procedure, as the store refuses steps that are too long. The other
+// operations go to the real service.
+type refusingKnowledge struct{ *knowledgeapi.KnowledgeClient }
+
+func (refusingKnowledge) PutProcedure(context.Context, knowledgeapi.PutProcedureRequest) (knowledgeapi.Procedure, error) {
+	return knowledgeapi.Procedure{}, rpc.Invalid("steps is too long")
+}
+
+// A procedure that the store refuses does not fail the import: the import
+// keeps the facts, counts one dropped procedure, and its episode tells it.
+// The count crosses the HTTP transport of get-document-import.
+func TestLearnDocumentProcedureRefused(t *testing.T) {
+	s := turnSystem(t)
+	srv := &rpc.Server{Verifier: testVerifier, Log: s.Log}
+	srv.Register("KnowledgeService", knowledgeapi.KnowledgeServiceOps(refusingKnowledge{s.Knowledge}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	real := s.Knowledge
+	s.Knowledge = knowledgeapi.NewKnowledgeClient(rpc.NewClient(h.URL, nil))
+	s.LibrarianModel = &sectionModel{answers: shedAnswers, sections: shedSections}
+	documentWorker(t, s)
+	mc := documentClient(t, s)
+	op := startTaskCtx(t, testIssuer, "user:op@example.local", authn.KindUser, ScopeOperate)
+	source := fmt.Sprintf("notes/shed-%d.md", time.Now().UnixNano())
+	res, err := learnThrough(t, mc, op, magiapi.LearnDocumentRequest{Title: "Shed notes", Text: shedNotes, Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Entities != 7 || res.Facts != 5 || res.Procedures != 0 || res.DroppedProcedures != 1 || res.Dropped != 1 || res.Episode == "" {
+		t.Fatalf("result = %+v", res)
+	}
+	ctx := s.AsService(context.Background())
+	about, err := real.About(ctx, knowledgeapi.AboutRequest{Id: res.Document})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(about.Procedures) != 0 {
+		t.Fatalf("procedures = %+v", about.Procedures)
+	}
+	want := fmt.Sprintf(`Magi learned the document "Shed notes" (%s) for user:op@example.local. 12 records: 7 entities, 5 new facts, 0 changed facts, 0 ended facts, 0 procedures; 0 facts stay as they were; 1 procedures dropped; 1 statements dropped.`, source)
+	if len(about.Episodes) != 1 || about.Episodes[0].Summary != want || deref(about.Episodes[0].Outcome) != "12 records" {
+		t.Fatalf("episodes = %+v\nwant summary %q", about.Episodes, want)
+	}
+	potting := ""
+	for _, id := range about.Episodes[0].Entities {
+		if e, err := real.Get(ctx, knowledgeapi.GetRequest{Id: id}); err == nil && e.Entity != nil && e.Entity.Label == "Potting" {
+			potting = id
+		}
+	}
+	if potting == "" {
+		t.Fatalf("no thing Potting in %q", about.Episodes[0].Entities)
+	}
+	if got := relations(t, s, potting); !slices.Equal(got, []string{"Potting runs-in container", "Potting uses SQLite", "Potting uses Trowel", "Potting written-in Go", "Sprinkle reads-from Potting"}) {
+		t.Fatalf("facts = %q", got)
+	}
+}

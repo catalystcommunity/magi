@@ -747,7 +747,8 @@ The learn step writes these records:
   the thing notes apply.
 - Procedures: `NAME: build and test` and `NAME: deploy`, when the brief
   has these sections. The steps are the statements of the section, as
-  text. The procedure is about the project entity.
+  text. The procedure is about the project entity. The steps fit the
+  limit of the store (see "Long procedures").
 - One episode of kind `import`. It has the time, the repository, the
   upstream, the commit, the workflow run, the page of the brief, and the
   count of the records.
@@ -883,15 +884,16 @@ The step writes these records:
   or when more than half of its items are commands. The name is
   `LABEL: HEADING`. The steps are the statements of the section, as text.
   The procedure is about the document entity and the things of the facts
-  of its section.
+  of its section. The steps fit the limit of the store (see "Long
+  procedures").
 - One episode of kind `import` with the title `Import of SOURCE`. Its
   entities are the document and the things of the facts of the import.
 - Evidence from each new record to the episode.
 
 The result of a done import has the id of the document entity and of
 the episode, and these counts: the new or changed entities, the new facts, the changed
-facts, the ended facts, the new procedures and procedure revisions, and
-the dropped statements. A fact that an other import or a study made
+facts, the ended facts, the new procedures and procedure revisions, the
+dropped statements, and the dropped procedures. A fact that an other import or a study made
 before counts as new when no import of the same source gave it.
 
 A second import of the same source updates the records of the first. The
@@ -935,6 +937,26 @@ An import that fails part way says so:
 To repair a failed import, send the document again with the same source.
 The new import finds the facts of the incomplete episode, as the facts
 of an earlier import, and replaces them.
+
+### Long procedures
+
+The knowledge store keeps at most 4096 bytes of the steps of a procedure
+(`maxText` of `primitives/knowledge/server`). On 2026-12-28 the import of
+a note of 239 lines failed with `rpc 400: steps is too long`. Thus a study
+and a document import fit the steps before `put-procedure`
+(`fitSteps` in `magi/compose/study.go`):
+
+1. Each statement of the section is one step. The step keeps all of its
+   statement: Magi never cuts a command.
+2. Magi keeps the steps in order while they fit.
+3. The last step tells how many steps are not there. It also tells where
+   all the steps are: the section and the document, or the section and
+   the page of the brief.
+
+When the store refuses a procedure all the same, the import continues.
+The import keeps its facts and counts the procedure as dropped. The
+summary of the episode and the line of `magi learn` tell the count of the
+dropped procedures.
 
 ## Read-only runners
 

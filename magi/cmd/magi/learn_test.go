@@ -15,7 +15,8 @@ import (
 
 // LearnDocument refuses a text with "refuse" in it, as Magi refuses a bad
 // request. It starts an import with the id "run_SOURCE"; a text with
-// "fail" in it gives an import that fails.
+// "fail" in it gives an import that fails. The import of a source that
+// starts with "refused" has a procedure that the store refused.
 func (f *fakePages) LearnDocument(_ context.Context, r magiapi.LearnDocumentRequest) (magiapi.DocumentImport, error) {
 	f.learned = append(f.learned, r)
 	if strings.Contains(r.Text, "refuse") {
@@ -47,6 +48,9 @@ func (f *fakePages) GetDocumentImport(_ context.Context, r magiapi.GetDocumentIm
 	default:
 		out.Status = "done"
 		out.Result = &magiapi.LearnDocumentResponse{Document: "ent_" + source, Episode: "epi_" + source, Entities: 2, Facts: 3, Changed: 1, Ended: 1, Procedures: 1, Dropped: 1}
+		if strings.HasPrefix(source, "refused") {
+			out.Result.Procedures, out.Result.DroppedProcedures = 0, 1
+		}
 	}
 	return out, nil
 }
@@ -191,5 +195,18 @@ func TestLearnWaitsForImport(t *testing.T) {
 	}
 	if derr == nil || derr.Error() != "1 of 2 files failed" {
 		t.Fatalf("-dir error = %v", derr)
+	}
+}
+
+// The line of an import with a procedure that the knowledge store refused
+// tells the dropped procedure.
+func TestLearnDroppedProcedure(t *testing.T) {
+	f := &fakePages{}
+	c := jsonCLI(t, f)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"refused.md": "# Pump notes\n\n## How to deploy the pump\n- `pump-ctl apply`\n"})
+	out := capture(t, func() error { return c.run("learn", []string{"-file", filepath.Join(dir, "refused.md")}) })
+	if out != "refused.md: 7 records (2 entities, 3 new facts, 1 changed facts, 1 ended facts, 0 procedures), 1 statements dropped, 1 procedures dropped, episode epi_refused.md\n" {
+		t.Fatalf("output = %q", out)
 	}
 }
