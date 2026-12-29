@@ -275,18 +275,21 @@ func safeOps(ops map[string]func(context.Context, []byte) ([]byte, error)) map[s
 }
 
 // scriptModel answers from a function of the round and the messages.
+// tools has the number of tools of each call.
 type scriptModel struct {
 	mu    sync.Mutex
 	calls int
 	seen  [][]model.Message
+	tools []int
 	reply func(n int, msgs []model.Message) (model.Message, error)
 }
 
-func (m *scriptModel) Chat(_ context.Context, msgs []model.Message, _ []model.Tool, _ int) (model.Message, error) {
+func (m *scriptModel) Chat(_ context.Context, msgs []model.Message, tools []model.Tool, _ int) (model.Message, error) {
 	m.mu.Lock()
 	m.calls++
 	n := m.calls
 	m.seen = append(m.seen, msgs)
+	m.tools = append(m.tools, len(tools))
 	m.mu.Unlock()
 	return m.reply(n, msgs)
 }

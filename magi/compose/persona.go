@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
@@ -480,7 +481,8 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		tools = slices.DeleteFunc(tools, func(t model.Tool) bool { return t.Name == "web_search" || t.Name == "read_page" })
 	}
 	searchable := s.Search != nil && slices.Contains(prof.tools, "web_search")
-	corrected, pushed, unreadPush, claimFixed, saidFixed := false, false, false, false, false
+	corrected, pushed, unreadPush, claimFixed, saidFixed, repeatFixed := false, false, false, false, false, false
+	repeatFix := model.Message{Role: "user", Content: repeatNote + neutralize(strings.TrimSpace(utt.Text)) + "."}
 	gateTools := make([]string, 0, len(tools))
 	for _, t := range tools {
 		gateTools = append(gateTools, t.Name)
@@ -550,6 +552,15 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 		msgs = append(msgs, m)
 		if len(m.ToolCalls) == 0 {
 			reply = strings.TrimSpace(m.Content)
+			// A reply that copies an earlier reply to a different message:
+			// one correction with the newest message (repeatNote). It has
+			// its own flag, so that the new reply gets the other checks.
+			if !repeatFixed && repeatedReply(reply, hist.Utterances, utt) {
+				repeatFixed = true
+				msgs = append(msgs, repeatFix)
+				reply = ""
+				continue
+			}
 			// A reply that says that the persona did something (started a
 			// task, sent a notice) when it did not call the tool: one
 			// correction, then the reply as it is.
@@ -642,6 +653,19 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 			s.Log.Error("persona model", "run", a.Run, "err", err)
 		} else {
 			reply, last = strings.TrimSpace(m.Content), true
+			// The copy check has its correction here too, with no tools.
+			// A failed call keeps the copy: the check after the loop
+			// replaces it.
+			if !repeatFixed && repeatedReply(reply, hist.Utterances, utt) {
+				repeatFixed = true
+				msgs = append(msgs, m, repeatFix)
+				if m, err := ask(nil); err != nil {
+					s.Log.Error("persona model", "run", a.Run, "err", err)
+				} else {
+					msgs = append(msgs, m)
+					reply = strings.TrimSpace(m.Content)
+				}
+			}
 		}
 	}
 	// A small model can copy the mark of its earlier answers.
@@ -650,6 +674,11 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	reply = stripMarks(reply)
 	if reply == "" {
 		reply = "I could not finish my answer. Please ask again."
+	}
+	// The reply is a copy again after the correction: it answers a
+	// different message, so the person does not get it.
+	if repeatFixed && repeatedReply(reply, hist.Utterances, utt) {
+		reply = repeatFailed
 	}
 	// The person agreed to a decision that the turn before asked about, or
 	// told the decision in this message, and the model did not record it (it answered "I merged it" with no
@@ -973,6 +1002,57 @@ const flaggedAnswer = "(Left out: this answer said that something was done or lo
 // checkNote matches the note that a reply gets when it claims an action
 // that no tool did.
 var checkNote = regexp.MustCompile(`\n*\(Magi check: [^)]*\)`)
+
+// A local model gave its reply to an earlier message again, word for word
+// and with no tool call: two messages about ichoi got the reply about
+// tinku (Archimedes, 2026-12-29). The person got an answer about the
+// wrong project, with no sign of the error. repeatNote asks one time for
+// an answer to the newest message. When the reply is a copy again, the
+// person gets repeatFailed in place of the copy.
+const (
+	repeatNote   = "(Magi check) Your reply repeats your earlier reply to a different message. Answer the newest message: "
+	repeatFailed = "I could not answer this message. Please ask again."
+	// repeatMin is the length of the shortest reply that the check reads:
+	// a shorter reply ("OK.", "Done.") is the same by nature.
+	repeatMin = 40
+)
+
+// repeatedReply reports whether reply is an earlier persona reply of hist
+// to a different message than utt. The texts are compared with no check
+// notes, no marks, and no difference of white space. An earlier reply to
+// the same text as utt is a reply to the same question asked again: the
+// same answer is then correct, and the reply is no copy. A turn from an
+// event is not checked.
+func repeatedReply(reply string, hist []conversationapi.Utterance, utt conversationapi.Utterance) bool {
+	text := bareText(reply)
+	if utt.AuthorKind != "human" || utf8.RuneCountInString(text) < repeatMin {
+		return false
+	}
+	asked, answered, copied := bareText(utt.Text), "", false
+	for _, u := range hist {
+		if u.Id == utt.Id {
+			continue
+		}
+		if u.AuthorKind != "persona" {
+			answered = bareText(u.Text)
+			continue
+		}
+		if bareText(u.Text) == text {
+			if strings.EqualFold(answered, asked) {
+				return false
+			}
+			copied = true
+		}
+	}
+	return copied
+}
+
+// bareText is a message with no check notes, no marks, and one space
+// for each run of white space.
+func bareText(s string) string {
+	s = strings.ReplaceAll(checkNote.ReplaceAllString(s, ""), strings.TrimSpace(staleMark), "")
+	return strings.Join(strings.Fields(stripMarks(s)), " ")
+}
 
 func toolArgs(raw string) map[string]string {
 	var in map[string]json.RawMessage
