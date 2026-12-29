@@ -659,6 +659,30 @@ func (s *Service) About(ctx context.Context, req api.AboutRequest) (api.AboutRes
 // claims of a thing that the text names, that about gives for a text.
 const documentFacts = 20
 
+func (s *Service) Incoming(ctx context.Context, req api.IncomingRequest) (api.IncomingResponse, error) {
+	w, err := s.readWho(ctx, req.ActFor, req.All)
+	if err != nil {
+		return api.IncomingResponse{}, err
+	}
+	if err := short("text", &req.Text); err != nil {
+		return api.IncomingResponse{}, err
+	}
+	out := api.IncomingResponse{Claims: []api.Claim{}, Entities: []api.Entity{}}
+	e, err := s.Store.Entity(ctx, s.Store.DB, w, req.Id)
+	if err != nil {
+		return out, mapErr(err, "entity")
+	}
+	if out.Claims, err = s.Store.IncomingFacts(ctx, w, e, req.Text, limit(req.Limit)); err != nil {
+		return out, mapErr(err, "entity")
+	}
+	var subjects []string
+	for _, c := range out.Claims {
+		subjects = append(subjects, c.Subject)
+	}
+	out.Entities, err = s.Store.Entities(ctx, s.Store.DB, w, subjects)
+	return out, mapErr(err, "entity")
+}
+
 func (s *Service) Neighbors(ctx context.Context, req api.NeighborsRequest) (api.NeighborsResponse, error) {
 	w, err := s.readWho(ctx, req.ActFor, req.All)
 	if err != nil {

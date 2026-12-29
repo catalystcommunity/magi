@@ -381,6 +381,21 @@ type AboutResponse struct {
 	Matched    []string    `json:"matched,omitempty" yaml:"matched,omitempty"`
 }
 
+// IncomingRequest represents a structured data type
+type IncomingRequest struct {
+	Id     string  `json:"id" yaml:"id"`
+	Text   string  `json:"text" yaml:"text"`
+	Limit  *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	All    *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
+// IncomingResponse represents a structured data type
+type IncomingResponse struct {
+	Claims   []Claim  `json:"claims" yaml:"claims"`
+	Entities []Entity `json:"entities" yaml:"entities"`
+}
+
 // NeighborsRequest represents a structured data type
 type NeighborsRequest struct {
 	Id       string  `json:"id" yaml:"id"`

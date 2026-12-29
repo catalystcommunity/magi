@@ -512,3 +512,89 @@ func TestContextNamedThingFacts(t *testing.T) {
 		})
 	}
 }
+
+// zestGraph: Zest has 30 facts of its own that match the words of the
+// questions better than the facts that point to it: they fill the 30 hits
+// of the search and the 20 facts of Zest in the context. Six projects use
+// Zest, and the docs site mentions it, first. more is the count of more
+// apps that use Zest.
+func zestGraph(t *testing.T, more int) *System {
+	s := graphSystem(t)
+	fs := []fact{{subject: "Docs site", relation: "mentions", object: "Zest"}}
+	for _, p := range [][2]string{{"Firepit", "uses"}, {"Reactorcide", "ui-built-with"}, {"VCSStar", "web-ui-built-with"}, {"TallyOwl", "uses"},
+		{"Mercury", "ui-built-with"}, {"LinkKeys", "web-ui-built-with"}} {
+		fs = append(fs, fact{subject: p[0], relation: p[1], object: "Zest"})
+	}
+	for i := range more {
+		fs = append(fs, fact{subject: fmt.Sprintf("App %d", i+1), relation: "uses", object: "Zest"})
+	}
+	for i := range 30 {
+		fs = append(fs, fact{subject: "Zest", relation: "publish-step", value: fmt.Sprintf("frontend apps use publish step %d", i+1), also: true})
+	}
+	rememberAll(t, s, fs...)
+	return s
+}
+
+// incomingLine is a line of the context with a claim that points to Zest.
+var incomingLine = regexp.MustCompile(`(?m)^  - \[clm_[^\]]+\] (.+) (uses|ui-built-with|web-ui-built-with|mentions) Zest$`)
+
+// A question for the things that use a thing that it names gets the claims
+// that point to the thing, after the lines of the thing. Before
+// (2026-12-28), the facts of Zest itself filled the context. A question
+// that names the thing and asks for something else gets no such lines.
+func TestContextIncoming(t *testing.T) {
+	s := zestGraph(t, 0)
+	kc, _ := s.knowledgeContext(context.Background(), graphOwner, "which apps use zest for the frontend")
+	lines := strings.Split(kc, "\n")
+	if len(lines) > 30 {
+		t.Fatalf("%d lines, want at most 30:\n%s", len(lines), kc)
+	}
+	var got []string
+	for _, m := range incomingLine.FindAllStringSubmatch(kc, -1) {
+		got = append(got, m[1])
+	}
+	// The things whose relation has "use" come first, the docs site last.
+	if want := []string{"Firepit", "Reactorcide", "VCSStar", "TallyOwl", "Mercury", "LinkKeys", "Docs site"}; !slices.Equal(got, want) {
+		t.Fatalf("incoming %v, want %v:\n%s", got, want, kc)
+	}
+	// The lines come after the lines of Zest.
+	zest := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "] Zest (thing)") })
+	first := slices.IndexFunc(lines, func(l string) bool { return strings.HasSuffix(l, "] Firepit uses Zest") })
+	if zest < 0 || first < zest || !strings.Contains(lines[first-1], "Zest publish-step ") {
+		t.Fatalf("Zest at line %d, Firepit uses Zest at %d:\n%s", zest, first, kc)
+	}
+
+	kc, _ = s.knowledgeContext(context.Background(), graphOwner, "how does zest publish?")
+	if !strings.Contains(kc, "Zest publish-step ") {
+		t.Fatalf("no facts of Zest:\n%s", kc)
+	}
+	for _, p := range []string{"Firepit", "Reactorcide", "VCSStar"} {
+		if strings.Contains(kc, p) {
+			t.Errorf("how does zest publish: %s is in the context:\n%s", p, kc)
+		}
+	}
+}
+
+// The incoming lines are at most 12, one for each thing, and they fit in
+// the 30 lines: Zest gives up its last facts, 3 of its 20. With 12 things,
+// all are there; with 13, the docs site, which does not use Zest, is not.
+func TestContextIncomingLimit(t *testing.T) {
+	for _, c := range []struct {
+		more int
+		docs bool
+	}{{5, true}, {6, false}} {
+		t.Run(fmt.Sprintf("%d things", 7+c.more), func(t *testing.T) {
+			s := zestGraph(t, c.more)
+			kc, _ := s.knowledgeContext(context.Background(), graphOwner, "which apps use zest for the frontend")
+			lines := strings.Split(kc, "\n")
+			got := incomingLine.FindAllString(kc, -1)
+			own := strings.Count(kc, "] Zest publish-step ")
+			if len(lines) != 30 || len(got) != 12 || own != 17 || !strings.HasSuffix(lines[29], got[11]) {
+				t.Fatalf("%d lines, %d incoming, %d facts of Zest, want 30, 12, and 17, with the incoming lines last:\n%s", len(lines), len(got), own, kc)
+			}
+			if strings.Contains(kc, "] Docs site mentions Zest") != c.docs {
+				t.Fatalf("docs site: want %v:\n%s", c.docs, kc)
+			}
+		})
+	}
+}

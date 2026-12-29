@@ -99,6 +99,10 @@ class KnowledgeClient:
         """about"""
         return AboutResponse.from_cbor(self._transport.call("KnowledgeService", "about", req.to_cbor()))
 
+    def incoming(self, req: IncomingRequest) -> IncomingResponse:
+        """incoming"""
+        return IncomingResponse.from_cbor(self._transport.call("KnowledgeService", "incoming", req.to_cbor()))
+
     def neighbors(self, req: NeighborsRequest) -> NeighborsResponse:
         """neighbors"""
         return NeighborsResponse.from_cbor(self._transport.call("KnowledgeService", "neighbors", req.to_cbor()))

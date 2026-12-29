@@ -387,6 +387,16 @@ AboutResponse = {
   ? matched: [* text],
 }
 
+;;; The current claims whose object is the entity id, when text names the
+;;; entity (the rule of matched in about): at most limit claims, one for
+;;; each subject. limit is as in search. The caller must read the claim and
+;;; its subject, and both must be trusted. The claims whose relation has the
+;;; stem of a word of text come first ("use" matches uses and
+;;; ui-built-with), then the older claims. A text that does not name the
+;;; entity gives no claims. entities has the subjects of the claims.
+IncomingRequest = { id: text, text: text, ? limit: uint, ? act_for: text, ? all: bool }
+IncomingResponse = { claims: [* Claim], entities: [* Entity] }
+
 NeighborsRequest = { id: text, ? relation: text, ? depth: uint, ? limit: uint, ? act_for: text, ? all: bool }
 NeighborsResponse = { entities: [* Entity], claims: [* Claim] }
 
@@ -422,6 +432,7 @@ service KnowledgeService {
   put-group: PutGroupRequest -> Group,
   search: SearchRequest -> SearchResponse,
   about: AboutRequest -> AboutResponse,
+  incoming: IncomingRequest -> IncomingResponse,
   neighbors: NeighborsRequest -> NeighborsResponse,
   timeline: TimelineRequest -> TimelineResponse,
   history: HistoryRequest -> HistoryResponse,

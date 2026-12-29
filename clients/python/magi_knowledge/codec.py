@@ -1866,6 +1866,68 @@ def _about_response_from_cbor(data: bytes) -> "AboutResponse":
 AboutResponse.to_cbor = _about_response_to_cbor
 AboutResponse.from_cbor = staticmethod(_about_response_from_cbor)
 
+def _encode_incoming_request_value(v: "IncomingRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["id"] = v.id
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
+    csil_m["text"] = v.text
+    csil_x = v.limit
+    if csil_x is not None:
+        csil_m["limit"] = csil_x
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    return csil_m
+
+def _decode_incoming_request_value(tree: Any) -> "IncomingRequest":
+    tree = _csil_expect_map(tree)
+    return IncomingRequest(
+        id=_csil_expect_text(tree["id"]),
+        text=_csil_expect_text(tree["text"]),
+        limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+    )
+
+
+def _incoming_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_incoming_request_value(self))
+
+
+def _incoming_request_from_cbor(data: bytes) -> "IncomingRequest":
+    return _decode_incoming_request_value(cbor_decode(data))
+
+
+IncomingRequest.to_cbor = _incoming_request_to_cbor
+IncomingRequest.from_cbor = staticmethod(_incoming_request_from_cbor)
+
+def _encode_incoming_response_value(v: "IncomingResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["claims"] = [_encode_claim_value(csil_e) for csil_e in v.claims]
+    csil_m["entities"] = [_encode_entity_value(csil_e) for csil_e in v.entities]
+    return csil_m
+
+def _decode_incoming_response_value(tree: Any) -> "IncomingResponse":
+    tree = _csil_expect_map(tree)
+    return IncomingResponse(
+        claims=[_decode_claim_value(csil_e) for csil_e in _csil_expect_array(tree["claims"])],
+        entities=[_decode_entity_value(csil_e) for csil_e in _csil_expect_array(tree["entities"])],
+    )
+
+
+def _incoming_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_incoming_response_value(self))
+
+
+def _incoming_response_from_cbor(data: bytes) -> "IncomingResponse":
+    return _decode_incoming_response_value(cbor_decode(data))
+
+
+IncomingResponse.to_cbor = _incoming_response_to_cbor
+IncomingResponse.from_cbor = staticmethod(_incoming_response_from_cbor)
+
 def _encode_neighbors_request_value(v: "NeighborsRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id

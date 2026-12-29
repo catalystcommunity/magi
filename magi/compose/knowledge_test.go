@@ -41,3 +41,31 @@ func TestKnowledgeItemOrder(t *testing.T) {
 		t.Errorf("order: %v %v", it.Facts[0].Id, it.Facts[1].Id)
 	}
 }
+
+// asksIncoming: a question for the things that use a thing that it names,
+// and not a question for what the thing itself does or uses.
+func TestAsksIncoming(t *testing.T) {
+	for _, c := range []struct {
+		text, label string
+		want        bool
+	}{
+		{"which apps use zest for the frontend", "Zest", true},
+		{"which of our projects use csilgen?", "csilgen", true},
+		{"Which services depend on Corndogs?", "Corndogs", true},
+		{"what handles sign-in for our apps?", "sign-in", true},
+		{"who runs reactorcide", "Reactorcide", true},
+		{"which apps are built with zest?", "Zest", true},
+		{"depends on corndogs?", "Corndogs", true},
+		{"zest users", "Zest", true},
+		{"how does zest publish?", "Zest", false},
+		{"what does zest use?", "Zest", false},
+		{"what is zest built with?", "Zest", false},
+		{"zest?", "Zest", false},
+		{"which apps use zesty?", "Zest", false},
+		{"which apps use it?", "Zest", false},
+	} {
+		if got := asksIncoming(c.text, c.label); got != c.want {
+			t.Errorf("asksIncoming(%q, %q) = %v, want %v", c.text, c.label, got, c.want)
+		}
+	}
+}
