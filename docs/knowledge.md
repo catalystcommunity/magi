@@ -1069,8 +1069,16 @@ document import (`magi/compose/investigation.go`, `learnAnswer`):
 - The text is the answer of the apprentice.
 - The source is `investigation RUN, repository REPO`. When the run has no
   repository, the source is `investigation RUN`.
-- The person who asked is the owner of the import and the only reader.
-  A wider set of readers is a separate decision.
+- The person who asked is the owner of the import and the first reader.
+- The readers of the newest study of the same repository are also
+  readers. The study must be a run of `study` with the status
+  `succeeded` and the result `learned`. A failed study, a cancelled
+  study, and a study that kept no records give no readers. Magi removes
+  the copies and checks the readers again (`importReaders`).
+- When the run has no repository or no such study exists, the person who
+  asked is the only reader. When Magi cannot list the studies, the person
+  who asked is the only reader, and Magi logs a warning. The import
+  starts in each of these cases.
 - The episode of the import refers to the investigation run (a reference
   of kind `workflow-run`).
 - The key of the run is `answer:RUN`. An answer step that runs again
@@ -1082,6 +1090,13 @@ partial answer (a limit or a guard stopped the apprentice) start no
 import. A failure of the import does not change what the person gets.
 Magi logs a start that fails. An import that fails after its start is a
 failed run of `document-import`, as each other import.
+
+The owner decided the readers of the study on 2026-12-29. The readers of
+the study records already read what the apprentice found in the
+repository. Thus the answer adds no new exposure. The next person who asks
+the same question gets the answer from the records. On 2026-12-28 the
+second ask had a score of 0.67 with no investigation for the owner, but
+the other readers got only the thin records.
 
 ## Read-only runners
 

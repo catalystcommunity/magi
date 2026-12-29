@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/catalystcommunity/magi/lib/authn"
+	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
@@ -1253,5 +1255,84 @@ func TestInvestigationAnswerNotLearned(t *testing.T) {
 	}
 	if l := logs.take(); !strings.Contains(l, "import the answer of an investigation") || !strings.Contains(l, "the title has an IP address") {
 		t.Fatalf("the log has no failed import:\n%s", l)
+	}
+}
+
+// The readers of a learned answer are the person who asked and the readers
+// of the newest study of the same repository that learned it. The study
+// fake gives each ended study: a study of another repository, a failed
+// study, and a study with no records give no readers. With no study, no
+// repository, or a failed list, only the person reads the answer, and the
+// import still starts.
+func TestInvestigationAnswerReadersFromStudy(t *testing.T) {
+	s, wf, _, iss := studyServer(t)
+	tok, err := iss.Issue(authn.Principal{Subject: studyOwner, Kind: authn.KindService, Scopes: []string{"artifacts:act-as"}}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &rpc.Server{Verifier: iss.Verifier(t), Log: slog.New(slog.DiscardHandler)}
+	srv.Register("ArtifactService", artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	s.Artifacts = artifactsapi.NewArtifactClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))
+	logs := &logBuffer{}
+	s.Log = slog.New(slog.NewJSONHandler(logs, nil))
+	const owner = "user:asker@example.local"
+	study := func(id, repo, status, result, readers string, created uint64) workflowapi.Run {
+		return workflowapi.Run{Id: id, Definition: Study, Status: status, CreatedMs: created,
+			Vars: map[string]string{"repo": repo, "task.result": result, "readers": readers}}
+	}
+	learn := func(name, repo string, ended []workflowapi.Run) []string {
+		t.Helper()
+		wf.mu.Lock()
+		wf.ended = ended
+		before := len(wf.start)
+		wf.mu.Unlock()
+		s.learnAnswer(context.Background(), workflowapi.Assignment{Run: "run_inv_" + name, Owner: owner, Vars: map[string]string{"title": "Shop search", "repo": repo}},
+			"The shop search uses Pagefind.", func(string) {})
+		wf.mu.Lock()
+		defer wf.mu.Unlock()
+		if len(wf.start) != before+1 || wf.start[len(wf.start)-1].Definition != DocumentImport {
+			t.Fatalf("%s: no import started: %+v", name, wf.start[before:])
+		}
+		return strings.Split(wf.start[len(wf.start)-1].Vars["readers"], ",")
+	}
+	other := study("run_hand", "handbook", "succeeded", "learned", "user:hand@example.local", 90)
+	failed := study("run_failed", "shop", "failed", "", "user:failed@example.local", 80)
+	noBrief := study("run_nobrief", "shop", "succeeded", "no-brief", "user:nobrief@example.local", 70)
+	cancelled := study("run_cancelled", "shop", "cancelled", "learned", "user:cancelled@example.local", 60)
+	newest := study("run_new", "shop", "succeeded", "learned", "user:kim@example.local,group:shop", 50)
+	older := study("run_old", "shop", "succeeded", "learned", "user:old@example.local", 40)
+
+	for _, c := range []struct {
+		name, repo string
+		ended      []workflowapi.Run
+		want       []string
+	}{
+		// The older study comes first in the list: the time of the run
+		// tells the newest.
+		{"newest", "shop", []workflowapi.Run{older, other, failed, noBrief, cancelled, newest}, []string{owner, "user:kim@example.local", "group:shop"}},
+		{"other repository and failed studies", "shop", []workflowapi.Run{other, failed, noBrief, cancelled}, []string{owner}},
+		{"no study", "shop", nil, []string{owner}},
+		{"no repository", "", []workflowapi.Run{newest}, []string{owner}},
+		{"owner is a study reader", "shop", []workflowapi.Run{study("run_own", "shop", "succeeded", "learned", "user:kim@example.local,"+owner, 50)},
+			[]string{owner, "user:kim@example.local"}},
+	} {
+		if got := learn(c.name, c.repo, c.ended); !slices.Equal(got, c.want) {
+			t.Errorf("%s: readers %q, want %q", c.name, got, c.want)
+		}
+	}
+	if l := logs.take(); strings.Contains(l, "list the studies") {
+		t.Fatalf("a warning with no list error:\n%s", l)
+	}
+
+	wf.mu.Lock()
+	wf.listErr = rpc.Unavailable("the store is down")
+	wf.mu.Unlock()
+	if got := learn("list error", "shop", []workflowapi.Run{newest}); !slices.Equal(got, []string{owner}) {
+		t.Errorf("list error: readers %q, want only the owner", got)
+	}
+	if l := logs.take(); !strings.Contains(l, `"level":"WARN"`) || !strings.Contains(l, "list the studies for the readers of an answer") || !strings.Contains(l, "the store is down") {
+		t.Fatalf("the log has no warning for the list error:\n%s", l)
 	}
 }
