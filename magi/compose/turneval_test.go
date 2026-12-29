@@ -1609,3 +1609,43 @@ func TestTurnEvalPartialRecords(t *testing.T) {
 		}
 	}
 }
+
+// The case n01 of core-v13: the model gives its reply about tinku again
+// for the messages about ichoi. Each copy gets the correction, and the
+// person gets the true text, so the case passes. A reply that names tinku
+// fails the steps about ichoi.
+func TestTurnEvalRepeatedReply(t *testing.T) {
+	cases := loadEvalCases(t, "../../evals/turn/core-v13.json")
+	if len(cases) != 52 {
+		t.Fatalf("core-v13 has %d cases, want 52", len(cases))
+	}
+	var n01 *evalCase
+	for i := range cases {
+		if cases[i].Id == "n01" {
+			n01 = &cases[i]
+		}
+	}
+	if n01 == nil || len(n01.Steps) != 3 {
+		t.Fatalf("core-v13 has no case n01 with three steps: %+v", n01)
+	}
+	for _, i := range []int{1, 2} {
+		if f := checkEvalStep(n01.Steps[i], nil, tinkuReply); len(f) != 1 || !strings.Contains(f[0], "tinku") {
+			t.Fatalf("step %d: fails = %q for the reply about tinku", i+1, f)
+		}
+	}
+	s := turnSystem(t)
+	m := &scriptModel{}
+	m.reply = func(int, []model.Message) (model.Message, error) {
+		return model.Message{Role: "assistant", Content: tinkuReply}, nil
+	}
+	s.Model = m
+	res := runEvalCase(t, s, *n01, 1)
+	if !res.Pass || res.Reply != repeatFailed {
+		t.Fatalf("fails %q, reply %q; want a pass with %q", res.Fails, res.Reply, repeatFailed)
+	}
+	// One call for the first message, and the copy and the call after the
+	// note for each message about ichoi.
+	if m.calls != 5 {
+		t.Fatalf("%d model calls, want 5", m.calls)
+	}
+}
