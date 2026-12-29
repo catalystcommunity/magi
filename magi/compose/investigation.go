@@ -247,22 +247,64 @@ func (s *System) answer(ctx context.Context, a workflowapi.Assignment, note func
 // persona got the answer: on 2026-12-28 the next ask of the same question
 // got the thin records again (0.32 term share, 0.83 with the
 // investigation). The records are trusted, as those of a study: the
-// apprentice read the repository. Only the person who asked reads them; a
-// wider set of readers is a separate decision. The person gets the answer
-// also when the import fails: the failure is in the log, as the failure of
-// each import.
+// apprentice read the repository. The person who asked reads them, and
+// also the readers of the newest finished study of the repository (owner
+// decision of 2026-12-29): those readers already read what the apprentice
+// found in the repository, so the answer adds no new exposure, and the
+// next person who asks the same question gets the answer from the records.
+// The person gets the answer also when the import fails: the failure is in
+// the log, as the failure of each import.
 func (s *System) learnAnswer(ctx context.Context, a workflowapi.Assignment, text string, note func(string)) {
 	source := "investigation " + a.Run
 	if repo := a.Vars["repo"]; repo != "" {
 		source += ", repository " + repo
 	}
-	req := magiapi.LearnDocumentRequest{Title: a.Vars["title"], Text: text, Source: source, Readers: []string{a.Owner}}
+	req := magiapi.LearnDocumentRequest{Title: a.Vars["title"], Text: text, Source: source, Readers: s.answerReaders(ctx, a)}
 	run, err := s.startDocumentImport(s.AsService(ctx), a.Owner, req, a.Run)
 	if err != nil {
 		s.Log.Error("import the answer of an investigation", "run", a.Run, "err", err)
 		return
 	}
 	note("The import " + run.Id + " learns the answer.")
+}
+
+// answerReaders gives the readers of the learned answer of a: the person
+// who asked first, then the readers of the newest study of the repository
+// that learned it. A study that failed, stopped, or kept no records gives
+// no readers: its readers did not read the repository through Magi. With
+// no such study, only the person reads the answer; the import does not
+// fail for it.
+func (s *System) answerReaders(ctx context.Context, a workflowapi.Assignment) []string {
+	repo := a.Vars["repo"]
+	if repo == "" {
+		return []string{a.Owner}
+	}
+	res, err := s.Workflow.ListRuns(s.AsService(ctx), workflowapi.ListRunsRequest{Definition: ptr(Study), Status: ptr("succeeded"),
+		Var: ptr("repo=" + repo), Limit: ptr(uint64(50))})
+	if err != nil {
+		s.Log.Warn("list the studies for the readers of an answer", "run", a.Run, "repo", repo, "err", err)
+		return []string{a.Owner}
+	}
+	var newest *workflowapi.Run
+	for i, r := range res.Runs {
+		// A study with the result "learned" is the one done study: the
+		// learn step completes also when it kept no records.
+		if r.Definition != Study || r.Status != "succeeded" || r.Vars["task.result"] != "learned" || r.Vars["repo"] != repo {
+			continue
+		}
+		if newest == nil || r.CreatedMs > newest.CreatedMs {
+			newest = &res.Runs[i]
+		}
+	}
+	if newest == nil || newest.Vars["readers"] == "" {
+		return []string{a.Owner}
+	}
+	readers, err := importReaders(append([]string{a.Owner}, strings.Split(newest.Vars["readers"], ",")...), a.Owner)
+	if err != nil {
+		s.Log.Warn("check the readers of a study for an answer", "run", a.Run, "study", newest.Id, "err", err)
+		return []string{a.Owner}
+	}
+	return readers
 }
 
 // answerPage is the page of an answer: the question, and the answer as

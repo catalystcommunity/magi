@@ -241,11 +241,27 @@ type studyWorkflow struct {
 	// ended are the runs that GetRun gives. The fake has no Reopen: a
 	// retry-release that is not refused fails.
 	ended []workflowapi.Run
+	// listErr is the error of each ListRuns.
+	listErr error
 }
 
 func (f *studyWorkflow) ListRuns(_ context.Context, r workflowapi.ListRunsRequest) (workflowapi.ListRunsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return workflowapi.ListRunsResponse{}, f.listErr
+	}
+	// The ended studies for the readers of an answer. The fake does not
+	// filter the status and the var: the caller must check them.
+	if deref(r.Definition) == Study && deref(r.Status) == "succeeded" {
+		out := []workflowapi.Run{}
+		for _, run := range f.ended {
+			if run.Definition == Study {
+				out = append(out, run)
+			}
+		}
+		return workflowapi.ListRunsResponse{Runs: out}, nil
+	}
 	if r.Status == nil {
 		var out []workflowapi.Run
 		for _, run := range f.ended {
