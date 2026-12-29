@@ -26,6 +26,7 @@ type KnowledgeService interface {
 	PutGroup(ctx context.Context, req PutGroupRequest) (Group, error)
 	Search(ctx context.Context, req SearchRequest) (SearchResponse, error)
 	About(ctx context.Context, req AboutRequest) (AboutResponse, error)
+	Incoming(ctx context.Context, req IncomingRequest) (IncomingResponse, error)
 	Neighbors(ctx context.Context, req NeighborsRequest) (NeighborsResponse, error)
 	Timeline(ctx context.Context, req TimelineRequest) (TimelineResponse, error)
 	History(ctx context.Context, req HistoryRequest) (HistoryResponse, error)

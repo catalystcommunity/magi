@@ -507,6 +507,28 @@ export interface AboutResponse {
   matched?: string[];
 }
 
+/**
+ * The current claims whose object is the entity id, when text names the
+ * entity (the rule of matched in about): at most limit claims, one for
+ * each subject. limit is as in search. The caller must read the claim and
+ * its subject, and both must be trusted. The claims whose relation has the
+ * stem of a word of text come first ("use" matches uses and
+ * ui-built-with), then the older claims. A text that does not name the
+ * entity gives no claims. entities has the subjects of the claims.
+ */
+export interface IncomingRequest {
+  id: string;
+  text: string;
+  limit?: number;
+  actFor?: string;
+  all?: boolean;
+}
+
+export interface IncomingResponse {
+  claims: Claim[];
+  entities: Entity[];
+}
+
 export interface NeighborsRequest {
   id: string;
   relation?: string;

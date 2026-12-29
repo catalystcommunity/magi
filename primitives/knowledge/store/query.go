@@ -552,24 +552,11 @@ func (s *Store) DocumentFacts(ctx context.Context, w Who, id, text string, at *u
 // has-feature Search" matched, and the generic thing Search with its facts
 // took the lines before the facts of Pysocha.
 func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string, at *uint64, limit int) ([]string, error) {
+	if ok, err := s.names(ctx, w, e, text); !ok || err != nil {
+		return nil, err
+	}
 	label := word.FindAllString(strings.ToLower(e.Label), -1)
-	name := strings.Join(label, " ")
 	words := word.FindAllString(strings.ToLower(text), -1)
-	if len([]rune(name)) < 4 || !strings.Contains(" "+strings.Join(words, " ")+" ", " "+name+" ") {
-		return nil, nil
-	}
-	if len(label) == 1 {
-		q := orQuery(text)
-		args := []any{e.Id, q, text, strings.Split(q, " | "), name}
-		sql := strings.NewReplacer("$Q", "$2", "$TEXT", "$3", "$WORDS", "$4", "$XVIS", access(w, "x", false, &args)).Replace(`WITH ` + questionWords + `
-			SELECT EXISTS (SELECT 1 FROM entities e, p, iw WHERE ` + nameLabel + ` = ANY(` + textNames + `) AND length(` + nameLabel + `) >= 4
-				AND ` + nameLabel + ` <> $5 AND e.id <> $1 AND e.status = 'current' AND ` + access(w, "e", false, &args) + `
-				AND ` + strings.ReplaceAll(nameWeight, "$NAME", nameLabel) + ` > ` + strings.ReplaceAll(nameWeight, "$NAME", "$5::text") + `)`)
-		var outweighed bool
-		if err := s.DB.QueryRow(ctx, sql, args...).Scan(&outweighed); err != nil || outweighed {
-			return nil, err
-		}
-	}
 	other := slices.DeleteFunc(words, func(x string) bool { return slices.Contains(label, x) })
 	cs, err := s.weightedFacts(ctx, w, `(c.subject = $1 OR c.object = $1)`, e.Id, orQuery(strings.Join(other, " ")), text, at, false, limit)
 	ids := []string{}
@@ -577,6 +564,125 @@ func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string
 		ids = append(ids, c.Id)
 	}
 	return ids, err
+}
+
+// names tells if text names the entity e, for the caller w: the rule of
+// NamedFacts.
+func (s *Store) names(ctx context.Context, w Who, e api.Entity, text string) (bool, error) {
+	label := word.FindAllString(strings.ToLower(e.Label), -1)
+	name := strings.Join(label, " ")
+	words := word.FindAllString(strings.ToLower(text), -1)
+	if len([]rune(name)) < 4 || !strings.Contains(" "+strings.Join(words, " ")+" ", " "+name+" ") {
+		return false, nil
+	}
+	if len(label) > 1 {
+		return true, nil
+	}
+	q := orQuery(text)
+	args := []any{e.Id, q, text, strings.Split(q, " | "), name}
+	sql := strings.NewReplacer("$Q", "$2", "$TEXT", "$3", "$WORDS", "$4", "$XVIS", access(w, "x", false, &args)).Replace(`WITH ` + questionWords + `
+		SELECT EXISTS (SELECT 1 FROM entities e, p, iw WHERE ` + nameLabel + ` = ANY(` + textNames + `) AND length(` + nameLabel + `) >= 4
+			AND ` + nameLabel + ` <> $5 AND e.id <> $1 AND e.status = 'current' AND ` + access(w, "e", false, &args) + `
+			AND ` + strings.ReplaceAll(nameWeight, "$NAME", nameLabel) + ` > ` + strings.ReplaceAll(nameWeight, "$NAME", "$5::text") + `)`)
+	var outweighed bool
+	err := s.DB.QueryRow(ctx, sql, args...).Scan(&outweighed)
+	return err == nil && !outweighed, err
+}
+
+// IncomingFacts gives at most limit current claims whose object is the
+// entity e, one for each subject, when text names e (the rule of
+// NamedFacts). w must read the claim and its subject, and both must be
+// trusted: these claims go into a prompt. The claims whose relation has
+// the stem of a word of text (relationStem) come first, then the older
+// claims. Thus "which apps use zest" gives the things that use Zest
+// (Firepit uses Zest, Mercury ui-built-with Zest), and not the things
+// that only link to it (2026-12-28: the facts of Zest itself filled the
+// context, and the answer named no project).
+func (s *Store) IncomingFacts(ctx context.Context, w Who, e api.Entity, text string, limit int) ([]api.Claim, error) {
+	if ok, err := s.names(ctx, w, e, text); !ok || err != nil {
+		return []api.Claim{}, err
+	}
+	args := []any{e.Id}
+	sql := `SELECT ` + claimCols + ` FROM claims c JOIN entities e ON e.id = c.subject WHERE c.object = $1 AND c.subject <> $1
+		AND ` + s.claimTime(nil, false, &args) + ` AND c.trust <> '` + TrustUntrusted + `' AND ` + access(w, "c", false, &args) + `
+		AND e.status = 'current' AND e.trust <> '` + TrustUntrusted + `' AND ` + access(w, "e", false, &args) + `
+		ORDER BY c.created_ms, c.id LIMIT ` + fmt.Sprint(incomingRows)
+	cs, err := collect(ctx, s.DB, scanClaim, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	stems := map[string]bool{}
+	for _, x := range word.FindAllString(strings.ToLower(text), -1) {
+		if st := relationStem(x); st != "" {
+			stems[st] = true
+		}
+	}
+	matches := func(c api.Claim) bool {
+		return slices.ContainsFunc(word.FindAllString(strings.ToLower(c.Relation), -1), func(x string) bool { return stems[relationStem(x)] })
+	}
+	slices.SortStableFunc(cs, func(x, y api.Claim) int {
+		mx, my := matches(x), matches(y)
+		switch {
+		case mx && !my:
+			return -1
+		case my && !mx:
+			return 1
+		}
+		return 0
+	})
+	out := []api.Claim{}
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if len(out) == limit {
+			break
+		}
+		if !seen[c.Subject] {
+			seen[c.Subject] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// incomingRows is the most claims of an entity that IncomingFacts reads
+// before it ranks them. A thing with more incoming claims gives its older
+// ones.
+const incomingRows = 2000
+
+// sameUse are stems with the meaning of "use": a thing that is built with
+// an other thing uses it (Mercury ui-built-with Zest).
+var sameUse = map[string]bool{"built": true, "build": true}
+
+// relationWords are words of a question or a relation that tell nothing
+// about the relation: "with" of ui-built-with, "on" of depends-on, and
+// "us" of "which of us", which is not a form of "use".
+var relationWords = map[string]bool{"with": true, "on": true, "of": true, "to": true, "in": true, "for": true, "by": true, "us": true, "is": true, "a": true}
+
+// relationStem gives the stem of a word of a relation or a question, or ""
+// for a word that tells nothing (relationWords). "uses", "used", and
+// "using" give "us", as "use" does; "depends" gives "depend"; "built"
+// gives "us" (sameUse).
+func relationStem(w string) string {
+	if relationWords[w] || len(w) < 2 {
+		return ""
+	}
+	if sameUse[w] || sameUse[strings.TrimSuffix(w, "s")] {
+		return "us"
+	}
+	for _, suffix := range []string{"ing", "ed", "s"} {
+		if st := strings.TrimSuffix(w, suffix); st != w && len(st) >= 2 {
+			w = st
+			// "running" gives "run".
+			if n := len(w); suffix != "s" && n >= 3 && w[n-1] == w[n-2] {
+				w = w[:n-1]
+			}
+			break
+		}
+	}
+	if st := strings.TrimSuffix(w, "e"); len(st) >= 2 {
+		w = st
+	}
+	return w
 }
 
 // weightedFacts gives at most limit claims c that meet cond ($1 is id), that

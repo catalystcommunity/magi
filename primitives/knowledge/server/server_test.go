@@ -1172,3 +1172,40 @@ func TestAuditLog(t *testing.T) {
 		}
 	}
 }
+
+// TestIncoming: incoming through the HTTP transport gives the claims that
+// point to a thing that the text names, with their subjects. An unknown
+// thing and a long text are refused.
+func TestIncoming(t *testing.T) {
+	e := newEnv(t)
+	thing := func(label string) api.Entity {
+		return must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label}))
+	}
+	zest, firepit, vcsstar := thing("Zest"), thing("Firepit"), thing("VCSStar")
+	uses := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: firepit.Id, Relation: "uses", Object: &zest.Id}))
+	webUI := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: vcsstar.Id, Relation: "web-ui-built-with", Object: &zest.Id}))
+	must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: zest.Id, Relation: "uses", Object: ptr(thing("npm").Id)}))
+
+	r := must(e.magi.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: "which apps use zest?", ActFor: ptr(alice)}))
+	if len(r.Claims) != 2 || r.Claims[0].Id != uses.Id || r.Claims[1].Id != webUI.Id {
+		t.Fatalf("claims %+v, want uses and web-ui-built-with", r.Claims)
+	}
+	var labels []string
+	for _, x := range r.Entities {
+		labels = append(labels, x.Label)
+	}
+	if slices.Sort(labels); !slices.Equal(labels, []string{"Firepit", "VCSStar"}) {
+		t.Fatalf("entities %v", labels)
+	}
+	if r := must(e.alice.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: "which apps use it?"})); len(r.Claims) != 0 || len(r.Entities) != 0 {
+		t.Fatalf("not named: %+v", r)
+	}
+	// Bob cannot read Zest.
+	_, err := e.bob.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: "which apps use zest?"})
+	code(t, err, 404)
+	_, err = e.alice.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: strings.Repeat("x", 4097)})
+	code(t, err, 400)
+	if !strings.Contains(err.Error(), "text is too long") {
+		t.Fatalf("long text: %v", err)
+	}
+}

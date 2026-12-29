@@ -263,6 +263,7 @@ The persona and programs use typed operations, not a query language:
 | --- | --- |
 | `search` | Records that match text, filtered by record type, kind, relation, and time. Full-text search with any of the words, and similar-text search on labels and aliases. |
 | `about` | One entity: its claims in the two directions, its recent episodes, the procedures about it, and open disputes. |
+| `incoming` | The current claims whose object is an entity, when a text names the entity: one claim for each subject. Only trusted claims and subjects that the caller can read. |
 | `neighbors` | The entities that are at most `depth` claims from an entity (a recursive query in PostgreSQL). |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
@@ -428,6 +429,40 @@ count only the entities that the person can read. These facts come before
 the other facts of the thing, and the thing comes before the other items.
 Thus a generic thing whose label is one word of the message ("Search")
 does not take the lines of these facts.
+
+A message can ask for the things that relate to a thing that it names
+("which apps use zest", "which services depend on corndogs"). Then the
+prompt also gets the incoming block (`asksIncoming` in
+`magi/compose/knowledge.go`). The message asks for these things in one of
+two forms:
+
+- A question word (which, what, who) comes before the name, and a
+  relation word comes after the question word and before the name: use,
+  depend, built, handle, run, or rely.
+- The message has no other content words than the name and relation
+  words ("depends on corndogs", "zest users"). After the name, only a
+  noun counts (users, dependents). "what does zest use?" asks for what
+  Zest uses, so it gets no incoming block.
+
+A message that names the thing and asks for something else ("how does
+zest publish?") gets no incoming block.
+
+The operation `incoming` gives the claims of the block
+(`IncomingFacts` in `primitives/knowledge/store/query.go`). It uses the
+name rule of `matched`. It gives only the current claims that are not
+ended. The person must be an owner or a reader of the claim and of its
+subject. The claim and its subject must be trusted. It gives one claim
+for each subject. The claims whose relation has the stem of a word of the
+message come first, then the older claims. "use", "uses", and "used"
+match `uses`, `ui-built-with`, and `web-ui-built-with`: a thing that is
+built with a thing uses it. "depend" matches `depends-on`.
+
+The block has at most 12 lines, one line for each subject: "Firepit uses
+Zest". The block comes after the lines of the thing. A claim of the block
+does not show again under the thing or under a later item. The block
+counts against the 30 lines: the thing gives up its last facts until its
+lines and the block fit. A message that does not ask for these things gets
+the context as before.
 
 The turn log keeps these records in the field `context` (`magi/README.md`,
 "How a message flows"). Use it to measure retrieval: compare the records with the

@@ -264,6 +264,19 @@ func (c *KnowledgeClient) About(ctx context.Context, req AboutRequest) (AboutRes
 	return DecodeAboutResponse(csilResp)
 }
 
+func (c *KnowledgeClient) Incoming(ctx context.Context, req IncomingRequest) (IncomingResponse, error) {
+	var csilZero IncomingResponse
+	csilReq, csilErr := EncodeIncomingRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "incoming", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeIncomingResponse(csilResp)
+}
+
 func (c *KnowledgeClient) Neighbors(ctx context.Context, req NeighborsRequest) (NeighborsResponse, error) {
 	var csilZero NeighborsResponse
 	csilReq, csilErr := EncodeNeighborsRequest(req)

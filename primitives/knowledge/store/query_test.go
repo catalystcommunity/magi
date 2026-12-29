@@ -388,3 +388,89 @@ func TestMigrateSlashWords(t *testing.T) {
 		t.Fatal("the second migration wrote the claim again")
 	}
 }
+
+// TestIncomingFacts: a text that names a thing gives the current, visible,
+// trusted claims that point to it, one for each subject. The claims whose
+// relation has a word of the text come first ("use" matches uses and
+// ui-built-with), then the older ones. A claim that the person cannot
+// read, an untrusted claim, a claim of an untrusted thing, and an ended
+// claim are not given.
+func TestIncomingFacts(t *testing.T) {
+	const bob = "user:bob@example.local"
+	g := newGraph(t)
+	put := func(w Who, label string, owners, readers []string) api.Entity {
+		t.Helper()
+		x, err := g.st.PutEntity(ctx, w, EntityInput{Kind: "thing", Label: label, Owners: owners, Readers: readers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	claim := func(w Who, in ClaimInput) api.Claim {
+		t.Helper()
+		c, err := g.st.Assert(ctx, w, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	mine := []string{alice}
+	zest := put(g.w, "Zest", mine, []string{bob})
+	link := func(subject api.Entity, relation string) api.Claim {
+		return claim(g.w, ClaimInput{Subject: subject.Id, Relation: relation, Object: &zest.Id, Owners: mine})
+	}
+	docs := link(put(g.w, "Docs site", mine, nil), "mentions")
+	firepit := put(g.w, "Firepit", mine, nil)
+	firepitUses := link(firepit, "uses")
+	link(firepit, "depends-on")
+	reactorcide := link(put(g.w, "Reactorcide", mine, nil), "ui-built-with")
+	corndogs := link(put(g.w, "Corndogs", mine, nil), "depends-on")
+	claim(g.w, ClaimInput{Subject: zest.Id, Relation: "uses", Object: ptrTo(put(g.w, "npm", mine, nil).Id), Owners: mine})
+	// Not given: a claim of bob that alice cannot read, an untrusted claim
+	// on a trusted thing, an untrusted thing with its claim, and a claim
+	// that ended.
+	bw := Who{Subject: bob, Principals: []string{bob}}
+	claim(bw, ClaimInput{Subject: put(bw, "Secret app", []string{bob}, nil).Id, Relation: "uses", Object: &zest.Id, Owners: []string{bob}})
+	untrusted := Who{Subject: alice, Principals: mine, Untrusted: true}
+	mercury := put(g.w, "Mercury", mine, nil)
+	if c := claim(untrusted, ClaimInput{Subject: mercury.Id, Relation: "uses", Object: &zest.Id, Owners: mine}); c.Trust != TrustUntrusted {
+		t.Fatalf("want an untrusted claim: %+v", c)
+	}
+	claim(untrusted, ClaimInput{Subject: put(untrusted, "Spam app", mine, nil).Id, Relation: "uses", Object: &zest.Id, Owners: mine})
+	past := uint64(time.Now().Add(-time.Hour).UnixMilli())
+	claim(g.w, ClaimInput{Subject: put(g.w, "Old app", mine, nil).Id, Relation: "uses", Object: &zest.Id, ValidTo: &past, Owners: mine})
+
+	incoming := func(text string, limit int) []string {
+		t.Helper()
+		cs, err := g.st.IncomingFacts(ctx, g.w, zest, text, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range cs {
+			ids = append(ids, c.Id)
+		}
+		return ids
+	}
+	if got, want := incoming("which apps use zest?", 12), []string{firepitUses.Id, reactorcide.Id, docs.Id, corndogs.Id}; !slices.Equal(got, want) {
+		t.Fatalf("use: got %v, want %v", got, want)
+	}
+	// Firepit depends on Zest too: its depends-on claim comes before the
+	// others with Corndogs, and Firepit has one claim.
+	got := incoming("which services depend on zest?", 12)
+	if len(got) != 4 || got[1] != corndogs.Id || slices.Contains(got, firepitUses.Id) {
+		t.Fatalf("depend: got %v, want the depends-on claims of Firepit and Corndogs first", got)
+	}
+	if got := incoming("which apps use zest?", 2); !slices.Equal(got, []string{firepitUses.Id, reactorcide.Id}) {
+		t.Fatalf("limit 2: got %v", got)
+	}
+	// Bob reads Zest and his own claim only.
+	cs, err := g.st.IncomingFacts(ctx, bw, zest, "which apps use zest?", 12)
+	if err != nil || len(cs) != 1 || cs[0].Subject == firepit.Id {
+		t.Fatalf("bob: %+v, %v", cs, err)
+	}
+	// The text does not name Zest: a part of a word is not a name.
+	if got := incoming("which apps use zesty?", 12); len(got) != 0 {
+		t.Fatalf("not named: %v", got)
+	}
+}

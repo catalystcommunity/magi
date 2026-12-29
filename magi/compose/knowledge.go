@@ -867,7 +867,58 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 			items[most].Facts = items[most].Facts[:len(items[most].Facts)-1]
 		}
 	}
-	lines := strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
+	// A question for the things that use a thing that it names: the facts
+	// of the thing itself filled the lines, and the answer named no project
+	// that uses it (2026-12-28). The claims that point to the thing come
+	// after its lines.
+	from, incoming := -1, []string{}
+	for i, it := range items {
+		if it.Kind == "document" || !asksIncoming(text, it.Label) {
+			continue
+		}
+		r, err := s.Knowledge.Incoming(ctx, knowledgeapi.IncomingRequest{Id: it.Id, Text: text, Limit: ptr(uint64(maxIncoming)), ActFor: &owner})
+		if err != nil {
+			s.Log.Warn("knowledge context: incoming", "err", err)
+			continue
+		}
+		if len(r.Claims) == 0 {
+			continue
+		}
+		label := map[string]string{}
+		for _, e := range r.Entities {
+			label[e.Id] = e.Label
+		}
+		for _, c := range r.Claims {
+			incoming = append(incoming, fmt.Sprintf("  - [%s] %s %s %s", c.Id, firstNonEmpty(label[c.Subject], c.Subject), c.Relation, it.Label))
+		}
+		// A claim shows once, in the incoming lines: not again under the
+		// thing, and not under a later item, as in describeKnowledge.
+		for j := i; j < len(items); j++ {
+			items[j].Facts = slices.DeleteFunc(items[j].Facts, func(f magiapi.KnowledgeFact) bool {
+				return slices.ContainsFunc(r.Claims, func(c knowledgeapi.Claim) bool { return c.Id == f.Id })
+			})
+		}
+		from = i
+		break
+	}
+	render := func() []string {
+		return strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
+	}
+	lines := render()
+	// The incoming lines count against the 30 lines. The thing gives up its
+	// last facts until its lines and the incoming lines fit.
+	for from >= 0 {
+		at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "- ["+items[from].Id+"] ") }) + 1
+		for at < len(lines) && strings.HasPrefix(lines[at], "  - ") {
+			at++
+		}
+		if at+len(incoming) <= maxLines || len(items[from].Facts) == 0 {
+			lines = slices.Insert(lines, at, incoming...)
+			break
+		}
+		items[from].Facts = items[from].Facts[:len(items[from].Facts)-1]
+		lines = render()
+	}
 	if len(lines) > maxLines {
 		lines = lines[:maxLines]
 	}
@@ -892,6 +943,52 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	}
 	use.Chars = utf8.RuneCountInString(kc)
 	return kc, use
+}
+
+// maxIncoming is the most things of the incoming lines of a knowledge
+// context: one line for each thing that points to the named thing.
+const maxIncoming = 12
+
+// incomingVerb and incomingNoun are words of a question for the things that
+// relate to a thing: "which apps use zest", "which services depend on
+// corndogs", "zest users". contentWords has cut a plural "s" of a word of
+// more than four letters.
+var (
+	incomingVerb = regexp.MustCompile(`^(use[sd]?|using|depends?|depended|depending|built|builds?|handles?|handled|handling|runs?|running|relies?|rely|relying)$`)
+	incomingNoun = regexp.MustCompile(`^(users?|dependents?|dependenc(y|ie))$`)
+)
+
+// asksIncoming tells if text asks for the things that relate to the thing
+// with the label: the label is whole words of text, and before it come a
+// question word (which, what, who) and then a relation word ("which apps
+// use zest"). A text with no other content words than relation words also
+// asks for them ("depends on corndogs", "zest users"). After the name, a
+// verb asks for what the thing itself uses ("what does zest use?"), so
+// only a noun counts there.
+func asksIncoming(text, label string) bool {
+	ws, name := words(text), words(label)
+	at := -1
+	for i := 0; len(name) > 0 && i+len(name) <= len(ws); i++ {
+		if slices.Equal(ws[i:i+len(name)], name) {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	asked := false
+	for _, w := range ws[:at] {
+		switch {
+		case w == "which" || w == "what" || w == "who":
+			asked = true
+		case asked && incomingVerb.MatchString(w):
+			return true
+		}
+	}
+	before, after := contentWords(strings.Join(ws[:at], " ")), contentWords(strings.Join(ws[at+len(name):], " "))
+	return len(before)+len(after) > 0 && !slices.ContainsFunc(before, func(w string) bool { return !incomingVerb.MatchString(w) }) &&
+		!slices.ContainsFunc(after, func(w string) bool { return !incomingNoun.MatchString(w) })
 }
 
 var pastWords = regexp.MustCompile(`(?i)\b(before|used to|previous(?:ly)?|earlier|formerly|former|last (?:one|time)|in the past)\b`)
