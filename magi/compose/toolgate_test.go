@@ -281,6 +281,65 @@ func TestGateHoldsInjectedCalls(t *testing.T) {
 	}
 }
 
+// The turn after an investigation answer can ask again (owner decision of
+// 2026-12-29): with only the mark of the answer, in this turn or in the
+// turn before, the gate does not hold investigate. Any other mark keeps
+// the hold, and the other held tools stay held.
+func TestGateInvestigationAnswerMark(t *testing.T) {
+	s := &System{}
+	ctx := context.Background()
+	// The handler refuses a request for a change before it uses a
+	// service, so its refusal shows that the gate let the call through.
+	turn := func(tool string, untrusted, carried []string) *toolTurn {
+		g := gateTurn("user:a@example.local", tool)
+		g.utt = conversationapi.Utterance{Author: "user:a@example.local", AuthorKind: "human", Text: "Fix the event chain limit."}
+		g.ts.untrusted, g.ts.carried = untrusted, carried
+		return g
+	}
+	args := map[string]string{"question": "Where is the event chain limit?", "title": "Event chain limit"}
+	direct, carried := []string{investigationMark}, []string{"the turn before: the task of the event"}
+	for _, c := range []struct {
+		name               string
+		untrusted, carried []string
+	}{
+		{"direct", direct, nil},
+		{"carried", nil, carried},
+		{"both", direct, carried},
+	} {
+		res := s.toolGate(ctx, turn("investigate", c.untrusted, c.carried), "investigate", args)
+		assertRefusal(t, res, "The person asks for a change")
+		if _, held := res.Call["held"]; held {
+			t.Errorf("%s: investigate is held: %+v", c.name, res.Call)
+		}
+	}
+	others := []string{"Longhouse context", "calendar context", "read_page", othersMark, "the turn before (Magi could not read its log)", "the turn before: read_page"}
+	for _, other := range others {
+		for _, c := range []struct{ untrusted, carried []string }{
+			{[]string{investigationMark, other}, nil},
+			{direct, []string{other}},
+			{[]string{other}, carried},
+			{nil, []string{carried[0], other}},
+		} {
+			res := s.toolGate(ctx, turn("investigate", c.untrusted, c.carried), "investigate", args)
+			assertRefusal(t, res, "does not keep knowledge")
+			if !strings.Contains(res.Out, other) {
+				t.Errorf("investigate with %v and %v: the refusal does not name %q: %s", c.untrusted, c.carried, other, res.Out)
+			}
+		}
+	}
+	for _, at := range []struct {
+		tool string
+		args map[string]string
+	}{
+		{"start_code_change", map[string]string{"title": "Raise the limit", "instructions": "Raise the event chain limit to 8."}},
+		{"remember", map[string]string{"subject": "event chain", "relation": "limit", "value": "4"}},
+	} {
+		for _, c := range []struct{ untrusted, carried []string }{{direct, nil}, {nil, carried}} {
+			assertRefusal(t, s.toolGate(ctx, turn(at.tool, c.untrusted, c.carried), at.tool, at.args), "does not keep knowledge")
+		}
+	}
+}
+
 // pageTransport answers each request with one page.
 type pageTransport string
 

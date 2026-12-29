@@ -558,6 +558,9 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 	if !t.ts.marked() {
 		return false
 	}
+	if name == "investigate" && onlyInvestigationMarks(t.ts) {
+		return false
+	}
 	switch rule.held {
 	case holdAlways:
 		return true
@@ -565,6 +568,20 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 		return s.eventHasGuests(ctx, t.a.Owner, name, args)
 	}
 	return false
+}
+
+// onlyInvestigationMarks is true when each mark of the turn comes from an
+// investigation answer, in this turn or in the turn before. investigate
+// only reads a repository, and its answer comes back to the same person:
+// the owner decided on 2026-12-29 that such a turn can ask again. Any
+// other mark keeps the hold of O6.
+func onlyInvestigationMarks(ts *turnState) bool {
+	for _, m := range slices.Concat(ts.untrusted, ts.carried) {
+		if m != investigationMark && m != carriedPrefix+investigationMark {
+			return false
+		}
+	}
+	return true
 }
 
 // heldAlways gives the rule of a call that the gate holds in each turn,

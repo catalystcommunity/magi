@@ -106,6 +106,19 @@ or send it out, so a person must see each call first.
 
 State: done in commit cc5fce4.
 
+Exception (owner decision of 2026-12-29): the gate does not hold
+`investigate` in a turn whose only marks come from an investigation
+answer. These marks are "the task of the event" and "the turn before:
+the task of the event". Any other mark keeps the hold. The other held
+tools stay held, also with only these marks.
+
+Reason: On 2026-12-28, two questions in each run of 41 questions had
+their investigation held. Each came in the turn after an investigation
+answer. `investigate` only reads a repository and changes nothing. Its
+answer comes back to the same person.
+
+State: done in `holds` (`magi/compose/toolgate.go`).
+
 ### 7. Confirmation
 
 The person confirms a held call with a button in the web app or in the
