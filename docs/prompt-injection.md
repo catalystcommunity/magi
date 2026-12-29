@@ -495,6 +495,14 @@ Actions, in order:
     `investigate`, `send_notice`, each Longhouse write, and
     `create_event` or `change_event` for an event with a guest other than
     the person. `decide_task` keeps its own check.
+  - Exception (**Changed 2026-12-29**, owner decision): the gate does not
+    hold `investigate` when each mark of the turn comes from an
+    investigation answer ("the task of the event" or "the turn before:
+    the task of the event"). Any other mark keeps the hold. The other
+    held tools stay held. Reason: `investigate` only reads a repository
+    and changes nothing, and its answer comes back to the same person.
+    Before this change, the hold stopped the questions that came in the
+    turn after an answer (record 0026, decision 6).
   - In each turn, also in a turn that is not marked, the gate holds an
     undo (`change_knowledge` with the operation `undo`, owner decision
     O5). The person sees the change in short words and decides the undo
