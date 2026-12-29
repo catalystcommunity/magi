@@ -644,6 +644,53 @@ func (s *Store) IncomingFacts(ctx context.Context, w Who, e api.Entity, text str
 	return out, nil
 }
 
+// Named gives at most limit things that text names, for w: the current,
+// trusted entities of kind "thing" that w can read, whose label is whole
+// words of text, and that the rule of NamedFacts (names) accepts. It
+// gives one entity for each label, the label with the most words first.
+// Of the entities with one label: the entity whose label is in text as it
+// is written (lower case) first, then the one with the most current claims
+// that point to it (at most incomingRows count), then the lowest id. Thus
+// "which apps use zest for the frontend" finds Zest when the search gives
+// only documents (2026-12-29: the context had no incoming lines, and the
+// answer missed Firepit, Reactorcide, and more apps that use Zest).
+func (s *Store) Named(ctx context.Context, w Who, text string, limit int) ([]api.Entity, error) {
+	args := []any{text}
+	sql := `WITH p AS (SELECT string_to_array(trim(regexp_replace(lower($1), '[^[:alnum:]]+', ' ', 'g')), ' ') words)
+		SELECT ` + entityCols + ` FROM entities e, p WHERE ` + nameLabel + ` = ANY(` + textNames + `) AND length(` + nameLabel + `) >= 4
+		AND e.kind = 'thing' AND e.status = 'current' AND e.trust <> '` + TrustUntrusted + `' AND ` + access(w, "e", false, &args)
+	claims := `(SELECT count(*) FROM (SELECT 1 FROM claims c WHERE c.object = e.id AND c.subject <> e.id AND ` + s.claimTime(nil, false, &args) + `
+		AND ` + access(w, "c", false, &args) + ` LIMIT ` + fmt.Sprint(incomingRows) + `) n)`
+	sql += ` ORDER BY array_length(string_to_array(` + nameLabel + `, ' '), 1) DESC, ` + nameLabel + `,
+		position(lower(e.label) IN lower($1)) > 0 DESC, ` + claims + ` DESC, e.id`
+	es, err := collect(ctx, s.DB, scanEntity, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := []api.Entity{}
+	seen := map[string]bool{}
+	for _, e := range es {
+		name := strings.Join(word.FindAllString(strings.ToLower(e.Label), -1), " ")
+		if len(out) == limit {
+			break
+		}
+		if seen[name] {
+			continue
+		}
+		// The rule looks only at the label: the other entities with this
+		// label give the same answer.
+		seen[name] = true
+		ok, err := s.names(ctx, w, e, text)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 // incomingRows is the most claims of an entity that IncomingFacts reads
 // before it ranks them. A thing with more incoming claims gives its older
 // ones.

@@ -27,6 +27,7 @@ type KnowledgeService interface {
 	Search(ctx context.Context, req SearchRequest) (SearchResponse, error)
 	About(ctx context.Context, req AboutRequest) (AboutResponse, error)
 	Incoming(ctx context.Context, req IncomingRequest) (IncomingResponse, error)
+	Named(ctx context.Context, req NamedRequest) (NamedResponse, error)
 	Neighbors(ctx context.Context, req NeighborsRequest) (NeighborsResponse, error)
 	Timeline(ctx context.Context, req TimelineRequest) (TimelineResponse, error)
 	History(ctx context.Context, req HistoryRequest) (HistoryResponse, error)

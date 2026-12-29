@@ -474,3 +474,112 @@ func TestIncomingFacts(t *testing.T) {
 		t.Fatalf("not named: %v", got)
 	}
 }
+
+// TestNamed: a text gives the current, trusted things that the person can
+// read and whose label is whole words of the text, one for each label, the
+// longest label first. Of two things with one label: the label as it is
+// written in the text, then the most claims that point to it, then the
+// lowest id. A document, an untrusted thing, a thing of an other person, a
+// short label, a part of a word, and a common word that an other name
+// outweighs are not given.
+func TestNamed(t *testing.T) {
+	const bob = "user:bob@example.local"
+	const carol = "user:carol@example.local"
+	g := newGraph(t)
+	mine, shared := []string{alice}, []string{alice, carol}
+	put := func(w Who, kind, label string, owners []string) api.Entity {
+		t.Helper()
+		// A thing with other owners is a new thing with the same label.
+		x, err := g.st.PutEntity(ctx, w, EntityInput{Kind: kind, Label: label, Owners: owners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	point := func(to api.Entity, n int) {
+		t.Helper()
+		for i := range n {
+			if _, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: put(g.w, "thing", fmt.Sprintf("%s user %d", to.Label, i), mine).Id, Relation: "uses",
+				Object: &to.Id, Owners: mine}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// The zest with more claims has the higher id: the claims decide, not
+	// the id.
+	zest, otherZest := put(g.w, "thing", "Zest", mine), put(g.w, "thing", "zest", shared)
+	if zest.Id == otherZest.Id {
+		t.Fatal("want two things with the label zest")
+	}
+	if zest.Id < otherZest.Id {
+		zest, otherZest = otherZest, zest
+	}
+	point(zest, 2)
+	point(otherZest, 1)
+	zestUI, zestDash := put(g.w, "thing", "Zest UI", shared), put(g.w, "thing", "zest-ui", mine)
+	point(zestDash, 3)
+	corndogs, otherCorndogs := put(g.w, "thing", "Corndogs", mine), put(g.w, "thing", "Corndogs", shared)
+	if corndogs.Id == otherCorndogs.Id {
+		t.Fatal("want two things with the label Corndogs")
+	}
+	if otherCorndogs.Id < corndogs.Id {
+		corndogs = otherCorndogs
+	}
+	stand := put(g.w, "thing", "Corn dog stand", mine)
+	put(g.w, "document", "Frontend", mine)
+	put(g.w, "thing", "npm", mine)
+	put(Who{Subject: alice, Principals: mine, Untrusted: true}, "thing", "Mercury", mine)
+	bw := Who{Subject: bob, Principals: []string{bob}}
+	put(bw, "thing", "Secret", []string{bob})
+
+	named := func(w Who, text string, limit int) []string {
+		t.Helper()
+		es, err := g.st.Named(ctx, w, text, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, e := range es {
+			ids = append(ids, e.Id)
+		}
+		return ids
+	}
+	for _, c := range []struct {
+		text  string
+		limit int
+		want  []string
+	}{
+		// zest has 2 claims that point to it, the other zest 1.
+		{"which apps use zest?", 12, []string{zest.Id}},
+		// zest-ui has more claims, but Zest UI is written so in the text.
+		// The name of two words outweighs Zest (the rule of names).
+		{"which apps use zest ui for the frontend", 12, []string{zestUI.Id}},
+		{"which apps use zest-ui?", 12, []string{zestDash.Id}},
+		// The longest label first.
+		{"which apps use zest ui or the corn dog stand", 12, []string{stand.Id, zestUI.Id}},
+		{"which apps use zest ui or the corn dog stand", 1, []string{stand.Id}},
+		// No claim points to either Corndogs: the lowest id.
+		{"which services depend on corndogs?", 12, []string{corndogs.Id}},
+		{"does npm use mercury or secret for the frontend?", 12, []string{}},
+		{"which apps use zesty?", 12, []string{}},
+	} {
+		if got := named(g.w, c.text, c.limit); !slices.Equal(got, c.want) {
+			t.Errorf("%q limit %d: got %v, want %v", c.text, c.limit, got, c.want)
+		}
+	}
+	if got := named(bw, "does secret use zest?", 12); len(got) != 1 || got[0] == zest.Id {
+		t.Fatalf("bob: got %v, want only his Secret", got)
+	}
+
+	// "search" is a word of many things: Pysocha outweighs Search.
+	pysocha, search := put(g.w, "thing", "Pysocha", mine), put(g.w, "thing", "Search", mine)
+	for i := range 6 {
+		put(g.w, "thing", fmt.Sprintf("Search tool %d", i), mine)
+	}
+	if got := named(g.w, "which sites use pysocha search?", 12); !slices.Equal(got, []string{pysocha.Id}) {
+		t.Fatalf("pysocha search: got %v, want only Pysocha %s", got, pysocha.Id)
+	}
+	if got := named(g.w, "which sites use search?", 12); !slices.Equal(got, []string{search.Id}) {
+		t.Fatalf("search: got %v, want Search %s", got, search.Id)
+	}
+}

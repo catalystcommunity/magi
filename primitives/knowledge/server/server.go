@@ -683,6 +683,18 @@ func (s *Service) Incoming(ctx context.Context, req api.IncomingRequest) (api.In
 	return out, mapErr(err, "entity")
 }
 
+func (s *Service) Named(ctx context.Context, req api.NamedRequest) (api.NamedResponse, error) {
+	w, err := s.readWho(ctx, req.ActFor, req.All)
+	if err != nil {
+		return api.NamedResponse{}, err
+	}
+	if err := short("text", &req.Text); err != nil {
+		return api.NamedResponse{}, err
+	}
+	es, err := s.Store.Named(ctx, w, req.Text, limit(req.Limit))
+	return api.NamedResponse{Entities: es}, mapErr(err, "entity")
+}
+
 func (s *Service) Neighbors(ctx context.Context, req api.NeighborsRequest) (api.NeighborsResponse, error) {
 	w, err := s.readWho(ctx, req.ActFor, req.All)
 	if err != nil {

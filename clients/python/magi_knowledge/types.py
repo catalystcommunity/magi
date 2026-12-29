@@ -1526,6 +1526,65 @@ class IncomingResponse:
 
 
 @dataclass
+class NamedRequest:
+    text: str
+    limit: Optional[int] = None
+    act_for: Optional[str] = None
+    all: Optional[bool] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'text') and self.text is not None:
+            result['text'] = self.text
+        if hasattr(self, 'limit') and self.limit is not None:
+            result['limit'] = self.limit
+        if hasattr(self, 'act_for') and self.act_for is not None:
+            result['act_for'] = self.act_for
+        if hasattr(self, 'all') and self.all is not None:
+            result['all'] = self.all
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'NamedRequest':
+        """Create instance from dictionary."""
+        return cls(text=data.get('text'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'NamedRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class NamedResponse:
+    entities: List[Entity]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'entities') and self.entities is not None:
+            result['entities'] = [item0.to_dict() for item0 in self.entities]
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'NamedResponse':
+        """Create instance from dictionary."""
+        return cls(entities=(None if data.get('entities') is None else [Entity.from_dict(item0) for item0 in data['entities']]))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'NamedResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class NeighborsRequest:
     id: str
     relation: Optional[str] = None

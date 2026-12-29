@@ -598,3 +598,123 @@ func TestContextIncomingLimit(t *testing.T) {
 		})
 	}
 }
+
+// zestDocsGraph: four documents match the question "which apps use zest
+// for the frontend" better than the thing Zest: the search gives them as
+// the four items, and not Zest (2026-12-29). The documents name other
+// apps. Firepit, Reactorcide, VCSStar, and more apps use Zest, and Zest has
+// 20 facts of its own. Document i
+// has facts[i] facts (an import episode is their evidence).
+func zestDocsGraph(t *testing.T, more int, facts ...int) *System {
+	t.Helper()
+	s := graphSystem(t)
+	ctx := s.AsService(context.Background())
+	for i, d := range [][2]string{
+		{"Zest test setup and commands", "How the frontend apps run the Zest tests, which commands to use, and the test setup of each app."},
+		{"Longhouse technology stack", "Longhouse uses Zest for the frontend; which apps use the same frontend stack."},
+		{"Publishing to npm from Reactorcide", "Which frontend apps use npm publishing, and how Zest apps publish from Reactorcide."},
+		{"CatalystLinkKeys password manager forms", "The frontend forms of the LinkKeys apps use Zest components."},
+	} {
+		doc, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "document", Label: d[0], Summary: optional(d[1]), Owners: []string{graphOwner},
+			ActFor: ptr(graphOwner)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i >= len(facts) {
+			continue
+		}
+		ep, err := s.Knowledge.RecordEpisode(ctx, knowledgeapi.RecordEpisodeRequest{Kind: "import", Title: d[0], Entities: []string{doc.Id}, Owners: []string{graphOwner},
+			ActFor: ptr(graphOwner)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("Section %d", i+1), Owners: []string{graphOwner},
+			ActFor: ptr(graphOwner)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range facts[i] {
+			if _, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: part.Id, Relation: "says", Value: optional(fmt.Sprintf("frontend apps use zest, note %d", j+1)),
+				Evidence: []knowledgeapi.Ref{{Kind: "episode", Ref: ep.Id}}, Owners: []string{graphOwner}, ActFor: ptr(graphOwner)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fs := []fact{
+		{subject: "Firepit", relation: "uses", object: "Zest"},
+		{subject: "Reactorcide", relation: "ui-built-with", object: "Zest"},
+		{subject: "VCSStar", relation: "web-ui-built-with", object: "Zest"},
+	}
+	for i := range more {
+		fs = append(fs, fact{subject: fmt.Sprintf("App %d", i+1), relation: "uses", object: "Zest"})
+	}
+	// Zest has facts of its own: they fill its 20 facts when the search
+	// gives Zest.
+	for i := range 20 {
+		fs = append(fs, fact{subject: "Zest", relation: "publish-step", value: fmt.Sprintf("publish step %d", i+1), also: true})
+	}
+	rememberAll(t, s, fs...)
+	return s
+}
+
+// The search gives four documents and no Zest for a question for the apps
+// that use Zest: the context gets Zest after the documents, with the claims
+// that point to it. Before (2026-12-29), the context had no such lines,
+// and the answer missed Firepit, Reactorcide, and VCSStar. A question that
+// names Zest and asks for something else gets no such lines.
+func TestContextIncomingNamedThing(t *testing.T) {
+	s := zestDocsGraph(t, 0)
+	kc, use := s.knowledgeContext(context.Background(), graphOwner, "which apps use zest")
+	lines := strings.Split(kc, "\n")
+	if len(lines) < 5 || slices.ContainsFunc(lines[:4], func(l string) bool { return !strings.Contains(l, " (document)") }) {
+		t.Fatalf("want four documents first:\n%s", kc)
+	}
+	var got []string
+	for _, m := range incomingLine.FindAllStringSubmatch(kc, -1) {
+		got = append(got, m[1])
+	}
+	if want := []string{"Firepit", "Reactorcide", "VCSStar"}; !slices.Equal(got, want) {
+		t.Fatalf("incoming %v, want %v:\n%s", got, want, kc)
+	}
+	if !regexp.MustCompile(`^- \[ent_[^\]]+\] Zest \(thing\)$`).MatchString(lines[4]) || !strings.HasSuffix(lines[5], "] Firepit uses Zest") {
+		t.Fatalf("want Zest after the documents, then its incoming lines:\n%s", kc)
+	}
+	if !slices.ContainsFunc(use.Records, func(r usedRecord) bool { return r.Kind == "thing" && r.Label == "Zest" }) {
+		t.Fatalf("the turn log does not name Zest: %s", js(use))
+	}
+
+	kc, _ = s.knowledgeContext(context.Background(), graphOwner, "how does zest publish")
+	if !strings.Contains(kc, " (document)") || !strings.Contains(kc, "] Zest publish-step ") {
+		t.Fatalf("no documents or no facts of Zest:\n%s", kc)
+	}
+	for _, p := range []string{"Firepit", "] Reactorcide ui-built-with Zest", "VCSStar"} {
+		if strings.Contains(kc, p) {
+			t.Errorf("how does zest publish: %s is in the context:\n%s", p, kc)
+		}
+	}
+}
+
+// The incoming lines of a thing that the text names fit in the 30 lines:
+// the documents give up facts, the one with the most facts first. At 30
+// lines (4 documents, 13 facts, Zest, 12 incoming lines), no document
+// gives up a fact. One fact more: the document with 6 facts gives up one.
+func TestContextIncomingNamedThingLimit(t *testing.T) {
+	for _, c := range []struct {
+		facts, want []int
+	}{{[]int{4, 3, 3, 3}, []int{4, 3, 3, 3}}, {[]int{6, 3, 3, 2}, []int{5, 3, 3, 2}}} {
+		t.Run(fmt.Sprint(c.facts), func(t *testing.T) {
+			s := zestDocsGraph(t, 9, c.facts...)
+			kc, _ := s.knowledgeContext(context.Background(), graphOwner, "which apps use zest for the frontend")
+			lines := strings.Split(kc, "\n")
+			got := incomingLine.FindAllString(kc, -1)
+			if len(lines) != 30 || len(got) != 12 || !strings.HasSuffix(lines[29], got[11]) {
+				t.Fatalf("%d lines, %d incoming, want 30 and 12, with the incoming lines last:\n%s", len(lines), len(got), kc)
+			}
+			for i, want := range c.want {
+				if n := strings.Count(kc, fmt.Sprintf("] Section %d says ", i+1)); n != want {
+					t.Errorf("document %d: %d facts, want %d:\n%s", i+1, n, want, kc)
+				}
+			}
+		})
+	}
+}

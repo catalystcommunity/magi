@@ -264,6 +264,7 @@ The persona and programs use typed operations, not a query language:
 | `search` | Records that match text, filtered by record type, kind, relation, and time. Full-text search with any of the words, and similar-text search on labels and aliases. |
 | `about` | One entity: its claims in the two directions, its recent episodes, the procedures about it, and open disputes. |
 | `incoming` | The current claims whose object is an entity, when a text names the entity: one claim for each subject. Only trusted claims and subjects that the caller can read. |
+| `named` | The things that a text names: the current, trusted entities of kind `thing` that the caller can read, with the label as whole words of the text. One entity for each label. |
 | `neighbors` | The entities that are at most `depth` claims from an entity (a recursive query in PostgreSQL). |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
@@ -462,7 +463,25 @@ Zest". The block comes after the lines of the thing. A claim of the block
 does not show again under the thing or under a later item. The block
 counts against the 30 lines: the thing gives up its last facts until its
 lines and the block fit. A message that does not ask for these things gets
-the context as before.
+the context as before. A document never gets the block.
+
+The search can give items that do not include the thing. For example,
+"which apps use zest for the frontend" can give four documents and no
+Zest. Then the context finds the thing with the operation `named`
+(`Named` in `primitives/knowledge/store/query.go`). `named` gives the
+things whose label is whole words of the message and that the name rule
+of `matched` accepts. It gives one thing for each label, the label with
+the most words first. When more than one thing has the label, it gives
+the thing whose label is in the message as it is written (in lower case).
+Then it gives the thing with the most current claims that point to it.
+Then it gives the thing with the lowest id. The context uses the first
+thing that the message asks about (`asksIncoming`) and that has claims
+of the block. The thing comes after the items, with the block and no
+facts of its own. A claim of the block does not show again under an item.
+The block must fit in the 30 lines: the item with the most facts gives up
+its last fact, the later item of two first, until the block fits. The
+cut at 30 lines does not remove a line of the block. The context does not
+call `named` when the message has no relation word.
 
 The turn log keeps these records in the field `context` (`magi/README.md`,
 "How a message flows"). Use it to measure retrieval: compare the records with the

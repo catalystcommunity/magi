@@ -2,7 +2,7 @@
 // Source: <csil spec>
 // Target: typescript-codec
 
-import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, IncomingRequest, IncomingResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
+import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, ExternalRef, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, Hit, IncomingRequest, IncomingResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NamedRequest, NamedResponse, NeighborsRequest, NeighborsResponse, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, Ref, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
 
 /** A CBOR semantic tag wrapping an inner value (e.g. tag 0 timestamp, tag 4 decimal). */
 export type CborTag = { readonly tag: number; readonly value: CborValue };
@@ -1596,6 +1596,52 @@ export function toIncomingResponseCbor(v: IncomingResponse): Uint8Array {
 
 export function fromIncomingResponseCbor(bytes: Uint8Array): IncomingResponse {
   return fromIncomingResponseCborValue(decode(bytes));
+}
+
+export function toNamedRequestCborValue(v: NamedRequest): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  if (v.all !== undefined) csilMap.set("all", v.all);
+  csilMap.set("text", v.text);
+  if (v.limit !== undefined) csilMap.set("limit", v.limit);
+  if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  return csilMap;
+}
+
+export function fromNamedRequestCborValue(value: CborValue): NamedRequest {
+  return {
+    text: asString(requireKey(value, "text")),
+    limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
+    actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
+    all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+  };
+}
+
+export function toNamedRequestCbor(v: NamedRequest): Uint8Array {
+  return encodeValue(toNamedRequestCborValue(v));
+}
+
+export function fromNamedRequestCbor(bytes: Uint8Array): NamedRequest {
+  return fromNamedRequestCborValue(decode(bytes));
+}
+
+export function toNamedResponseCborValue(v: NamedResponse): CborValue {
+  const csilMap = new Map<CborValue, CborValue>();
+  csilMap.set("entities", v.entities.map((csilE): CborValue => toEntityCborValue(csilE)));
+  return csilMap;
+}
+
+export function fromNamedResponseCborValue(value: CborValue): NamedResponse {
+  return {
+    entities: asArray(requireKey(value, "entities")).map((csilE) => fromEntityCborValue(csilE)),
+  };
+}
+
+export function toNamedResponseCbor(v: NamedResponse): Uint8Array {
+  return encodeValue(toNamedResponseCborValue(v));
+}
+
+export function fromNamedResponseCbor(bytes: Uint8Array): NamedResponse {
+  return fromNamedResponseCborValue(decode(bytes));
 }
 
 export function toNeighborsRequestCborValue(v: NeighborsRequest): CborValue {

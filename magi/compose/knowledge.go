@@ -832,7 +832,9 @@ type usedRecord struct {
 
 // knowledgeContext is the text of the records that match the words of an
 // utterance, for the prompt of a persona turn, and what it gave the
-// prompt. It is short: at most four entities and 30 lines.
+// prompt. It is short: at most four entities and 30 lines. A question for
+// the things that use a thing that it names can add that thing as a fifth
+// entity, with its incoming lines.
 func (s *System) knowledgeContext(ctx context.Context, owner, text string) (string, knowledgeUse) {
 	use := knowledgeUse{Query: text, Records: []usedRecord{}}
 	if strings.TrimSpace(text) == "" {
@@ -858,12 +860,7 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 			n += 1 + len(it.Facts)
 		}
 		for ; n > maxLines; n-- {
-			most := 0
-			for i, it := range items {
-				if len(it.Facts) >= len(items[most].Facts) {
-					most = i
-				}
-			}
+			most := mostFacts(items)
 			items[most].Facts = items[most].Facts[:len(items[most].Facts)-1]
 		}
 	}
@@ -871,52 +868,92 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	// of the thing itself filled the lines, and the answer named no project
 	// that uses it (2026-12-28). The claims that point to the thing come
 	// after its lines.
-	from, incoming := -1, []string{}
-	for i, it := range items {
-		if it.Kind == "document" || !asksIncoming(text, it.Label) {
-			continue
-		}
+	var claims []knowledgeapi.Claim
+	incomingOf := func(it magiapi.KnowledgeItem) []string {
 		r, err := s.Knowledge.Incoming(ctx, knowledgeapi.IncomingRequest{Id: it.Id, Text: text, Limit: ptr(uint64(maxIncoming)), ActFor: &owner})
 		if err != nil {
 			s.Log.Warn("knowledge context: incoming", "err", err)
-			continue
-		}
-		if len(r.Claims) == 0 {
-			continue
+			return nil
 		}
 		label := map[string]string{}
 		for _, e := range r.Entities {
 			label[e.Id] = e.Label
 		}
+		var lines []string
 		for _, c := range r.Claims {
-			incoming = append(incoming, fmt.Sprintf("  - [%s] %s %s %s", c.Id, firstNonEmpty(label[c.Subject], c.Subject), c.Relation, it.Label))
+			lines = append(lines, fmt.Sprintf("  - [%s] %s %s %s", c.Id, firstNonEmpty(label[c.Subject], c.Subject), c.Relation, it.Label))
 		}
-		// A claim shows once, in the incoming lines: not again under the
-		// thing, and not under a later item, as in describeKnowledge.
-		for j := i; j < len(items); j++ {
-			items[j].Facts = slices.DeleteFunc(items[j].Facts, func(f magiapi.KnowledgeFact) bool {
-				return slices.ContainsFunc(r.Claims, func(c knowledgeapi.Claim) bool { return c.Id == f.Id })
-			})
+		claims = r.Claims
+		return lines
+	}
+	from, incoming := -1, []string{}
+	for i, it := range items {
+		if it.Kind == "document" || !asksIncoming(text, it.Label) {
+			continue
 		}
-		from = i
-		break
+		if incoming = incomingOf(it); len(incoming) > 0 {
+			from = i
+			break
+		}
+	}
+	// The search can give only documents for such a question, and not the
+	// thing (2026-12-29: "which apps use zest for the frontend" got four
+	// documents and no Zest, and the answer missed most apps that use
+	// Zest). Then the thing that the text names comes after the items,
+	// with its incoming lines and no facts of its own.
+	named := false
+	if from < 0 && slices.ContainsFunc(append(words(text), contentWords(text)...), func(w string) bool {
+		return incomingVerb.MatchString(w) || incomingNoun.MatchString(w)
+	}) {
+		r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, ActFor: &owner})
+		if err != nil {
+			s.Log.Warn("knowledge context: named", "err", err)
+		}
+		for _, e := range r.Entities {
+			if !trusted(e.Trust) || !asksIncoming(text, e.Label) || slices.ContainsFunc(items, func(it magiapi.KnowledgeItem) bool { return it.Id == e.Id }) {
+				continue
+			}
+			it := knowledgeItem(knowledgeapi.AboutResponse{Entity: e}, owner, nil, "")
+			if incoming = incomingOf(it); len(incoming) > 0 {
+				items = append(items, it)
+				from, named = len(items)-1, true
+				break
+			}
+		}
+	}
+	// A claim shows once, in the incoming lines: not again under the thing,
+	// and not under a later item, as in describeKnowledge. The thing that
+	// the text names comes last: no item shows the claim.
+	for j := range items {
+		if from < 0 || (j < from && !named) {
+			continue
+		}
+		items[j].Facts = slices.DeleteFunc(items[j].Facts, func(f magiapi.KnowledgeFact) bool {
+			return slices.ContainsFunc(claims, func(c knowledgeapi.Claim) bool { return c.Id == f.Id })
+		})
 	}
 	render := func() []string {
 		return strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
 	}
 	lines := render()
-	// The incoming lines count against the 30 lines. The thing gives up its
-	// last facts until its lines and the incoming lines fit.
+	// The incoming lines count against the 30 lines, and the cut must not
+	// remove them. The thing gives up its last facts until its lines and the
+	// incoming lines fit. A thing that the text names has no facts: the item
+	// with the most facts gives up its last fact, as in the document cut.
 	for from >= 0 {
 		at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "- ["+items[from].Id+"] ") }) + 1
 		for at < len(lines) && strings.HasPrefix(lines[at], "  - ") {
 			at++
 		}
-		if at+len(incoming) <= maxLines || len(items[from].Facts) == 0 {
+		cut := from
+		if named {
+			cut = mostFacts(items)
+		}
+		if at+len(incoming) <= maxLines || len(items[cut].Facts) == 0 {
 			lines = slices.Insert(lines, at, incoming...)
 			break
 		}
-		items[from].Facts = items[from].Facts[:len(items[from].Facts)-1]
+		items[cut].Facts = items[cut].Facts[:len(items[cut].Facts)-1]
 		lines = render()
 	}
 	if len(lines) > maxLines {
@@ -943,6 +980,18 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	}
 	use.Chars = utf8.RuneCountInString(kc)
 	return kc, use
+}
+
+// mostFacts is the index of the item with the most facts, the later item of
+// two.
+func mostFacts(items []magiapi.KnowledgeItem) int {
+	most := 0
+	for i, it := range items {
+		if len(it.Facts) >= len(items[most].Facts) {
+			most = i
+		}
+	}
+	return most
 }
 
 // maxIncoming is the most things of the incoming lines of a knowledge

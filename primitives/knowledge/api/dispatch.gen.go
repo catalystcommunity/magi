@@ -205,6 +205,17 @@ func KnowledgeServiceOps(impl KnowledgeService) map[string]func(context.Context,
 			}
 			return EncodeIncomingResponse(resp)
 		},
+		"named": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeNamedRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.Named(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeNamedResponse(resp)
+		},
 		"neighbors": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodeNeighborsRequest(b)
 			if err != nil {
