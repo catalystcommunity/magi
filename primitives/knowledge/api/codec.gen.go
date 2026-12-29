@@ -4445,6 +4445,121 @@ func DecodeIncomingResponse(csilData []byte) (IncomingResponse, error) {
 	return csilDecIncomingResponse(csilRoot)
 }
 
+// csilEncNamedRequest builds the canonical CBOR value tree for a NamedRequest.
+func csilEncNamedRequest(csilV NamedRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	csilEntries := make(cborMap, 0, 4)
+	if csilV.All != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("text"), cborText(csilV.Text)})
+	if csilV.Limit != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("limit"), cborUint((*csilV.Limit))})
+	}
+	if csilV.ActFor != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	return csilEntries, nil
+}
+
+// csilDecNamedRequest reconstructs a NamedRequest from a decoded CBOR value tree.
+func csilDecNamedRequest(csilRoot cborValue) (NamedRequest, error) {
+	var csilOut NamedRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "text")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Text = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "limit"); csilOk {
+		csilVal, csilErr := (cborAsU64)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Limit = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "act_for"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "all"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.All = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeNamedRequest encodes a NamedRequest to canonical CSIL CBOR bytes.
+func EncodeNamedRequest(csilV NamedRequest) ([]byte, error) {
+	return cborEncodeE(csilEncNamedRequest(csilV, 0))
+}
+
+// DecodeNamedRequest decodes canonical CSIL CBOR bytes into a NamedRequest.
+func DecodeNamedRequest(csilData []byte) (NamedRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero NamedRequest
+		return csilZero, csilErr
+	}
+	return csilDecNamedRequest(csilRoot)
+}
+
+// csilEncNamedResponse builds the canonical CBOR value tree for a NamedResponse.
+func csilEncNamedResponse(csilV NamedResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("entities"), csilE.val(cborEncArray(csilV.Entities, func(csilElem Entity) (cborValue, error) { return csilEncEntity(csilElem, csilDepth+1) }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecNamedResponse reconstructs a NamedResponse from a decoded CBOR value tree.
+func csilDecNamedResponse(csilRoot cborValue) (NamedResponse, error) {
+	var csilOut NamedResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "entities")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]Entity, error) { return cborDecArray(csilV, csilDecEntity) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Entities = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeNamedResponse encodes a NamedResponse to canonical CSIL CBOR bytes.
+func EncodeNamedResponse(csilV NamedResponse) ([]byte, error) {
+	return cborEncodeE(csilEncNamedResponse(csilV, 0))
+}
+
+// DecodeNamedResponse decodes canonical CSIL CBOR bytes into a NamedResponse.
+func DecodeNamedResponse(csilData []byte) (NamedResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero NamedResponse
+		return csilZero, csilErr
+	}
+	return csilDecNamedResponse(csilRoot)
+}
+
 // csilEncNeighborsRequest builds the canonical CBOR value tree for a NeighborsRequest.
 func csilEncNeighborsRequest(csilV NeighborsRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

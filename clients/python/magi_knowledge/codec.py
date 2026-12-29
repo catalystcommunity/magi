@@ -1928,6 +1928,64 @@ def _incoming_response_from_cbor(data: bytes) -> "IncomingResponse":
 IncomingResponse.to_cbor = _incoming_response_to_cbor
 IncomingResponse.from_cbor = staticmethod(_incoming_response_from_cbor)
 
+def _encode_named_request_value(v: "NamedRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.all
+    if csil_x is not None:
+        csil_m["all"] = csil_x
+    csil_m["text"] = v.text
+    csil_x = v.limit
+    if csil_x is not None:
+        csil_m["limit"] = csil_x
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    return csil_m
+
+def _decode_named_request_value(tree: Any) -> "NamedRequest":
+    tree = _csil_expect_map(tree)
+    return NamedRequest(
+        text=_csil_expect_text(tree["text"]),
+        limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+    )
+
+
+def _named_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_named_request_value(self))
+
+
+def _named_request_from_cbor(data: bytes) -> "NamedRequest":
+    return _decode_named_request_value(cbor_decode(data))
+
+
+NamedRequest.to_cbor = _named_request_to_cbor
+NamedRequest.from_cbor = staticmethod(_named_request_from_cbor)
+
+def _encode_named_response_value(v: "NamedResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["entities"] = [_encode_entity_value(csil_e) for csil_e in v.entities]
+    return csil_m
+
+def _decode_named_response_value(tree: Any) -> "NamedResponse":
+    tree = _csil_expect_map(tree)
+    return NamedResponse(
+        entities=[_decode_entity_value(csil_e) for csil_e in _csil_expect_array(tree["entities"])],
+    )
+
+
+def _named_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_named_response_value(self))
+
+
+def _named_response_from_cbor(data: bytes) -> "NamedResponse":
+    return _decode_named_response_value(cbor_decode(data))
+
+
+NamedResponse.to_cbor = _named_response_to_cbor
+NamedResponse.from_cbor = staticmethod(_named_response_from_cbor)
+
 def _encode_neighbors_request_value(v: "NeighborsRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id

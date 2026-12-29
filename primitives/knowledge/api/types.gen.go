@@ -396,6 +396,19 @@ type IncomingResponse struct {
 	Entities []Entity `json:"entities" yaml:"entities"`
 }
 
+// NamedRequest represents a structured data type
+type NamedRequest struct {
+	Text   string  `json:"text" yaml:"text"`
+	Limit  *uint64 `json:"limit,omitempty" yaml:"limit,omitempty"`
+	ActFor *string `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	All    *bool   `json:"all,omitempty" yaml:"all,omitempty"`
+}
+
+// NamedResponse represents a structured data type
+type NamedResponse struct {
+	Entities []Entity `json:"entities" yaml:"entities"`
+}
+
 // NeighborsRequest represents a structured data type
 type NeighborsRequest struct {
 	Id       string  `json:"id" yaml:"id"`

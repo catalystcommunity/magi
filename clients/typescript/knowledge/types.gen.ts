@@ -529,6 +529,27 @@ export interface IncomingResponse {
   entities: Entity[];
 }
 
+/**
+ * The things that text names (the rule of matched in about): the
+ * current, trusted entities of kind "thing" that the caller can read and
+ * whose label is whole words of text. It gives one entity for each label,
+ * the longest label first, at most limit entities (as in search). For a
+ * label of more than one entity: the entity whose label is in text as it
+ * is written (in lower case) first, then the entity with the most current
+ * claims that point to it, then the lowest id. Use it to find a thing
+ * that a question names when search does not give it.
+ */
+export interface NamedRequest {
+  text: string;
+  limit?: number;
+  actFor?: string;
+  all?: boolean;
+}
+
+export interface NamedResponse {
+  entities: Entity[];
+}
+
 export interface NeighborsRequest {
   id: string;
   relation?: string;

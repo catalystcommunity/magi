@@ -1173,6 +1173,29 @@ func TestAuditLog(t *testing.T) {
 	}
 }
 
+// TestNamed: named through the HTTP transport gives the things that a text
+// names, for the person of act_for. A thing of an other person and a
+// document are not given, and a long text is refused.
+func TestNamed(t *testing.T) {
+	e := newEnv(t)
+	zest := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: "Zest"}))
+	must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "document", Label: "Frontend"}))
+	must(e.bob.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: "Corndogs"}))
+
+	r := must(e.magi.Named(ctx, api.NamedRequest{Text: "which apps use zest or corndogs for the frontend?", ActFor: ptr(alice)}))
+	if len(r.Entities) != 1 || r.Entities[0].Id != zest.Id {
+		t.Fatalf("entities %+v, want only Zest", r.Entities)
+	}
+	if r := must(e.alice.Named(ctx, api.NamedRequest{Text: "which apps use it?"})); len(r.Entities) != 0 {
+		t.Fatalf("not named: %+v", r)
+	}
+	_, err := e.alice.Named(ctx, api.NamedRequest{Text: strings.Repeat("x", 4097)})
+	code(t, err, 400)
+	if !strings.Contains(err.Error(), "text is too long") {
+		t.Fatalf("long text: %v", err)
+	}
+}
+
 // TestIncoming: incoming through the HTTP transport gives the claims that
 // point to a thing that the text names, with their subjects. An unknown
 // thing and a long text are refused.

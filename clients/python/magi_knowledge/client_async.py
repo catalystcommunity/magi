@@ -103,6 +103,10 @@ class KnowledgeAsyncClient:
         """incoming"""
         return IncomingResponse.from_cbor(await self._transport.call("KnowledgeService", "incoming", req.to_cbor()))
 
+    async def named(self, req: NamedRequest) -> NamedResponse:
+        """named"""
+        return NamedResponse.from_cbor(await self._transport.call("KnowledgeService", "named", req.to_cbor()))
+
     async def neighbors(self, req: NeighborsRequest) -> NeighborsResponse:
         """neighbors"""
         return NeighborsResponse.from_cbor(await self._transport.call("KnowledgeService", "neighbors", req.to_cbor()))
