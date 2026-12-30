@@ -442,7 +442,7 @@ func TestIncomingFacts(t *testing.T) {
 
 	incoming := func(text string, limit int) []string {
 		t.Helper()
-		cs, err := g.st.IncomingFacts(ctx, g.w, zest, text, limit)
+		cs, err := g.st.IncomingFacts(ctx, g.w, zest, text, false, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -465,7 +465,7 @@ func TestIncomingFacts(t *testing.T) {
 		t.Fatalf("limit 2: got %v", got)
 	}
 	// Bob reads Zest and his own claim only.
-	cs, err := g.st.IncomingFacts(ctx, bw, zest, "which apps use zest?", 12)
+	cs, err := g.st.IncomingFacts(ctx, bw, zest, "which apps use zest?", false, 12)
 	if err != nil || len(cs) != 1 || cs[0].Subject == firepit.Id {
 		t.Fatalf("bob: %+v, %v", cs, err)
 	}
@@ -534,7 +534,7 @@ func TestNamed(t *testing.T) {
 
 	named := func(w Who, text string, limit int) []string {
 		t.Helper()
-		es, err := g.st.Named(ctx, w, text, limit)
+		es, err := g.st.Named(ctx, w, text, false, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -581,5 +581,99 @@ func TestNamed(t *testing.T) {
 	}
 	if got := named(g.w, "which sites use search?", 12); !slices.Equal(got, []string{search.Id}) {
 		t.Fatalf("search: got %v, want Search %s", got, search.Id)
+	}
+}
+
+// TestPointedName: the caller chose the name that the relation word points
+// at ("which apps use zest for the frontend" points at zest). With pointed,
+// Named gives Zest and IncomingFacts gives the claims that point to it,
+// though "frontend" outweighs the common word "zest". Without pointed, the
+// heavier name drops Zest, as before. pointed does not give a thing of an
+// other person, an untrusted claim, a part of a word, or a short label.
+func TestPointedName(t *testing.T) {
+	const bob = "user:bob@example.local"
+	g := newGraph(t)
+	mine := []string{alice}
+	put := func(w Who, label string, owners []string) api.Entity {
+		t.Helper()
+		x, err := g.st.PutEntity(ctx, w, EntityInput{Kind: "thing", Label: label, Owners: owners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	claim := func(w Who, subject api.Entity, object string) api.Claim {
+		t.Helper()
+		c, err := g.st.Assert(ctx, w, ClaimInput{Subject: subject.Id, Relation: "uses", Object: &object, Owners: subject.Owners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	zest, frontend := put(g.w, "Zest", mine), put(g.w, "frontend/", mine)
+	// "zest" is a word of many things, "frontend" of one.
+	var uses []string
+	for i := range 6 {
+		uses = append(uses, claim(g.w, put(g.w, fmt.Sprintf("Zest app %d", i), mine), zest.Id).Id)
+	}
+	claim(g.w, put(g.w, "Docs", mine), frontend.Id)
+	untrusted := Who{Subject: alice, Principals: mine, Untrusted: true}
+	if c := claim(untrusted, put(g.w, "Mercury", mine), zest.Id); c.Trust != TrustUntrusted {
+		t.Fatalf("want an untrusted claim: %+v", c)
+	}
+	bw := Who{Subject: bob, Principals: []string{bob}}
+	secret := put(bw, "Secret", []string{bob})
+	put(g.w, "npm", mine)
+
+	const text = "which apps use zest for the frontend"
+	named := func(w Who, text string, pointed bool) []string {
+		t.Helper()
+		es, err := g.st.Named(ctx, w, text, pointed, 12)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, e := range es {
+			ids = append(ids, e.Id)
+		}
+		return ids
+	}
+	incoming := func(text string, pointed bool) []string {
+		t.Helper()
+		cs, err := g.st.IncomingFacts(ctx, g.w, zest, text, pointed, 12)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, c := range cs {
+			ids = append(ids, c.Id)
+		}
+		return ids
+	}
+	if got := named(g.w, text, false); !slices.Equal(got, []string{frontend.Id}) {
+		t.Fatalf("not pointed: got %v, want only frontend/ %s", got, frontend.Id)
+	}
+	if got := incoming(text, false); len(got) != 0 {
+		t.Fatalf("not pointed: incoming %v, want none", got)
+	}
+	if got := named(g.w, text, true); !slices.Equal(got, []string{frontend.Id, zest.Id}) {
+		t.Fatalf("pointed: got %v, want frontend/ %s and Zest %s", got, frontend.Id, zest.Id)
+	}
+	if got := incoming(text, true); !slices.Equal(got, uses) {
+		t.Fatalf("pointed: incoming %v, want %v", got, uses)
+	}
+	// The name must still be whole words of the text, of 4 or more letters.
+	if got := incoming("which apps use zesty for the frontend", true); len(got) != 0 {
+		t.Fatalf("pointed, part of a word: incoming %v", got)
+	}
+	if got := named(g.w, "which apps use npm for the frontend", true); !slices.Equal(got, []string{frontend.Id}) {
+		t.Fatalf("pointed, short label: got %v", got)
+	}
+	// Alice cannot read the Secret of bob.
+	if got := named(g.w, "which apps use secret for the frontend", true); !slices.Equal(got, []string{frontend.Id}) {
+		t.Fatalf("pointed, thing of bob: got %v", got)
+	}
+	if got := named(bw, "which apps use secret for the frontend", true); !slices.Equal(got, []string{secret.Id}) {
+		t.Fatalf("bob, pointed: got %v, want his Secret %s", got, secret.Id)
 	}
 }

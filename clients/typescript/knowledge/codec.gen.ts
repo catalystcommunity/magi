@@ -1555,6 +1555,7 @@ export function toIncomingRequestCborValue(v: IncomingRequest): CborValue {
   csilMap.set("text", v.text);
   if (v.limit !== undefined) csilMap.set("limit", v.limit);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  if (v.pointed !== undefined) csilMap.set("pointed", v.pointed);
   return csilMap;
 }
 
@@ -1565,6 +1566,7 @@ export function fromIncomingRequestCborValue(value: CborValue): IncomingRequest 
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
     all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    pointed: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "pointed")),
   };
 }
 
@@ -1604,6 +1606,7 @@ export function toNamedRequestCborValue(v: NamedRequest): CborValue {
   csilMap.set("text", v.text);
   if (v.limit !== undefined) csilMap.set("limit", v.limit);
   if (v.actFor !== undefined) csilMap.set("act_for", v.actFor);
+  if (v.pointed !== undefined) csilMap.set("pointed", v.pointed);
   return csilMap;
 }
 
@@ -1613,6 +1616,7 @@ export function fromNamedRequestCborValue(value: CborValue): NamedRequest {
     limit: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asNumber(csilV))(mapGet(value, "limit")),
     actFor: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asString(csilV))(mapGet(value, "act_for")),
     all: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "all")),
+    pointed: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : asBool(csilV))(mapGet(value, "pointed")),
   };
 }
 

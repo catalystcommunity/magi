@@ -515,6 +515,11 @@ export interface AboutResponse {
  * stem of a word of text come first ("use" matches uses and
  * ui-built-with), then the older claims. A text that does not name the
  * entity gives no claims. entities has the subjects of the claims.
+ * Set pointed when the caller chose the entity by its position in text:
+ * the name that a relation word points at ("which apps use zest for the
+ * frontend" points at zest). Then a label of one word names the entity
+ * also when text names an entity whose name weighs more. The label must
+ * be whole words of text, of 4 or more letters, as before.
  */
 export interface IncomingRequest {
   id: string;
@@ -522,6 +527,7 @@ export interface IncomingRequest {
   limit?: number;
   actFor?: string;
   all?: boolean;
+  pointed?: boolean;
 }
 
 export interface IncomingResponse {
@@ -537,13 +543,17 @@ export interface IncomingResponse {
  * label of more than one entity: the entity whose label is in text as it
  * is written (in lower case) first, then the entity with the most current
  * claims that point to it, then the lowest id. Use it to find a thing
- * that a question names when search does not give it.
+ * that a question names when search does not give it. Set pointed when
+ * the caller chooses from the entities by their position in text (as in
+ * incoming): then a name that weighs less than an other name of text is
+ * not dropped.
  */
 export interface NamedRequest {
   text: string;
   limit?: number;
   actFor?: string;
   all?: boolean;
+  pointed?: boolean;
 }
 
 export interface NamedResponse {

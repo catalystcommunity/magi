@@ -263,8 +263,8 @@ The persona and programs use typed operations, not a query language:
 | --- | --- |
 | `search` | Records that match text, filtered by record type, kind, relation, and time. Full-text search with any of the words, and similar-text search on labels and aliases. |
 | `about` | One entity: its claims in the two directions, its recent episodes, the procedures about it, and open disputes. |
-| `incoming` | The current claims whose object is an entity, when a text names the entity: one claim for each subject. Only trusted claims and subjects that the caller can read. |
-| `named` | The things that a text names: the current, trusted entities of kind `thing` that the caller can read, with the label as whole words of the text. One entity for each label. |
+| `incoming` | The current claims whose object is an entity, when a text names the entity: one claim for each subject. Only trusted claims and subjects that the caller can read. With `pointed`, a name that weighs less than an other name of the text is not dropped. |
+| `named` | The things that a text names: the current, trusted entities of kind `thing` that the caller can read, with the label as whole words of the text. One entity for each label. With `pointed`, a name that weighs less than an other name of the text is not dropped. |
 | `neighbors` | The entities that are at most `depth` claims from an entity (a recursive query in PostgreSQL). |
 | `timeline` | Episodes, claims, and changes in a period. |
 | `history` | The changes of one record, oldest first. Owners only. With no `id`: the changes of all records that the caller owns, newest first (an audit log). `since_ms` and `limit` cut the list: `limit` 0 gives 100, and the maximum is 1000. A cut list keeps the newest changes. |
@@ -457,6 +457,16 @@ for each subject. The claims whose relation has the stem of a word of the
 message come first, then the older claims. "use", "uses", and "used"
 match `uses`, `ui-built-with`, and `web-ui-built-with`: a thing that is
 built with a thing uses it. "depend" matches `depends-on`.
+
+The context chooses the thing by its position: the name that the relation
+word points at. Thus the context sets `pointed` in `incoming` and in
+`named`. With `pointed`, a label of one word names the thing also when the
+message names a thing whose name weighs more. The label must still be
+whole words of the message, of 4 or more letters. All checks of access,
+trust, and status stay. For example, in "which apps use zest for the
+frontend", "frontend" can weigh more than "zest", because "zest" is a
+common word. Without `pointed`, the name rule drops Zest, and the block is
+empty. `about` with `text` always uses the full name rule.
 
 The block has at most 12 lines, one line for each subject: "Firepit uses
 Zest". The block comes after the lines of the thing. A claim of the block
