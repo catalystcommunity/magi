@@ -988,7 +988,7 @@ func (s *System) longhouseTool(ctx context.Context, owner, name string, args map
 		}
 		notes := map[lh.TaskID]string{}
 		if len(keep) <= 15 {
-			notes = taskComments(ctx, tr, h, keep)
+			notes, _ = taskComments(ctx, tr, h, keep)
 		}
 		for _, t := range keep {
 			lines = append(lines, s.describeTask(t, h, in)+notes[t.TaskId])
@@ -1194,21 +1194,25 @@ func searchEvents(ctx context.Context, ev *cal.EventClient, text string, limit i
 // calendarContext gives the events that the words of text find, for the
 // turn context: the last time and the next times of each, so that "when is
 // the inspection" or "while Alex is in Chicago" has the dates without a
-// tool call. "" when the person has no calendar connection.
-func (s *System) calendarContext(ctx context.Context, owner, text string) string {
+// tool call. "" when the person has no calendar connection. others is
+// true when an event that it gives has text of others (eventOfOthers).
+// Only that text marks the turn (O6).
+func (s *System) calendarContext(ctx context.Context, owner, text string) (_ string, others bool) {
 	if s.Calendar == nil || len(contentWords(text)) == 0 {
-		return ""
+		return "", false
 	}
 	tr, err := s.Calendar.transport(ctx, owner)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	ev := cal.NewEventClient(tr)
 	loc, now := s.zone(), time.Now()
 	cals, _ := s.calendars(ctx, tr)
 	names := map[cal.CalendarID]string{}
+	mine := map[cal.CalendarID]bool{}
 	for _, c := range cals {
 		names[c.CalendarId] = calName(c)
+		mine[c.CalendarId] = own(c)
 	}
 	// The days that the message names ("on Friday November 13") come
 	// first, with all their events: a small model answers from the context
@@ -1229,12 +1233,13 @@ func (s *System) calendarContext(ctx context.Context, owner, text string) string
 			if i == 20 {
 				break
 			}
+			others = others || eventOfOthers(o.Event, owner, mine)
 			dayLines = append(dayLines, "  "+s.describeOcc(o, names))
 		}
 	}
 	found, err := searchEvents(ctx, ev, text, 12)
 	if err != nil || len(found) == 0 {
-		return strings.Join(dayLines, "\n")
+		return strings.Join(dayLines, "\n"), others
 	}
 	want := map[cal.EventID]bool{}
 	for _, e := range found {
@@ -1264,7 +1269,14 @@ func (s *System) calendarContext(ctx context.Context, owner, text string) string
 			x.next = append(x.next, o)
 		}
 	}
+	// ofOthers has an entry for each line: a line that the cut removes
+	// does not mark the turn.
 	var lines []string
+	var ofOthers []bool
+	add := func(head string, o cal.Occurrence) {
+		lines = append(lines, head+s.describeOcc(o, names))
+		ofOthers = append(ofOthers, eventOfOthers(o.Event, owner, mine))
+	}
 	for _, e := range found {
 		x := by[e.EventId]
 		if x == nil {
@@ -1275,23 +1287,40 @@ func (s *System) calendarContext(ctx context.Context, owner, text string) string
 				d, _ := time.ParseInLocation("2006-01-02", string(*e.StartDate), loc)
 				o.Start, o.End = ts(d), ts(d.AddDate(0, 0, 1))
 			}
-			lines = append(lines, s.describeOcc(o, names))
+			add("", o)
 			continue
 		}
 		if n := len(x.past); n > 0 {
-			lines = append(lines, "last: "+s.describeOcc(x.past[n-1], names))
+			add("last: ", x.past[n-1])
 		}
 		for i, o := range x.next {
 			if i == 3 {
 				break
 			}
-			lines = append(lines, "next: "+s.describeOcc(o, names))
+			add("next: ", o)
 		}
 	}
 	if len(lines) > 24 {
-		lines = lines[:24]
+		lines, ofOthers = lines[:24], ofOthers[:24]
 	}
-	return strings.Join(append(dayLines, lines...), "\n")
+	others = others || slices.Contains(ofOthers, true)
+	return strings.Join(append(dayLines, lines...), "\n"), others
+}
+
+// eventOfOthers: the text of an event can be of another person or system.
+// That is so for an event on a calendar that is not of the person (a
+// shared calendar, an invitation, a calendar that Magi does not know), an
+// event with no organizer, and an event whose organizer, creator, or last
+// editor is not the person (owner, user:<uuid>@<domain>).
+func eventOfOthers(e cal.Event, owner string, mine map[cal.CalendarID]bool) bool {
+	uid, dom, _ := userParts(owner)
+	self := func(p *cal.PersonSummary) bool {
+		return p.Subject == owner || p.UserId != "" && string(p.UserId) == uid && p.Domain == dom
+	}
+	if !mine[e.CalendarId] || e.Organizer == nil || !self(e.Organizer) {
+		return true
+	}
+	return e.CreatedBy != nil && !self(e.CreatedBy) || e.UpdatedBy != nil && !self(e.UpdatedBy)
 }
 
 var (
@@ -1377,19 +1406,23 @@ func daysIn(text string, now time.Time, loc *time.Location) []time.Time {
 
 // longhouseContext gives the Longhouse projects whose name shares a word
 // with text, with their open tasks, and open tasks whose title does.
-func (s *System) longhouseContext(ctx context.Context, owner, text string) string {
+// others is true when a text that it gives (a project name or
+// description, a task title or description, a comment) is of another
+// member or of no known member. Only that text marks the turn (O6): the
+// person's own items do not.
+func (s *System) longhouseContext(ctx context.Context, owner, text string) (_ string, others bool) {
 	words := contentWords(text)
 	if s.Longhouse == nil || len(words) == 0 {
-		return ""
+		return "", false
 	}
 	tr := s.Longhouse.transport(owner)
 	h, err := s.lhHouse(ctx, tr, "")
 	if err != nil {
-		return ""
+		return "", false
 	}
 	ps, err := s.lhProjects(ctx, tr, h)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	match := func(name string) bool {
 		n := strings.ToLower(name)
@@ -1413,6 +1446,7 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) strin
 		if p.Description != nil && *p.Description != "" {
 			line += ": " + clip(*p.Description, 200)
 		}
+		others = others || p.CreatedByMemberId == nil || !lhByPerson(*p.CreatedByMemberId, h)
 		lines = append(lines, line)
 		l, err := pc.ListProjectTasks(ctx, lh.ProjectScopedListRequest{HouseId: lh.HouseID(h.id), ProjectId: p.ProjectId, Limit: &lim, State: open})
 		if err != nil {
@@ -1426,9 +1460,12 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) strin
 			lines = append(lines, "  no open tasks")
 		}
 		top := l.Tasks[:min(len(l.Tasks), 12)]
-		notes := taskComments(ctx, tr, h, top)
+		notes, of := taskComments(ctx, tr, h, top)
+		others = others || of
 		for _, t := range top {
 			shown[t.TaskId] = true
+			// A task of this client has no created_by: its owner made it.
+			others = others || !lhByPerson(t.OwnerMemberId, h)
 			lines = append(lines, "  open task: "+s.describeTask(t, h, in)+notes[t.TaskId])
 		}
 	}
@@ -1439,16 +1476,19 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) strin
 				continue
 			}
 			n++
+			others = others || !lhByPerson(t.OwnerMemberId, h)
 			lines = append(lines, "open task: "+s.describeTask(t, h, nil))
 		}
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), others
 }
 
 // taskComments gives, for each task, its newest comments (at most three)
 // as text to put after the task line ("11 of 14 families paid" is in a
-// comment, not in the task). The calls run at the same time.
-func taskComments(ctx context.Context, tr lh.Transport, h lhHouse, tasks []lh.Task) map[lh.TaskID]string {
+// comment, not in the task). The calls run at the same time. others is
+// true when a comment that it gives is not of the member h.member: that
+// text marks a turn (O6).
+func taskComments(ctx context.Context, tr lh.Transport, h lhHouse, tasks []lh.Task) (_ map[lh.TaskID]string, others bool) {
 	out := map[lh.TaskID]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -1464,18 +1504,27 @@ func taskComments(ctx context.Context, tr lh.Transport, h lhHouse, tasks []lh.Ta
 			}
 			cs = cs[max(0, len(cs)-3):]
 			var parts []string
+			of := false
 			for _, c := range cs {
 				who := h.members[c.MemberId]
 				if who == "" {
 					who = "someone"
 				}
+				of = of || !lhByPerson(c.MemberId, h)
 				parts = append(parts, fmt.Sprintf("%s: %q", who, clip(c.Body, 300)))
 			}
 			mu.Lock()
 			out[t.TaskId] = "; comments: " + strings.Join(parts, "; ")
+			others = others || of
 			mu.Unlock()
 		}(t)
 	}
 	wg.Wait()
-	return out
+	return out, others
+}
+
+// lhByPerson: the member who wrote a Longhouse text is the person in the
+// house. A text with no author is not of the person.
+func lhByPerson(by lh.MemberID, h lhHouse) bool {
+	return by != "" && string(by) == h.member
 }

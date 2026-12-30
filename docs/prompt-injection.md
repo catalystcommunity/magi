@@ -476,9 +476,26 @@ Actions, in order:
   - Each rule of `toolRules` sets `untrusted`. A test refuses a rule with
     no value. A result of `web_search`, `read_page`, `calendar_events`,
     `find_events`, `longhouse_*`, `task_status`, or `task_diff`, and the
-    logs of a `magi_system` diagnosis, mark the turn. The context of the
-    calendar, of Longhouse, of messages of other members, and of an answer
-    event also marks the turn.
+    logs of a `magi_system` diagnosis, mark the turn. The context of
+    messages of other members and of an answer event also marks the turn.
+  - The Longhouse context marks the turn only when it shows text of
+    others (**Changed 2026-12-30**). These texts mark it: a project name
+    or description, a task title or description, and a comment of
+    another member. A text with no known author also marks it: a project
+    with no `created_by_member_id`, and a comment with no member. The
+    owner of a task is its author, because a task of the Longhouse client
+    has no `created_by_member_id`. Magi gets the member id of the person
+    in the house from `me`. The items of the person do not mark the turn.
+  - The calendar context marks the turn only when it shows an event with
+    text of others (**Changed 2026-12-30**). These events mark it: an
+    event with an organizer, a creator, or a last editor that is not the
+    person, an event with no organizer, and an event on a calendar that
+    is not of the person (a shared calendar, an invitation, a calendar
+    that Magi does not know). An event on a line that the cut at 24 lines
+    removes does not mark the turn.
+  - When the prompt shows the Longhouse context or the calendar context
+    and the context does not mark the turn, the turn log names the
+    context in `own_context`.
   - A knowledge context that shows the reason of a dispute of another
     person marks the turn with the mark `disputes of other people`
     (**Changed 2026-12-30**). The reason is text of that person. A

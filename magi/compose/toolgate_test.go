@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	cal "github.com/catalystcommunity/catalystcal/clients/go"
+	lh "github.com/catalystcommunity/longhouse/clients/go"
 
 	"github.com/catalystcommunity/magi/lib/authn"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
@@ -649,6 +650,193 @@ func TestPersonaTurnContextMarksTheTurn(t *testing.T) {
 			if !strings.Contains(log, `"untrusted":["`+tc.mark+`"]`) {
 				t.Fatalf("the turn log has no mark %q: %s", tc.mark, log)
 			}
+		})
+	}
+}
+
+// turnKnowledge keeps the writes of remember and the disputes of
+// dispute_knowledge.
+type turnKnowledge struct {
+	*countKnowledge
+	d *disputeFake
+}
+
+func (k turnKnowledge) Dispute(ctx context.Context, r knowledgeapi.DisputeRequest) (knowledgeapi.Dispute, error) {
+	return k.d.Dispute(ctx, r)
+}
+
+// assertContextMark runs a turn of the person, "please flag that answer as
+// wrong", in which the model calls remember and dispute_knowledge. setup
+// gives the system its calendar or Longhouse. The prompt must show the
+// context with head. With marked, the context marks the turn with mark
+// and the gate holds both calls. Without it, both run and the turn log
+// names the context in own_context.
+func assertContextMark(t *testing.T, text, head, mark string, marked bool, setup func(*System)) {
+	t.Helper()
+	know, disp := &countKnowledge{}, &disputeFake{}
+	m := &scriptModel{reply: func(n int, _ []model.Message) (model.Message, error) {
+		switch n {
+		case 1:
+			return toolCall("remember", `{"subject":"garden fence","relation":"color","value":"green"}`), nil
+		case 2:
+			return toolCall("dispute_knowledge", `{"record":"clm_phone","reason":"the person says that the answer is wrong"}`), nil
+		}
+		return model.Message{Role: "assistant", Content: "Done."}, nil
+	}}
+	sys, w, a := turnEnvWith(t, text, m, map[string]map[string]func(context.Context, []byte) ([]byte, error){
+		"KnowledgeService": knowledgeapi.KnowledgeServiceOps(turnKnowledge{know, disp}),
+		"ArtifactService":  artifactsapi.ArtifactServiceOps(&fakeArtifacts{body: map[string][]byte{}}),
+	})
+	setup(sys)
+	if _, err := run(sys, context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	shown := false
+	for _, msg := range m.seen[0] {
+		shown = shown || strings.Contains(msg.Content, head)
+	}
+	if !shown {
+		t.Fatalf("the prompt has no %s", mark)
+	}
+	log := w.interpretation(t, "utt_1")
+	disp.mu.Lock()
+	disputes := len(disp.reqs)
+	disp.mu.Unlock()
+	if !marked {
+		if got := know.all(); !slices.Contains(got, "claim color green") || disputes != 1 {
+			t.Fatalf("a %s of the person held the calls: writes %v, %d disputes\n%s%s", mark, got, disputes, toolOut(m, "remember"), toolOut(m, "dispute_knowledge"))
+		}
+		if strings.Contains(log, `"untrusted"`) || !strings.Contains(log, `"own_context":["`+mark+`"]`) {
+			t.Fatalf("the turn log of a %s of the person: %s", mark, log)
+		}
+		return
+	}
+	if got := know.all(); len(got) != 0 || disputes != 0 {
+		t.Fatalf("the marked turn wrote %v and made %d disputes", got, disputes)
+	}
+	for _, tool := range []string{"remember", "dispute_knowledge"} {
+		if out := toolOut(m, tool); !strings.Contains(out, `the tool "`+tool+`" did not run now`) || !strings.Contains(out, "here: "+mark) || !strings.Contains(out, "the held call held_") {
+			t.Fatalf("%s after a %s of others: %s", tool, mark, out)
+		}
+	}
+	if !strings.Contains(log, `"untrusted":["`+mark+`"]`) || strings.Contains(log, `"own_context"`) {
+		t.Fatalf("the turn log has no mark %q: %s", mark, log)
+	}
+}
+
+// The Longhouse context marks the turn only when a text that it shows is
+// of another member or of no known member (2026-12-30: "please flag that
+// answer as wrong" was held for the person's own projects).
+func TestLonghouseContextMarksOnlyTextOfOthers(t *testing.T) {
+	const (
+		other = lh.MemberID("mem_2")
+		head  = "Longhouse projects and open tasks that the words"
+	)
+	for _, tc := range []struct {
+		name   string
+		change func(l *lhWorld)
+		marked bool
+	}{
+		{"items of the person", func(*lhWorld) {}, false},
+		{"a project task of another member", func(l *lhWorld) { l.tasks[0].OwnerMemberId = other }, true},
+		{"a house task of another member", func(l *lhWorld) { l.tasks[1].OwnerMemberId = other }, true},
+		{"a comment of another member", func(l *lhWorld) { l.comments[0].MemberId = other }, true},
+		{"a comment with no member", func(l *lhWorld) { l.comments[0].MemberId = "" }, true},
+		{"a project of another member", func(l *lhWorld) { l.projects[0].CreatedByMemberId = ptr(other) }, true},
+		{"a project with no creator", func(l *lhWorld) { l.projects[0].CreatedByMemberId = nil }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertContextMark(t, "Please flag that answer about the garden fence as wrong.", head, "Longhouse context", tc.marked, func(sys *System) {
+				l := &lhWorld{
+					projects: []lh.Project{{ProjectId: "prj_garden", HouseId: lhTestHouse, Name: "Garden", Description: ptr("Beds and the fence."), CreatedByMemberId: ptr(lhTestMember)}},
+					tasks: []lh.Task{
+						{TaskId: "tsk_1", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Weed the beds", Description: ptr("Before the rain."), Assignees: []lh.MemberID{}},
+						{TaskId: "tsk_2", HouseId: lhTestHouse, OwnerMemberId: lhTestMember, Title: "Paint the fence", Assignees: []lh.MemberID{}},
+					},
+					projectTasks: map[lh.ProjectID][]lh.TaskID{"prj_garden": {"tsk_1"}},
+					comments:     []lh.Comment{{CommentId: "cmt_1", HouseId: lhTestHouse, MemberId: lhTestMember, TargetType: "task", TargetId: "tsk_1", Body: "Half done."}},
+				}
+				tc.change(l)
+				srv := l.serve(t)
+				sys.Longhouse = &Longhouse{URL: srv.URL, HTTP: srv.Client(), s: sys}
+				sys.Longhouse.tokens = map[string]*lhTokens{turnOwner: {l: sys.Longhouse, owner: turnOwner, token: "tok", exp: time.Now().Add(time.Hour)}}
+			})
+		})
+	}
+}
+
+// calTestSystem gives sys the calendar c, with a session of the person.
+func calTestSystem(t *testing.T, sys *System, c *calWorld) {
+	srv := c.serve(t)
+	sys.Calendar = &Calendar{URL: srv.URL, HTTP: srv.Client(), s: sys, audience: &cal.ApplicationRef{}}
+	sys.Calendar.sessions = map[string]*calTokens{turnOwner: {c: sys.Calendar, owner: turnOwner, token: "tok", exp: time.Now().Add(time.Hour)}}
+}
+
+// The calendar context marks the turn only when an event that it shows has
+// text of others: an organizer, a creator, or an editor that is not the
+// person, no organizer, or a calendar that another person shares.
+func TestCalendarContextMarksOnlyTextOfOthers(t *testing.T) {
+	const head = "Calendar events that the words of the newest message find"
+	me := &cal.PersonSummary{UserId: "a", Domain: "example.local", Subject: turnOwner}
+	lee := &cal.PersonSummary{UserId: "lee", Domain: "example.local", Subject: "user:lee@example.local"}
+	for _, tc := range []struct {
+		name   string
+		change func(e *cal.Event)
+		marked bool
+	}{
+		{"an event of the person", func(*cal.Event) {}, false},
+		{"an organizer that is another person", func(e *cal.Event) { e.Organizer = lee }, true},
+		{"a creator that is another person", func(e *cal.Event) { e.CreatedBy = lee }, true},
+		{"an editor that is another person", func(e *cal.Event) { e.UpdatedBy = lee }, true},
+		{"no organizer", func(e *cal.Event) { e.Organizer = nil }, true},
+		{"a calendar that another person shares", func(e *cal.Event) { e.CalendarId = "cal_lee" }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertContextMark(t, "Please flag that answer about the harvest dinner as wrong.", head, "calendar context", tc.marked, func(sys *System) {
+				e := cal.Event{EventId: "evt_1", CalendarId: "cal_1", Title: "Harvest dinner", Description: ptr("Bring bread."), Organizer: me, CreatedBy: me}
+				tc.change(&e)
+				calTestSystem(t, sys, &calWorld{events: map[string]cal.Event{"k1": e},
+					shared: []cal.Calendar{{CalendarId: "cal_lee", Owner: *lee, Name: "Lee", Access: "read", AccessPath: "share", Kind: "local"}}})
+			})
+		})
+	}
+}
+
+// The calendar context shows at most 24 lines of the events that it finds.
+// An event of another person on a line after the cut does not mark the
+// turn; the same event on a line before it does.
+func TestCalendarContextCutLinesDoNotMark(t *testing.T) {
+	const head = "Calendar events that the words of the newest message find"
+	me := &cal.PersonSummary{UserId: "a", Domain: "example.local", Subject: turnOwner}
+	lee := &cal.PersonSummary{UserId: "lee", Domain: "example.local", Subject: "user:lee@example.local"}
+	for _, tc := range []struct {
+		name   string
+		of     string // the event of Lee
+		marked bool
+	}{
+		{"after the cut", "evt_7", false},
+		{"before the cut", "evt_6", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertContextMark(t, "Please flag that answer about the harvest dinner as wrong.", head, "calendar context", tc.marked, func(sys *System) {
+				// Seven events of four lines each (one last, three next): 28
+				// lines, and the cut keeps the 24 lines of evt_1 to evt_6.
+				c := &calWorld{events: map[string]cal.Event{}, occ: []cal.Occurrence{}}
+				now := time.Now()
+				for i := 1; i <= 7; i++ {
+					id := fmt.Sprintf("evt_%d", i)
+					e := cal.Event{EventId: cal.EventID(id), CalendarId: "cal_1", Title: fmt.Sprintf("Harvest dinner %d", i), Organizer: me}
+					if id == tc.of {
+						e.Organizer = lee
+					}
+					c.events[id] = e
+					for _, d := range []int{-7, 7, 14, 21} {
+						st := now.AddDate(0, 0, d)
+						c.occ = append(c.occ, cal.Occurrence{Event: e, Start: ts(st), End: ts(st.Add(time.Hour)), Access: "owner"})
+					}
+				}
+				calTestSystem(t, sys, c)
+			})
 		})
 	}
 }
