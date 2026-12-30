@@ -410,12 +410,13 @@ func TestUpdateGivesBackAStepOfAClaimInFlight(t *testing.T) {
 	}
 }
 
-// While an update waits, the runs in flight still get their steps: a
-// check of a run with an environment on this runner starts. A prepare of a
-// new run does not: the runner opens no claim for it. When the last step
-// ends, the update starts. The hello and the log tell why the update
-// waits. Before, the update stopped all claims, and the check steps of
-// the runs in flight waited behind the work steps of other runs.
+// While an update waits for a work step, the runs in flight still get
+// their steps: a check of a run with an environment on this runner starts.
+// A prepare of a new run starts too. A new work step does not: the runner
+// opens no claim for it. When the last step ends, the update starts. The
+// hello and the log tell why the update waits. Before, the update stopped
+// all claims, and the check steps of the runs in flight waited behind the
+// work steps of other runs.
 func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
 	r, fake := restartRunner(t)
 	logs := &lockedLog{}
@@ -451,18 +452,30 @@ func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
 	updated := make(chan error, 1)
 	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
 
-	// A prepare of a new run: no claim, and the offer stays.
-	offers <- &magiapi.RunnerAssignment{Run: "run_new", Step: "prepare", Claim: "c-prep", Attempt: 1}
-	if r.claimAndRun(context.Background(), "runner.test.prepare", nil) {
-		t.Fatal("a claim of prepare while an update waits")
+	// A new work step: no claim, and the offer stays.
+	offers <- &magiapi.RunnerAssignment{Run: "run_b", Step: "work", Claim: "c-work-b", Attempt: 1}
+	if r.claimAndRun(context.Background(), "runner.test.work", nil) {
+		t.Fatal("a claim of work while an update waits")
 	}
 	select {
 	case a := <-offers:
-		if a.Run != "run_new" {
-			t.Fatalf("the offer of the prepare: %+v", a)
+		if a.Run != "run_b" {
+			t.Fatalf("the offer of the work step: %+v", a)
 		}
 	default:
-		t.Fatal("the runner claimed the prepare of a new run while an update waits")
+		t.Fatal("the runner claimed a new work step while an update waits")
+	}
+	// A prepare of a new run starts and ends.
+	offers <- &magiapi.RunnerAssignment{Run: "run_new", Step: "prepare", Claim: "c-prep", Attempt: 1}
+	prepared := false
+	if !r.claimAndRun(context.Background(), "runner.test.prepare", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		prepared = true
+		return Result{Outcome: "ready"}, nil
+	}) || !prepared {
+		t.Fatal("the prepare of a new run did not run while the update waits")
+	}
+	if req := waitComplete(t, fake); req.Step.Run != "run_new" || req.Outcome != "ready" {
+		t.Fatalf("the prepare of the new run: %+v", req)
 	}
 	// A check of a different run in flight starts and ends.
 	offers <- &magiapi.RunnerAssignment{Run: "run_b", Step: "check", Claim: "c-check", Attempt: 1}
@@ -517,9 +530,9 @@ func TestUpdateWaitClaimsTheStepsOfRunsInFlight(t *testing.T) {
 }
 
 // The steps of runs in flight overlap on a busy runner: before one ends,
-// the next one starts. After updateGrace, no claim opens, also not for a
-// run in flight; the update waits only for the steps that run, and then
-// starts. Before, the update waited, and each new run waited behind it,
+// the next one starts. After updateGrace, when no work step runs, no claim
+// opens, also not for a run in flight; the update waits only for the steps
+// that run, and then starts. Before, the update waited, and each new run waited behind it,
 // for hours (dev, 2026-12-13).
 func TestUpdateWaitEndsAfterGraceWhenStepsOverlap(t *testing.T) {
 	old := updateGrace
@@ -611,9 +624,9 @@ func TestUpdateWaitEndsAfterGraceWhenStepsOverlap(t *testing.T) {
 
 // updateApprentice writes a Python package that stands in for the
 // apprentice. It keeps the instructions of each round in the work
-// directory. The first round writes a change and then works on with no
-// end, as a long work round does. A round that finds the change there
-// finishes.
+// directory. The first round writes a change and then works on until the
+// file "go" is in the work directory, as a long work round does. A round
+// that finds the change there finishes at once.
 func updateApprentice(t *testing.T) (python, path string) {
 	t.Helper()
 	python, err := exec.LookPath("python3")
@@ -634,7 +647,8 @@ open(os.path.join(wd, "instructions-%d" % n), "w").write(text)
 change = os.path.join(wd, "change.txt")
 if not os.path.exists(change):
     open(change, "w").write("the change so far\n")
-    time.sleep(600)
+    while not os.path.exists(os.path.join(wd, "go")):
+        time.sleep(0.05)
 print('{"status": "done", "outcome": "done", "summary": "Finished the change."}')
 `
 	if err := os.WriteFile(filepath.Join(pkg, "__main__.py"), []byte(script), 0o755); err != nil {
@@ -643,13 +657,15 @@ print('{"status": "done", "outcome": "done", "summary": "Finished the change."}'
 	return python, d
 }
 
-// A work step runs for longer than updateGrace and updateStepWait, and a
-// check runs too. The update gives back both and starts; the status and
-// the log tell it. The environment and the work tree of the work step stay,
-// and its next round gets the continue note. Before, the update waited an
-// hour for the work step of an outside worker, and no other step started
-// (dev, 2026-12-14).
-func TestUpdateGivesBackLongStepsAfterTheStepWait(t *testing.T) {
+// A work step of the apprentice and a check run for longer than
+// updateGrace and updateStepWait. The update does not give back the work
+// step: its round loses its conversation and its model calls. It waits
+// for the work step, and while the work step runs it does not give back
+// the check either. When the work step ends, the update gives back the
+// check and starts; the status and the log tell it. Before, the update
+// waited an hour for the work step of an outside worker, and no other step
+// started (dev, 2026-12-14).
+func TestUpdateWaitsForTheWorkStepAndGivesBackTheCheck(t *testing.T) {
 	oldGrace, oldWait := updateGrace, updateStepWait
 	updateGrace, updateStepWait = 200*time.Millisecond, 300*time.Millisecond
 	t.Cleanup(func() { updateGrace, updateStepWait = oldGrace, oldWait })
@@ -683,6 +699,12 @@ func TestUpdateGivesBackLongStepsAfterTheStepWait(t *testing.T) {
 	offers <- &work
 	go r.claimAndRun(context.Background(), "runner.test.work", r.work)
 	waitForFile(t, filepath.Join(workdir, "change.txt"))
+	r.claimMu.Lock()
+	limit := r.working["c-work"].limit
+	r.claimMu.Unlock()
+	if limit != workSeconds*time.Second {
+		t.Fatalf("the round limit of the apprentice: %s", limit)
+	}
 	checking := make(chan struct{})
 	offers <- &magiapi.RunnerAssignment{Run: "run_b", Step: "check", Claim: "c-check", Attempt: 1, Vars: map[string]string{"environment": "run_b"}}
 	go r.claimAndRun(context.Background(), "runner.test.check", func(ctx context.Context, _ magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
@@ -697,16 +719,26 @@ func TestUpdateGivesBackLongStepsAfterTheStepWait(t *testing.T) {
 	updated := make(chan error, 1)
 	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
 
-	given := map[string]string{}
-	for range 2 {
-		req := waitComplete(t, fake)
-		given[req.Step.Step] = req.Outcome
+	// Some looks of the update after updateGrace and updateStepWait.
+	select {
+	case req := <-fake.done:
+		t.Fatalf("a result while the work step runs: %+v", req)
+	case err := <-updated:
+		t.Fatalf("the update started while the work step runs: %v", err)
+	case <-time.After(updateGrace + updateStepWait + 1500*time.Millisecond):
 	}
-	if given["work"] != gaveBack || given["check"] != gaveBack {
-		t.Fatalf("the results of the long steps: %v, want both given back", given)
+	if s := r.status(); s != "update waiting: 2 runs in flight" {
+		t.Fatalf("the status while the work step runs: %q", s)
 	}
-	if d := time.Since(start); d < updateGrace+updateStepWait {
-		t.Fatalf("the steps were given back after %s, before updateGrace and updateStepWait", d)
+	// The work round ends: it is done, not given back.
+	if err := os.WriteFile(filepath.Join(workdir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if req := waitComplete(t, fake); req.Step.Claim != "c-work" || req.Outcome != "done" {
+		t.Fatalf("the result of the work step: %+v, want done", req)
+	}
+	if req := waitComplete(t, fake); req.Step.Claim != "c-check" || req.Outcome != gaveBack {
+		t.Fatalf("the result of the long check: %+v, want it given back", req)
 	}
 	select {
 	case err := <-updated:
@@ -714,44 +746,17 @@ func TestUpdateGivesBackLongStepsAfterTheStepWait(t *testing.T) {
 			t.Fatalf("the update: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the update did not start after it gave back the long steps")
+		t.Fatal("the update did not start after the work step ended")
 	}
-	want := "update: gave back 2 long steps after 0 minutes"
+	want := "update: gave back 1 long steps after 0 minutes"
 	if s := r.status(); s != want {
 		t.Fatalf("the status: %q, want %q", s, want)
 	}
 	if !strings.Contains(logs.String(), `msg="`+want+`"`) {
 		t.Fatalf("the log does not tell the give-back:\n%s", logs)
 	}
-	// The environment and the work tree stay.
-	if !r.Boxes.Exists("run_a") {
-		t.Fatal("the environment of the given-back work step is gone")
-	}
 	if b, err := os.ReadFile(filepath.Join(workdir, "change.txt")); err != nil || string(b) != "the change so far\n" {
-		t.Fatalf("the change of the given-back work step: %q, %v", b, err)
-	}
-
-	// The next claim of the step (a new runner process) goes on from the
-	// work tree, and the worker gets the continue note first.
-	work.Claim, work.Attempt = "c-work2", 2
-	if res, err := r.work(context.Background(), work, magiapi.RunnerStep{Run: "run_a", Step: "work", Claim: "c-work2"}); err != nil || res.Outcome != "done" {
-		t.Fatalf("the next round: %+v, %v", res, err)
-	}
-	note := "Your earlier round stopped for an update of the runner after 0 minutes. The work tree has your changes so far; continue from them.\n\n"
-	b, err := os.ReadFile(filepath.Join(workdir, "instructions-2"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(string(b), note+resumeNote) {
-		t.Fatalf("the instructions of the next round:\n%s", b)
-	}
-	// A later attempt did not follow a give-back of an update: no such note.
-	work.Claim, work.Attempt = "c-work3", 3
-	if _, err := r.work(context.Background(), work, magiapi.RunnerStep{Run: "run_a", Step: "work", Claim: "c-work3"}); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(filepath.Join(workdir, "instructions-3")); err != nil || !strings.HasPrefix(string(b), resumeNote) {
-		t.Fatalf("the instructions of attempt 3: %q, %v", b, err)
+		t.Fatalf("the change of the work step: %q, %v", b, err)
 	}
 }
 
@@ -817,14 +822,17 @@ func TestUpdateWaitsForAMergeStep(t *testing.T) {
 	}
 }
 
-// A check of run_a runs for longer than the limit of an update: a check
-// takes 20 to 40 minutes. The prepare of a new run run_b waits: the runner
-// opens no claim of prepare while the update waits. At the limit the update
-// gives the check back and starts. The new release (a new runner on the
-// same state directory) gets the prepare of run_b at once, before the
-// check would end, and then the check of run_a again, in the environment of
-// run_a. Before, the update waited 25 minutes for such a check, and Magi
-// stopped an investigation that waited for its prepare (2026-12-30).
+// During an update, a check of run_a runs for longer than the limit of the
+// update (a check takes 20 to 40 minutes), and a work step of an outside
+// worker of run_c runs. A new investigation run_b gets its prepare and its
+// investigate step at once, within the limit. No new work step starts: the
+// next work round of run_a waits for the update. The work step of run_c is
+// not given back, also after its round limit: the update logs that and
+// waits. When the work step ends, the update gives the check back and
+// starts. The new release gets the check again, in the environment of
+// run_a, and the work round of run_a. Before, the update waited 25 minutes
+// for such a check, and Magi stopped an investigation that waited for its
+// prepare (2026-12-30).
 func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 	if limit := updateGrace + updateStepWait; limit != 2*time.Minute {
 		t.Fatalf("the limit of an update: %s, want 2m0s", limit)
@@ -833,10 +841,16 @@ func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 	updateGrace, updateStepWait = 200*time.Millisecond, 300*time.Millisecond
 	t.Cleanup(func() { updateGrace, updateStepWait = oldGrace, oldWait })
 	r, fake := restartRunner(t)
+	logs := &lockedLog{}
+	r.Log = slog.New(slog.NewTextHandler(logs, nil))
+	r.Cfg.Workers = map[string]Worker{"claude-agent": {AgentCommand: AgentCommand{TimeoutMinutes: 40}}}
+	r.Cfg.Apprentice.Workers = []string{"claude-agent"}
 	root := t.TempDir()
 	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
-	if err := os.Mkdir(filepath.Join(root, "run_a"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, run := range []string{"run_a", "run_c"} {
+		if err := os.Mkdir(filepath.Join(root, run), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// The queues as the workflow service has them: a step that the runner
 	// gives back is offered again at once, with a new claim.
@@ -880,23 +894,82 @@ func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 		}
 	})
 	<-checking
+	push(magiapi.RunnerAssignment{Run: "run_c", Step: "work", Claim: "c-work", Attempt: 1, Vars: map[string]string{"environment": "run_c", "repo": "r"}})
+	working, endWork := make(chan struct{}), make(chan struct{})
+	go r.claimAndRun(context.Background(), "runner.test.work", func(ctx context.Context, _ magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		close(working)
+		select {
+		case <-endWork:
+			return Result{Outcome: "done"}, nil
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		}
+	})
+	<-working
+	r.claimMu.Lock()
+	limit := r.working["c-work"].limit
+	r.claimMu.Unlock()
+	if limit != 40*time.Minute {
+		t.Fatalf("the round limit of the outside worker: %s, want 40m0s", limit)
+	}
 	start := time.Now()
 	r.updateSince.Store(start.UnixNano())
 	r.updating.Store(true)
 	updated := make(chan error, 1)
 	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
 
-	push(magiapi.RunnerAssignment{Run: "run_b", Step: "prepare", Claim: "c-prep", Attempt: 1})
-	if r.claimAndRun(context.Background(), "runner.test.prepare", nil) {
-		t.Fatal("the old release claimed the prepare of a new run while the update waits")
+	// The new investigation gets its steps in the old release, within the
+	// limit.
+	for _, step := range []string{"prepare", "investigate"} {
+		push(magiapi.RunnerAssignment{Run: "run_b", Step: step, Claim: "c-b-" + step, Attempt: 1})
+		ran := ""
+		if !r.claimAndRun(context.Background(), "runner.test."+step, func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+			ran = a.Run
+			return Result{Outcome: "done"}, nil
+		}) || ran != "run_b" {
+			t.Fatalf("the %s of the new investigation did not run while the update waits", step)
+		}
+		if req := waitComplete(t, fake); req.Step.Claim != "c-b-"+step || req.Outcome != "done" {
+			t.Fatalf("the %s of the new investigation: %+v", step, req)
+		}
 	}
-	// The check is given back at the limit, not before.
-	req := waitComplete(t, fake)
-	if req.Step.Claim != "c-check" || req.Outcome != gaveBack {
+	if d := time.Since(start); d >= updateGrace+updateStepWait {
+		t.Fatalf("the new investigation ran after %s, not within the limit", d)
+	}
+	// No new work step starts: the next round of run_a stays in its queue.
+	workA := magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-work-a", Attempt: 1, Vars: map[string]string{"environment": "run_a"}}
+	push(workA)
+	if r.claimAndRun(context.Background(), "runner.test.work", nil) {
+		t.Fatal("a new work step started while the update waits")
+	}
+	// The work step of run_c runs for longer than its round limit.
+	r.claimMu.Lock()
+	r.working["c-work"].start = time.Now().Add(-41 * time.Minute)
+	r.claimMu.Unlock()
+	// Some looks of the update after the limit: no step is given back while
+	// the work step runs.
+	select {
+	case req := <-fake.done:
+		t.Fatalf("a result while the work step of run_c runs: %+v", req)
+	case err := <-updated:
+		t.Fatalf("the update started while the work step of run_c runs: %v", err)
+	case <-time.After(updateGrace + updateStepWait + 1500*time.Millisecond):
+	}
+	tooLong := `msg="update: a work step runs for longer than its round limit; the update waits for it" version=v2 run=run_c minutes=41 limit_minutes=40`
+	if n := strings.Count(logs.String(), tooLong); n != 1 {
+		t.Fatalf("the log tells the long work step %d times, want 1:\n%s", n, logs)
+	}
+	if s := r.status(); s != "update waiting: 2 runs in flight" {
+		t.Fatalf("the status while the work step runs: %q", s)
+	}
+	// The work step ends: it is done, not given back. Then the update gives
+	// the check back and starts.
+	close(endWork)
+	if req := waitComplete(t, fake); req.Step.Claim != "c-work" || req.Outcome != "done" {
+		t.Fatalf("the result of the work step of run_c: %+v, want done", req)
+	}
+	if req := waitComplete(t, fake); req.Step.Claim != "c-check" || req.Outcome != gaveBack {
 		t.Fatalf("the result of the long check: %+v, want it given back", req)
-	}
-	if d := time.Since(start); d < updateGrace+updateStepWait {
-		t.Fatalf("the check was given back after %s, before the limit", d)
 	}
 	if why := <-checkEnd; why != "stopped" {
 		t.Fatalf("the end of the check: %s, want stopped by the update", why)
@@ -907,7 +980,7 @@ func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 			t.Fatalf("the update: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the update did not start after it gave back the long check")
+		t.Fatal("the update did not start after the work step ended")
 	}
 	// No claim file stays: the new process does not give the check back a
 	// second time (giveBackOld).
@@ -917,19 +990,6 @@ func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 
 	// The new release.
 	next := &Runner{Cfg: r.Cfg, Log: r.Log, Tokens: r.Tokens, Magi: r.Magi, Boxes: &sandbox.Sandboxes{Cfg: r.Boxes.Cfg}, heartbeatEvery: r.heartbeatEvery}
-	var prepared string
-	if !next.claimAndRun(context.Background(), "runner.test.prepare", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
-		prepared = a.Run
-		return Result{Outcome: "ready"}, nil
-	}) || prepared != "run_b" {
-		t.Fatalf("the new release prepared %q, want run_b", prepared)
-	}
-	if req := waitComplete(t, fake); req.Step.Run != "run_b" || req.Outcome != "ready" {
-		t.Fatalf("the prepare of the new run: %+v", req)
-	}
-	if d := time.Since(start); d > 30*time.Second {
-		t.Fatalf("the prepare of the new run started after %s", d)
-	}
 	var again magiapi.RunnerAssignment
 	if !next.claimAndRun(context.Background(), "runner.test.check", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
 		again = a
@@ -943,87 +1003,123 @@ func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
 	if req := waitComplete(t, fake); req.Step.Claim != "c-check-2" || req.Outcome != "pass" {
 		t.Fatalf("the check of run_a in the new release: %+v", req)
 	}
+	var round string
+	if !next.claimAndRun(context.Background(), "runner.test.work", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		round = a.Claim
+		return Result{Outcome: "done"}, nil
+	}) || round != workA.Claim {
+		t.Fatalf("the work round of run_a in the new release: %q", round)
+	}
+	if req := waitComplete(t, fake); req.Step.Claim != workA.Claim || req.Outcome != "done" {
+		t.Fatalf("the work round of run_a in the new release: %+v", req)
+	}
 }
 
-// While an update waits and a step runs, a claim can give a step of a run
-// with no environment on this runner: for example a publish, when this
-// runner publishes a run that a different runner worked on. The runner
-// holds that step with heartbeats and does not run it. It does not give
-// the step back at each claim: the workflow service fails a run whose step
-// lost its worker more than MaxLost times. The publish of a run in flight
-// behind it runs. The update gives the held step back once when it starts.
-func TestUpdateWaitHoldsAStepOfARunNotInFlight(t *testing.T) {
+// While an update waits for a check, a claim of work that was open when
+// the update came gives a work step. The step does not start: a new work
+// step waits for the update. The runner holds it with heartbeats and does
+// not give it back at each claim: the workflow service fails a run whose
+// step lost its worker more than MaxLost times. A publish of a run with no
+// environment on this runner (a run that a different runner worked on)
+// runs in the wait. The update gives the held step back once when it
+// starts.
+func TestUpdateWaitHoldsAWorkStep(t *testing.T) {
 	r, fake := restartRunner(t)
 	root := t.TempDir()
 	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
-	for _, run := range []string{"run_a", "run_b"} { // environments of runs in flight
-		if err := os.Mkdir(filepath.Join(root, run), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(filepath.Join(root, "run_a"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	// A queue as the workflow service has it: a step that the runner gives
-	// back is offered again at once.
 	var qmu sync.Mutex
-	var queue []magiapi.RunnerAssignment
+	queues := map[string][]magiapi.RunnerAssignment{}
+	claims := map[string]int{}
 	push := func(a magiapi.RunnerAssignment) {
 		qmu.Lock()
-		queue = append(queue, a)
+		queues["runner.test."+a.Step] = append(queues["runner.test."+a.Step], a)
 		qmu.Unlock()
 	}
-	fake.claim = func(ctx context.Context) *magiapi.RunnerAssignment {
+	claiming, release := make(chan struct{}), make(chan struct{})
+	fake.claimQueue = func(ctx context.Context, queue string) *magiapi.RunnerAssignment {
+		qmu.Lock()
+		claims[queue]++
+		first := queue == "runner.test.work" && claims[queue] == 1
+		qmu.Unlock()
+		if first { // the long poll of the work loop
+			close(claiming)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil
+			}
+		}
 		qmu.Lock()
 		defer qmu.Unlock()
-		if len(queue) == 0 {
+		if len(queues[queue]) == 0 {
 			return nil
 		}
-		a := queue[0]
-		queue = queue[1:]
+		a := queues[queue][0]
+		queues[queue] = queues[queue][1:]
 		return &a
 	}
-	gaveBackX := 0
+	gaveBackWork := 0
 	fake.completeErr = func(req magiapi.RunnerCompleteRequest) error {
-		if req.Outcome == gaveBack && req.Step.Run == "run_x" {
-			gaveBackX++
-			push(magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: fmt.Sprintf("c-x%d", gaveBackX), Attempt: 1})
+		if req.Outcome == gaveBack && req.Step.Step == "work" {
+			gaveBackWork++
+			push(magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: fmt.Sprintf("c-w%d", gaveBackWork), Attempt: 1})
 		}
 		return nil
 	}
-	// The long work step of run_a runs when the update comes.
-	working, endWork := make(chan struct{}), make(chan struct{})
-	push(magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-work", Attempt: 1})
-	go r.claimAndRun(context.Background(), "runner.test.work", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
-		close(working)
-		<-endWork
-		return Result{Outcome: "done"}, nil
+	// The check of run_a runs when the update comes.
+	checking, endCheck := make(chan struct{}), make(chan struct{})
+	push(magiapi.RunnerAssignment{Run: "run_a", Step: "check", Claim: "c-check", Attempt: 1})
+	go r.claimAndRun(context.Background(), "runner.test.check", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		close(checking)
+		<-endCheck
+		return Result{Outcome: "pass"}, nil
 	})
-	<-working
+	<-checking
+	ran := make(chan string, 4)
+	loopDone := make(chan bool, 1)
+	go func() {
+		loopDone <- r.claimAndRun(context.Background(), "runner.test.work", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+			ran <- a.Claim
+			return Result{Outcome: "done"}, nil
+		})
+	}()
+	<-claiming
 	r.updating.Store(true)
 	updated := make(chan error, 1)
 	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
 
-	push(magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: "c-x0", Attempt: 1})
-	push(magiapi.RunnerAssignment{Run: "run_b", Step: "publish", Claim: "c-b", Attempt: 1})
-	var ran []string
+	push(magiapi.RunnerAssignment{Run: "run_a", Step: "work", Claim: "c-w0", Attempt: 1})
+	close(release) // the open claim gives the work step now
+	if more := <-loopDone; more {
+		t.Fatal("the work loop goes on with no wait during an update")
+	}
 	for range 15 { // more claims than MaxLost of the workflow service
-		r.claimAndRun(context.Background(), "runner.test.publish", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
-			ran = append(ran, a.Run)
-			return Result{Outcome: "published"}, nil
-		})
+		if r.claimAndRun(context.Background(), "runner.test.work", nil) {
+			t.Fatal("a claim of work while an update waits")
+		}
 	}
-	if len(ran) != 1 || ran[0] != "run_b" {
-		t.Fatalf("the publish steps that ran while the update waits: %v, want only run_b", ran)
+	push(magiapi.RunnerAssignment{Run: "run_x", Step: "publish", Claim: "c-x", Attempt: 1})
+	if !r.claimAndRun(context.Background(), "runner.test.publish", func(context.Context, magiapi.RunnerAssignment, magiapi.RunnerStep) (Result, error) {
+		return Result{Outcome: "published"}, nil
+	}) {
+		t.Fatal("the publish of a run not in flight did not run while the update waits")
 	}
-	if req := waitComplete(t, fake); req.Step.Run != "run_b" || req.Outcome != "published" {
-		t.Fatalf("the publish of the run in flight: %+v", req)
+	if req := waitComplete(t, fake); req.Step.Run != "run_x" || req.Outcome != "published" {
+		t.Fatalf("the publish of the run not in flight: %+v", req)
 	}
 	time.Sleep(100 * time.Millisecond) // some heartbeats of the held step
 	select {
 	case req := <-fake.done:
 		t.Fatalf("a result while the update waits: %+v", req)
+	case c := <-ran:
+		t.Fatalf("the work step %s ran while the update waits", c)
 	default:
 	}
 	fake.mu.Lock()
-	beats := fake.beats["c-x0"]
+	beats := fake.beats["c-w0"]
 	fake.mu.Unlock()
 	if beats == 0 {
 		t.Fatal("no heartbeat of the held step: its lease expires")
@@ -1033,12 +1129,12 @@ func TestUpdateWaitHoldsAStepOfARunNotInFlight(t *testing.T) {
 		t.Fatalf("the update started while a step runs: %v", err)
 	default:
 	}
-	// The last step ends: the update starts and gives the held step back.
-	close(endWork)
-	if req := waitComplete(t, fake); req.Step.Run != "run_a" || req.Outcome != "done" {
-		t.Fatalf("the work step: %+v", req)
+	// The check ends: the update starts and gives the held step back.
+	close(endCheck)
+	if req := waitComplete(t, fake); req.Step.Run != "run_a" || req.Outcome != "pass" {
+		t.Fatalf("the check: %+v", req)
 	}
-	if req := waitComplete(t, fake); req.Step.Run != "run_x" || req.Step.Claim != "c-x0" || req.Outcome != gaveBack {
+	if req := waitComplete(t, fake); req.Step.Claim != "c-w0" || req.Outcome != gaveBack {
 		t.Fatalf("the held step when the update starts: %+v, want it given back", req)
 	}
 	select {
@@ -1049,11 +1145,14 @@ func TestUpdateWaitHoldsAStepOfARunNotInFlight(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the update did not start after the last step ended")
 	}
-	if gaveBackX != 1 {
-		t.Fatalf("the publish of run_x was given back %d times, want 1", gaveBackX)
+	if gaveBackWork != 1 {
+		t.Fatalf("the work step was given back %d times, want 1", gaveBackWork)
 	}
-	if r.claimAndRun(context.Background(), "runner.test.publish", nil) {
-		t.Fatal("a claim after the update started")
+	qmu.Lock()
+	workClaims := claims["runner.test.work"]
+	qmu.Unlock()
+	if workClaims != 1 {
+		t.Fatalf("%d claims of work, want only the one that was open when the update came", workClaims)
 	}
 	r.loops.Wait() // the end of the hold
 	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json")); len(left) != 0 {

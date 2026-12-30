@@ -22,12 +22,14 @@ import (
 // <state>/releases/<version>/ and runs the current one:
 //
 //  1. Magi answers a hello with the release that the runner must run.
-//  2. The runner claims only the steps of the runs in flight (openClaim),
-//     and holds a step of a different run that a claim gives (hold). It
-//     waits until no step runs, gives the held steps back, downloads the package, checks its digest,
-//     unpacks it, and runs its self-test. A work or check step that still
-//     runs after updateGrace and updateStepWait is given back
-//     (giveBackLong).
+//  2. The runner claims each step but a work step (openClaim), so that a
+//     new run starts at once. It waits for the work steps that run, and it
+//     holds a work step that a claim gives (hold). After updateGrace and
+//     with no work step that runs, it opens no claim. It waits until no
+//     step runs, gives the held steps back, downloads the package, checks
+//     its digest, unpacks it, and runs its self-test. A check, investigate,
+//     or study step that still runs after updateGrace and updateStepWait
+//     is given back (giveBackLong). A work step is never given back.
 //  3. It starts the trial of the new release and exits with ExitRestart.
 //  4. The supervisor starts the new release. The new release marks itself
 //     healthy after its first hello. If it exits twice, or is not healthy
@@ -79,7 +81,7 @@ func (r *Runner) status() string {
 		return gave
 	}
 	s := fmt.Sprintf("update waiting: %d runs in flight", n)
-	if r.updateOverdue() {
+	if r.updateClosedNow() {
 		s += ", no new steps"
 	}
 	if gave != "" {
@@ -155,22 +157,30 @@ var (
 )
 
 // updateStepWait is how long an update waits for the steps that run after
-// updateGrace. Then it gives back each step of updateGivesBack that still
-// runs (giveBackLong), and the new release claims it again (decision
-// record 0020). An update waited for an hour for the work step of an
-// outside worker, and no other step started on the runner (dev,
-// 2026-12-14). With 15 minutes, a check of a different run held an
-// investigation for 25 minutes, and Magi stopped the investigation after
-// 16 minutes with "no runner took the question" (2026-12-30).
+// updateGrace, when no work step runs. Then it gives back each step of
+// updateGivesBack that still runs (giveBackLong), and the new release
+// claims it again (decision record 0020). With 15 minutes, a check of a
+// different run held an investigation for 25 minutes, and Magi stopped the
+// investigation after 16 minutes with "no runner took the question"
+// (2026-12-30). The limit of updateGrace and updateStepWait is 2 minutes.
 //
-// The limit of updateGrace and updateStepWait is 2 minutes: a new run
-// waits at most that long, plus the short steps and the start of the new
-// release. The long steps run again in the new release. A check runs again
-// from its start and skips the parts that are done (resume.go). A work
-// step keeps its environment, its work tree, and the copy of an outside
-// worker (keepCopy), and its next round goes on from them (updateNote). An
-// outside worker loses its session: that cost is less than a new run that
-// waits for the longest step.
+// The update gives back only steps that are cheap to run again. It waits
+// for each work step and does not give it back, also not after this time:
+// a round of an outside worker (Claude Code, Codex) takes 20 to 40
+// minutes and loses its session when it is given back, and each published
+// change of Magi can make a runner release, some in one hour (2026-12-29
+// and 2026-12-30). A code change could lose its round at each release and
+// not finish. A round of the apprentice is not cheap either: it loses its
+// conversation and its paid model calls, and gets only a list of its last
+// tool calls (resume.go). While a work step runs, the runner claims the
+// other steps (openClaim), so a new run does not wait for the update, and
+// no new work step starts, so the wait ends when the work steps end.
+//
+// The update gives back the steps of updateGivesBack only when no work
+// step runs. Before that the update waits for the work steps in any case,
+// and the runner claims the steps of updateGivesBack. A step that it gave
+// back would come back to it, and each give-back counts against the
+// limit of the workflow service of lost workers (MaxLost).
 //
 // The other design, a new release that starts next to the old process
 // while the old one finishes its steps, is not used. The two processes
@@ -184,12 +194,27 @@ var (
 var updateStepWait = time.Minute
 
 // updateGivesBack are the steps that an update gives back after
-// updateStepWait. A work step keeps its environment and its work tree,
-// and its next round goes on from them (updateNote). A check runs again
-// from its start: its result is the same. The update waits for the other
-// steps: a merge, a publish, a release, or a deploy is short, and a stop
-// in its middle is a risk.
-var updateGivesBack = map[string]bool{"work": true, "investigate": true, "study": true, "check": true}
+// updateStepWait: they are cheap to run again. A check runs again from its
+// start and skips the parts that are done (resume.go). An investigation
+// and a study only read. The update waits for the other steps: a work
+// step is expensive to repeat (updateStepWait), and a merge, a publish, a
+// release, or a deploy is short, and a stop in its middle is a risk.
+var updateGivesBack = map[string]bool{"investigate": true, "study": true, "check": true}
+
+// tellLongWork logs each work step that runs for longer than its round
+// limit while an update waits for it, one time for each step. The update
+// does not stop the step: the worker can still finish, and its own limit
+// ends it. A step that stays longer is stuck, and a person must look at it.
+// The caller holds claimMu.
+func (r *Runner) tellLongWork(version string) {
+	for _, w := range r.working {
+		if d := time.Since(w.start); !w.told && d > w.limit {
+			w.told = true
+			r.Log.Warn("update: a work step runs for longer than its round limit; the update waits for it",
+				"version", version, "run", w.run, "minutes", int(d.Minutes()), "limit_minutes", int(w.limit.Minutes()))
+		}
+	}
+}
 
 // giveBackLong ends each step that runs of updateGivesBack: handle gives
 // it back. It gives the number of these steps.
@@ -213,20 +238,21 @@ func (r *Runner) update(ctx context.Context, u magiapi.RunnerUpdate) error {
 	r.claimMu.Unlock()
 	// The open claims, and not the count of steps: a claim that a loop sent
 	// before the update started can give a step after a look at the steps.
-	// The steps of the runs in flight start in this wait (openClaim).
+	// The steps but the work steps start in this wait (openClaim).
 	for said, gave := "", 0; ; sleep(ctx, time.Second) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		r.claimMu.Lock()
-		idle := r.open == 0
+		idle, closed := r.open == 0, r.updateClosed()
+		r.tellLongWork(u.Version)
 		r.claimMu.Unlock()
 		if idle {
 			break
 		}
-		// Each look: a claim that was open at the deadline can give a
-		// step after it.
-		if since := r.updateSince.Load(); since != 0 && time.Since(time.Unix(0, since)) > updateGrace+updateStepWait {
+		// Each look: a step can start after the update closed, when its
+		// claim saw the update open.
+		if since := r.updateSince.Load(); closed && since != 0 && time.Since(time.Unix(0, since)) > updateGrace+updateStepWait {
 			if n := r.giveBackLong(); n > 0 {
 				gave += n
 				msg := fmt.Sprintf("update: gave back %d long steps after %d minutes", gave, int(time.Since(time.Unix(0, since)).Minutes()))
