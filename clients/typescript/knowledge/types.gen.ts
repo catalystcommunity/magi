@@ -361,6 +361,31 @@ export interface RecordEpisodeRequest {
   origin?: string;
 }
 
+/**
+ * Gives the episode and the records of it alone the new owners. A record
+ * of the episode alone is an entity, a claim, or a procedure with the
+ * owners of the episode and with evidence of kind "episode" that points
+ * only to this episode. A record that an other episode also supports keeps
+ * its owners: for example a thing of a study that an import also names.
+ * The evidence, the history rows, and the disputes of each moved record
+ * get the new owners too. The caller must own the episode, and owners
+ * obeys the rule of the owners of a write. Each moved record gets a change
+ * with the operation "reown"; an undo cannot revert it. records are the
+ * ids of the moved records, the episode first. An episode that has the
+ * new owners already moves nothing.
+ */
+export interface ReownRequest {
+  episode: string;
+  owners: string[];
+  reason?: string;
+  actFor?: string;
+  origin?: string;
+}
+
+export interface ReownResponse {
+  records: string[];
+}
+
 export interface PutProcedureRequest {
   name: string;
   goal: string;

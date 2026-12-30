@@ -265,6 +265,20 @@ type RecordEpisodeRequest struct {
 	Origin       *string  `json:"origin,omitempty" yaml:"origin,omitempty"`
 }
 
+// ReownRequest represents a structured data type
+type ReownRequest struct {
+	Episode string   `json:"episode" yaml:"episode"`
+	Owners  []string `json:"owners" yaml:"owners"`
+	Reason  *string  `json:"reason,omitempty" yaml:"reason,omitempty"`
+	ActFor  *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+	Origin  *string  `json:"origin,omitempty" yaml:"origin,omitempty"`
+}
+
+// ReownResponse represents a structured data type
+type ReownResponse struct {
+	Records []string `json:"records" yaml:"records"`
+}
+
 // PutProcedureRequest represents a structured data type
 type PutProcedureRequest struct {
 	Name       string            `json:"name" yaml:"name"`

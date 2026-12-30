@@ -188,19 +188,11 @@ func run(listen string, workers bool, log *slog.Logger) error {
 	// The lessons of code reviews are base knowledge: the repository is the
 	// source of truth, and each installation gets a copy in its knowledge
 	// graph. The knowledge service can start later than magi, so this retries.
-	go func() {
-		for {
-			if err := sys.ImportBaseKnowledge(ctx); err == nil {
-				break
-			}
-			log.Warn("base knowledge", "err", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(30 * time.Second):
-			}
-		}
-	}()
+	go retry(ctx, log, "base knowledge", sys.ImportBaseKnowledge)
+	// The person who asked owns the learned answer of an investigation. The
+	// answers of the magi service from before 2026-12-30 move to that
+	// person one time: the next start finds none.
+	go retry(ctx, log, "answer owners", sys.FixAnswerOwners)
 	if workers && !sys.Start(ctx) {
 		return nil
 	}
@@ -238,6 +230,23 @@ func run(listen string, workers bool, log *slog.Logger) error {
 // preflight reads the configuration as the server does, and calls one read
 // operation of each service with the clients of this build. It starts no
 // workers and changes nothing.
+// retry calls f until it succeeds or ctx ends, with 30 s between two
+// calls: a service that f needs can start later than magi.
+func retry(ctx context.Context, log *slog.Logger, what string, f func(context.Context) error) {
+	for {
+		err := f(ctx)
+		if err == nil {
+			return
+		}
+		log.Warn(what, "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
 func preflight(log *slog.Logger) error {
 	cfg, err := compose.ConfigFromEnv()
 	if err != nil {

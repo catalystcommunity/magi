@@ -721,3 +721,71 @@ func (s *Store) Promote(ctx context.Context, w Who, id string, reason *string) (
 	})
 	return out, notFound(err)
 }
+
+// Reown gives the episode id and the records of it alone the owners. A
+// record of the episode alone has the owners of the episode, and its
+// evidence of kind "episode" points only to id: a record that an other
+// episode also supports (a thing of a study that an import names too)
+// keeps its owners. The evidence, the history rows, and the disputes of
+// each moved record get the owners too: the new owner reads the history,
+// undoes a change, and resolves a dispute. Each moved record gets a change
+// "reown". It gives the moved records, the episode first; an episode with
+// the owners already moves nothing.
+func (s *Store) Reown(ctx context.Context, w Who, id string, owners []string, reason *string) ([]string, error) {
+	owners = Set(owners)
+	moved := []string{}
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var old []string
+		var trust string
+		err := tx.QueryRow(ctx, `SELECT owners, trust FROM episodes WHERE id = $1 AND status <> 'retracted' FOR UPDATE`, id).Scan(&old, &trust)
+		if err != nil {
+			return err
+		}
+		if !w.owns(old) {
+			return ErrNotFound
+		}
+		if err := w.mayChange(id, trust); err != nil {
+			return err
+		}
+		if slices.Equal(old, owners) {
+			return nil
+		}
+		alone, err := ids(ctx, tx, `SELECT v.subject FROM evidence v WHERE v.ref_kind = 'episode' AND v.ref = $1
+			AND NOT EXISTS (SELECT 1 FROM evidence o WHERE o.subject = v.subject AND o.ref_kind = 'episode' AND o.ref <> $1)`, id)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		moved = []string{id}
+		if _, err := tx.Exec(ctx, `UPDATE episodes SET owners = $2, updated_ms = $3 WHERE id = $1`, id, owners, now); err != nil {
+			return err
+		}
+		for _, table := range []string{"entities", "claims", "procedures"} {
+			got, err := ids(ctx, tx, `UPDATE `+table+` SET owners = $2, updated_ms = $4 WHERE id = ANY($1) AND owners = $3 RETURNING id`, alone, owners, old, now)
+			if err != nil {
+				return err
+			}
+			moved = append(moved, got...)
+		}
+		evidence, err := ids(ctx, tx, `UPDATE evidence SET owners = $2 WHERE subject = ANY($1) RETURNING id`, moved, owners)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE changes SET owners = $2 WHERE record = ANY($1)`, append(slices.Clone(moved), evidence...), owners); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE disputes SET owners = $2 WHERE record = ANY($1)`, moved, owners); err != nil {
+			return err
+		}
+		for _, r := range moved {
+			if _, _, err := s.change(ctx, tx, r, "reown", w, owners, reason, nil, map[string]any{"owners": old}, map[string]any{"owners": owners}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return moved, nil
+}

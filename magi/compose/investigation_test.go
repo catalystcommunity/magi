@@ -1187,12 +1187,18 @@ func TestInvestigationAnswerIsLearned(t *testing.T) {
 	if done.Status != "done" || done.Result == nil || done.Title != title || done.Source != source {
 		t.Fatalf("the import = %+v", done)
 	}
-	doc, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Document})
-	if err != nil || doc.Entity == nil || !slices.Equal(doc.Entity.Readers, []string{person}) || doc.Entity.Label != title {
-		t.Fatalf("the document = %+v, %v: want the person as the only reader", doc.Entity, err)
+	// The person owns the records of the answer: the magi service reads
+	// them only for the person.
+	if _, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Document}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("the magi service reads the document of the person: %v", err)
 	}
-	ep, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Episode})
-	if err != nil || ep.Episode == nil || !slices.Equal(ep.Episode.Readers, []string{person}) ||
+	doc, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Document, ActFor: &person})
+	if err != nil || doc.Entity == nil || !slices.Equal(doc.Entity.Readers, []string{person}) || doc.Entity.Label != title ||
+		!slices.Equal(doc.Entity.Owners, []string{person}) {
+		t.Fatalf("the document = %+v, %v: want the person as the owner and the only reader", doc.Entity, err)
+	}
+	ep, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: done.Result.Episode, ActFor: &person})
+	if err != nil || ep.Episode == nil || !slices.Equal(ep.Episode.Readers, []string{person}) || !slices.Equal(ep.Episode.Owners, []string{person}) ||
 		!slices.ContainsFunc(ep.Episode.Refs, func(r knowledgeapi.Ref) bool { return r.Kind == "workflow-run" && r.Ref == run.Id }) {
 		t.Fatalf("the episode = %+v, %v: want a reference to the investigation %s", ep.Episode, err, run.Id)
 	}
@@ -1334,5 +1340,251 @@ func TestInvestigationAnswerReadersFromStudy(t *testing.T) {
 	}
 	if l := logs.take(); !strings.Contains(l, `"level":"WARN"`) || !strings.Contains(l, "list the studies for the readers of an answer") || !strings.Contains(l, "the store is down") {
 		t.Fatalf("the log has no warning for the list error:\n%s", l)
+	}
+}
+
+// studyThing makes the thing label as a study does: of the magi service,
+// with the readers, and with the evidence of a study episode.
+func studyThing(t *testing.T, s *System, label string, readers ...string) string {
+	t.Helper()
+	im := newImporter(s, s.AsService(context.Background()), "Study of shop", "study run_study", studyOwner, readers, nil)
+	if err := im.begin(knowledgeapi.RecordEpisodeRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := im.thing(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := im.finish("Magi studied shop.", []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// claimOf gives the current claim with the subject or object id and the
+// relation, as owner reads it.
+func claimOf(t *testing.T, s *System, owner, id, relation string) knowledgeapi.Claim {
+	t.Helper()
+	about, err := s.Knowledge.About(s.AsService(context.Background()), knowledgeapi.AboutRequest{Id: id, ActFor: &owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range about.Claims {
+		if c.Relation == relation && c.Status == "current" {
+			return c
+		}
+	}
+	t.Fatalf("no claim %s of %s for %s: %+v", relation, id, owner, about.Claims)
+	return knowledgeapi.Claim{}
+}
+
+// The person who asked owns the learned answer, and the readers of the
+// study only read it. The person retracts a wrong fact of the answer. An
+// other reader cannot retract a fact, and disputes it: the record stays,
+// and the person gets the dispute. A thing of a study that the answer names
+// stays the one thing, of the magi service.
+func TestInvestigationAnswerOwnedByAsker(t *testing.T) {
+	s := turnSystem(t)
+	ctx := s.AsService(context.Background())
+	n := time.Now().UnixNano()
+	asker := fmt.Sprintf("user:inv-asker-%d@example.local", n)
+	other := fmt.Sprintf("user:inv-reader-%d@example.local", n)
+	pagefind := studyThing(t, s, "Pagefind", other)
+
+	const title = "Shop search"
+	s.LibrarianModel = &sectionModel{sections: []string{title}, answers: map[string]string{
+		title: thingItem("Shop search", "uses", "Pagefind", "") + "," + thingItem("Shop search", "language", "", "Go")}}
+	text, err := s.Artifacts.Put(ctx, artifactsapi.PutRequest{MediaType: "text/markdown", Body: []byte("Shop search uses Pagefind. Shop search is written in Go."), Owner: &asker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := fmt.Sprintf("run_inv_owner_%d", n)
+	res, err := s.importDocument(ctx, workflowapi.Assignment{Run: "run_import", Step: "import", Owner: asker, Vars: map[string]string{
+		"document.title": title, "document.text": text.Digest, "source": "investigation " + inv + ", repository shop",
+		"readers": asker + "," + other, "investigation": inv}}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got magiapi.LearnDocumentResponse
+	if err := json.Unmarshal([]byte(res.Outputs["document.result"]), &got); err != nil || got.Facts != 2 {
+		t.Fatalf("the import = %+v, %v: want 2 facts", got, err)
+	}
+	readers := []string{asker, other}
+	ep, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: got.Episode, ActFor: &asker})
+	if err != nil || ep.Episode == nil || !slices.Equal(ep.Episode.Owners, []string{asker}) || !slices.Equal(ep.Episode.Readers, readers) {
+		t.Fatalf("the episode = %+v, %v: want the asker as the owner", ep.Episode, err)
+	}
+	doc, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: got.Document, ActFor: &asker})
+	if err != nil || doc.Entity == nil || !slices.Equal(doc.Entity.Owners, []string{asker}) || !slices.Equal(doc.Entity.Readers, readers) {
+		t.Fatalf("the document = %+v, %v: want the asker as the owner", doc.Entity, err)
+	}
+	uses := claimOf(t, s, asker, pagefind, "uses")
+	lang := claimOf(t, s, asker, uses.Subject, "language")
+	for _, c := range []knowledgeapi.Claim{uses, lang} {
+		if !slices.Equal(c.Owners, []string{asker}) || !slices.Equal(c.Readers, readers) || c.Trust != "own" {
+			t.Fatalf("the fact %s = %+v: want the asker as the owner", c.Relation, c)
+		}
+	}
+	thing, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: uses.Subject, ActFor: &asker})
+	if err != nil || thing.Entity == nil || !slices.Equal(thing.Entity.Owners, []string{asker}) {
+		t.Fatalf("the thing Shop search = %+v, %v: want the asker as the owner", thing.Entity, err)
+	}
+	// The study thing keeps its owner and gets the readers of the answer.
+	pf, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: pagefind})
+	if err != nil || pf.Entity == nil || !slices.Equal(pf.Entity.Owners, []string{studyOwner}) || !slices.Equal(pf.Entity.Readers, readers) {
+		t.Fatalf("the study thing = %+v, %v: want the owner %s and the readers of the answer", pf.Entity, err, studyOwner)
+	}
+	found, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: ptr("Pagefind"), Types: []string{"entity"}, ActFor: &asker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copies := slices.DeleteFunc(found.Entities, func(e knowledgeapi.Entity) bool { return !strings.EqualFold(e.Label, "Pagefind") }); len(copies) != 1 || copies[0].Id != pagefind {
+		t.Fatalf("the entities Pagefind = %+v, want only the study thing %s", copies, pagefind)
+	}
+
+	if _, err := s.changeRecord(ctx, asker, "", uses.Id, "retract", "", "", "the shop uses Lunr", false, nil); err != nil {
+		t.Fatalf("the asker retracts the fact: %v", err)
+	}
+	if _, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: uses.Id, ActFor: &asker}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("the retracted fact: %v", err)
+	}
+	_, err = s.changeRecord(ctx, other, "", lang.Id, "retract", "", "", "it is Rust", false, nil)
+	if rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("a reader retracts the fact of the asker: %v", err)
+	}
+	if out := s.disputeKnowledge(ctx, other, lang.Id, "it is Rust", "Rust"); !strings.HasPrefix(out, "Disputed: ") {
+		t.Fatalf("the reader disputes the fact: %s", out)
+	}
+	kept, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: lang.Id, ActFor: &other})
+	if err != nil || kept.Claim == nil || kept.Claim.Status != "current" || deref(kept.Claim.Object) != deref(lang.Object) || deref(kept.Claim.Value) != deref(lang.Value) {
+		t.Fatalf("the disputed fact = %+v, %v: want it unchanged", kept.Claim, err)
+	}
+	ds, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{ActFor: &asker})
+	if err != nil || !slices.ContainsFunc(ds.Disputes, func(d knowledgeapi.Dispute) bool { return d.Record == lang.Id && d.By == other }) {
+		t.Fatalf("the disputes of the asker = %+v, %v: want the dispute of the reader", ds.Disputes, err)
+	}
+}
+
+// oldAnswer makes the records of an import as the import of an answer did
+// before 2026-12-30: of the magi service. The episode refers to run. It
+// gives the episode, the document, and the fact "SUBJECT uses Pagefind".
+// Each old answer has its own subject: assert-claim gives the same fact of
+// the same owners to two imports, and that fact is of neither alone.
+func oldAnswer(t *testing.T, s *System, source, run, subject string, readers ...string) (episode, document, fact string) {
+	t.Helper()
+	im := newImporter(s, s.AsService(context.Background()), "Import of "+source, "import of "+source, studyOwner, readers, nil)
+	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Participants: readers[:1],
+		Refs: []knowledgeapi.Ref{{Kind: "external", Ref: source, Title: ptr(documentSystem)}, {Kind: "workflow-run", Ref: run}}}); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := im.source(knowledgeapi.PutEntityRequest{Kind: "document", Label: "Answer " + source, External: &knowledgeapi.ExternalRef{System: documentSystem, Locator: source}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := im.fact(noteItem{Subject: subject, Relation: "uses", Object: "Pagefind"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := im.finish("Magi learned the answer.", []string{doc.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if len(im.keep) != 1 {
+		t.Fatalf("the old answer has the facts %v, want 1", im.keep)
+	}
+	for id := range im.keep {
+		fact = id
+	}
+	return im.got.episode, doc.Id, fact
+}
+
+// FixAnswerOwners gives the old records of an answer to the person who
+// asked: the episode, the document, the thing that only the answer named,
+// and the fact. The thing of a study that the answer also named stays of
+// the magi service. An import whose run is gone, and an import that refers
+// to a run that is not an investigation, stay as they are. Then the person
+// retracts the fact, and the other reader cannot. A second call moves
+// nothing.
+func TestFixAnswerOwners(t *testing.T) {
+	s, _ := invSystem(t)
+	ctx := s.AsService(context.Background())
+	if _, err := s.Workflow.PutDefinition(ctx, documentImportDefinition()); err != nil {
+		t.Fatal(err)
+	}
+	n := time.Now().UnixNano()
+	person := fmt.Sprintf("user:inv-fix-%d@example.local", n)
+	other := fmt.Sprintf("user:inv-fix-reader-%d@example.local", n)
+	st, err := s.Conversation.OpenStream(ctx, conversationapi.OpenStreamRequest{Persona: Engineering, Person: &person})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := origin{stream: st.Id, persona: Engineering, dispatch: s.newDispatch(person, Engineering, st.Id, "").encode()}
+	run, err := s.startInvestigation(ctx, person, from, "Shop search", "How does the search of the shop work?", "shop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notInv, err := s.startDocumentImport(ctx, person, magiapi.LearnDocumentRequest{Title: "Notes", Text: "Notes.", Source: fmt.Sprintf("notes-%d.md", n)}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pagefind := studyThing(t, s, "Pagefind", other)
+	answer, doc, fact := oldAnswer(t, s, "investigation "+run.Id+", repository shop", run.Id, "Shop search", person, other)
+	gone, _, goneFact := oldAnswer(t, s, fmt.Sprintf("investigation run_gone_%d, repository shop", n), fmt.Sprintf("run_gone_%d", n), "Blog search", person, other)
+	notes, _, _ := oldAnswer(t, s, fmt.Sprintf("investigation notes %d", n), notInv.Id, "Wiki search", person, other)
+
+	if err := s.FixAnswerOwners(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	owners := func(id, as string) []string {
+		t.Helper()
+		var actFor *string
+		if as != "" {
+			actFor = &as
+		}
+		g, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id, ActFor: actFor})
+		switch {
+		case err != nil:
+			t.Fatalf("read %s as %q: %v", id, as, err)
+		case g.Entity != nil:
+			return g.Entity.Owners
+		case g.Claim != nil:
+			return g.Claim.Owners
+		case g.Episode != nil:
+			return g.Episode.Owners
+		}
+		t.Fatalf("no record %s", id)
+		return nil
+	}
+	claim, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: fact, ActFor: &person})
+	if err != nil || claim.Claim == nil {
+		t.Fatalf("the fact of the answer: %+v, %v", claim, err)
+	}
+	for name, c := range map[string]struct{ id, as, want string }{
+		"the episode":                  {answer, person, person},
+		"the document":                 {doc, person, person},
+		"the fact":                     {fact, person, person},
+		"the thing of the answer only": {claim.Claim.Subject, person, person},
+		"the thing of the study":       {pagefind, "", studyOwner},
+		"the import of a gone run":     {gone, "", studyOwner},
+		"the fact of a gone run":       {goneFact, "", studyOwner},
+		"an import of an other run":    {notes, "", studyOwner},
+	} {
+		if got := owners(c.id, c.as); !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s %s: owners %q, want %s", name, c.id, got, c.want)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+	if err := s.FixAnswerOwners(context.Background()); err != nil {
+		t.Fatalf("the second call: %v", err)
+	}
+	if got := owners(gone, ""); !slices.Equal(got, []string{studyOwner}) {
+		t.Fatalf("the import of a gone run after the second call: owners %q", got)
+	}
+	_, err = s.changeRecord(ctx, other, "", fact, "retract", "", "", "wrong", false, nil)
+	if rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("a reader retracts the fact of the person: %v", err)
+	}
+	if _, err := s.changeRecord(ctx, person, "", fact, "retract", "", "", "wrong", false, nil); err != nil {
+		t.Fatalf("the person retracts the fact: %v", err)
 	}
 }

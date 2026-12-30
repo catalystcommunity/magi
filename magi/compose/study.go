@@ -468,7 +468,7 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 	locator := firstNonEmpty(upstream, repo) + "@" + a.Vars["base_commit"]
 	// The title of the episode, also on the evidence of each record: it
 	// tells the facts of the studies of this repository.
-	im := newImporter(s, ctx, "Study of "+repo, "study "+run, readers, origin)
+	im := newImporter(s, ctx, "Study of "+repo, "study "+run, studyOwner, readers, origin)
 	// The key gives the same episode when the step runs again.
 	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Key: optional("study:" + run), Participants: []string{a.Owner},
 		Refs: []knowledgeapi.Ref{{Kind: "workflow-run", Ref: run}, {Kind: "external", Ref: locator, Title: ptr(studySystem)}, {Kind: "artifact", Ref: pageDigest, Title: ptr("brief")}}}); err != nil {
@@ -548,18 +548,24 @@ func (s *System) learnBrief(ctx context.Context, a workflowapi.Assignment, b bri
 
 // importer writes the records of one import into the knowledge graph: a
 // study of a repository, or a document (document.go). The magi service
-// owns the records. The evidence of each new record points to the episode
-// of the import, and the title of the episode tells the import. Thus an
-// import changes or ends only the facts of earlier imports with the same
-// title, never a fact of another import or of a person. Make one importer
-// for each import.
+// owns the records. The person who asked owns the records of the answer of
+// an investigation, except a thing of the magi service (thing). The
+// evidence of each new record points to the episode of the import, and the
+// title of the episode tells the import. Thus an import changes or ends
+// only the facts of earlier imports with the same title and owners, never
+// a fact of another import or of a person. Make one importer for each
+// import.
 type importer struct {
 	s               *System
 	ctx             context.Context
 	title, reason   string
 	owners, readers []string
-	origin          *string
-	evidence        []knowledgeapi.Ref
+	// actFor is the person who owns the records, or nil for the magi
+	// service. The service reads only what it owns or reads: a write of a
+	// record of the person and each read of it acts for the person.
+	actFor   *string
+	origin   *string
+	evidence []knowledgeapi.Ref
 	// things are the ids of the things of the import, by folded label.
 	things map[string]string
 	// before are the current facts of earlier imports with the same
@@ -572,17 +578,22 @@ type importer struct {
 }
 
 // newImporter makes the importer of one import. title is the title of its
-// episode, and reason is the reason of each change. ctx must carry the
-// service token.
-func newImporter(s *System, ctx context.Context, title, reason string, readers []string, origin *string) *importer {
-	return &importer{s: s, ctx: ctx, title: title, reason: reason, owners: []string{studyOwner}, readers: readers, origin: origin,
+// episode, and reason is the reason of each change. owner owns the records:
+// studyOwner, or the person who asked for the answer of an investigation.
+// ctx must carry the service token.
+func newImporter(s *System, ctx context.Context, title, reason, owner string, readers []string, origin *string) *importer {
+	im := &importer{s: s, ctx: ctx, title: title, reason: reason, owners: []string{owner}, readers: readers, origin: origin,
 		things: map[string]string{}, before: map[string]knowledgeapi.Claim{}, keep: map[string]bool{}}
+	if owner != studyOwner {
+		im.actFor = &owner
+	}
+	return im
 }
 
 // begin records the episode of the import. It comes first: each new
 // record gets evidence that points to it.
 func (im *importer) begin(req knowledgeapi.RecordEpisodeRequest) error {
-	req.Kind, req.Title, req.Owners, req.Readers, req.Origin = "import", im.title, im.owners, im.readers, im.origin
+	req.Kind, req.Title, req.Owners, req.Readers, req.ActFor, req.Origin = "import", im.title, im.owners, im.readers, im.actFor, im.origin
 	req.StartedMs = ptr(uint64(time.Now().UnixMilli()))
 	ep, err := im.s.Knowledge.RecordEpisode(im.ctx, req)
 	if err != nil {
@@ -593,8 +604,11 @@ func (im *importer) begin(req knowledgeapi.RecordEpisodeRequest) error {
 	return nil
 }
 
-func (im *importer) link(id string) error {
-	_, err := im.s.Knowledge.LinkEvidence(im.ctx, knowledgeapi.LinkEvidenceRequest{Subject: id, Ref: im.evidence[0], Stance: ptr("supports"), Origin: im.origin})
+// link adds the evidence of the episode to the record id. Only an owner of
+// the record links it: actFor is im.actFor, or nil for a thing of the
+// magi service (thing).
+func (im *importer) link(id string, actFor *string) error {
+	_, err := im.s.Knowledge.LinkEvidence(im.ctx, knowledgeapi.LinkEvidenceRequest{Subject: id, Ref: im.evidence[0], Stance: ptr("supports"), ActFor: actFor, Origin: im.origin})
 	return err
 }
 
@@ -603,7 +617,7 @@ func (im *importer) link(id string) error {
 // there. The newest import is the authority for the summary and the
 // properties.
 func (im *importer) source(req knowledgeapi.PutEntityRequest) (knowledgeapi.Entity, error) {
-	req.Owners, req.Readers, req.Origin = im.owners, im.readers, im.origin
+	req.Owners, req.Readers, req.ActFor, req.Origin = im.owners, im.readers, im.actFor, im.origin
 	e, err := im.s.Knowledge.PutEntity(im.ctx, req)
 	if err != nil {
 		return e, fmt.Errorf("put %s: %w", req.Label, err)
@@ -618,13 +632,14 @@ func (im *importer) source(req knowledgeapi.PutEntityRequest) (knowledgeapi.Enti
 		}
 	}
 	if len(set) > 0 {
-		if _, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set, Reason: optional(im.reason), Origin: im.origin}); err != nil {
+		if _, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: e.Id, Operation: "fix", Set: set, Reason: optional(im.reason), ActFor: im.actFor,
+			Origin: im.origin}); err != nil {
 			return e, fmt.Errorf("fix %s: %w", req.Label, err)
 		}
 	}
 	if !deref(e.Unchanged) {
 		im.got.entities++
-		if err := im.link(e.Id); err != nil {
+		if err := im.link(e.Id, im.actFor); err != nil {
 			return e, fmt.Errorf("link %s to the episode: %w", req.Label, err)
 		}
 	}
@@ -653,22 +668,54 @@ func (im *importer) earlier(about knowledgeapi.AboutResponse) {
 // readers of the request to the readers of an entity that is there, and
 // removes none. Thus a thing that an import with other readers made (and
 // the project of an earlier study) gets the readers of this import too.
+//
+// put-entity finds a thing only with the same owners. When an answer of an
+// investigation (owned by the person) names a thing of the magi service
+// (of a study or of a document import), the answer uses that thing: a copy
+// of the person would split the facts of the thing, and the next study
+// would not find it. The thing keeps its owner, studyOwner, and it gets the
+// readers of the answer, as when the magi service owned the answers too.
+// The facts of the answer about it are of the person. Only a thing that no
+// import of the magi service made is of the person.
 func (im *importer) thing(label string) (string, error) {
 	if id, ok := im.things[foldText(label)]; ok {
 		return id, nil
 	}
-	e, err := im.s.Knowledge.PutEntity(im.ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: label, Owners: im.owners, Readers: im.readers, Origin: im.origin})
+	owners, actFor := im.owners, im.actFor
+	if im.actFor != nil {
+		shared, err := im.serviceThing(label)
+		if err != nil {
+			return "", err
+		}
+		if shared {
+			owners, actFor = []string{studyOwner}, nil
+		}
+	}
+	e, err := im.s.Knowledge.PutEntity(im.ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: label, Owners: owners, Readers: im.readers, ActFor: actFor, Origin: im.origin})
 	if err != nil {
 		return "", fmt.Errorf("put %q: %w", label, err)
 	}
 	if !deref(e.Unchanged) {
 		im.got.entities++
-		if err := im.link(e.Id); err != nil {
+		if err := im.link(e.Id, actFor); err != nil {
 			return "", err
 		}
 	}
 	im.things[foldText(label)] = e.Id
 	return e.Id, nil
+}
+
+// serviceThing tells if a trusted entity of the magi service has the
+// label or the alias, as put-entity finds it. The search is of the
+// service: the person can be a reader of no record of the study yet.
+func (im *importer) serviceThing(label string) (bool, error) {
+	res, err := im.s.Knowledge.Search(im.ctx, knowledgeapi.SearchRequest{Text: &label, Types: []string{"entity"}, Limit: ptr(uint64(100))})
+	if err != nil {
+		return false, fmt.Errorf("look for %q: %w", label, err)
+	}
+	return slices.ContainsFunc(res.Entities, func(e knowledgeapi.Entity) bool {
+		return slices.Equal(e.Owners, []string{studyOwner}) && trusted(e.Trust) && (strings.EqualFold(e.Label, label) || slicesContainsFold(e.Aliases, label))
+	}), nil
 }
 
 // fact records one item of the thing notes. A fact that an earlier import
@@ -678,7 +725,8 @@ func (im *importer) fact(it noteItem) error {
 	if err != nil {
 		return err
 	}
-	req := knowledgeapi.AssertClaimRequest{Subject: subject, Relation: it.Relation, Evidence: im.evidence, Owners: im.owners, Readers: im.readers, Origin: im.origin}
+	req := knowledgeapi.AssertClaimRequest{Subject: subject, Relation: it.Relation, Evidence: im.evidence, Owners: im.owners, Readers: im.readers, ActFor: im.actFor,
+		Origin: im.origin}
 	if it.Object != "" {
 		obj, err := im.thing(it.Object)
 		if err != nil {
@@ -696,13 +744,14 @@ func (im *importer) fact(it noteItem) error {
 			if req.Object != nil {
 				set = map[string]string{"object": *req.Object}
 			}
-			res, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: old.Id, Operation: "update", Set: set, Reason: optional(im.reason), Origin: im.origin})
+			res, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: old.Id, Operation: "update", Set: set, Reason: optional(im.reason), ActFor: im.actFor,
+				Origin: im.origin})
 			if err != nil {
 				return fmt.Errorf("update %s: %w", old.Id, err)
 			}
 			if res.Claim != nil {
 				im.keep[res.Claim.Id] = true
-				if err := im.link(res.Claim.Id); err != nil {
+				if err := im.link(res.Claim.Id, im.actFor); err != nil {
 					return err
 				}
 			}
@@ -737,7 +786,7 @@ func (im *importer) end(reason string) error {
 			continue
 		}
 		if _, err := im.s.Knowledge.Change(im.ctx, knowledgeapi.ChangeRequest{Id: id, Operation: "fix", Set: map[string]string{"valid_to_ms": now},
-			Reason: optional(reason), Origin: im.origin}); err != nil {
+			Reason: optional(reason), ActFor: im.actFor, Origin: im.origin}); err != nil {
 			return fmt.Errorf("end %s: %w", id, err)
 		}
 		im.got.ended++
@@ -788,7 +837,7 @@ func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowl
 			return nil
 		}
 	}
-	req.Owners, req.Readers, req.Origin, req.Reason = im.owners, im.readers, im.origin, optional(im.reason)
+	req.Owners, req.Readers, req.ActFor, req.Origin, req.Reason = im.owners, im.readers, im.actFor, im.origin, optional(im.reason)
 	proc, err := im.s.Knowledge.PutProcedure(im.ctx, req)
 	if err != nil {
 		// An import out of time is not a refused procedure: the import fails.
@@ -799,7 +848,7 @@ func (im *importer) procedure(req knowledgeapi.PutProcedureRequest, have []knowl
 		im.got.droppedProcedures++
 		return nil
 	}
-	if err := im.link(proc.Id); err != nil {
+	if err := im.link(proc.Id, im.actFor); err != nil {
 		return err
 	}
 	im.got.procedures++
@@ -819,7 +868,7 @@ func (im *importer) finish(summary string, entities []string) error {
 		outcome = "incomplete, " + outcome
 	}
 	req := knowledgeapi.RecordEpisodeRequest{Id: &im.got.episode, Kind: "import", Title: im.title, Summary: &summary,
-		EndedMs: ptr(uint64(time.Now().UnixMilli())), Outcome: &outcome, Origin: im.origin}
+		EndedMs: ptr(uint64(time.Now().UnixMilli())), Outcome: &outcome, ActFor: im.actFor, Origin: im.origin}
 	for first := true; first || len(entities) > 0; first = false {
 		n := min(episodeEntities, len(entities))
 		req.Entities, entities = entities[:n], entities[n:]

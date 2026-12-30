@@ -993,6 +993,68 @@ class RecordEpisodeRequest:
 
 
 @dataclass
+class ReownRequest:
+    episode: str
+    owners: List[str]
+    reason: Optional[str] = None
+    act_for: Optional[str] = None
+    origin: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'episode') and self.episode is not None:
+            result['episode'] = self.episode
+        if hasattr(self, 'owners') and self.owners is not None:
+            result['owners'] = self.owners
+        if hasattr(self, 'reason') and self.reason is not None:
+            result['reason'] = self.reason
+        if hasattr(self, 'act_for') and self.act_for is not None:
+            result['act_for'] = self.act_for
+        if hasattr(self, 'origin') and self.origin is not None:
+            result['origin'] = self.origin
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ReownRequest':
+        """Create instance from dictionary."""
+        return cls(episode=data.get('episode'), owners=data.get('owners'), reason=data.get('reason'), act_for=data.get('act_for'), origin=data.get('origin'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ReownRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
+class ReownResponse:
+    records: List[str]
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'records') and self.records is not None:
+            result['records'] = self.records
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'ReownResponse':
+        """Create instance from dictionary."""
+        return cls(records=data.get('records'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'ReownResponse':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class PutProcedureRequest:
     name: str
     goal: str

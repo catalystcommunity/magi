@@ -30,6 +30,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `merge`, `unmerge` | Moves the claims, episodes, procedures, and evidence of one entity to another. The label becomes an alias. `unmerge` reverts it. |
 | `undo` | Reverts one `create`, `fix`, `update`, `retract`, or `merge`: the record gets its state from before the change (`docs/knowledge.md`, "Audit and undo"). |
 | `record-episode` | Makes an episode. With `id`, changes it and adds to its lists. With `key`, a second request with the same key makes nothing and gives the first episode. |
+| `reown` | Gives an episode and the records of that episode alone new owners, with their evidence, history rows, and disputes. A record that an other episode also supports keeps its owners. Only an owner of the episode can do it. An undo cannot revert it. |
 | `put-procedure` | Adds the next revision of a procedure. |
 | `link-evidence` | Adds or changes evidence of a record. |
 | `dispute`, `resolve-dispute`, `list-disputes` | A reader disputes a record. An owner accepts or rejects it. |

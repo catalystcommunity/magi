@@ -1400,6 +1400,66 @@ def _record_episode_request_from_cbor(data: bytes) -> "RecordEpisodeRequest":
 RecordEpisodeRequest.to_cbor = _record_episode_request_to_cbor
 RecordEpisodeRequest.from_cbor = staticmethod(_record_episode_request_from_cbor)
 
+def _encode_reown_request_value(v: "ReownRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.origin
+    if csil_x is not None:
+        csil_m["origin"] = csil_x
+    csil_m["owners"] = v.owners
+    csil_x = v.reason
+    if csil_x is not None:
+        csil_m["reason"] = csil_x
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    csil_m["episode"] = v.episode
+    return csil_m
+
+def _decode_reown_request_value(tree: Any) -> "ReownRequest":
+    tree = _csil_expect_map(tree)
+    return ReownRequest(
+        episode=_csil_expect_text(tree["episode"]),
+        owners=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["owners"])],
+        reason=(None if tree.get("reason") is None else _csil_expect_text(tree["reason"])),
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+        origin=(None if tree.get("origin") is None else _csil_expect_text(tree["origin"])),
+    )
+
+
+def _reown_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reown_request_value(self))
+
+
+def _reown_request_from_cbor(data: bytes) -> "ReownRequest":
+    return _decode_reown_request_value(cbor_decode(data))
+
+
+ReownRequest.to_cbor = _reown_request_to_cbor
+ReownRequest.from_cbor = staticmethod(_reown_request_from_cbor)
+
+def _encode_reown_response_value(v: "ReownResponse") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_m["records"] = v.records
+    return csil_m
+
+def _decode_reown_response_value(tree: Any) -> "ReownResponse":
+    tree = _csil_expect_map(tree)
+    return ReownResponse(
+        records=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["records"])],
+    )
+
+
+def _reown_response_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_reown_response_value(self))
+
+
+def _reown_response_from_cbor(data: bytes) -> "ReownResponse":
+    return _decode_reown_response_value(cbor_decode(data))
+
+
+ReownResponse.to_cbor = _reown_response_to_cbor
+ReownResponse.from_cbor = staticmethod(_reown_response_from_cbor)
+
 def _encode_put_procedure_request_value(v: "PutProcedureRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["goal"] = v.goal

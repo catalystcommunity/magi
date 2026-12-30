@@ -131,6 +131,8 @@ and `undoes` set to the change.
 | `merge` | Does an unmerge (the row has the operation `unmerge`). |
 | `promote` | Makes the record untrusted again (see "Trust"). |
 
+An undo cannot revert a `reown` (see "Access").
+
 An undo also clears the `stale` marks that the change set. A mark from
 another change stays.
 
@@ -254,6 +256,15 @@ text of others for a person sets `"trust": "untrusted"` in the origin.
 - A record from another system also obeys the access rules of that system.
   The adapter gives the readers when it writes the record, and `fetch`
   checks them again.
+- `reown` gives an episode and the records of that episode alone new
+  owners. A record of the episode alone has the owners of the episode,
+  and its evidence of kind `episode` points only to that episode. A
+  record that an other episode also supports keeps its owners. Example: a
+  thing of a study that an import also names. The evidence, the history
+  rows, and the disputes of each moved record get the new owners too. The
+  caller must own the episode. The new owners obey the rule above. Each
+  moved record gets a history row with the operation `reown`. An undo
+  cannot revert it.
 
 ### Disputes
 
@@ -1130,7 +1141,9 @@ study and the document use the same code for this (`importer` in
 - The summary of the document changes to that of the new text. A new
   title of the same source changes the label.
 
-The magi service (`service:magi`) owns the records. The readers are the
+The magi service (`service:magi`) owns the records. The import of the
+answer of an investigation is different: the person who asked owns its
+records (see "Answers of investigations"). The readers are the
 subjects and groups of the request. The default reader is the caller. A
 thing that a study or an other import made gets the readers of this
 import too, as for a study. The records are trusted (`own`): an operator
@@ -1196,6 +1209,20 @@ document import (`magi/compose/investigation.go`, `learnAnswer`):
 - The source is `investigation RUN, repository REPO`. When the run has no
   repository, the source is `investigation RUN`.
 - The person who asked is the owner of the import and the first reader.
+  The person also owns the records of the import: the episode, the
+  document, its facts, its procedures, and the things that the answer
+  makes. Thus the person can fix or retract a wrong answer. An other
+  reader can only dispute it (see "Disputes"). The import acts for the
+  person (`act_for`).
+- When the answer names a thing that the `magi` service owns (a thing of
+  a study or of an other document), the answer uses that thing. Magi
+  does not make a copy for the person. The thing keeps its owner, and it gets the
+  readers of the answer. The facts of the answer about the thing are of
+  the person. The records of a study and of an other document stay of the
+  `magi` service.
+- When the title of the answer is the name of a thing of the `magi`
+  service or of the person, the label of the document also has the
+  source.
 - The readers of the newest study of the same repository are also
   readers. The study must be a run of `study` with the status
   `succeeded` and the result `learned`. A failed study, a cancelled
@@ -1216,6 +1243,22 @@ partial answer (a limit or a guard stopped the apprentice) start no
 import. A failure of the import does not change what the person gets.
 Magi logs a start that fails. An import that fails after its start is a
 failed run of `document-import`, as each other import.
+
+Until 2026-12-30, the `magi` service owned the records of an answer. Thus
+no person could fix or retract a wrong answer. Magi corrects these records
+at each start (`FixAnswerOwners` in `magi/compose/investigation.go`):
+
+1. Magi searches the import episodes of the `magi` service for the word
+   `investigation`. The title of the import of an answer has this word.
+   Magi keeps each episode with a reference of kind `workflow-run`.
+2. When the run is an investigation, Magi gives the records of the
+   episode to the owner of the run (`reown`).
+3. When the run is gone, the records stay as they are. When the run is
+   not an investigation, the records stay as they are.
+
+A moved import is of the person, so the next start does not find it
+again. When Magi cannot do the step, it logs a warning and tries again
+after 30 seconds.
 
 The owner decided the readers of the study on 2026-12-29. The readers of
 the study records already read what the apprentice found in the

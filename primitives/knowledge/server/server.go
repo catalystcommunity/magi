@@ -508,6 +508,27 @@ func (s *Service) PutProcedure(ctx context.Context, req api.PutProcedureRequest)
 	return p, mapErr(err, "procedure")
 }
 
+// Reown gives the records of one episode new owners. The owners must be
+// given: the default owner of a write (the caller) is not a choice here.
+func (s *Service) Reown(ctx context.Context, req api.ReownRequest) (api.ReownResponse, error) {
+	w, err := s.writer(ctx, req.ActFor, req.Origin)
+	if err != nil {
+		return api.ReownResponse{}, err
+	}
+	if len(store.Set(req.Owners)) == 0 {
+		return api.ReownResponse{}, rpc.Invalid("owners is required")
+	}
+	o, err := owners(ctx, w, req.Owners)
+	if err != nil {
+		return api.ReownResponse{}, err
+	}
+	if err := errors.Join(required("episode", req.Episode), long("reason", req.Reason)); err != nil {
+		return api.ReownResponse{}, err
+	}
+	moved, err := s.Store.Reown(ctx, w, req.Episode, o, req.Reason)
+	return api.ReownResponse{Records: moved}, mapErr(err, "episode")
+}
+
 var stances = []string{"supports", "contradicts", "mentions"}
 
 func (s *Service) LinkEvidence(ctx context.Context, req api.LinkEvidenceRequest) (api.Evidence, error) {

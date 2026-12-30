@@ -106,6 +106,17 @@ func KnowledgeServiceOps(impl KnowledgeService) map[string]func(context.Context,
 			}
 			return EncodeEpisode(resp)
 		},
+		"reown": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeReownRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.Reown(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeReownResponse(resp)
+		},
 		"put-procedure": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutProcedureRequest(b)
 			if err != nil {
