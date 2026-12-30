@@ -144,9 +144,7 @@ const personaAttempts = 2
 const othersMark = "messages of other people"
 
 // investigationMark marks the turn of an investigation answer event: the
-// answer is text that a task made. The tool gate does not hold
-// investigate in a turn that has only this mark (owner decision of
-// 2026-12-29).
+// answer is text that a task made.
 const investigationMark = "the task of the event"
 
 // carriedPrefix starts each mark that a turn got from the turn before it.

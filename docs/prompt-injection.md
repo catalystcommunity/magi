@@ -222,8 +222,10 @@ records of the person, and the history keeps each change.
 `start_code_change` can turn attacker text into a task.
 `investigate` can turn attacker text into a question for an apprentice.
 The run keeps no change, its environment gets no secret, and a person has
-at most three at one time. The answer is text that a task made: the
-persona turn gets it in the fence, a turn that got it cannot approve,
+at most three at one time. The egress proxy controls all network traffic
+of that environment, so the gate never holds `investigate`. The answer
+is text that a task made: the persona turn gets it in the fence, a turn
+that got it cannot approve,
 reject, or merge a task, and the event text does not have it. The topic
 `diagnose` of `magi_system` gives log lines, which a program wrote: the
 same rule applies, and only an admin gets them. A web fetch tool
@@ -492,17 +494,17 @@ Actions, in order:
     note taker of that turn reads only the newest message.
   - In a marked turn the gate holds these calls: `remember`,
     `change_knowledge`, `start_code_change`, `start_task_queue`,
-    `investigate`, `send_notice`, each Longhouse write, and
+    `send_notice`, each Longhouse write, and
     `create_event` or `change_event` for an event with a guest other than
     the person. `decide_task` keeps its own check.
-  - Exception (**Changed 2026-12-29**, owner decision): the gate does not
-    hold `investigate` when each mark of the turn comes from an
-    investigation answer ("the task of the event" or "the turn before:
-    the task of the event"). Any other mark keeps the hold. The other
-    held tools stay held. Reason: `investigate` only reads a repository
-    and changes nothing, and its answer comes back to the same person.
-    Before this change, the hold stopped the questions that came in the
-    turn after an answer (record 0026, decision 6).
+  - The gate never holds `investigate` (**Changed 2026-12-30**, owner
+    decision). This rule applies in each turn, also in a marked turn. O6
+    does not apply to `investigate`. Reason: `investigate` only reads a
+    repository, and its task environment has no secrets (no GitHub
+    token). All network traffic of that environment goes through the
+    egress proxy, with its policy and its reviews
+    (`docs/egress-proxy.md`). The proxy is the control. A confirmation of
+    the person adds no protection (record 0026, decision 6).
   - In each turn, also in a turn that is not marked, the gate holds an
     undo (`change_knowledge` with the operation `undo`, owner decision
     O5). The person sees the change in short words and decides the undo
