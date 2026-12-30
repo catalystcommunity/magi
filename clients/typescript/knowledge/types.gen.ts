@@ -644,7 +644,10 @@ export interface HistoryResponse {
 }
 
 /**
- * A change id (chg_) gives the change, when the caller owns it.
+ * A change id (chg_) gives the change, when the caller owns it. A group
+ * id (group:) gives the group to its owners and its members, and to a
+ * caller with knowledge:act-as or knowledge:admin: such a caller can act
+ * for each member.
  */
 export interface GetRequest {
   id: string;
@@ -658,5 +661,6 @@ export interface GetResponse {
   procedure?: Procedure;
   evidence?: Evidence;
   change?: Change;
+  group?: Group;
 }
 

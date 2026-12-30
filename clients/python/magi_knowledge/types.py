@@ -1911,6 +1911,7 @@ class GetResponse:
     procedure: Optional[Procedure] = None
     evidence: Optional[Evidence] = None
     change: Optional[Change] = None
+    group: Optional[Group] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1926,12 +1927,14 @@ class GetResponse:
             result['evidence'] = self.evidence.to_dict()
         if hasattr(self, 'change') and self.change is not None:
             result['change'] = self.change.to_dict()
+        if hasattr(self, 'group') and self.group is not None:
+            result['group'] = self.group.to_dict()
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'GetResponse':
         """Create instance from dictionary."""
-        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claim=(None if data.get('claim') is None else Claim.from_dict(data['claim'])), episode=(None if data.get('episode') is None else Episode.from_dict(data['episode'])), procedure=(None if data.get('procedure') is None else Procedure.from_dict(data['procedure'])), evidence=(None if data.get('evidence') is None else Evidence.from_dict(data['evidence'])), change=(None if data.get('change') is None else Change.from_dict(data['change'])))
+        return cls(entity=(None if data.get('entity') is None else Entity.from_dict(data['entity'])), claim=(None if data.get('claim') is None else Claim.from_dict(data['claim'])), episode=(None if data.get('episode') is None else Episode.from_dict(data['episode'])), procedure=(None if data.get('procedure') is None else Procedure.from_dict(data['procedure'])), evidence=(None if data.get('evidence') is None else Evidence.from_dict(data['evidence'])), change=(None if data.get('change') is None else Change.from_dict(data['change'])), group=(None if data.get('group') is None else Group.from_dict(data['group'])))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

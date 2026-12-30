@@ -783,6 +783,11 @@ func (s *Service) Get(ctx context.Context, req api.GetRequest) (api.GetResponse,
 	if err != nil {
 		return api.GetResponse{}, err
 	}
+	if strings.HasPrefix(req.Id, "group:") {
+		// A caller that can act for each member can read the members.
+		g, err := s.Store.Group(ctx, w, req.Id, trusted(ctx))
+		return api.GetResponse{Group: &g}, mapErr(err, "group")
+	}
 	r, err := s.Store.Get(ctx, w, req.Id)
 	return r, mapErr(err, "record")
 }

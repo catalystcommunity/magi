@@ -498,7 +498,7 @@ Actions, in order:
     stream starts marked, so "yes, do it" cannot launder the text. The
     note taker of that turn reads only the newest message.
   - In a marked turn the gate holds these calls: `remember`,
-    `change_knowledge`, `dispute_knowledge`, `start_code_change`,
+    `change_knowledge`, `dispute_knowledge`, `resolve_dispute`, `start_code_change`,
     `start_task_queue`, `send_notice`, each Longhouse write, and
     `create_event` or `change_event` for an event with a guest other than
     the person. `decide_task` keeps its own check.

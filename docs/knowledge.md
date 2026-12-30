@@ -249,7 +249,8 @@ text of others for a person sets `"trust": "untrusted"` in the origin.
 - A person can make records owned by the self and by groups that the person
   is a member of. A service with `knowledge:act-as` can set other owners.
 - A dispute goes to the owners as a notice. An owner accepts it (with a
-  change) or rejects it. See "Disputes".
+  change) or rejects it. For a record that a service owns, the notice goes
+  to the admins. See "Disputes".
 - A person who does not agree with a claim can make an own claim. When two
   claims that a person can read do not agree, the persona tells both and
   tells who owns each one.
@@ -276,6 +277,10 @@ The owner decided this on 2026-12-30:
   and a reader cannot close the dispute (`resolve-dispute`).
 - Each other reader sees the open dispute, and can treat the record as
   suspect.
+- The admins of the installation handle the disputes of a record that a
+  service owns, for example a record of a study (owner `service:magi`).
+  An admin can fix or retract such a record for all its readers, and can
+  close its dispute (record 0029).
 
 The knowledge service applies these rules:
 
@@ -303,6 +308,56 @@ record, so the tool gate does not hold it in each turn, as it holds an
 undo. The gate holds it in a turn that read text of others (rule
 `heldRule`): such text must not flag the records of the person, and the
 dispute sends a notice to the owners.
+
+#### The notice of a dispute
+
+Magi sends the notice after each dispute that it makes
+(`disputeNotices` in `magi/compose/knowledge.go`). These people get it:
+
+- Each owner that is a person.
+- The members of each owner that is a group. A member that is a group
+  gives its members too.
+- The admins of the installation (the config list `MAGI_ADMINS`), for an
+  owner that is a service.
+- The person who disputed the record never gets it.
+
+The notice is in the conversation of the main persona, with the urgency
+`low`. It is not a page. It tells these things:
+
+- The record: its id and its line, as in the context ("subject relation
+  value", the label of a thing, or the title of an episode).
+- The reason, in quotes. The reason is text of another person. Magi cuts
+  it to 200 characters.
+- The name of the person who disputed the record.
+- What the owner can do: retract or fix the record, or reject the
+  dispute. The notice gives the id of the dispute (`dsp_`).
+
+Each notice has the key `knowledge-dispute:<dispute>/<person>`. A second
+send, for example after a restart of the turn, sends no second notice.
+
+The owner tells the persona what to do:
+
+- To retract or fix the record, the persona uses `change_knowledge`.
+- To close the dispute, the persona uses the tool `resolve_dispute`. It
+  calls `resolve-dispute` for the person. The tool gate holds it as it
+  holds `change_knowledge` (rule `heldRule`).
+
+| Argument | Use |
+| --- | --- |
+| `id` | The id of the dispute (`dsp_`), from the notice |
+| `outcome` | `accept`: the person fixed or retracted the record. `reject`: the person says that the record is right |
+| `resolution` | Optional. The words of the person |
+
+An admin changes a record of `service:magi` through the persona too. Magi
+then acts as its own service, which owns the record. Magi needs no new
+scope for this. The origin of the change has the field `admin` with the
+subject of the admin. The admin can change only the records that
+`service:magi` owns. A record of another service stays with that service.
+
+Magi reads a group with `get` and the id of the group (`group:...`). The
+owners and the members of a group can read it. A caller with
+`knowledge:act-as` or `knowledge:admin` can read each group, because it
+can act for each member.
 
 ## Queries
 

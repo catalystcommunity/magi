@@ -40,6 +40,7 @@ obeys the record), `replaced` (a later record replaces it).
 | [0026](0026-hardening-decisions.md) | Security decisions of the owner for the hardening work | accepted |
 | [0027](0027-script-jobs.md) | Script jobs: Magi runs scripts with no model | accepted |
 | [0028](0028-event-stream.md) | Events: Magi consumes an organization event stream | accepted |
+| [0029](0029-service-record-disputes.md) | The admins handle the disputes of the records of a service | done |
 
 ## Who decides
 
@@ -77,4 +78,5 @@ content. A person decides what cannot be undone.
 | Is a part of the installation that is not ready restarted? | Code: the rules of the watch. Then the model, one more time, in the limits of code | record 0015 |
 | Is a release rolled back because a part broke after it? | The model selects it; code permits it only for the newest release of that part in the last 2 hours | record 0015 |
 | Is a new version of the release controller live? | Code: the controller rolls out itself last, and the old version comes back when the new one does not get ready. A person applies a change of its Role: the controller cannot change its own Role | `primitives/release/README.md` |
+| Who handles a dispute of a knowledge record? | Code: each owner that is a person, the members of each owner that is a group, and the admins for an owner that is a service. Never the person who disputed. A person decides the outcome | record 0029, `disputeNotices` in `magi/compose/knowledge.go` |
 | Is a remembered fact changed or retracted? | The note taker proposes; code applies the change rules; a person reviews the queue; a person undoes a change (a persona can propose the undo, and the person confirms it in the app) | `docs/knowledge.md`, "Audit and undo" |

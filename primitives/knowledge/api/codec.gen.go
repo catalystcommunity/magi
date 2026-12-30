@@ -5232,9 +5232,12 @@ func csilEncGetResponse(csilV GetResponse, csilDepth int) (cborValue, error) {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
 	var csilE csilEncErr
-	csilEntries := make(cborMap, 0, 6)
+	csilEntries := make(cborMap, 0, 7)
 	if csilV.Claim != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("claim"), csilE.val(csilEncClaim((*csilV.Claim), csilDepth+1))})
+	}
+	if csilV.Group != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("group"), csilE.val(csilEncGroup((*csilV.Group), csilDepth+1))})
 	}
 	if csilV.Change != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("change"), csilE.val(csilEncChange((*csilV.Change), csilDepth+1))})
@@ -5298,6 +5301,13 @@ func csilDecGetResponse(csilRoot cborValue) (GetResponse, error) {
 			return csilOut, csilErr
 		}
 		csilOut.Change = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "group"); csilOk {
+		csilVal, csilErr := (csilDecGroup)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Group = &csilVal
 	}
 	return csilOut, nil
 }

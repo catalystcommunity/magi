@@ -2303,6 +2303,9 @@ def _encode_get_response_value(v: "GetResponse") -> Dict[Any, Any]:
     csil_x = v.claim
     if csil_x is not None:
         csil_m["claim"] = _encode_claim_value(csil_x)
+    csil_x = v.group
+    if csil_x is not None:
+        csil_m["group"] = _encode_group_value(csil_x)
     csil_x = v.change
     if csil_x is not None:
         csil_m["change"] = _encode_change_value(csil_x)
@@ -2329,6 +2332,7 @@ def _decode_get_response_value(tree: Any) -> "GetResponse":
         procedure=(None if tree.get("procedure") is None else _decode_procedure_value(tree["procedure"])),
         evidence=(None if tree.get("evidence") is None else _decode_evidence_value(tree["evidence"])),
         change=(None if tree.get("change") is None else _decode_change_value(tree["change"])),
+        group=(None if tree.get("group") is None else _decode_group_value(tree["group"])),
     )
 
 

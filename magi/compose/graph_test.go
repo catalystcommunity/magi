@@ -23,6 +23,7 @@ import (
 	"github.com/catalystcommunity/magi/lib/authn/tokens"
 	"github.com/catalystcommunity/magi/lib/rpc"
 	magiapi "github.com/catalystcommunity/magi/magi/api"
+	conversationapi "github.com/catalystcommunity/magi/primitives/conversation/api"
 	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	knowledgeserver "github.com/catalystcommunity/magi/primitives/knowledge/server"
 	knowledgestore "github.com/catalystcommunity/magi/primitives/knowledge/store"
@@ -859,4 +860,276 @@ func TestContextShowsDisputes(t *testing.T) {
 	kc, _ = s.knowledgeContext(ctx, graphOwner, q2)
 	check(kc, "["+doc+"] Section 1 says frontend apps use zest, note 1 (disputed by the person: \"note 1 is old\")",
 		"["+in+"] Reactorcide ui-built-with Zest (disputed by the person: \"it moved to Solid\")")
+}
+
+// disputeSystem is graphSystem with the admins and a conversation service
+// that keeps the notices.
+func disputeSystem(t *testing.T, admins ...string) (*System, *noticeConv) {
+	t.Helper()
+	s := graphSystem(t)
+	s.Cfg.Admins = admins
+	conv := &noticeConv{}
+	srv := &rpc.Server{Verifier: testVerifier, Log: slog.New(slog.DiscardHandler)}
+	srv.Register("ConversationService", conversationapi.ConversationServiceOps(conv))
+	h := httptest.NewServer(rpc.Mux(srv, nil))
+	t.Cleanup(h.Close)
+	tok, err := s.Cfg.ServiceToken.Token(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Conversation = conversationapi.NewConversationClient(rpc.NewClient(h.URL, rpc.StaticToken(tok)))
+	return s, conv
+}
+
+// disputeTurn is a turn of the person with the name, with the knowledge
+// tools.
+func disputeTurn(person, name string) *toolTurn {
+	t := gateTurn(person, "dispute_knowledge", "resolve_dispute", "change_knowledge")
+	t.a.Vars = map[string]string{"owner_name": name}
+	return t
+}
+
+// noticesTo gives the people of the notices: each notice of a person is in
+// the stream of the person and the persona magi.
+func noticesTo(ns []conversationapi.Notice) []string {
+	var out []string
+	for _, n := range ns {
+		out = append(out, strings.TrimPrefix(n.Stream, "st_"+Persona+"_"))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A dispute of a record of another person sends one notice to the owner,
+// in the conversation of the main persona, with the urgency low. It names
+// the record (its line), the reason in quotes, who disputed it, and what
+// the owner can do. The person who disputed gets none. A second send and
+// the settle of a restart send no second notice. The owner rejects the
+// dispute with resolve_dispute. Before (2026-12-30), no code sent a notice.
+func TestDisputeNotifiesOwner(t *testing.T) {
+	for id, p := range profiles {
+		if !slices.Contains(p.tools, "resolve_dispute") {
+			t.Errorf("persona %s has no resolve_dispute", id)
+		}
+	}
+	if toolRules["resolve_dispute"] != toolRules["change_knowledge"] {
+		t.Fatalf("the rule of resolve_dispute %+v is not the rule of change_knowledge", toolRules["resolve_dispute"])
+	}
+	const alice, bob = "user:alice@example.local", "user:bob@example.local"
+	s, conv := disputeSystem(t)
+	ctx := context.Background()
+	garden, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "place", Label: "Garden", Readers: []string{bob}, ActFor: ptr(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("green"), Readers: []string{bob}, ActFor: ptr(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := disputeTurn(bob, "Bob")
+	args := map[string]string{"record": fence.Id, "reason": "she painted it blue"}
+	started := nowMs()
+	res := s.toolGate(ctx, turn, "dispute_knowledge", args)
+	if !strings.HasPrefix(res.Out, "Disputed: the dispute dsp_") {
+		t.Fatalf("dispute: %+v", res)
+	}
+	ns := conv.sent()
+	if got := noticesTo(ns); !slices.Equal(got, []string{alice}) {
+		t.Fatalf("notices to %v, want one to %s", got, alice)
+	}
+	n := ns[0]
+	id := regexp.MustCompile(`dsp_\w+`).FindString(res.Out)
+	want := "Bob says that a record that you own is wrong: [" + fence.Id + "] Garden fence-color green\nReason: \"she painted it blue\"\n" +
+		"You can retract or fix the record. Or you can reject the dispute " + id + " (resolve the dispute). Tell Magi what to do."
+	if n.Text != want || n.Title != "A record is disputed" || n.Urgency != "low" || n.Persona != Persona {
+		t.Fatalf("notice %+v, want the text %q, the urgency low, and the persona %s", n, want, Persona)
+	}
+	d, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{ActFor: ptr(alice)})
+	if err != nil || len(d.Disputes) != 1 {
+		t.Fatalf("disputes of alice: %+v %v", d, err)
+	}
+	s.disputeNotices(ctx, d.Disputes[0], "Bob")
+	in := intent{Tool: "dispute_knowledge", Args: args, StartedMs: started}
+	if _, found, err := s.settleDispute(ctx, turn, in); err != nil || !found {
+		t.Fatalf("settle: %v %v", found, err)
+	}
+	if got := conv.sent(); len(got) != 1 {
+		t.Fatalf("%d notices after a second send and a settle, want 1: %+v", len(got), got)
+	}
+
+	// The owner rejects the dispute; a restart finds the state. A reader
+	// cannot close it.
+	if out := s.resolveDispute(ctx, bob, id, "reject", ""); !strings.Contains(out, "open dispute not found") {
+		t.Fatalf("bob resolves: %q, want not found", out)
+	}
+	owner := disputeTurn(alice, "Alice")
+	rargs := map[string]string{"id": id, "outcome": "reject", "resolution": "it is green"}
+	if res := s.toolGate(ctx, owner, "resolve_dispute", rargs); res.Out != "Resolved: the dispute "+id+" of the record "+fence.Id+" is rejected." {
+		t.Fatalf("resolve: %+v", res)
+	}
+	if out, found, err := s.settleResolve(ctx, owner, intent{Tool: "resolve_dispute", Args: rargs}); err != nil || !found || out != "Complete: the dispute "+id+" of the record "+fence.Id+" is rejected." {
+		t.Fatalf("settle the resolve: %q %v %v", out, found, err)
+	}
+	if out, found, err := s.settleResolve(ctx, owner, intent{Tool: "resolve_dispute", Args: map[string]string{"id": id, "outcome": "accept"}}); err != nil || found {
+		t.Fatalf("settle of the other outcome: %q %v %v", out, found, err)
+	}
+	if out := s.resolveDispute(ctx, alice, id, "maybe", ""); out != "error: outcome must be accept or reject" {
+		t.Fatalf("outcome maybe: %q", out)
+	}
+	if out := s.resolveDispute(ctx, alice, id, "accept", ""); !strings.Contains(out, "open dispute not found") {
+		t.Fatalf("resolve a closed dispute: %q", out)
+	}
+}
+
+// The notice has at most 200 characters of the reason: it is text of
+// another person.
+func TestDisputeNoticeReasonLimit(t *testing.T) {
+	const alice, bob = "user:alice@example.local", "user:bob@example.local"
+	s, conv := disputeSystem(t)
+	ctx := context.Background()
+	garden, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "place", Label: "Garden", Readers: []string{bob}, ActFor: ptr(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{maxNoticeReason, maxNoticeReason + 1} {
+		s.disputeKnowledge(ctx, bob, "Bob", garden.Id, strings.Repeat("x", n), "")
+	}
+	ns := conv.sent()
+	if len(ns) != 2 {
+		t.Fatalf("%d notices, want 2", len(ns))
+	}
+	for i, want := range []string{strings.Repeat("x", 200), strings.Repeat("x", 200) + "…"} {
+		if !strings.Contains(ns[i].Text, "\nReason: \""+want+"\"\n") {
+			t.Fatalf("notice %d: %q, want the reason %q", i, ns[i].Text, want)
+		}
+	}
+	if !strings.Contains(ns[0].Text, "is wrong: ["+garden.Id+"] Garden\n") {
+		t.Fatalf("the line of a thing: %q", ns[0].Text)
+	}
+}
+
+// A dispute of a record of a group goes to the members of the group, also
+// to the members of a group in it, and not to the person who disputed.
+func TestDisputeNotifiesGroupMembers(t *testing.T) {
+	const alice, bob, carol, dan = "user:alice@example.local", "user:bob@example.local", "user:carol@example.local", "user:dan@example.local"
+	s, conv := disputeSystem(t)
+	ctx := context.Background()
+	for _, g := range []knowledgeapi.PutGroupRequest{
+		{Id: "group:kids", Label: "Kids", Members: []string{dan}, ActFor: ptr(alice)},
+		{Id: "group:house", Label: "House", Members: []string{alice, bob, carol, "group:kids"}, ActFor: ptr(alice)},
+	} {
+		if _, err := s.Knowledge.PutGroup(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "device", Label: "Router", Owners: []string{"group:house"}, ActFor: ptr(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	where, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: router.Id, Relation: "located-in", Value: ptr("basement"), Owners: []string{"group:house"}, ActFor: ptr(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := s.toolGate(ctx, disputeTurn(bob, "Bob"), "dispute_knowledge", map[string]string{"record": where.Id, "reason": "we moved it"}); !strings.HasPrefix(out.Out, "Disputed:") {
+		t.Fatalf("dispute: %+v", out)
+	}
+	ns := conv.sent()
+	if got := noticesTo(ns); !slices.Equal(got, []string{alice, carol, dan}) {
+		t.Fatalf("notices to %v, want alice, carol, and dan", got)
+	}
+	for _, n := range ns {
+		if !strings.HasPrefix(n.Text, "Bob says that a record that you own is wrong: ["+where.Id+"] Router located-in basement\n") {
+			t.Fatalf("notice %q", n.Text)
+		}
+	}
+}
+
+// A dispute of a record that the Magi service owns (a study) goes to the
+// admins of the installation, not to the person who disputed, also when
+// that person is an admin. An admin retracts or fixes the record for all
+// readers, and closes the dispute; the history names the admin. A reader
+// who is not an admin cannot. The owner decided this on 2026-12-30.
+func TestDisputeOfStudyRecord(t *testing.T) {
+	const admin, bob, carol = "user:admin@example.local", "user:bob@example.local", "user:carol@example.local"
+	s, conv := disputeSystem(t, admin, bob)
+	ctx := context.Background()
+	readers := []string{bob, carol}
+	im := newImporter(s, ctx, "Study of zest", "study", readers, nil)
+	if err := im.begin(knowledgeapi.RecordEpisodeRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	zest, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "project", Label: "Zest", Owners: im.owners, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: zest.Id, Relation: "written-in", Value: ptr("Go"), Owners: im.owners, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := s.Knowledge.AssertClaim(ctx, knowledgeapi.AssertClaimRequest{Subject: zest.Id, Relation: "hosted-in", Value: ptr("Nextcloud"), Owners: im.owners, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lang.Owners, []string{studyOwner}) {
+		t.Fatalf("owners %v, want the study owner", lang.Owners)
+	}
+	res := s.toolGate(ctx, disputeTurn(bob, "Bob"), "dispute_knowledge", map[string]string{"record": lang.Id, "reason": "it is Rust now"})
+	id := regexp.MustCompile(`dsp_\w+`).FindString(res.Out)
+	ns := conv.sent()
+	if got := noticesTo(ns); id == "" || !slices.Equal(got, []string{admin}) {
+		t.Fatalf("dispute %q: notices to %v, want one to the admin", res.Out, got)
+	}
+	want := "Bob says that a record that Magi owns is wrong: [" + lang.Id + "] Zest written-in Go\nReason: \"it is Rust now\"\n" +
+		"As an admin, you can retract or fix the record for all its readers. Or you can reject the dispute " + id + " (resolve the dispute). Tell Magi what to do."
+	if ns[0].Text != want {
+		t.Fatalf("notice %q, want %q", ns[0].Text, want)
+	}
+
+	// carol is a reader and no admin: she cannot change it.
+	if res := s.toolGate(ctx, disputeTurn(carol, "Carol"), "change_knowledge", map[string]string{"id": lang.Id, "operation": "retract", "reason": "wrong"}); !strings.Contains(res.Out, "not found") {
+		t.Fatalf("carol retracts: %+v", res)
+	}
+	at := disputeTurn(admin, "Admin")
+	if res := s.toolGate(ctx, at, "change_knowledge", map[string]string{"id": lang.Id, "operation": "retract", "reason": "the study was wrong"}); res.Out != "Retracted." {
+		t.Fatalf("the admin retracts: %+v", res)
+	}
+	// A retracted record is gone for each reader.
+	if r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: lang.Id, ActFor: ptr(carol)}); rpc.CodeOf(err) != 404 {
+		t.Fatalf("carol still reads the record: %+v %v", r, err)
+	}
+	h, err := s.Knowledge.History(ctx, knowledgeapi.HistoryRequest{Id: lang.Id})
+	if err != nil || len(h.Changes) == 0 {
+		t.Fatalf("history: %+v %v", h, err)
+	}
+	last := h.Changes[len(h.Changes)-1]
+	var origin map[string]string
+	if err := json.Unmarshal([]byte(deref(last.Origin)), &origin); err != nil || last.Operation != "retract" || last.Actor != studyOwner || origin["admin"] != admin || origin["tool"] != "change_knowledge" {
+		t.Fatalf("the last change %+v (origin %v), want a retract of the service with the admin in the origin", last, origin)
+	}
+	if out, found, err := s.settleKnowledge(ctx, at, intent{Tool: "change_knowledge", Args: map[string]string{"id": lang.Id, "operation": "retract"}}); err != nil || !found {
+		t.Fatalf("settle the retract: %q %v %v", out, found, err)
+	}
+	if res := s.toolGate(ctx, at, "resolve_dispute", map[string]string{"id": id, "outcome": "accept"}); res.Out != "Resolved: the dispute "+id+" of the record "+lang.Id+" is accepted." {
+		t.Fatalf("the admin resolves: %+v", res)
+	}
+
+	// A fix of the admin: each reader reads the new value.
+	if res := s.toolGate(ctx, at, "change_knowledge", map[string]string{"id": host.Id, "operation": "fix", "value": "Forgejo", "reason": "the study was wrong"}); !strings.HasPrefix(res.Out, "Fixed.") {
+		t.Fatalf("the admin fixes: %+v", res)
+	}
+	if r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: host.Id, ActFor: ptr(carol)}); err != nil || r.Claim == nil || deref(r.Claim.Value) != "Forgejo" {
+		t.Fatalf("carol reads %+v %v, want the fixed value", r.Claim, err)
+	}
+
+	// bob is an admin, and he got no notice of his own dispute. A dispute
+	// of carol goes to each admin.
+	if got := noticesTo(conv.sent()); !slices.Equal(got, []string{admin}) {
+		t.Fatalf("notices to %v, want only the first", got)
+	}
+	if out := s.disputeKnowledge(ctx, carol, "Carol", zest.Id, "the name is wrong", ""); !strings.HasPrefix(out, "Disputed:") {
+		t.Fatalf("carol disputes: %q", out)
+	}
+	if got := noticesTo(conv.sent()); !slices.Equal(got, []string{admin, admin, bob}) {
+		t.Fatalf("notices to %v, want the first and one to each admin", got)
+	}
 }

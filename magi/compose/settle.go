@@ -67,6 +67,7 @@ var toolSettle = map[string]settler{
 	// A change of a record that is there.
 	"update_longhouse_task": {kind: settleState, look: (*System).settleLonghouseUpdate},
 	"change_knowledge":      {kind: settleState, look: (*System).settleKnowledge},
+	"resolve_dispute":       {kind: settleState, look: (*System).settleResolve},
 	"decide_task":           {kind: settleState, look: (*System).settleDecision},
 	"cancel_task":           {kind: settleState, look: (*System).settleCancel},
 	"finish_todo":           {kind: settleState, look: (*System).settleFinishTodo},
@@ -294,7 +295,7 @@ func (s *System) settleLonghouseUpdate(ctx context.Context, t *toolTurn, in inte
 // is gone, an updated fact has a new one, an ended fact has an end, and a
 // fixed record changed after the intent.
 func (s *System) settleKnowledge(ctx context.Context, t *toolTurn, in intent) (string, bool, error) {
-	owner := t.a.Owner
+	owner := s.knowledgeActor(ctx, t.a.Owner, in.Args["id"])
 	r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: in.Args["id"], ActFor: &owner})
 	if rpc.CodeOf(err) == 404 {
 		return "Complete: the record is retracted.", in.Args["operation"] == "retract", nil
@@ -329,7 +330,27 @@ func (s *System) settleDispute(ctx context.Context, t *toolTurn, in intent) (str
 	}
 	for _, d := range r.Disputes {
 		if d.Record == in.Args["record"] && d.By == owner && d.Reason == in.Args["reason"] && !time.UnixMilli(int64(d.CreatedMs)).Before(in.since()) {
+			// Magi can have stopped before the notices: their keys stop a
+			// second notice.
+			s.disputeNotices(ctx, d, displayName(t.a))
 			return "Complete: the dispute " + d.Id + " of the record " + d.Record + " is open.", true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// settleResolve finds the dispute that resolve_dispute closed: the dispute
+// has the state of the outcome.
+func (s *System) settleResolve(ctx context.Context, t *toolTurn, in intent) (string, bool, error) {
+	actor := s.knowledgeActor(ctx, t.a.Owner, in.Args["id"])
+	r, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{ActFor: &actor})
+	if err != nil {
+		return "", false, err
+	}
+	want := map[string]string{"accept": "accepted", "reject": "rejected"}[in.Args["outcome"]]
+	for _, d := range r.Disputes {
+		if d.Id == in.Args["id"] && d.State == want {
+			return "Complete: the dispute " + d.Id + " of the record " + d.Record + " is " + d.State + ".", true, nil
 		}
 	}
 	return "", false, nil

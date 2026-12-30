@@ -91,6 +91,8 @@ var toolRules = map[string]toolRule{
 	// not flag the records of the person, which also sends a notice to the
 	// owners (text to other people). heldRule holds it only in such a turn.
 	"dispute_knowledge": heldRule,
+	// A dispute closes for all readers: as change_knowledge.
+	"resolve_dispute": heldRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      heldRule,
 	"start_code_change": heldRule, "decide_task": writeRule, "cancel_task": writeRule,

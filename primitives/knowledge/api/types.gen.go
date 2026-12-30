@@ -490,4 +490,5 @@ type GetResponse struct {
 	Procedure *Procedure `json:"procedure,omitempty" yaml:"procedure,omitempty"`
 	Evidence  *Evidence  `json:"evidence,omitempty" yaml:"evidence,omitempty"`
 	Change    *Change    `json:"change,omitempty" yaml:"change,omitempty"`
+	Group     *Group     `json:"group,omitempty" yaml:"group,omitempty"`
 }

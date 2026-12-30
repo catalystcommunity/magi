@@ -36,6 +36,7 @@ Knowledge:
   When the words do not make clear if it changed or was wrong, ask "Did it change, or was it wrong?" and wait.
 - When the person says that someone else's record is wrong (you cannot change it), use "dispute_knowledge" with its id from "recall" and the reason of the person. Then tell the person that the owners of the record get a notice, and that only an owner can retract the record.
 - A record with the note "disputed" can be wrong: tell the person that it is disputed before you rely on it.
+- When a notice tells the person of a dispute (dsp_) of a record of the person: when the person says that the record is right, use "resolve_dispute" with "reject". When the person fixed or retracted the record with "change_knowledge", use "resolve_dispute" with "accept".
 - Say that you recorded or changed something only after the tool succeeded.
 Answer from the records:
 - When the records in the context match the question, answer from them first. Name the document or the project that the answer comes from.
@@ -73,18 +74,190 @@ func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func
 			"reason":   str("Why the person says that it is wrong: the words of the person, short."),
 			"proposed": str("Optional. What the person says is true instead."),
 		}, "record", "reason")},
+		{Name: "resolve_dispute", Description: "Close a dispute (dsp_, from a notice) of a record that the person owns. The record does not change: fix or retract it with change_knowledge first.", Parameters: obj(map[string]any{
+			"id":         str("The id of the dispute (dsp_), from the notice."),
+			"outcome":    map[string]any{"type": "string", "enum": []string{"accept", "reject"}, "description": "accept: the person fixed or retracted the record. reject: the person says that the record is right."},
+			"resolution": str("Optional. The words of the person, short."),
+		}, "id", "outcome")},
 	}
 }
 
 // disputeKnowledge records that owner disputes the record id. The record
 // does not change: its owners get a notice, and only an owner can retract
-// it (owner decision 2026-12-30).
-func (s *System) disputeKnowledge(ctx context.Context, owner, id, reason, proposed string) string {
+// it (owner decision 2026-12-30). ownerName is the name of owner in the
+// notice.
+func (s *System) disputeKnowledge(ctx context.Context, owner, ownerName, id, reason, proposed string) string {
 	d, err := s.Knowledge.Dispute(ctx, knowledgeapi.DisputeRequest{Record: id, Reason: reason, Proposed: optional(proposed), ActFor: &owner, Origin: knowledgeOrigin(ctx)})
 	if err != nil {
 		return "error: " + err.Error()
 	}
+	s.disputeNotices(ctx, d, ownerName)
 	return fmt.Sprintf("Disputed: the dispute %s of the record %s is open. The record did not change. Tell the person that the owners of the record get a notice, and that only an owner can retract the record.", d.Id, d.Record)
+}
+
+// magiService is the subject of the token of Magi. It owns the records
+// that Magi keeps for no person (studyOwner, lessonOwner).
+const magiService = "service:magi"
+
+// maxNoticeReason is the most characters of the reason of a dispute in its
+// notice: it is text of another person.
+const maxNoticeReason = 200
+
+// disputeNotices sends the notice of the dispute d to the people who handle
+// it: each owner that is a person, the members of each owner that is a
+// group, and the admins for an owner that is a service (owner decision of
+// 2026-12-30, docs/decisions/0029). The person who disputed gets none.
+// byName is the name of that person. The key of each notice is the dispute
+// and the person, so that a second call sends no second notice.
+func (s *System) disputeNotices(ctx context.Context, d knowledgeapi.Dispute, byName string) {
+	if s.Conversation == nil {
+		// A System with no conversation service (as in readEffects) has no
+		// place for a notice.
+		return
+	}
+	// admin tells, for each person, if the person gets the notice only as an
+	// admin: an owner gets the text of an owner.
+	admin := map[string]bool{}
+	var add func(who string, depth int)
+	add = func(who string, depth int) {
+		switch {
+		case strings.HasPrefix(who, "user:"):
+			admin[who] = false
+		case strings.HasPrefix(who, "group:") && depth < 3:
+			// A group can have groups as members: depth stops a loop.
+			g, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: who})
+			if err != nil || g.Group == nil {
+				s.Log.Warn("dispute notice: group", "dispute", d.Id, "group", who, "err", err)
+				return
+			}
+			for _, m := range g.Group.Members {
+				add(m, depth+1)
+			}
+		case strings.HasPrefix(who, "service:"):
+			for _, a := range s.Cfg.Admins {
+				if _, ok := admin[a]; !ok {
+					admin[a] = true
+				}
+			}
+		}
+	}
+	for _, o := range d.Owners {
+		add(o, 0)
+	}
+	delete(admin, d.By)
+	if len(admin) == 0 {
+		return
+	}
+	line := s.disputedLine(ctx, d)
+	for _, who := range slices.Sorted(maps.Keys(admin)) {
+		what := "a record that you own"
+		can := "You can retract or fix the record"
+		if admin[who] {
+			what = "a record that Magi owns"
+			can = "As an admin, you can retract or fix the record for all its readers"
+		}
+		text := fmt.Sprintf("%s says that %s is wrong: %s\nReason: %s\n%s. Or you can reject the dispute %s (resolve the dispute). Tell Magi what to do.",
+			byName, what, line, strconv.Quote(snippet(d.Reason, maxNoticeReason)), can, d.Id)
+		if _, err := s.sendNotice(ctx, noticeReq{owner: who, title: "A record is disputed", text: text, urgency: "low", system: true,
+			key: "knowledge-dispute:" + d.Id + "/" + who}); err != nil {
+			s.Log.Warn("dispute notice", "dispute", d.Id, "to", who, "err", err)
+		}
+	}
+}
+
+// disputedLine is the line of the record of d, as in the context: its id,
+// and "subject relation value" or the title. The person who disputed can
+// read the record.
+func (s *System) disputedLine(ctx context.Context, d knowledgeapi.Dispute) string {
+	r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: d.Record, ActFor: &d.By})
+	if err != nil {
+		s.Log.Warn("dispute notice: record", "dispute", d.Id, "err", err)
+		return "[" + d.Record + "]"
+	}
+	label := func(id string) string {
+		e, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id, ActFor: &d.By})
+		if err != nil || e.Entity == nil {
+			return id
+		}
+		return e.Entity.Label
+	}
+	var text string
+	switch {
+	case r.Claim != nil:
+		other := deref(r.Claim.Value)
+		if r.Claim.Object != nil {
+			other = label(*r.Claim.Object)
+		}
+		text = quoteUntrusted(r.Claim.Trust, fmt.Sprintf("%s %s %s", label(r.Claim.Subject), r.Claim.Relation, other))
+	case r.Entity != nil:
+		text = quoteUntrusted(r.Entity.Trust, r.Entity.Label)
+	case r.Episode != nil:
+		text = quoteUntrusted(r.Episode.Trust, fmt.Sprintf("%s %q", r.Episode.Kind, r.Episode.Title))
+	case r.Procedure != nil:
+		text = quoteUntrusted(r.Procedure.Trust, r.Procedure.Name)
+	}
+	return strings.TrimSpace("[" + d.Record + "] " + text)
+}
+
+// knowledgeActor gives the subject for which Magi changes the record id
+// (or resolves the dispute id, dsp_) for the person owner. It is the person,
+// or the Magi service when the person is an admin, the service owns the
+// record, and the person does not: an admin handles the records of Magi
+// (owner decision of 2026-12-30, docs/decisions/0029). Magi needs no more
+// scope for it: the service owns these records.
+func (s *System) knowledgeActor(ctx context.Context, owner, id string) string {
+	if !slices.Contains(s.Cfg.Admins, owner) {
+		return owner
+	}
+	// With no act_for, Magi reads as the service. All states: a restart
+	// looks for a dispute that it closed (settleResolve).
+	var owners []string
+	if strings.HasPrefix(id, "dsp_") {
+		r, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{})
+		if err != nil {
+			return owner
+		}
+		for _, d := range r.Disputes {
+			if d.Id == id {
+				owners = d.Owners
+			}
+		}
+	} else {
+		r, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: id})
+		if err != nil {
+			return owner
+		}
+		switch {
+		case r.Claim != nil:
+			owners = r.Claim.Owners
+		case r.Entity != nil:
+			owners = r.Entity.Owners
+		case r.Episode != nil:
+			owners = r.Episode.Owners
+		case r.Procedure != nil:
+			owners = r.Procedure.Owners
+		}
+	}
+	if slices.Contains(owners, magiService) && !slices.Contains(owners, owner) {
+		return magiService
+	}
+	return owner
+}
+
+// resolveDispute closes the dispute id of a record that owner owns (or of
+// a record of Magi, for an admin: knowledgeActor). outcome is accept or
+// reject. The record does not change.
+func (s *System) resolveDispute(ctx context.Context, owner, id, outcome, resolution string) string {
+	accept, ok := map[string]bool{"accept": true, "reject": false}[outcome]
+	if !ok {
+		return "error: outcome must be accept or reject"
+	}
+	actor := s.knowledgeActor(ctx, owner, id)
+	d, err := s.Knowledge.ResolveDispute(ctx, knowledgeapi.ResolveDisputeRequest{Id: id, Accept: accept, Resolution: optional(resolution), ActFor: &actor})
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return fmt.Sprintf("Resolved: the dispute %s of the record %s is %s.", d.Id, d.Record, d.State)
 }
 
 type knowledgeOriginKey struct{}
