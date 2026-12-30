@@ -286,6 +286,10 @@ const (
 	questionSteps   = 60
 )
 
+// workSeconds is the time limit of a work round of the apprentice for a
+// code change. A waiting update uses it too (roundLimit).
+const workSeconds = 3600
+
 // work runs the apprentice on this machine. Its tools use the sandbox
 // through the loopback execution API; its model calls go through Magi.
 // For an investigation (question), the apprentice runs in question mode:
@@ -382,7 +386,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 	}
 	instructions := a.Vars["instructions"] + reviewChanges(a.Vars)
 	if again(a) {
-		instructions = r.updateNote(a) + resumeNote + instructions
+		instructions = resumeNote + instructions
 	}
 	if plan != "" {
 		instructions += "\n\n" + planNote + plan
@@ -424,7 +428,7 @@ func (r *Runner) work(ctx context.Context, a magiapi.RunnerAssignment, st magiap
 			args = append(args, flag, v)
 		}
 	}
-	steps, seconds := 150, 3600
+	steps, seconds := 150, workSeconds
 	if ask {
 		steps, seconds = questionSteps, questionSeconds
 	} else {

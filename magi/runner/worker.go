@@ -55,6 +55,14 @@ type Worker struct {
 // workerTimeout is the time of one round when the configuration gives none.
 const workerTimeout = 90 * time.Minute
 
+// timeout is the time limit of one round of the worker.
+func (w Worker) timeout() time.Duration {
+	if w.TimeoutMinutes > 0 {
+		return time.Duration(w.TimeoutMinutes) * time.Minute
+	}
+	return workerTimeout
+}
+
 // workerMaxPatch is the largest diff that a round can give.
 const workerMaxPatch = 16 << 20
 
@@ -919,10 +927,7 @@ func (r *Runner) workerRound(ctx context.Context, a magiapi.RunnerAssignment, st
 	for i, arg := range w.Command {
 		argv[i] = strings.NewReplacer("{dir}", work, "{out}", out).Replace(arg)
 	}
-	timeout := time.Duration(w.TimeoutMinutes) * time.Minute
-	if timeout <= 0 {
-		timeout = workerTimeout
-	}
+	timeout := w.timeout()
 	argv, env, err := agentCommand(w.AgentCommand, dir, argv)
 	if err != nil {
 		return Result{}, "", err
@@ -943,9 +948,6 @@ func (r *Runner) workerRound(ctx context.Context, a magiapi.RunnerAssignment, st
 	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = work, r.agentBrowser(ctx, a, env)
 	task := workerTask(a, firstNonEmpty(r.Cfg.Repos[a.Vars["repo"]].CheckCommand, a.Vars["check_command"]))
-	if n := r.updateNote(a); n != "" {
-		task = strings.Replace(task, resumeNote, n+resumeNote, 1)
-	}
 	cmd.Stdin = strings.NewReader(task)
 	stdout := &workerStream{}
 	var stderr bytes.Buffer

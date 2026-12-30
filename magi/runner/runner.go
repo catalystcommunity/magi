@@ -524,7 +524,7 @@ type Runner struct {
 	held map[string]context.CancelFunc
 	// loops counts the step loops, so that Run can wait for them.
 	loops    sync.WaitGroup
-	updating atomic.Bool // an update waits or is in work: only the runs in flight get steps
+	updating atomic.Bool // an update waits or is in work: no new work step starts
 	// updateSince is the start of the update wait (UnixNano), for
 	// updateGrace.
 	updateSince atomic.Int64
@@ -533,6 +533,9 @@ type Runner struct {
 	// and updateGave, the line of the status that tells the give-back.
 	givable    map[string]context.CancelFunc
 	updateGave string
+	// working are the work steps that run now, by claim. An update waits
+	// for them (updateClosed). claimMu guards it.
+	working map[string]*workingStep
 	// changedHook replaces the look into the work tree (changed) in a test.
 	changedHook func(magiapi.RunnerAssignment) bool
 	// heartbeatEvery replaces the time between two heartbeats in a test.
@@ -719,12 +722,10 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 		return false
 	}
 	if res.Assignment != nil {
-		// A run in flight has an environment on this runner. The id of the
-		// environment is the id of the run (prepare). A prepare makes the
-		// environment anew: it starts the run again.
-		if a := *res.Assignment; r.updating.Load() && (a.Step == "prepare" || r.Boxes == nil || !r.Boxes.Exists(a.Run)) {
-			// A step that starts a run holds the update back until that run
-			// ends, some hours with its next steps. It does not run now.
+		// A claim that was open when the update started can give a work
+		// step, and each claim that was open when the update closed can give
+		// a step. The step does not run now: the new release runs it.
+		if a := *res.Assignment; r.updating.Load() && (a.Step == "work" || r.updateClosedNow()) {
 			r.hold(ctx, a)
 			return false
 		}
@@ -734,30 +735,31 @@ func (r *Runner) claimAndRun(ctx context.Context, queue string, h handler) bool 
 }
 
 // openClaim counts a claim of queue in open, or refuses it during an
-// update. While an update waits, the runs in flight still get their steps,
-// so that the update waits only for the end of these runs, and no run
-// waits behind the update for a step that it needs. When no step runs,
-// the update starts, and no claim opens. A prepare does not open: it
-// starts a new run. After updateGrace, no claim opens: the steps that run
-// end, and the update starts.
+// update. While an update waits, the runner claims each step but a work
+// step: a new run (an investigation, a study, the prepare of a code
+// change) starts at once, and the runs in flight get their next steps. A
+// new work step waits for the update. When the update closes
+// (updateClosed), no claim opens: the steps that run end or are given
+// back, and the update starts.
 func (r *Runner) openClaim(queue string) bool {
 	r.claimMu.Lock()
 	defer r.claimMu.Unlock()
-	if r.updating.Load() && (len(r.running) == 0 || strings.HasSuffix(queue, ".prepare") || r.updateOverdue()) {
+	if r.updating.Load() && (strings.HasSuffix(queue, ".work") || r.updateClosed()) {
 		return false
 	}
 	r.open++
 	return true
 }
 
-// updateGrace is the time that the runs in flight get new steps while an
+// updateGrace is the shortest time that the runner claims steps while an
 // update waits. On a busy runner the steps of the runs in flight overlap,
 // so a moment with no step that runs does not come: the update waited, and
 // each new run waited behind it, for hours (dev, 2026-12-13). After this
-// time the runner opens no claim, the update waits only for the steps that
-// run, and then starts. It is short: a new run waits for the update, and
-// with updateStepWait the limit is 2 minutes (updateStepWait tells why). A
-// variable, so that a test can make it short.
+// time, when no work step runs, the runner opens no claim, the update
+// waits only for the steps that run, and then starts. It is short: a new
+// run waits for the update from then on, and with updateStepWait the
+// limit is 2 minutes (updateStepWait tells why). A variable, so that a
+// test can make it short.
 var updateGrace = time.Minute
 
 // updateOverdue tells if an update waits for longer than updateGrace.
@@ -766,15 +768,52 @@ func (r *Runner) updateOverdue() bool {
 	return r.updating.Load() && since != 0 && time.Since(time.Unix(0, since)) > updateGrace
 }
 
+// updateClosed tells if a waiting update opens no claim: no step runs, or
+// no work step runs after updateGrace. While a work step runs, the update
+// waits for it and the runner claims the other steps. No new work step
+// starts during the update, so the wait ends when the work steps that run
+// end. The caller holds claimMu.
+func (r *Runner) updateClosed() bool {
+	return r.updating.Load() && (len(r.running) == 0 || (len(r.working) == 0 && r.updateOverdue()))
+}
+
+// updateClosedNow is updateClosed for a caller that does not hold claimMu.
+func (r *Runner) updateClosedNow() bool {
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	return r.updateClosed()
+}
+
+// workingStep is a work step that runs (Runner.working).
+type workingStep struct {
+	run   string
+	start time.Time
+	// limit is the round limit of the worker (roundLimit). told is true
+	// after the update logged that the step runs for longer.
+	limit time.Duration
+	told  bool
+}
+
+// roundLimit is the time limit of one round of the work step a: the
+// timeout of its outside worker, or the limit of the apprentice.
+func (r *Runner) roundLimit(a magiapi.RunnerAssignment) time.Duration {
+	if name, w, err := r.outsideWorker(a); err == nil && name != "" {
+		return w.timeout()
+	}
+	if question(a) {
+		return questionSeconds * time.Second
+	}
+	return workSeconds * time.Second
+}
+
 // hold keeps the claim of a step that a claim gave during an update wait
-// and that is not of a run in flight, with heartbeats, and does not run
-// it. The step does not count as a step that runs: the update does not
-// wait for it. The queue gives its next step to the next claim, for
-// example the publish of a run in flight behind the publish of a run that
-// a different runner worked on. The update gives the step back once when
-// it starts (giveBackHeld), and the new release takes it. A step that the
-// runner gave back at each claim lost its worker each time: the workflow
-// service fails a run after some such losses.
+// and that must not start now (claimAndRun), with heartbeats, and does not
+// run it. The step does not count as a step that runs: the update does not
+// wait for it. The queue gives its next step to the next claim. The update
+// gives the step back once when it starts (giveBackHeld), and the new
+// release takes it. A step that the runner gave back at each claim lost
+// its worker each time: the workflow service fails a run after some such
+// losses.
 func (r *Runner) hold(ctx context.Context, a magiapi.RunnerAssignment) {
 	log := r.Log.With("run", a.Run, "step", a.Step)
 	st := magiapi.RunnerStep{Run: a.Run, Step: a.Step, Claim: a.Claim}
@@ -789,7 +828,7 @@ func (r *Runner) hold(ctx context.Context, a magiapi.RunnerAssignment) {
 	if every <= 0 {
 		every = heartbeatEvery
 	}
-	log.Info("an update waits: holding a step of a run that is not in flight here until the update starts")
+	log.Info("an update waits: holding a step until the update starts")
 	r.loops.Add(1) // Run waits for the give-back when the runner stops
 	go func() {
 		defer r.loops.Done()
@@ -881,6 +920,20 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 			r.claimMu.Unlock()
 		}()
 	}
+	if a.Step == "work" {
+		w := &workingStep{run: a.Run, start: time.Now(), limit: r.roundLimit(a)}
+		r.claimMu.Lock()
+		if r.working == nil {
+			r.working = map[string]*workingStep{}
+		}
+		r.working[a.Claim] = w
+		r.claimMu.Unlock()
+		defer func() {
+			r.claimMu.Lock()
+			delete(r.working, a.Claim)
+			r.claimMu.Unlock()
+		}()
+	}
 	hctx, stop := context.WithCancel(gctx)
 	defer stop()
 	hctx, asked := withStopAsk(hctx)
@@ -916,7 +969,6 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 		}
 	}()
 	log.Info("step started")
-	start := time.Now()
 	res, err := h(hctx, a, st)
 	if gctx.Err() != nil {
 		// The runner stops, or an update gives the step back. The step is
@@ -927,9 +979,6 @@ func (r *Runner) handle(ctx context.Context, a magiapi.RunnerAssignment, h handl
 		why := "stopped before the step finished"
 		if ctx.Err() == nil {
 			why = "an update ended the step before it finished"
-			// The record is there before Magi offers the step again: the
-			// next round of a work step tells the worker (updateNote).
-			r.saveResume(a.Vars["environment"], "update-"+a.Step, updateRecord{Attempt: a.Attempt, Minutes: int(time.Since(start).Minutes())})
 		}
 		bctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopWait/2)
 		defer done()
