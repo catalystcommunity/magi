@@ -157,10 +157,31 @@ var (
 // updateStepWait is how long an update waits for the steps that run after
 // updateGrace. Then it gives back each step of updateGivesBack that still
 // runs (giveBackLong), and the new release claims it again (decision
-// record 0004). An update waited for an hour for the work step of an
+// record 0020). An update waited for an hour for the work step of an
 // outside worker, and no other step started on the runner (dev,
-// 2026-12-14). A variable, so that a test can make it short.
-var updateStepWait = 15 * time.Minute
+// 2026-12-14). With 15 minutes, a check of a different run held an
+// investigation for 25 minutes, and Magi stopped the investigation after
+// 16 minutes with "no runner took the question" (2026-12-30).
+//
+// The limit of updateGrace and updateStepWait is 2 minutes: a new run
+// waits at most that long, plus the short steps and the start of the new
+// release. The long steps run again in the new release. A check runs again
+// from its start and skips the parts that are done (resume.go). A work
+// step keeps its environment, its work tree, and the copy of an outside
+// worker (keepCopy), and its next round goes on from them (updateNote). An
+// outside worker loses its session: that cost is less than a new run that
+// waits for the longest step.
+//
+// The other design, a new release that starts next to the old process
+// while the old one finishes its steps, is not used. The two processes
+// would share the state directory, and each part of it belongs to one
+// process: only the process that started envd knows that it runs
+// (Sandboxes.Alive), a launch kills the envd of the pid file (killStale),
+// collect resumes each environment that does not run in its own process,
+// and giveBackOld gives back each claim file at the start. A mistake there
+// stops the envd or the VM of a step that runs. A variable, so that a test
+// can make it short.
+var updateStepWait = time.Minute
 
 // updateGivesBack are the steps that an update gives back after
 // updateStepWait. A work step keeps its environment and its work tree,
