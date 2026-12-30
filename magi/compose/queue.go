@@ -118,7 +118,7 @@ func (b lhBoard) open(ctx context.Context, owner, houseID, project string) ([]qu
 	}
 	notes := map[lh.TaskID]string{}
 	if len(l.Tasks) <= 15 {
-		notes = taskComments(ctx, tr, lhHouse{id: houseID}, l.Tasks)
+		notes, _ = taskComments(ctx, tr, lhHouse{id: houseID}, l.Tasks)
 	}
 	var out []queueItem
 	for _, t := range l.Tasks {

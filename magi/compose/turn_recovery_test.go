@@ -1102,10 +1102,14 @@ func TestCallWithNoIntentRecordDoesNotRun(t *testing.T) {
 }
 
 // calWorld is a catalystcal server for the tests. create-event-once
-// applies the key, as catalystcal does.
+// applies the key, as catalystcal does. shared are the calendars that
+// other people share with the person. list-events gives occ; with no occ
+// the server does not have list-events.
 type calWorld struct {
 	mu     sync.Mutex
 	events map[string]cal.Event // by key
+	shared []cal.Calendar
+	occ    []cal.Occurrence
 	lose   map[string]func(context.Context)
 }
 
@@ -1121,8 +1125,12 @@ func (c *calWorld) serve(t *testing.T) *httptest.Server {
 		c.mu.Lock()
 		switch req.Op {
 		case "list-calendars":
-			resp = csilrpc.NewRpcResponseOk("CalendarList", cal.EncodeCalendarList(cal.CalendarList{Calendars: []cal.Calendar{
-				{CalendarId: "cal_1", Name: "Home", IsDefault: true, Access: "owner", AccessPath: "owner", Kind: "local"}}}))
+			resp = csilrpc.NewRpcResponseOk("CalendarList", cal.EncodeCalendarList(cal.CalendarList{Calendars: append([]cal.Calendar{
+				{CalendarId: "cal_1", Name: "Home", IsDefault: true, Access: "owner", AccessPath: "owner", Kind: "local"}}, c.shared...)}))
+		case "list-events":
+			if c.occ != nil {
+				resp = csilrpc.NewRpcResponseOk("OccurrenceList", cal.EncodeOccurrenceList(cal.OccurrenceList{Occurrences: c.occ}))
+			}
 		case "create-event-once":
 			in, err := cal.DecodeCreateEventOnceRequest(req.Payload)
 			if err != nil {
@@ -1158,6 +1166,8 @@ func (c *calWorld) serve(t *testing.T) *httptest.Server {
 					found.Events = append(found.Events, e)
 				}
 			}
+			// The order of a map changes: a test of the cut needs one order.
+			slices.SortFunc(found.Events, func(x, y cal.Event) int { return strings.Compare(string(x.EventId), string(y.EventId)) })
 			resp = csilrpc.NewRpcResponseOk("EventList", cal.EncodeEventList(found))
 		}
 		f := c.lose[req.Op]
