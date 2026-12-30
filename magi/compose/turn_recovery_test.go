@@ -168,7 +168,7 @@ func (w *turnWorld) post(r conversationapi.PostRequest) (conversationapi.Utteran
 		}
 	}
 	u := conversationapi.Utterance{Id: fmt.Sprintf("utt_%d", len(w.utts)+1), Stream: r.Stream, Seq: uint64(len(w.utts) + 1),
-		Author: deref(r.Author), AuthorKind: deref(r.AuthorKind), Modality: deref(r.Modality), Text: r.Text, Attachments: []conversationapi.Ref{},
+		Author: deref(r.Author), AuthorKind: deref(r.AuthorKind), Modality: deref(r.Modality), Text: r.Text, Attachments: append([]conversationapi.Ref{}, r.Attachments...),
 		CreatedMs: uint64(time.Now().UnixMilli())}
 	w.utts = append(w.utts, u)
 	if r.Key != nil {

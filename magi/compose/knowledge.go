@@ -99,6 +99,9 @@ func (s *System) disputeKnowledge(ctx context.Context, owner, ownerName, id, rea
 // that Magi keeps for no person (studyOwner, lessonOwner).
 const magiService = "service:magi"
 
+// disputeRef is the kind of the ref of a dispute notice to its dispute.
+const disputeRef = "dispute"
+
 // maxNoticeReason is the most characters of the reason of a dispute in its
 // notice: it is text of another person.
 const maxNoticeReason = 200
@@ -158,8 +161,10 @@ func (s *System) disputeNotices(ctx context.Context, d knowledgeapi.Dispute, byN
 		}
 		text := fmt.Sprintf("%s says that %s is wrong: %s\nReason: %s\n%s. Or you can reject the dispute %s (resolve the dispute). Tell Magi what to do.",
 			byName, what, line, strconv.Quote(snippet(d.Reason, maxNoticeReason)), can, d.Id)
+		// The ref of kind dispute tells the turns that read the notice that
+		// it has text of another person (disputeNoticeIn).
 		if _, err := s.sendNotice(ctx, noticeReq{owner: who, title: "A record is disputed", text: text, urgency: "low", system: true,
-			key: "knowledge-dispute:" + d.Id + "/" + who}); err != nil {
+			refs: []conversationapi.Ref{{Kind: disputeRef, Ref: d.Id}}, key: "knowledge-dispute:" + d.Id + "/" + who}); err != nil {
 			s.Log.Warn("dispute notice", "dispute", d.Id, "to", who, "err", err)
 		}
 	}

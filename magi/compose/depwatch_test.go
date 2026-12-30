@@ -155,7 +155,7 @@ func (c *noticeConv) Post(_ context.Context, r conversationapi.PostRequest) (con
 		return u, nil
 	}
 	u := conversationapi.Utterance{Id: fmt.Sprintf("u%d", len(c.texts)+1), Stream: r.Stream, Author: deref(r.Author), AuthorKind: deref(r.AuthorKind),
-		Modality: deref(r.Modality), Text: r.Text, Attachments: []conversationapi.Ref{}, CreatedMs: nowMs()}
+		Modality: deref(r.Modality), Text: r.Text, Attachments: append([]conversationapi.Ref{}, r.Attachments...), CreatedMs: nowMs()}
 	c.texts[u.Id] = r.Text
 	c.utts[u.Id] = u
 	if r.Key != nil {
