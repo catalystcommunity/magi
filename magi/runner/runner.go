@@ -755,8 +755,10 @@ func (r *Runner) openClaim(queue string) bool {
 // so a moment with no step that runs does not come: the update waited, and
 // each new run waited behind it, for hours (dev, 2026-12-13). After this
 // time the runner opens no claim, the update waits only for the steps that
-// run, and then starts. A variable, so that a test can make it short.
-var updateGrace = 10 * time.Minute
+// run, and then starts. It is short: a new run waits for the update, and
+// with updateStepWait the limit is 2 minutes (updateStepWait tells why). A
+// variable, so that a test can make it short.
+var updateGrace = time.Minute
 
 // updateOverdue tells if an update waits for longer than updateGrace.
 func (r *Runner) updateOverdue() bool {

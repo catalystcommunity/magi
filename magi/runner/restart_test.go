@@ -817,6 +817,134 @@ func TestUpdateWaitsForAMergeStep(t *testing.T) {
 	}
 }
 
+// A check of run_a runs for longer than the limit of an update: a check
+// takes 20 to 40 minutes. The prepare of a new run run_b waits: the runner
+// opens no claim of prepare while the update waits. At the limit the update
+// gives the check back and starts. The new release (a new runner on the
+// same state directory) gets the prepare of run_b at once, before the
+// check would end, and then the check of run_a again, in the environment of
+// run_a. Before, the update waited 25 minutes for such a check, and Magi
+// stopped an investigation that waited for its prepare (2026-12-30).
+func TestUpdateDoesNotHoldANewRunForALongStep(t *testing.T) {
+	if limit := updateGrace + updateStepWait; limit != 2*time.Minute {
+		t.Fatalf("the limit of an update: %s, want 2m0s", limit)
+	}
+	oldGrace, oldWait := updateGrace, updateStepWait
+	updateGrace, updateStepWait = 200*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { updateGrace, updateStepWait = oldGrace, oldWait })
+	r, fake := restartRunner(t)
+	root := t.TempDir()
+	r.Boxes = &sandbox.Sandboxes{Cfg: sandbox.Config{Root: root}}
+	if err := os.Mkdir(filepath.Join(root, "run_a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The queues as the workflow service has them: a step that the runner
+	// gives back is offered again at once, with a new claim.
+	var qmu sync.Mutex
+	queues := map[string][]magiapi.RunnerAssignment{}
+	push := func(a magiapi.RunnerAssignment) {
+		qmu.Lock()
+		queues["runner.test."+a.Step] = append(queues["runner.test."+a.Step], a)
+		qmu.Unlock()
+	}
+	fake.claimQueue = func(ctx context.Context, queue string) *magiapi.RunnerAssignment {
+		qmu.Lock()
+		defer qmu.Unlock()
+		if len(queues[queue]) == 0 {
+			return nil
+		}
+		a := queues[queue][0]
+		queues[queue] = queues[queue][1:]
+		return &a
+	}
+	check := magiapi.RunnerAssignment{Run: "run_a", Step: "check", Claim: "c-check", Attempt: 1, Vars: map[string]string{"environment": "run_a"}}
+	fake.completeErr = func(req magiapi.RunnerCompleteRequest) error {
+		if req.Outcome == gaveBack && req.Step.Claim == "c-check" {
+			again := check
+			again.Claim, again.Attempt = "c-check-2", 2
+			push(again)
+		}
+		return nil
+	}
+	push(check)
+	checking, checkEnd := make(chan struct{}), make(chan string, 1)
+	go r.claimAndRun(context.Background(), "runner.test.check", func(ctx context.Context, _ magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		close(checking)
+		select {
+		case <-time.After(30 * time.Minute):
+			checkEnd <- "done"
+			return Result{Outcome: "pass"}, nil
+		case <-ctx.Done():
+			checkEnd <- "stopped"
+			return Result{}, ctx.Err()
+		}
+	})
+	<-checking
+	start := time.Now()
+	r.updateSince.Store(start.UnixNano())
+	r.updating.Store(true)
+	updated := make(chan error, 1)
+	go func() { updated <- r.update(context.Background(), magiapi.RunnerUpdate{Version: "v2"}) }()
+
+	push(magiapi.RunnerAssignment{Run: "run_b", Step: "prepare", Claim: "c-prep", Attempt: 1})
+	if r.claimAndRun(context.Background(), "runner.test.prepare", nil) {
+		t.Fatal("the old release claimed the prepare of a new run while the update waits")
+	}
+	// The check is given back at the limit, not before.
+	req := waitComplete(t, fake)
+	if req.Step.Claim != "c-check" || req.Outcome != gaveBack {
+		t.Fatalf("the result of the long check: %+v, want it given back", req)
+	}
+	if d := time.Since(start); d < updateGrace+updateStepWait {
+		t.Fatalf("the check was given back after %s, before the limit", d)
+	}
+	if why := <-checkEnd; why != "stopped" {
+		t.Fatalf("the end of the check: %s, want stopped by the update", why)
+	}
+	select {
+	case err := <-updated:
+		if err == nil || !strings.HasPrefix(err.Error(), "download: ") {
+			t.Fatalf("the update: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the update did not start after it gave back the long check")
+	}
+	// No claim file stays: the new process does not give the check back a
+	// second time (giveBackOld).
+	if left, _ := filepath.Glob(filepath.Join(r.claimsDir(), "claim-*.json")); len(left) != 0 {
+		t.Fatalf("claim files stay: %v", left)
+	}
+
+	// The new release.
+	next := &Runner{Cfg: r.Cfg, Log: r.Log, Tokens: r.Tokens, Magi: r.Magi, Boxes: &sandbox.Sandboxes{Cfg: r.Boxes.Cfg}, heartbeatEvery: r.heartbeatEvery}
+	var prepared string
+	if !next.claimAndRun(context.Background(), "runner.test.prepare", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		prepared = a.Run
+		return Result{Outcome: "ready"}, nil
+	}) || prepared != "run_b" {
+		t.Fatalf("the new release prepared %q, want run_b", prepared)
+	}
+	if req := waitComplete(t, fake); req.Step.Run != "run_b" || req.Outcome != "ready" {
+		t.Fatalf("the prepare of the new run: %+v", req)
+	}
+	if d := time.Since(start); d > 30*time.Second {
+		t.Fatalf("the prepare of the new run started after %s", d)
+	}
+	var again magiapi.RunnerAssignment
+	if !next.claimAndRun(context.Background(), "runner.test.check", func(_ context.Context, a magiapi.RunnerAssignment, _ magiapi.RunnerStep) (Result, error) {
+		again = a
+		if !next.Boxes.Exists(a.Vars["environment"]) {
+			return Result{}, fmt.Errorf("the environment %s is gone", a.Vars["environment"])
+		}
+		return Result{Outcome: "pass"}, nil
+	}) || again.Claim != "c-check-2" || again.Attempt != 2 {
+		t.Fatalf("the check in the new release: %+v", again)
+	}
+	if req := waitComplete(t, fake); req.Step.Claim != "c-check-2" || req.Outcome != "pass" {
+		t.Fatalf("the check of run_a in the new release: %+v", req)
+	}
+}
+
 // While an update waits and a step runs, a claim can give a step of a run
 // with no environment on this runner: for example a publish, when this
 // runner publishes a run that a different runner worked on. The runner

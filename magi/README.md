@@ -1460,16 +1460,20 @@ links to one release in `releases/`.
 1. A published change that built new runner packages becomes the runner
    release (step `rollout`). An operator can also set one: `go run
    ./cmd/runner-package -out DIR`, then `magi runner-release VERSION DIR`.
-2. The runner starts no new run. For 10 minutes, the runs in flight still
+2. The runner starts no new run. For 1 minute, the runs in flight still
    get their steps. After that time, the runner claims no step. It waits
-   15 minutes more for the steps that run. Then it gives back each work
-   step and each check step that still runs, as a runner that stops does.
+   1 minute more for the steps that run. Then it gives back each work,
+   investigate, study, and check step that still runs, as a runner that
+   stops does. Thus a new run (an investigation, a study, a code change)
+   waits approximately 2 minutes, and not for the longest step of a
+   different run. The new release runs the given-back steps again.
    A work step keeps its environment and its work tree. Its next round
    starts with a note that the round stopped for an update, and the worker
-   continues from its changes. A check runs again from its start. The
-   runner waits for a merge, publish, release, or deploy step: these are
-   short. The status line and the log tell it, for example "update: gave
-   back 2 long steps after 25 minutes". When no
+   continues from its changes. An outside worker loses its session, but
+   not its changes. A check runs again from its start, and skips the parts
+   that are done. The runner waits for a merge, publish, release, or
+   deploy step: these are short. The status line and the log tell it, for
+   example "update: gave back 2 long steps after 2 minutes". When no
    step runs, the runner downloads the
    package for its platform, checks the SHA-256 digest, unpacks it, and runs
    its self-test (a sandbox command, the Rust targets of the repository in
