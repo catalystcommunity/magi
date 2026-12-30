@@ -87,8 +87,13 @@ var toolRules = map[string]toolRule{
 	"recall": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "query_knowledge": readRule, "search_conversation": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "remember": heldRule, "change_knowledge": heldRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      heldRule,
-	"start_code_change": heldRule, "investigate": heldRule, "decide_task": writeRule, "cancel_task": writeRule,
+	"start_code_change": heldRule, "decide_task": writeRule, "cancel_task": writeRule,
 	// The result names the Longhouse project.
+	// investigate only reads a repository in a task environment with no
+	// secrets, and the egress proxy controls its network traffic: a
+	// confirmation of the person adds no protection (owner decision of
+	// 2026-12-30, docs/decisions/0026).
+	"investigate":      {person: true, effect: true, untrusted: trustOwn, held: holdNever},
 	"start_task_queue": {person: true, effect: true, untrusted: trustOther, held: holdAlways},
 	"magi_system":      {person: true, untrusted: trustOtherSometimes, held: holdNever},
 	"list_tasks":       readRule, "task_status": readOther, "task_diff": readOther, "terminal_link": readRule, "list_runners": readRule, "list_models": readRule,
@@ -558,9 +563,6 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 	if !t.ts.marked() {
 		return false
 	}
-	if name == "investigate" && onlyInvestigationMarks(t.ts) {
-		return false
-	}
 	switch rule.held {
 	case holdAlways:
 		return true
@@ -568,20 +570,6 @@ func (s *System) holds(ctx context.Context, t *toolTurn, name string, rule toolR
 		return s.eventHasGuests(ctx, t.a.Owner, name, args)
 	}
 	return false
-}
-
-// onlyInvestigationMarks is true when each mark of the turn comes from an
-// investigation answer, in this turn or in the turn before. investigate
-// only reads a repository, and its answer comes back to the same person:
-// the owner decided on 2026-12-29 that such a turn can ask again. Any
-// other mark keeps the hold of O6.
-func onlyInvestigationMarks(ts *turnState) bool {
-	for _, m := range slices.Concat(ts.untrusted, ts.carried) {
-		if m != investigationMark && m != carriedPrefix+investigationMark {
-			return false
-		}
-	}
-	return true
 }
 
 // heldAlways gives the rule of a call that the gate holds in each turn,

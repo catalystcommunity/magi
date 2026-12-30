@@ -96,8 +96,8 @@ person confirms it with the button in the app (`docs/knowledge.md`,
 
 After a turn reads untrusted text, these tools wait for the person:
 
-- `remember`, `change_knowledge`, `start_code_change`,
-  `start_task_queue`, and `investigate`;
+- `remember`, `change_knowledge`, `start_code_change`, and
+  `start_task_queue`;
 - each tool that sends text to other people or other systems:
   `send_notice`, events with guests, and Longhouse tasks.
 
@@ -106,18 +106,21 @@ or send it out, so a person must see each call first.
 
 State: done in commit cc5fce4.
 
-Exception (owner decision of 2026-12-29): the gate does not hold
-`investigate` in a turn whose only marks come from an investigation
-answer. These marks are "the task of the event" and "the turn before:
-the task of the event". Any other mark keeps the hold. The other held
-tools stay held, also with only these marks.
+Changed (owner decision of 2026-12-30): the gate never holds
+`investigate`. This rule applies in each turn, also in a turn that text
+of others marked. O6 does not apply to `investigate`. This decision
+replaces the exception of 2026-12-29. That exception let `investigate`
+run only in a turn whose only marks came from an investigation answer.
 
-Reason: On 2026-12-28, two questions in each run of 41 questions had
-their investigation held. Each came in the turn after an investigation
-answer. `investigate` only reads a repository and changes nothing. Its
-answer comes back to the same person.
+Reason: `investigate` only reads a repository. Its task environment has
+no secrets, for example no GitHub token
+(`magi/compose/investigation.go`). All network traffic of that
+environment goes through the egress proxy, with its policy and its
+reviews (`docs/egress-proxy.md`). The proxy is the control. A
+confirmation of the person adds no protection.
 
-State: done in `holds` (`magi/compose/toolgate.go`).
+State: done in `toolRules` (`magi/compose/toolgate.go`). The rule of
+`investigate` has `held: holdNever`.
 
 ### 7. Confirmation
 
