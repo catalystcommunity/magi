@@ -694,6 +694,49 @@ func TestContextIncomingNamedThing(t *testing.T) {
 	}
 }
 
+// "which apps use zest for the frontend" gets the incoming lines of Zest,
+// the thing that "use" points at, and not of the thing "frontend/", which
+// is only after "for the". Before (2026-12-29), Named gave "frontend/"
+// before Zest, and the answer named only the apps with a frontend/
+// directory. The search gives Zest as an item (zestGraph) or only
+// documents (zestDocsGraph, the Named path).
+func TestContextIncomingPointedThing(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		graph func(*testing.T) *System
+		want  []string
+	}{
+		{"items", func(t *testing.T) *System { return zestGraph(t, 0) }, []string{"Firepit", "Reactorcide", "VCSStar", "TallyOwl", "Mercury", "LinkKeys", "Docs site"}},
+		{"named", func(t *testing.T) *System { return zestDocsGraph(t, 0) }, []string{"Firepit", "Reactorcide", "VCSStar"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := c.graph(t)
+			// The summary matches the question: the search can give
+			// frontend/ before Zest.
+			if _, err := s.Knowledge.PutEntity(s.AsService(context.Background()), knowledgeapi.PutEntityRequest{Kind: "thing", Label: "frontend/",
+				Summary: optional("The frontend directory of the apps, which use it for the frontend."), Owners: []string{graphOwner}, ActFor: ptr(graphOwner)}); err != nil {
+				t.Fatal(err)
+			}
+			rememberAll(t, s,
+				fact{subject: "Longhouse", relation: "has-directory", object: "frontend/"},
+				fact{subject: "CatalystLinkKeys", relation: "has-directory", object: "frontend/"},
+				fact{subject: "LinkKeys", relation: "uses", object: "frontend/"},
+			)
+			// Only one thing gets incoming lines: with those of Zest, frontend/
+			// has none. The search can give frontend/ as an item with its own
+			// facts.
+			kc, _ := s.knowledgeContext(context.Background(), graphOwner, "which apps use zest for the frontend")
+			var got []string
+			for _, m := range incomingLine.FindAllStringSubmatch(kc, -1) {
+				got = append(got, m[1])
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("incoming %v, want %v:\n%s", got, c.want, kc)
+			}
+		})
+	}
+}
+
 // The incoming lines of a thing that the text names fit in the 30 lines:
 // the documents give up facts, the one with the most facts first. At 30
 // lines (4 documents, 13 facts, Zest, 12 incoming lines), no document

@@ -905,7 +905,10 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	if from < 0 && slices.ContainsFunc(append(words(text), contentWords(text)...), func(w string) bool {
 		return incomingVerb.MatchString(w) || incomingNoun.MatchString(w)
 	}) {
-		r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, ActFor: &owner})
+		// Named orders the names of one length by their text, not by their
+		// position: "frontend" came before "zest" (2026-12-29). asksIncoming
+		// picks the name that the relation word points at from them.
+		r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, Limit: ptr(uint64(8)), ActFor: &owner})
 		if err != nil {
 			s.Log.Warn("knowledge context: named", "err", err)
 		}
@@ -1007,37 +1010,47 @@ var (
 	incomingNoun = regexp.MustCompile(`^(users?|dependents?|dependenc(y|ie))$`)
 )
 
+// smallWords can come between a relation word and the name that it points
+// at: "depend on corndogs", "built with zest", "use the zest".
+var smallWords = map[string]bool{"on": true, "with": true, "of": true, "the": true, "a": true, "our": true, "for": true}
+
 // asksIncoming tells if text asks for the things that relate to the thing
-// with the label: the label is whole words of text, and before it come a
-// question word (which, what, who) and then a relation word ("which apps
-// use zest"). A text with no other content words than relation words also
-// asks for them ("depends on corndogs", "zest users"). After the name, a
-// verb asks for what the thing itself uses ("what does zest use?"), so
-// only a noun counts there.
+// with the label: the label is whole words of text at the position that a
+// relation word points at. That is the first name after the relation word,
+// with only small words between ("which apps use zest for the frontend"
+// points at zest, not at frontend), or the name right before a relation
+// noun ("zest users"). Before the relation word comes a question word
+// (which, what, who). A text with no other content words than relation
+// words also asks for them ("depends on corndogs", "zest users"). After
+// the name, a verb asks for what the thing itself uses ("what does zest
+// use?"), so only a noun counts there. Named gives more than one thing for
+// a text (2026-12-29: "frontend" came before "zest"), and only the thing
+// at this position gets the incoming lines.
 func asksIncoming(text, label string) bool {
 	ws, name := words(text), words(label)
-	at := -1
-	for i := 0; len(name) > 0 && i+len(name) <= len(ws); i++ {
-		if slices.Equal(ws[i:i+len(name)], name) {
-			at = i
-			break
+	for at := 0; len(name) > 0 && at+len(name) <= len(ws); at++ {
+		if !slices.Equal(ws[at:at+len(name)], name) {
+			continue
 		}
-	}
-	if at < 0 {
-		return false
-	}
-	asked := false
-	for _, w := range ws[:at] {
-		switch {
-		case w == "which" || w == "what" || w == "who":
-			asked = true
-		case asked && incomingVerb.MatchString(w):
+		verb := at - 1
+		for verb >= 0 && smallWords[ws[verb]] {
+			verb--
+		}
+		pointed := verb >= 0 && incomingVerb.MatchString(ws[verb])
+		if pointed && slices.ContainsFunc(ws[:verb], func(w string) bool { return w == "which" || w == "what" || w == "who" }) {
+			return true
+		}
+		// contentWords cuts the plural "s" that incomingNoun leaves out
+		// ("dependencies").
+		next := at + len(name)
+		noun := next < len(ws) && slices.ContainsFunc(contentWords(ws[next]), incomingNoun.MatchString)
+		before, after := contentWords(strings.Join(ws[:at], " ")), contentWords(strings.Join(ws[next:], " "))
+		if (pointed || noun) && len(before)+len(after) > 0 && !slices.ContainsFunc(before, func(w string) bool { return !incomingVerb.MatchString(w) }) &&
+			!slices.ContainsFunc(after, func(w string) bool { return !incomingNoun.MatchString(w) }) {
 			return true
 		}
 	}
-	before, after := contentWords(strings.Join(ws[:at], " ")), contentWords(strings.Join(ws[at+len(name):], " "))
-	return len(before)+len(after) > 0 && !slices.ContainsFunc(before, func(w string) bool { return !incomingVerb.MatchString(w) }) &&
-		!slices.ContainsFunc(after, func(w string) bool { return !incomingNoun.MatchString(w) })
+	return false
 }
 
 var pastWords = regexp.MustCompile(`(?i)\b(before|used to|previous(?:ly)?|earlier|formerly|former|last (?:one|time)|in the past)\b`)
