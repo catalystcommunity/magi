@@ -87,6 +87,10 @@ class KnowledgeAsyncClient:
         """list-disputes"""
         return ListDisputesResponse.from_cbor(await self._transport.call("KnowledgeService", "list-disputes", req.to_cbor()))
 
+    async def open_disputes(self, req: OpenDisputesRequest) -> ListDisputesResponse:
+        """open-disputes"""
+        return ListDisputesResponse.from_cbor(await self._transport.call("KnowledgeService", "open-disputes", req.to_cbor()))
+
     async def put_group(self, req: PutGroupRequest) -> Group:
         """put-group"""
         return Group.from_cbor(await self._transport.call("KnowledgeService", "put-group", req.to_cbor()))

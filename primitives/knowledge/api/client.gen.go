@@ -225,6 +225,19 @@ func (c *KnowledgeClient) ListDisputes(ctx context.Context, req ListDisputesRequ
 	return DecodeListDisputesResponse(csilResp)
 }
 
+func (c *KnowledgeClient) OpenDisputes(ctx context.Context, req OpenDisputesRequest) (ListDisputesResponse, error) {
+	var csilZero ListDisputesResponse
+	csilReq, csilErr := EncodeOpenDisputesRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "open-disputes", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeListDisputesResponse(csilResp)
+}
+
 func (c *KnowledgeClient) PutGroup(ctx context.Context, req PutGroupRequest) (Group, error) {
 	var csilZero Group
 	csilReq, csilErr := EncodePutGroupRequest(req)

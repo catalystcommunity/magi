@@ -319,6 +319,12 @@ type ListDisputesResponse struct {
 	Disputes []Dispute `json:"disputes" yaml:"disputes"`
 }
 
+// OpenDisputesRequest represents a structured data type
+type OpenDisputesRequest struct {
+	Records []string `json:"records" yaml:"records"`
+	ActFor  *string  `json:"act_for,omitempty" yaml:"act_for,omitempty"`
+}
+
 // PutGroupRequest represents a structured data type
 type PutGroupRequest struct {
 	Id      string   `json:"id" yaml:"id"`

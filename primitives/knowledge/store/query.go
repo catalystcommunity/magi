@@ -516,10 +516,10 @@ func (s *Store) About(ctx context.Context, w Who, id string, at *uint64, include
 			AND NOT v.retracted ORDER BY v.created_ms`, claimArgs...)
 		return err
 	}, func() (err error) {
-		args := append(slices.Clone(claimArgs), w.Subject)
-		by := len(args)
+		// w reads the entity and the claims of claimIDs: each reader sees
+		// their open disputes, as in OpenDisputes.
 		out.Disputes, err = collect(ctx, s.DB, scanDispute, `SELECT `+disputeCols+` FROM disputes d WHERE (d.record = $1 OR d.record IN (`+claimIDs+`)) AND d.state = 'open'
-			AND (d.by_subject = $`+fmt.Sprint(by)+` OR `+access(w, "d", true, &args)+`) ORDER BY d.created_ms`, args...)
+			ORDER BY d.created_ms`, claimArgs...)
 		return err
 	})
 	return out, err

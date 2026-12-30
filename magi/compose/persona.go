@@ -143,6 +143,10 @@ const personaAttempts = 2
 // context.
 const othersMark = "messages of other people"
 
+// disputesMark marks a turn whose knowledge context shows the reason of a
+// dispute of another person (knowledgeUse.OthersDisputes).
+const disputesMark = "disputes of other people"
+
 // investigationMark marks the turn of an investigation answer event: the
 // answer is text that a task made.
 const investigationMark = "the task of the event"
@@ -471,6 +475,11 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	if missed {
 		last := msgs[len(msgs)-1]
 		msgs = append(msgs[:len(msgs)-1], model.Message{Role: "user", Content: notesMissed}, last)
+	}
+	// The note taker can make a second context: each context that the turn
+	// read counts.
+	if slices.ContainsFunc(log.Context, func(u knowledgeUse) bool { return u.OthersDisputes }) {
+		marks = append(marks, disputesMark)
 	}
 	var reply string
 	tools, ts := prof.toolList(), &turnState{hist: hist.Utterances, pages: map[string]bool{}, effects: effects, doubt: doubt, untrusted: marks, carried: carried}
@@ -882,6 +891,8 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			return fmt.Sprintf("%s. The current fact is [%s] %s %s.", done, r.Claim.Id, r.Claim.Relation, firstNonEmpty(deref(r.Claim.Value), deref(r.Claim.Object))), nil
 		}
 		return done + ".", nil
+	case "dispute_knowledge":
+		return s.disputeKnowledge(ctx, a.Owner, args["record"], args["reason"], args["proposed"]), nil
 	case "record_event":
 		// Only the note taker gives this (an "event" item).
 		return s.recordEvent(ctx, a.Owner, displayName(a), args["subject"], args["title"], &utt.Id, "turn/"+utt.Id+"/"+effectKey(name, args)), nil

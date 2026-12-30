@@ -62,6 +62,8 @@ var toolSettle = map[string]settler{
 	// Longhouse has no key: Magi looks for what it made.
 	"add_longhouse_task":    {kind: settleFind, look: (*System).settleLonghouseTask},
 	"add_longhouse_project": {kind: settleFind, look: (*System).settleLonghouseProject},
+	// A dispute has no key either.
+	"dispute_knowledge": {kind: settleFind, look: (*System).settleDispute},
 	// A change of a record that is there.
 	"update_longhouse_task": {kind: settleState, look: (*System).settleLonghouseUpdate},
 	"change_knowledge":      {kind: settleState, look: (*System).settleKnowledge},
@@ -314,6 +316,23 @@ func (s *System) settleKnowledge(ctx context.Context, t *toolTurn, in intent) (s
 		return "", false, nil
 	}
 	return "Complete: " + in.Args["operation"] + " of " + in.Args["id"] + ".", true, nil
+}
+
+// settleDispute finds the dispute that dispute_knowledge made: an open
+// dispute of the person of the same record, with the same reason, made
+// after the intent. list-disputes gives the disputes that the person made.
+func (s *System) settleDispute(ctx context.Context, t *toolTurn, in intent) (string, bool, error) {
+	owner := t.a.Owner
+	r, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{State: ptr("open"), ActFor: &owner})
+	if err != nil {
+		return "", false, err
+	}
+	for _, d := range r.Disputes {
+		if d.Record == in.Args["record"] && d.By == owner && d.Reason == in.Args["reason"] && !time.UnixMilli(int64(d.CreatedMs)).Before(in.since()) {
+			return "Complete: the dispute " + d.Id + " of the record " + d.Record + " is open.", true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // ownedRun reads a run of the person. A run that is not there, or of

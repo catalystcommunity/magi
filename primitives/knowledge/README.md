@@ -33,6 +33,7 @@ Contract: `contracts/knowledge.csil`, service `KnowledgeService`.
 | `put-procedure` | Adds the next revision of a procedure. |
 | `link-evidence` | Adds or changes evidence of a record. |
 | `dispute`, `resolve-dispute`, `list-disputes` | A reader disputes a record. An owner accepts or rejects it. |
+| `open-disputes` | The open disputes of a list of records (at most 256 ids) that the caller can read. Each reader sees the disputes of the other readers. |
 | `put-group` | Makes a group, or changes a group that the caller owns. |
 | `search` | Records that have any of the words of the text, and entities whose label is similar to a part of the text. A document also matches by its facts. Without text, the records that changed last. |
 | `about` | One entity, its claims in the two directions, the entities that they name, its episodes and procedures, the evidence, and the open disputes. With `text`, a document also gives at most 20 of its facts that match the text (`facts`), the best match first, and their entities. With a `text` that names an other entity (its label, of 4 or more letters, is whole words of the text), `matched` has the ids of at most 20 of its current claims that match the other words of the text, the best match first. |

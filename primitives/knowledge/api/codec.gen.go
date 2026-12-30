@@ -3704,6 +3704,59 @@ func DecodeListDisputesResponse(csilData []byte) (ListDisputesResponse, error) {
 	return csilDecListDisputesResponse(csilRoot)
 }
 
+// csilEncOpenDisputesRequest builds the canonical CBOR value tree for a OpenDisputesRequest.
+func csilEncOpenDisputesRequest(csilV OpenDisputesRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 2)
+	if csilV.ActFor != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("records"), csilE.val(cborEncArray(csilV.Records, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecOpenDisputesRequest reconstructs a OpenDisputesRequest from a decoded CBOR value tree.
+func csilDecOpenDisputesRequest(csilRoot cborValue) (OpenDisputesRequest, error) {
+	var csilOut OpenDisputesRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "records")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Records = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "act_for"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ActFor = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeOpenDisputesRequest encodes a OpenDisputesRequest to canonical CSIL CBOR bytes.
+func EncodeOpenDisputesRequest(csilV OpenDisputesRequest) ([]byte, error) {
+	return cborEncodeE(csilEncOpenDisputesRequest(csilV, 0))
+}
+
+// DecodeOpenDisputesRequest decodes canonical CSIL CBOR bytes into a OpenDisputesRequest.
+func DecodeOpenDisputesRequest(csilData []byte) (OpenDisputesRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero OpenDisputesRequest
+		return csilZero, csilErr
+	}
+	return csilDecOpenDisputesRequest(csilRoot)
+}
+
 // csilEncPutGroupRequest builds the canonical CBOR value tree for a PutGroupRequest.
 func csilEncPutGroupRequest(csilV PutGroupRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

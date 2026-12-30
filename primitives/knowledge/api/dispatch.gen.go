@@ -161,6 +161,17 @@ func KnowledgeServiceOps(impl KnowledgeService) map[string]func(context.Context,
 			}
 			return EncodeListDisputesResponse(resp)
 		},
+		"open-disputes": func(ctx context.Context, b []byte) ([]byte, error) {
+			req, err := DecodeOpenDisputesRequest(b)
+			if err != nil {
+				return nil, &DecodeError{Err: err}
+			}
+			resp, err := impl.OpenDisputes(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return EncodeListDisputesResponse(resp)
+		},
 		"put-group": func(ctx context.Context, b []byte) ([]byte, error) {
 			req, err := DecodePutGroupRequest(b)
 			if err != nil {

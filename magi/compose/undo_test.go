@@ -81,7 +81,7 @@ func TestUndoKnowledgeOverHTTP(t *testing.T) {
 	if o := r.Change.Origin; o == nil || json.Unmarshal([]byte(*o), &origin) != nil || origin["tool"] != "change-knowledge" || origin["by"] != graphOwner {
 		t.Fatalf("origin of the undo: %v", r.Change.Origin)
 	}
-	if r.Item == nil || !strings.Contains(describeKnowledge([]magiapi.KnowledgeItem{*r.Item}, nil, time.Now()), "Tucson") {
+	if r.Item == nil || !strings.Contains(describeKnowledge([]magiapi.KnowledgeItem{*r.Item}, nil, nil, time.Now()), "Tucson") {
 		t.Fatalf("the item after the undo: %+v", r.Item)
 	}
 	if v := value(); v != "Tucson" {

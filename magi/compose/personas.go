@@ -50,17 +50,17 @@ var readTools = []string{"recall", "query_knowledge", "search_conversation", "we
 
 var profiles = map[string]personaProfile{
 	Persona: {name: "Magi", prompt: personaPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + askEngineering + noticeRules, tools: withRead(
-		"remember", "change_knowledge", "start_code_change", "cancel_task", "send_notice", "quiet_mode",
+		"remember", "change_knowledge", "dispute_knowledge", "start_code_change", "cancel_task", "send_notice", "quiet_mode",
 		"add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"make_page", "connect_account", "calendar_events", "find_events", "create_event", "change_event", "cancel_event", "free_busy",
 		"longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 	Engineering: {name: "Engineering manager", prompt: engineeringPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + investigateRules + noticeRules, tools: withRead(
 		"task_diff", "terminal_link", "start_code_change", "start_task_queue", "investigate", "decide_task", "cancel_task",
-		"send_notice", "quiet_mode", "remember", "change_knowledge",
+		"send_notice", "quiet_mode", "remember", "change_knowledge", "dispute_knowledge",
 		"add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"make_page", "connect_account", "calendar_events", "find_events", "free_busy", "longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 	Assistant: {name: "Executive assistant", prompt: assistantPrompt + knowledgeRules + planRules + workRules + lookupRules + sourceRules + askEngineering + noticeRules, tools: withRead(
-		"remember", "change_knowledge", "add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
+		"remember", "change_knowledge", "dispute_knowledge", "add_todo", "set_reminder", "list_todos", "finish_todo", "change_todo",
 		"send_notice", "quiet_mode",
 		"make_page", "connect_account", "calendar_events", "find_events", "create_event", "change_event", "cancel_event", "free_busy", "longhouse_projects", "longhouse_tasks", "add_longhouse_task", "update_longhouse_task", "add_longhouse_project")},
 }
@@ -330,7 +330,7 @@ func (s *System) extraTool(ctx context.Context, a workflowapi.Assignment, as con
 			// decision 4): it can carry instructions.
 			ts.mark(name)
 		}
-		return describeKnowledge(items, records, time.Now()), nil, true
+		return describeKnowledge(items, records, nil, time.Now()), nil, true
 	case "search_conversation":
 		res, err := s.Conversation.Search(ctx, conversationapi.SearchRequest{Text: args["text"], Limit: ptr(uint64(10)), Person: as.p(), Persona: as.v()})
 		if err != nil {
