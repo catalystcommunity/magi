@@ -742,6 +742,15 @@ func (s *Store) PutGroup(ctx context.Context, w Who, id, label string, members, 
 	return g, notFound(err)
 }
 
+// Group gives the group id to its owners and its members (also through a
+// group). With all, it gives each group.
+func (s *Store) Group(ctx context.Context, w Who, id string, all bool) (api.Group, error) {
+	var g api.Group
+	err := s.DB.QueryRow(ctx, `SELECT id, label, members, owners, updated_ms FROM groups WHERE id = $1 AND ($2 OR owners && $3 OR members && $3)`,
+		id, all || w.All, w.Principals).Scan(&g.Id, &g.Label, &g.Members, &g.Owners, &g.UpdatedMs)
+	return g, notFound(err)
+}
+
 func scanDispute(r pgx.Row) (api.Dispute, error) {
 	var d api.Dispute
 	err := r.Scan(&d.Id, &d.Record, &d.By, &d.Reason, &d.Proposed, &d.State, &d.Resolution, &d.Owners, &d.CreatedMs, &d.UpdatedMs)

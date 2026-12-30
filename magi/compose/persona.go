@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -879,7 +880,16 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 			}
 			return fmt.Sprintf("Promoted: the record %s is trusted now (the change %s).", c.Record, c.Id), nil
 		}
-		r, err := s.changeRecord(ctx, a.Owner, displayName(a), args["id"], args["operation"], args["field"], args["value"], args["reason"], false, &utt.Id)
+		actor := s.knowledgeActor(ctx, a.Owner, args["id"])
+		if actor != a.Owner {
+			// The service changes its record: the origin names the admin.
+			o := map[string]string{"admin": a.Owner}
+			if cur, ok := ctx.Value(knowledgeOriginKey{}).(map[string]string); ok {
+				maps.Copy(o, cur)
+			}
+			ctx = withKnowledgeOrigin(ctx, o)
+		}
+		r, err := s.changeRecord(ctx, actor, displayName(a), args["id"], args["operation"], args["field"], args["value"], args["reason"], false, &utt.Id)
 		if err != nil {
 			return "error: " + err.Error(), nil
 		}
@@ -892,7 +902,9 @@ func (s *System) personaTool(ctx context.Context, a workflowapi.Assignment, as c
 		}
 		return done + ".", nil
 	case "dispute_knowledge":
-		return s.disputeKnowledge(ctx, a.Owner, args["record"], args["reason"], args["proposed"]), nil
+		return s.disputeKnowledge(ctx, a.Owner, displayName(a), args["record"], args["reason"], args["proposed"]), nil
+	case "resolve_dispute":
+		return s.resolveDispute(ctx, a.Owner, args["id"], args["outcome"], args["resolution"]), nil
 	case "record_event":
 		// Only the note taker gives this (an "event" item).
 		return s.recordEvent(ctx, a.Owner, displayName(a), args["subject"], args["title"], &utt.Id, "turn/"+utt.Id+"/"+effectKey(name, args)), nil

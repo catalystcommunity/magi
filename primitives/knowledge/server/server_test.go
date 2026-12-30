@@ -836,6 +836,38 @@ func TestOpenDisputes(t *testing.T) {
 	}
 }
 
+// get with a group id through the HTTP transport: the owners and the
+// members of the group read it, also a member through a group, and Magi
+// with knowledge:act-as reads it with no act_for (the notice of a dispute
+// goes to the members). Another person gets "not found".
+func TestGetGroup(t *testing.T) {
+	e := newEnv(t)
+	must(e.alice.PutGroup(ctx, api.PutGroupRequest{Id: "group:kids", Label: "Kids", Members: []string{carol}}))
+	must(e.alice.PutGroup(ctx, api.PutGroupRequest{Id: "group:house", Label: "House", Members: []string{bob, "group:kids"}}))
+	for name, c := range map[string]*api.KnowledgeClient{"the owner": e.alice, "a member": e.bob, "a member through a group": e.carol, "magi": e.magi} {
+		r, err := c.Get(ctx, api.GetRequest{Id: "group:house"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if g := r.Group; g == nil || g.Id != "group:house" || g.Label != "House" || !slices.Equal(g.Members, []string{"group:kids", bob}) ||
+			!slices.Equal(g.Owners, []string{alice}) || r.Claim != nil || r.Entity != nil {
+			t.Fatalf("%s: %+v, want the group", name, r)
+		}
+	}
+	dave := e.client(authn.Principal{Subject: "user:dave@example.local", Kind: authn.KindUser})
+	_, err := dave.Get(ctx, api.GetRequest{Id: "group:house"})
+	code(t, err, 404)
+	if !strings.Contains(err.Error(), "group not found") {
+		t.Fatalf("dave: %v", err)
+	}
+	// Magi that acts for dave reads it too: it can act for each member.
+	if r := must(e.magi.Get(ctx, api.GetRequest{Id: "group:house", ActFor: ptr("user:dave@example.local")})); r.Group == nil {
+		t.Fatal("magi for dave does not read the group")
+	}
+	_, err = e.alice.Get(ctx, api.GetRequest{Id: "group:none"})
+	code(t, err, 404)
+}
+
 // knowledge:read-all reads the records of all owners with "all", on
 // search, about, and neighbors. It changes nothing, and "all" without the
 // scope is refused.

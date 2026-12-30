@@ -1893,6 +1893,7 @@ export function fromGetRequestCbor(bytes: Uint8Array): GetRequest {
 export function toGetResponseCborValue(v: GetResponse): CborValue {
   const csilMap = new Map<CborValue, CborValue>();
   if (v.claim !== undefined) csilMap.set("claim", toClaimCborValue(v.claim));
+  if (v.group !== undefined) csilMap.set("group", toGroupCborValue(v.group));
   if (v.change !== undefined) csilMap.set("change", toChangeCborValue(v.change));
   if (v.entity !== undefined) csilMap.set("entity", toEntityCborValue(v.entity));
   if (v.episode !== undefined) csilMap.set("episode", toEpisodeCborValue(v.episode));
@@ -1909,6 +1910,7 @@ export function fromGetResponseCborValue(value: CborValue): GetResponse {
     procedure: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromProcedureCborValue(csilV))(mapGet(value, "procedure")),
     evidence: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromEvidenceCborValue(csilV))(mapGet(value, "evidence")),
     change: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromChangeCborValue(csilV))(mapGet(value, "change")),
+    group: ((csilV: CborValue | undefined) => csilV === undefined ? undefined : fromGroupCborValue(csilV))(mapGet(value, "group")),
   };
 }
 

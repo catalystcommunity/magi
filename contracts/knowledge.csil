@@ -450,9 +450,12 @@ TimelineResponse = { episodes: [* Episode], claims: [* Claim], changes: [* Chang
 HistoryRequest = { id: text, ? since_ms: uint, ? limit: uint, ? act_for: text }
 HistoryResponse = { changes: [* Change] }
 
-;;; A change id (chg_) gives the change, when the caller owns it.
+;;; A change id (chg_) gives the change, when the caller owns it. A group
+;;; id (group:) gives the group to its owners and its members, and to a
+;;; caller with knowledge:act-as or knowledge:admin: such a caller can act
+;;; for each member.
 GetRequest = { id: text, ? act_for: text }
-GetResponse = { ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedure: Procedure, ? evidence: Evidence, ? change: Change }
+GetResponse = { ? entity: Entity, ? claim: Claim, ? episode: Episode, ? procedure: Procedure, ? evidence: Evidence, ? change: Change, ? group: Group }
 
 service KnowledgeService {
   put-entity: PutEntityRequest -> Entity,

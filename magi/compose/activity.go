@@ -16,7 +16,7 @@ import (
 // activityOf says what a tool call does, in a few plain words.
 func activityOf(tool string, args map[string]string) string {
 	words := map[string]string{
-		"recall": "looking in the notes", "remember": "taking a note", "change_knowledge": "changing a note", "dispute_knowledge": "flagging a note as wrong",
+		"recall": "looking in the notes", "remember": "taking a note", "change_knowledge": "changing a note", "dispute_knowledge": "flagging a note as wrong", "resolve_dispute": "closing a dispute of a note",
 		"search_conversation": "searching the conversation", "web_search": "searching the web", "read_page": "reading a web page",
 		"calendar_events": "checking the calendar", "find_events": "searching the calendar", "create_event": "putting it on the calendar",
 		"change_event": "changing the event", "cancel_event": "removing the event", "free_busy": "checking free time",
