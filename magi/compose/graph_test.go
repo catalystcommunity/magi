@@ -737,6 +737,49 @@ func TestContextIncomingPointedThing(t *testing.T) {
 	}
 }
 
+// "zest" is a word of many things and "frontend" of few: "frontend"
+// outweighs "zest" in "which apps use zest for the frontend". The context
+// still gets the incoming lines of Zest, the thing that "use" points at.
+// Before (2026-12-29), the rule of the knowledge store dropped Zest for the
+// heavier name, and the context had no incoming lines.
+func TestContextIncomingCommonName(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		graph func(*testing.T) *System
+		want  []string
+	}{
+		{"items", func(t *testing.T) *System { return zestGraph(t, 0) }, []string{"Firepit", "Reactorcide", "VCSStar", "TallyOwl", "Mercury", "LinkKeys", "Docs site"}},
+		{"named", func(t *testing.T) *System { return zestDocsGraph(t, 0) }, []string{"Firepit", "Reactorcide", "VCSStar"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := c.graph(t)
+			ctx := s.AsService(context.Background())
+			for i := range 12 {
+				if _, err := s.Knowledge.PutEntity(ctx, knowledgeapi.PutEntityRequest{Kind: "thing", Label: fmt.Sprintf("Zest widget %d", i+1), Owners: []string{graphOwner},
+					ActFor: ptr(graphOwner)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rememberAll(t, s, fact{subject: "Longhouse", relation: "has-directory", object: "frontend/"})
+			const text = "which apps use zest for the frontend"
+			// The test needs the heavier name: without pointed, the store does
+			// not name Zest.
+			r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, ActFor: ptr(graphOwner)})
+			if err != nil || slices.ContainsFunc(r.Entities, func(e knowledgeapi.Entity) bool { return e.Label == "Zest" }) {
+				t.Fatalf("want a graph where frontend/ outweighs Zest: %+v, %v", r.Entities, err)
+			}
+			kc, _ := s.knowledgeContext(context.Background(), graphOwner, text)
+			var got []string
+			for _, m := range incomingLine.FindAllStringSubmatch(kc, -1) {
+				got = append(got, m[1])
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("incoming %v, want %v:\n%s", got, c.want, kc)
+			}
+		})
+	}
+}
+
 // The incoming lines of a thing that the text names fit in the 30 lines:
 // the documents give up facts, the one with the most facts first. At 30
 // lines (4 documents, 13 facts, Zest, 12 incoming lines), no document

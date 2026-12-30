@@ -1232,3 +1232,49 @@ func TestIncoming(t *testing.T) {
 		t.Fatalf("long text: %v", err)
 	}
 }
+
+// TestPointed: named and incoming with pointed through the HTTP transport.
+// "frontend" outweighs the common word "zest" in "which apps use zest for
+// the frontend". Without pointed, Zest is not named and has no incoming
+// claims. With pointed, named gives Zest and incoming gives its claims.
+func TestPointed(t *testing.T) {
+	e := newEnv(t)
+	thing := func(label string) api.Entity {
+		return must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "thing", Label: label}))
+	}
+	zest, frontend := thing("Zest"), thing("frontend/")
+	var uses []string
+	for i := range 6 {
+		uses = append(uses, must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: thing(fmt.Sprintf("Zest app %d", i)).Id, Relation: "uses", Object: &zest.Id})).Id)
+	}
+	const text = "which apps use zest for the frontend"
+	ids := func(es []api.Entity) []string {
+		out := []string{}
+		for _, x := range es {
+			out = append(out, x.Id)
+		}
+		return out
+	}
+	r := must(e.magi.Named(ctx, api.NamedRequest{Text: text, ActFor: ptr(alice)}))
+	if got := ids(r.Entities); !slices.Equal(got, []string{frontend.Id}) {
+		t.Fatalf("not pointed: entities %v, want only frontend/ %s", got, frontend.Id)
+	}
+	if r := must(e.magi.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: text, ActFor: ptr(alice)})); len(r.Claims) != 0 {
+		t.Fatalf("not pointed: claims %+v, want none", r.Claims)
+	}
+	r = must(e.magi.Named(ctx, api.NamedRequest{Text: text, ActFor: ptr(alice), Pointed: ptr(true)}))
+	if got := ids(r.Entities); !slices.Equal(got, []string{frontend.Id, zest.Id}) {
+		t.Fatalf("pointed: entities %v, want frontend/ %s and Zest %s", got, frontend.Id, zest.Id)
+	}
+	in := must(e.magi.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: text, ActFor: ptr(alice), Pointed: ptr(true)}))
+	var got []string
+	for _, c := range in.Claims {
+		got = append(got, c.Id)
+	}
+	if !slices.Equal(got, uses) || len(in.Entities) != len(uses) {
+		t.Fatalf("pointed: claims %v, want %v; %d entities", got, uses, len(in.Entities))
+	}
+	// Bob cannot read Zest, also with pointed.
+	_, err := e.bob.Incoming(ctx, api.IncomingRequest{Id: zest.Id, Text: text, Pointed: ptr(true)})
+	code(t, err, 404)
+}

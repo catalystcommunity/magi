@@ -1467,6 +1467,7 @@ class IncomingRequest:
     limit: Optional[int] = None
     act_for: Optional[str] = None
     all: Optional[bool] = None
+    pointed: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1480,12 +1481,14 @@ class IncomingRequest:
             result['act_for'] = self.act_for
         if hasattr(self, 'all') and self.all is not None:
             result['all'] = self.all
+        if hasattr(self, 'pointed') and self.pointed is not None:
+            result['pointed'] = self.pointed
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'IncomingRequest':
         """Create instance from dictionary."""
-        return cls(id=data.get('id'), text=data.get('text'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'))
+        return cls(id=data.get('id'), text=data.get('text'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'), pointed=data.get('pointed'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""
@@ -1531,6 +1534,7 @@ class NamedRequest:
     limit: Optional[int] = None
     act_for: Optional[str] = None
     all: Optional[bool] = None
+    pointed: Optional[bool] = None
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {}
@@ -1542,12 +1546,14 @@ class NamedRequest:
             result['act_for'] = self.act_for
         if hasattr(self, 'all') and self.all is not None:
             result['all'] = self.all
+        if hasattr(self, 'pointed') and self.pointed is not None:
+            result['pointed'] = self.pointed
         return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'NamedRequest':
         """Create instance from dictionary."""
-        return cls(text=data.get('text'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'))
+        return cls(text=data.get('text'), limit=data.get('limit'), act_for=data.get('act_for'), all=data.get('all'), pointed=data.get('pointed'))
 
     def to_json(self) -> str:
         """Convert to JSON string."""

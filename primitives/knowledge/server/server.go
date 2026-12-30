@@ -672,7 +672,7 @@ func (s *Service) Incoming(ctx context.Context, req api.IncomingRequest) (api.In
 	if err != nil {
 		return out, mapErr(err, "entity")
 	}
-	if out.Claims, err = s.Store.IncomingFacts(ctx, w, e, req.Text, limit(req.Limit)); err != nil {
+	if out.Claims, err = s.Store.IncomingFacts(ctx, w, e, req.Text, req.Pointed != nil && *req.Pointed, limit(req.Limit)); err != nil {
 		return out, mapErr(err, "entity")
 	}
 	var subjects []string
@@ -691,7 +691,7 @@ func (s *Service) Named(ctx context.Context, req api.NamedRequest) (api.NamedRes
 	if err := short("text", &req.Text); err != nil {
 		return api.NamedResponse{}, err
 	}
-	es, err := s.Store.Named(ctx, w, req.Text, limit(req.Limit))
+	es, err := s.Store.Named(ctx, w, req.Text, req.Pointed != nil && *req.Pointed, limit(req.Limit))
 	return api.NamedResponse{Entities: es}, mapErr(err, "entity")
 }
 

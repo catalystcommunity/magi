@@ -552,7 +552,7 @@ func (s *Store) DocumentFacts(ctx context.Context, w Who, id, text string, at *u
 // has-feature Search" matched, and the generic thing Search with its facts
 // took the lines before the facts of Pysocha.
 func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string, at *uint64, limit int) ([]string, error) {
-	if ok, err := s.names(ctx, w, e, text); !ok || err != nil {
+	if ok, err := s.names(ctx, w, e, text, false); !ok || err != nil {
 		return nil, err
 	}
 	label := word.FindAllString(strings.ToLower(e.Label), -1)
@@ -567,15 +567,20 @@ func (s *Store) NamedFacts(ctx context.Context, w Who, e api.Entity, text string
 }
 
 // names tells if text names the entity e, for the caller w: the rule of
-// NamedFacts.
-func (s *Store) names(ctx context.Context, w Who, e api.Entity, text string) (bool, error) {
+// NamedFacts. With pointed, the caller chose e by its position in text: the
+// name that a relation word points at. Then the label must only be whole
+// words of text, of 4 or more letters. The other names of text do not count:
+// for "which apps use zest for the frontend", "frontend" outweighs the
+// common word "zest", and the guard dropped Zest (2026-12-29: the context
+// had no incoming lines).
+func (s *Store) names(ctx context.Context, w Who, e api.Entity, text string, pointed bool) (bool, error) {
 	label := word.FindAllString(strings.ToLower(e.Label), -1)
 	name := strings.Join(label, " ")
 	words := word.FindAllString(strings.ToLower(text), -1)
 	if len([]rune(name)) < 4 || !strings.Contains(" "+strings.Join(words, " ")+" ", " "+name+" ") {
 		return false, nil
 	}
-	if len(label) > 1 {
+	if len(label) > 1 || pointed {
 		return true, nil
 	}
 	q := orQuery(text)
@@ -591,15 +596,15 @@ func (s *Store) names(ctx context.Context, w Who, e api.Entity, text string) (bo
 
 // IncomingFacts gives at most limit current claims whose object is the
 // entity e, one for each subject, when text names e (the rule of
-// NamedFacts). w must read the claim and its subject, and both must be
-// trusted: these claims go into a prompt. The claims whose relation has
-// the stem of a word of text (relationStem) come first, then the older
-// claims. Thus "which apps use zest" gives the things that use Zest
-// (Firepit uses Zest, Mercury ui-built-with Zest), and not the things
-// that only link to it (2026-12-28: the facts of Zest itself filled the
-// context, and the answer named no project).
-func (s *Store) IncomingFacts(ctx context.Context, w Who, e api.Entity, text string, limit int) ([]api.Claim, error) {
-	if ok, err := s.names(ctx, w, e, text); !ok || err != nil {
+// NamedFacts, with pointed as in names). w must read the claim and its
+// subject, and both must be trusted: these claims go into a prompt. The
+// claims whose relation has the stem of a word of text (relationStem) come
+// first, then the older claims. Thus "which apps use zest" gives the
+// things that use Zest (Firepit uses Zest, Mercury ui-built-with Zest), and
+// not the things that only link to it (2026-12-28: the facts of Zest itself
+// filled the context, and the answer named no project).
+func (s *Store) IncomingFacts(ctx context.Context, w Who, e api.Entity, text string, pointed bool, limit int) ([]api.Claim, error) {
+	if ok, err := s.names(ctx, w, e, text, pointed); !ok || err != nil {
 		return []api.Claim{}, err
 	}
 	args := []any{e.Id}
@@ -646,15 +651,16 @@ func (s *Store) IncomingFacts(ctx context.Context, w Who, e api.Entity, text str
 
 // Named gives at most limit things that text names, for w: the current,
 // trusted entities of kind "thing" that w can read, whose label is whole
-// words of text, and that the rule of NamedFacts (names) accepts. It
-// gives one entity for each label, the label with the most words first.
+// words of text, and that the rule of NamedFacts (names, with pointed)
+// accepts. It gives one entity for each label, the label with the most
+// words first.
 // Of the entities with one label: the entity whose label is in text as it
 // is written (lower case) first, then the one with the most current claims
 // that point to it (at most incomingRows count), then the lowest id. Thus
 // "which apps use zest for the frontend" finds Zest when the search gives
 // only documents (2026-12-29: the context had no incoming lines, and the
 // answer missed Firepit, Reactorcide, and more apps that use Zest).
-func (s *Store) Named(ctx context.Context, w Who, text string, limit int) ([]api.Entity, error) {
+func (s *Store) Named(ctx context.Context, w Who, text string, pointed bool, limit int) ([]api.Entity, error) {
 	args := []any{text}
 	sql := `WITH p AS (SELECT string_to_array(trim(regexp_replace(lower($1), '[^[:alnum:]]+', ' ', 'g')), ' ') words)
 		SELECT ` + entityCols + ` FROM entities e, p WHERE ` + nameLabel + ` = ANY(` + textNames + `) AND length(` + nameLabel + `) >= 4
@@ -680,7 +686,7 @@ func (s *Store) Named(ctx context.Context, w Who, text string, limit int) ([]api
 		// The rule looks only at the label: the other entities with this
 		// label give the same answer.
 		seen[name] = true
-		ok, err := s.names(ctx, w, e, text)
+		ok, err := s.names(ctx, w, e, text, pointed)
 		if err != nil {
 			return nil, err
 		}

@@ -4311,7 +4311,7 @@ func csilEncIncomingRequest(csilV IncomingRequest, csilDepth int) (cborValue, er
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 5)
+	csilEntries := make(cborMap, 0, 6)
 	csilEntries = append(csilEntries, cborEntry{cborText("id"), cborText(csilV.Id)})
 	if csilV.All != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
@@ -4322,6 +4322,9 @@ func csilEncIncomingRequest(csilV IncomingRequest, csilDepth int) (cborValue, er
 	}
 	if csilV.ActFor != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	if csilV.Pointed != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("pointed"), cborBool((*csilV.Pointed))})
 	}
 	return csilEntries, nil
 }
@@ -4371,6 +4374,13 @@ func csilDecIncomingRequest(csilRoot cborValue) (IncomingRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.All = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "pointed"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Pointed = &csilVal
 	}
 	return csilOut, nil
 }
@@ -4450,7 +4460,7 @@ func csilEncNamedRequest(csilV NamedRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {
 		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
 	}
-	csilEntries := make(cborMap, 0, 4)
+	csilEntries := make(cborMap, 0, 5)
 	if csilV.All != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("all"), cborBool((*csilV.All))})
 	}
@@ -4460,6 +4470,9 @@ func csilEncNamedRequest(csilV NamedRequest, csilDepth int) (cborValue, error) {
 	}
 	if csilV.ActFor != nil {
 		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	if csilV.Pointed != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("pointed"), cborBool((*csilV.Pointed))})
 	}
 	return csilEntries, nil
 }
@@ -4498,6 +4511,13 @@ func csilDecNamedRequest(csilRoot cborValue) (NamedRequest, error) {
 			return csilOut, csilErr
 		}
 		csilOut.All = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "pointed"); csilOk {
+		csilVal, csilErr := (cborAsBool)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Pointed = &csilVal
 	}
 	return csilOut, nil
 }

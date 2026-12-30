@@ -1879,6 +1879,9 @@ def _encode_incoming_request_value(v: "IncomingRequest") -> Dict[Any, Any]:
     csil_x = v.act_for
     if csil_x is not None:
         csil_m["act_for"] = csil_x
+    csil_x = v.pointed
+    if csil_x is not None:
+        csil_m["pointed"] = csil_x
     return csil_m
 
 def _decode_incoming_request_value(tree: Any) -> "IncomingRequest":
@@ -1889,6 +1892,7 @@ def _decode_incoming_request_value(tree: Any) -> "IncomingRequest":
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
         all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+        pointed=(None if tree.get("pointed") is None else _csil_expect_bool(tree["pointed"])),
     )
 
 
@@ -1940,6 +1944,9 @@ def _encode_named_request_value(v: "NamedRequest") -> Dict[Any, Any]:
     csil_x = v.act_for
     if csil_x is not None:
         csil_m["act_for"] = csil_x
+    csil_x = v.pointed
+    if csil_x is not None:
+        csil_m["pointed"] = csil_x
     return csil_m
 
 def _decode_named_request_value(tree: Any) -> "NamedRequest":
@@ -1949,6 +1956,7 @@ def _decode_named_request_value(tree: Any) -> "NamedRequest":
         limit=(None if tree.get("limit") is None else _csil_expect_uint(tree["limit"])),
         act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
         all=(None if tree.get("all") is None else _csil_expect_bool(tree["all"])),
+        pointed=(None if tree.get("pointed") is None else _csil_expect_bool(tree["pointed"])),
     )
 
 

@@ -867,10 +867,12 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	// A question for the things that use a thing that it names: the facts
 	// of the thing itself filled the lines, and the answer named no project
 	// that uses it (2026-12-28). The claims that point to the thing come
-	// after its lines.
+	// after its lines. asksIncoming chose the thing by its position, so the
+	// store must not drop it for a name that weighs more (pointed):
+	// "frontend" outweighed the common word "zest" (2026-12-29).
 	var claims []knowledgeapi.Claim
 	incomingOf := func(it magiapi.KnowledgeItem) []string {
-		r, err := s.Knowledge.Incoming(ctx, knowledgeapi.IncomingRequest{Id: it.Id, Text: text, Limit: ptr(uint64(maxIncoming)), ActFor: &owner})
+		r, err := s.Knowledge.Incoming(ctx, knowledgeapi.IncomingRequest{Id: it.Id, Text: text, Limit: ptr(uint64(maxIncoming)), ActFor: &owner, Pointed: ptr(true)})
 		if err != nil {
 			s.Log.Warn("knowledge context: incoming", "err", err)
 			return nil
@@ -907,8 +909,9 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	}) {
 		// Named orders the names of one length by their text, not by their
 		// position: "frontend" came before "zest" (2026-12-29). asksIncoming
-		// picks the name that the relation word points at from them.
-		r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, Limit: ptr(uint64(8)), ActFor: &owner})
+		// picks the name that the relation word points at from them, so
+		// Named must not drop a name that weighs less (pointed).
+		r, err := s.Knowledge.Named(ctx, knowledgeapi.NamedRequest{Text: text, Limit: ptr(uint64(8)), ActFor: &owner, Pointed: ptr(true)})
 		if err != nil {
 			s.Log.Warn("knowledge context: named", "err", err)
 		}

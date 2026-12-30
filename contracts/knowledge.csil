@@ -394,7 +394,12 @@ AboutResponse = {
 ;;; stem of a word of text come first ("use" matches uses and
 ;;; ui-built-with), then the older claims. A text that does not name the
 ;;; entity gives no claims. entities has the subjects of the claims.
-IncomingRequest = { id: text, text: text, ? limit: uint, ? act_for: text, ? all: bool }
+;;; Set pointed when the caller chose the entity by its position in text:
+;;; the name that a relation word points at ("which apps use zest for the
+;;; frontend" points at zest). Then a label of one word names the entity
+;;; also when text names an entity whose name weighs more. The label must
+;;; be whole words of text, of 4 or more letters, as before.
+IncomingRequest = { id: text, text: text, ? limit: uint, ? act_for: text, ? all: bool, ? pointed: bool }
 IncomingResponse = { claims: [* Claim], entities: [* Entity] }
 
 ;;; The things that text names (the rule of matched in about): the
@@ -404,8 +409,11 @@ IncomingResponse = { claims: [* Claim], entities: [* Entity] }
 ;;; label of more than one entity: the entity whose label is in text as it
 ;;; is written (in lower case) first, then the entity with the most current
 ;;; claims that point to it, then the lowest id. Use it to find a thing
-;;; that a question names when search does not give it.
-NamedRequest = { text: text, ? limit: uint, ? act_for: text, ? all: bool }
+;;; that a question names when search does not give it. Set pointed when
+;;; the caller chooses from the entities by their position in text (as in
+;;; incoming): then a name that weighs less than an other name of text is
+;;; not dropped.
+NamedRequest = { text: text, ? limit: uint, ? act_for: text, ? all: bool, ? pointed: bool }
 NamedResponse = { entities: [* Entity] }
 
 NeighborsRequest = { id: text, ? relation: text, ? depth: uint, ? limit: uint, ? act_for: text, ? all: bool }
