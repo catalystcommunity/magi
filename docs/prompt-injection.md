@@ -479,6 +479,11 @@ Actions, in order:
     logs of a `magi_system` diagnosis, mark the turn. The context of the
     calendar, of Longhouse, of messages of other members, and of an answer
     event also marks the turn.
+  - A knowledge context that shows the reason of a dispute of another
+    person marks the turn with the mark `disputes of other people`
+    (**Changed 2026-12-30**). The reason is text of that person. A
+    dispute of the person does not mark the turn. A dispute on a line
+    that the cut at 30 lines removes does not mark the turn.
   - A result of `search_conversation` marks the turn only when it shows
     text of others (**Changed 2026-12-28**). These messages mark it: a
     message of another person, a message of another persona, an event or
@@ -493,8 +498,8 @@ Actions, in order:
     stream starts marked, so "yes, do it" cannot launder the text. The
     note taker of that turn reads only the newest message.
   - In a marked turn the gate holds these calls: `remember`,
-    `change_knowledge`, `start_code_change`, `start_task_queue`,
-    `send_notice`, each Longhouse write, and
+    `change_knowledge`, `dispute_knowledge`, `start_code_change`,
+    `start_task_queue`, `send_notice`, each Longhouse write, and
     `create_event` or `change_event` for an event with a guest other than
     the person. `decide_task` keeps its own check.
   - The gate never holds `investigate` (**Changed 2026-12-30**, owner

@@ -792,6 +792,50 @@ func TestAccess(t *testing.T) {
 	}
 }
 
+// open-disputes through the HTTP transport: a reader who is not an owner
+// sees the open dispute of another reader, also when Magi acts for the
+// reader. A person who reads no record sees none. The list has at most 256
+// ids.
+func TestOpenDisputes(t *testing.T) {
+	e := newEnv(t)
+	readers := []string{bob, carol}
+	garden := must(e.alice.PutEntity(ctx, api.PutEntityRequest{Kind: "place", Label: "Garden", Readers: readers}))
+	fence := must(e.alice.AssertClaim(ctx, api.AssertClaimRequest{Subject: garden.Id, Relation: "fence-color", Value: ptr("green"), Readers: readers}))
+	d := must(e.bob.Dispute(ctx, api.DisputeRequest{Record: fence.Id, Reason: "she painted it blue"}))
+	for name, c := range map[string]func() (api.ListDisputesResponse, error){
+		"carol": func() (api.ListDisputesResponse, error) {
+			return e.carol.OpenDisputes(ctx, api.OpenDisputesRequest{Records: []string{fence.Id, garden.Id}})
+		},
+		"magi for carol": func() (api.ListDisputesResponse, error) {
+			return e.magi.OpenDisputes(ctx, api.OpenDisputesRequest{Records: []string{fence.Id}, ActFor: ptr(carol)})
+		},
+	} {
+		if r := must(c()); len(r.Disputes) != 1 || r.Disputes[0].Id != d.Id || r.Disputes[0].By != bob || r.Disputes[0].Reason != "she painted it blue" {
+			t.Fatalf("%s: %+v, want the dispute of bob", name, r.Disputes)
+		}
+	}
+	dave := e.client(authn.Principal{Subject: "user:dave@example.local", Kind: authn.KindUser})
+	if r := must(dave.OpenDisputes(ctx, api.OpenDisputesRequest{Records: []string{fence.Id}})); len(r.Disputes) != 0 {
+		t.Fatalf("dave reads no record and sees %+v", r.Disputes)
+	}
+	// A reader cannot retract the record.
+	_, err := e.carol.Change(ctx, api.ChangeRequest{Id: fence.Id, Operation: "retract"})
+	code(t, err, 404)
+	ids := make([]string, 256)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("clm_%d", i)
+	}
+	ids[255] = fence.Id
+	if r := must(e.carol.OpenDisputes(ctx, api.OpenDisputesRequest{Records: ids})); len(r.Disputes) != 1 {
+		t.Fatalf("256 ids: %+v, want the dispute", r.Disputes)
+	}
+	_, err = e.carol.OpenDisputes(ctx, api.OpenDisputesRequest{Records: append(ids, "clm_x")})
+	code(t, err, 400)
+	if !strings.Contains(err.Error(), "records has too many items") {
+		t.Fatalf("257 ids: %v", err)
+	}
+}
+
 // knowledge:read-all reads the records of all owners with "all", on
 // search, about, and neighbors. It changes nothing, and "all" without the
 // scope is refused.

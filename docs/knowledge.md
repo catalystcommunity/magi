@@ -189,7 +189,7 @@ A write is untrusted when its `origin` has `"trust": "untrusted"`. The
 knowledge service applies these rules:
 
 - An untrusted write makes only untrusted records. It cannot change a
-  trusted record, make the self of a person, or promote.
+  trusted record, make the self of a person, promote, or dispute.
 - A trusted write finds only trusted records. A `put-entity` of "Dana"
   does not attach to an untrusted "Dana": it makes a trusted "Dana"
   beside it. Thus a page cannot put a name first and catch the facts
@@ -247,13 +247,51 @@ text of others for a person sets `"trust": "untrusted"` in the origin.
 - A person can make records owned by the self and by groups that the person
   is a member of. A service with `knowledge:act-as` can set other owners.
 - A dispute goes to the owners as a notice. An owner accepts it (with a
-  change) or rejects it.
+  change) or rejects it. See "Disputes".
 - A person who does not agree with a claim can make an own claim. When two
   claims that a person can read do not agree, the persona tells both and
   tells who owns each one.
 - A record from another system also obeys the access rules of that system.
   The adapter gives the readers when it writes the record, and `fetch`
   checks them again.
+
+### Disputes
+
+The owner decided this on 2026-12-30:
+
+- Each person who can read a record can flag it as wrong. This is a
+  dispute (`dispute`). A dispute does not change the record.
+- Only an owner retracts the record for all. A reader cannot retract it,
+  and a reader cannot close the dispute (`resolve-dispute`).
+- Each other reader sees the open dispute, and can treat the record as
+  suspect.
+
+The knowledge service applies these rules:
+
+- `about` gives the open disputes of the entity and of its claims. Each
+  person who can read the record gets them, also the disputes of other
+  readers.
+- `open-disputes` gives the open disputes of a list of records, at most
+  256 ids. It gives only the disputes of the records that the caller can
+  read, and that are not retracted. The oldest dispute comes first.
+- An untrusted write cannot dispute (see "Trust"). Each reader sees the
+  reason of a dispute, and a dispute has no trust of its own.
+
+The persona tool `dispute_knowledge` makes a dispute for the person
+(`act_for` the person). It has these arguments:
+
+| Argument | Use |
+| --- | --- |
+| `record` | The id of the fact or thing, from `recall` |
+| `reason` | Why the person says that the record is wrong, in the words of the person |
+| `proposed` | Optional. What the person says is true instead |
+
+The persona tells the person two things: the owners of the record get a
+notice, and only an owner can retract the record. A dispute changes no
+record, so the tool gate does not hold it in each turn, as it holds an
+undo. The gate holds it in a turn that read text of others (rule
+`heldRule`): such text must not flag the records of the person, and the
+dispute sends a notice to the owners.
 
 ## Queries
 
@@ -263,6 +301,7 @@ The persona and programs use typed operations, not a query language:
 | --- | --- |
 | `search` | Records that match text, filtered by record type, kind, relation, and time. Full-text search with any of the words, and similar-text search on labels and aliases. |
 | `about` | One entity: its claims in the two directions, its recent episodes, the procedures about it, and open disputes. |
+| `open-disputes` | The open disputes of a list of records that the caller can read (see "Disputes"). |
 | `incoming` | The current claims whose object is an entity, when a text names the entity: one claim for each subject. Only trusted claims and subjects that the caller can read. With `pointed`, a name that weighs less than an other name of the text is not dropped. |
 | `named` | The things that a text names: the current, trusted entities of kind `thing` that the caller can read, with the label as whole words of the text. One entity for each label. With `pointed`, a name that weighs less than an other name of the text is not dropped. |
 | `neighbors` | The entities that are at most `depth` claims from an entity (a recursive query in PostgreSQL). |
@@ -492,6 +531,29 @@ The block must fit in the 30 lines: the item with the most facts gives up
 its last fact, the later item of two first, until the block fits. The
 cut at 30 lines does not remove a line of the block. The context does not
 call `named` when the message has no relation word.
+
+Each claim line of the context shows its open disputes (see "Disputes").
+This applies to the facts of a thing, to the facts that `matched` gives,
+to the facts of a document, and to the lines of the incoming block. The
+context makes one call of `open-disputes` for the claims of all its
+lines. The note is on the line of the claim, for example `(disputed by
+someone else: "she painted it blue")`. The note has these parts:
+
+- `disputed by the person` or `disputed by someone else`.
+- The reason of the oldest open dispute, in quotes. Magi cuts the reason
+  at 80 characters. Thus the note stays on one line, and the context keeps
+  its 30 lines.
+- The count of the other open disputes, when there are more.
+
+The persona tells the person that a disputed record can be wrong before
+it relies on the record.
+
+The reason of a dispute of another person is text of that person. When
+the context shows such a reason, Magi marks the turn with the mark
+`disputes of other people`. The gate then holds `start_code_change`,
+`remember`, and the other held tools in that turn
+(`docs/prompt-injection.md`). The turn log has `"others_disputes": true`
+in the field `context`. A dispute of the person does not mark the turn.
 
 The turn log keeps these records in the field `context` (`magi/README.md`,
 "How a message flows"). Use it to measure retrieval: compare the records with the

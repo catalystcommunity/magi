@@ -85,6 +85,12 @@ var toolRules = map[string]toolRule{
 	// turn when it shows one. The handler of search_conversation marks it
 	// for a message of others (othersIn).
 	"recall": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "query_knowledge": readRule, "search_conversation": {person: true, untrusted: trustOtherSometimes, held: holdNever}, "remember": heldRule, "change_knowledge": heldRule,
+	// A dispute changes no record, so heldAlways does not hold it: it runs
+	// at once in a turn of the words of the person. writeRule does not fit:
+	// it runs also in a turn that read text of others, and such text must
+	// not flag the records of the person, which also sends a notice to the
+	// owners (text to other people). heldRule holds it only in such a turn.
+	"dispute_knowledge": heldRule,
 	// Only the note taker has record_event (an "event" item).
 	"record_event":      heldRule,
 	"start_code_change": heldRule, "decide_task": writeRule, "cancel_task": writeRule,

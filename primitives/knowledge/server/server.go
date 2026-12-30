@@ -566,6 +566,18 @@ func (s *Service) ListDisputes(ctx context.Context, req api.ListDisputesRequest)
 	return api.ListDisputesResponse{Disputes: ds}, err
 }
 
+func (s *Service) OpenDisputes(ctx context.Context, req api.OpenDisputesRequest) (api.ListDisputesResponse, error) {
+	w, err := s.who(ctx, req.ActFor)
+	if err != nil {
+		return api.ListDisputesResponse{}, err
+	}
+	if err := texts("records", req.Records); err != nil {
+		return api.ListDisputesResponse{}, err
+	}
+	ds, err := s.Store.OpenDisputes(ctx, w, req.Records)
+	return api.ListDisputesResponse{Disputes: ds}, err
+}
+
 func (s *Service) PutGroup(ctx context.Context, req api.PutGroupRequest) (api.Group, error) {
 	w, err := s.writer(ctx, req.ActFor, req.Origin)
 	if err != nil {

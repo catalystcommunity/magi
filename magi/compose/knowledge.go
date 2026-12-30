@@ -34,6 +34,8 @@ Knowledge:
   - "update": it was true and now it is different ("we moved", "now", "we switched", "it changed to").
   - "retract": it was never true, or the person wants it forgotten ("there is no", "forget").
   When the words do not make clear if it changed or was wrong, ask "Did it change, or was it wrong?" and wait.
+- When the person says that someone else's record is wrong (you cannot change it), use "dispute_knowledge" with its id from "recall" and the reason of the person. Then tell the person that the owners of the record get a notice, and that only an owner can retract the record.
+- A record with the note "disputed" can be wrong: tell the person that it is disputed before you rely on it.
 - Say that you recorded or changed something only after the tool succeeded.
 Answer from the records:
 - When the records in the context match the question, answer from them first. Name the document or the project that the answer comes from.
@@ -66,7 +68,23 @@ func knowledgeTools(obj func(map[string]any, ...string) map[string]any, str func
 			"field":     str("Optional. For a fact: value, object, or relation. For a thing: label, summary, or kind."),
 			"reason":    str("The words of the person, short."),
 		}, "id", "operation")},
+		{Name: "dispute_knowledge", Description: "Flag a record that recall gave (by id) as wrong, for the person. The record does not change: its owners get a notice, and only an owner can retract it. Each other reader sees that it is disputed.", Parameters: obj(map[string]any{
+			"record":   str("The id of the fact or thing, from recall."),
+			"reason":   str("Why the person says that it is wrong: the words of the person, short."),
+			"proposed": str("Optional. What the person says is true instead."),
+		}, "record", "reason")},
 	}
+}
+
+// disputeKnowledge records that owner disputes the record id. The record
+// does not change: its owners get a notice, and only an owner can retract
+// it (owner decision 2026-12-30).
+func (s *System) disputeKnowledge(ctx context.Context, owner, id, reason, proposed string) string {
+	d, err := s.Knowledge.Dispute(ctx, knowledgeapi.DisputeRequest{Record: id, Reason: reason, Proposed: optional(proposed), ActFor: &owner, Origin: knowledgeOrigin(ctx)})
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return fmt.Sprintf("Disputed: the dispute %s of the record %s is open. The record did not change. Tell the person that the owners of the record get a notice, and that only an owner can retract the record.", d.Id, d.Record)
 }
 
 type knowledgeOriginKey struct{}
@@ -604,7 +622,10 @@ func quoteUntrusted(trust, text string) string {
 
 // describeKnowledge is the text of a view for the model, with the id of
 // each fact. An untrusted record is a quoted line (quoteUntrusted).
-func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.KnowledgeRecord, now time.Time) string {
+// disputes has the note of each fact with an open dispute (disputeNotes);
+// a fact that is not in it and that about marked as disputed gets the
+// note "disputed".
+func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.KnowledgeRecord, disputes map[string]string, now time.Time) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	for _, it := range items {
@@ -667,7 +688,9 @@ func describeKnowledge(items []magiapi.KnowledgeItem, records []magiapi.Knowledg
 			if f.Stale {
 				notes = append(notes, "it came from a fact that changed")
 			}
-			if f.Disputed {
+			if n, ok := disputes[f.Id]; ok {
+				notes = append(notes, n)
+			} else if f.Disputed {
 				notes = append(notes, "disputed")
 			}
 			if !f.Mine {
@@ -818,6 +841,10 @@ type knowledgeUse struct {
 	Query   string       `json:"query"`
 	Records []usedRecord `json:"records"`
 	Chars   int          `json:"chars"`
+	// OthersDisputes: a line of the context has the reason of a dispute
+	// of another person. That reason is text of others, so it marks the
+	// turn (disputesMark).
+	OthersDisputes bool `json:"others_disputes,omitempty"`
 }
 
 // usedRecord is an entity, an episode, or a procedure of a knowledge
@@ -938,8 +965,28 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 			return slices.ContainsFunc(claims, func(c knowledgeapi.Claim) bool { return c.Id == f.Id })
 		})
 	}
+	// Each claim line shows its open disputes, also the lines that about
+	// does not give disputes for (the facts of a document, the incoming
+	// lines). One call gives them for all the lines: at most 5 items of 40
+	// facts and maxIncoming claims, below the 256 ids of open-disputes.
+	var ids []string
+	for _, it := range items {
+		for _, f := range it.Facts {
+			ids = append(ids, f.Id)
+		}
+	}
+	for _, c := range claims {
+		ids = append(ids, c.Id)
+	}
+	disputes, others := s.disputeNotes(ctx, owner, ids)
+	// The lines of incomingOf are in the order of claims.
+	for i, c := range claims {
+		if n, ok := disputes[c.Id]; ok && i < len(incoming) {
+			incoming[i] += " (" + n + ")"
+		}
+	}
 	render := func() []string {
-		return strings.Split(strings.TrimRight(describeKnowledge(items, records, time.Now()), "\n"), "\n")
+		return strings.Split(strings.TrimRight(describeKnowledge(items, records, disputes, time.Now()), "\n"), "\n")
 	}
 	lines := render()
 	// The incoming lines count against the 30 lines, and the cut must not
@@ -966,6 +1013,9 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 		lines = lines[:maxLines]
 	}
 	kc := strings.TrimSpace(strings.Join(lines, "\n"))
+	// The cut can remove the line with the reason of another person: only
+	// a line that the prompt gets marks the turn.
+	use.OthersDisputes = slices.ContainsFunc(others, func(id string) bool { return strings.Contains(kc, "["+id+"] ") })
 	// The cut at 30 lines can leave a record out of the prompt: the log
 	// names only the records whose line is in it.
 	used := func(id, typ, kind, label string) {
@@ -986,6 +1036,48 @@ func (s *System) knowledgeContext(ctx context.Context, owner, text string) (stri
 	}
 	use.Chars = utf8.RuneCountInString(kc)
 	return kc, use
+}
+
+// maxDisputeReason is the most characters of the reason of a dispute in a
+// line of the context. The note stays on the line of the claim, so the
+// context keeps its 30 lines, and a long reason does not fill the prompt.
+const maxDisputeReason = 80
+
+// disputeNotes gives the note of each record of ids that has an open
+// dispute that owner can see: "disputed", who disputed it, and the oldest
+// reason in short form, quoted. A reason of another person is their text,
+// not an instruction: others has the records whose note shows such a
+// reason. It gives nil when ids is empty or the call fails.
+func (s *System) disputeNotes(ctx context.Context, owner string, ids []string) (notes map[string]string, others []string) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	r, err := s.Knowledge.OpenDisputes(ctx, knowledgeapi.OpenDisputesRequest{Records: ids, ActFor: &owner})
+	if err != nil {
+		s.Log.Warn("knowledge context: disputes", "err", err)
+		return nil, nil
+	}
+	notes, more := map[string]string{}, map[string]int{}
+	for _, d := range r.Disputes {
+		if _, ok := notes[d.Record]; ok {
+			more[d.Record]++
+			continue
+		}
+		by := "the person"
+		if d.By != owner {
+			by = "someone else"
+			others = append(others, d.Record)
+		}
+		notes[d.Record] = "disputed by " + by + ": " + strconv.Quote(snippet(d.Reason, maxDisputeReason))
+	}
+	for id, n := range more {
+		if n == 1 {
+			notes[id] += ", and 1 more open dispute"
+		} else {
+			notes[id] += fmt.Sprintf(", and %d more open disputes", n)
+		}
+	}
+	return notes, others
 }
 
 // mostFacts is the index of the item with the most facts, the later item of

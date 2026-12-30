@@ -1626,6 +1626,33 @@ def _list_disputes_response_from_cbor(data: bytes) -> "ListDisputesResponse":
 ListDisputesResponse.to_cbor = _list_disputes_response_to_cbor
 ListDisputesResponse.from_cbor = staticmethod(_list_disputes_response_from_cbor)
 
+def _encode_open_disputes_request_value(v: "OpenDisputesRequest") -> Dict[Any, Any]:
+    csil_m: Dict[Any, Any] = {}
+    csil_x = v.act_for
+    if csil_x is not None:
+        csil_m["act_for"] = csil_x
+    csil_m["records"] = v.records
+    return csil_m
+
+def _decode_open_disputes_request_value(tree: Any) -> "OpenDisputesRequest":
+    tree = _csil_expect_map(tree)
+    return OpenDisputesRequest(
+        records=[_csil_expect_text(csil_e) for csil_e in _csil_expect_array(tree["records"])],
+        act_for=(None if tree.get("act_for") is None else _csil_expect_text(tree["act_for"])),
+    )
+
+
+def _open_disputes_request_to_cbor(self) -> bytes:
+    return cbor_encode(_encode_open_disputes_request_value(self))
+
+
+def _open_disputes_request_from_cbor(data: bytes) -> "OpenDisputesRequest":
+    return _decode_open_disputes_request_value(cbor_decode(data))
+
+
+OpenDisputesRequest.to_cbor = _open_disputes_request_to_cbor
+OpenDisputesRequest.from_cbor = staticmethod(_open_disputes_request_from_cbor)
+
 def _encode_put_group_request_value(v: "PutGroupRequest") -> Dict[Any, Any]:
     csil_m: Dict[Any, Any] = {}
     csil_m["id"] = v.id

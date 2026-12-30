@@ -29,6 +29,23 @@ type contextKnowledge struct {
 	// text that names the thing.
 	matched map[string][]string
 	more    *knowledgeapi.Hit
+	// disputes are the open disputes that open-disputes gives, for the
+	// records of the request. asked has the records of each call.
+	disputes []knowledgeapi.Dispute
+	asked    [][]string
+}
+
+func (k *contextKnowledge) OpenDisputes(_ context.Context, r knowledgeapi.OpenDisputesRequest) (knowledgeapi.ListDisputesResponse, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.asked = append(k.asked, r.Records)
+	out := knowledgeapi.ListDisputesResponse{Disputes: []knowledgeapi.Dispute{}}
+	for _, d := range k.disputes {
+		if slices.Contains(r.Records, d.Record) && deref(r.ActFor) == turnOwner {
+			out.Disputes = append(out.Disputes, d)
+		}
+	}
+	return out, nil
 }
 
 func (k *contextKnowledge) Search(context.Context, knowledgeapi.SearchRequest) (knowledgeapi.SearchResponse, error) {
@@ -360,5 +377,52 @@ func TestKnowledgeContextPutsTheNamedThingFirst(t *testing.T) {
 	kc, _ = sys.knowledgeContext(context.Background(), turnOwner, "pysocha search?")
 	if !strings.HasPrefix(kc, "- [ent_search] ") || strings.Contains(kc, "[clm_ent_pysocha_19]") {
 		t.Fatalf("no matched facts: want the order of the search:\n%s", kc)
+	}
+}
+
+// Each claim line of the context shows its open disputes: a named line (a
+// fact that about matched) and a document line. About gives no dispute
+// here, so the notes come from the one call of open-disputes for all the
+// lines. The reason of a dispute is quoted and cut at 80 characters: a
+// reason of 80 stays whole, one of 81 loses its last character. The
+// context keeps its 30 lines.
+func TestKnowledgeContextShowsDisputes(t *testing.T) {
+	var buf strings.Builder
+	k := docContext([]string{"ent_search", "ent_pysocha"}, 3)
+	k.matched = map[string][]string{"ent_pysocha": {"clm_ent_pysocha_19", "clm_ent_pysocha_17", "clm_ent_pysocha_18"}}
+	at80, at81 := strings.Repeat("a", 79)+"b", strings.Repeat("c", 80)+"d"
+	k.disputes = []knowledgeapi.Dispute{
+		{Id: "dsp_1", Record: "clm_ent_pysocha_19", By: "user:lee@example.local", Reason: at81, State: "open"},
+		{Id: "dsp_2", Record: "clm_doc_1", By: turnOwner, Reason: at80, State: "open"},
+		{Id: "dsp_3", Record: "clm_doc_1", By: "user:lee@example.local", Reason: "no", State: "open"},
+		{Id: "dsp_4", Record: "clm_doc_2", By: turnOwner, Reason: "one\ntwo", State: "open"},
+		{Id: "dsp_5", Record: "clm_doc_2", By: turnOwner, Reason: "x", State: "open"},
+		{Id: "dsp_6", Record: "clm_doc_2", By: turnOwner, Reason: "y", State: "open"},
+	}
+	sys := lessonRepoSystem(t, k, &buf)
+	kc, use := sys.knowledgeContext(context.Background(), turnOwner, "pysocha search?")
+	// The line of clm_ent_pysocha_19 has the reason of another reader.
+	if !use.OthersDisputes {
+		t.Error("the context shows a reason of another reader, and OthersDisputes is false")
+	}
+	lines := strings.Split(kc, "\n")
+	if len(lines) != 30 {
+		t.Fatalf("%d lines, want 30:\n%s", len(lines), kc)
+	}
+	for _, want := range []string{
+		`  - [clm_ent_pysocha_19] thing ent_pysocha part-19 x (no evidence: ask before you rely on it; disputed by someone else: "` + at81[:80] + `…")`,
+		`  - [clm_doc_1] ent_pg listens-on port 5434 (disputed by the person: "` + at80 + `", and 1 more open dispute)`,
+		`  - [clm_doc_2] ent_pg listens-on port 5435 (disputed by the person: "one two", and 2 more open disputes)`,
+		`  - [clm_doc_0] ent_pg listens-on port 5433`,
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("no line %q:\n%s", want, kc)
+		}
+	}
+	if n := strings.Count(kc, "disputed"); n != 3 {
+		t.Errorf("%d notes of a dispute, want 3:\n%s", n, kc)
+	}
+	if len(k.asked) != 1 || !slices.Contains(k.asked[0], "clm_ent_pysocha_19") || !slices.Contains(k.asked[0], "clm_doc_2") || !slices.Contains(k.asked[0], "clm_ent_search_0") {
+		t.Fatalf("open-disputes calls %v, want one call with the facts of all items", k.asked)
 	}
 }

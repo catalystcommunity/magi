@@ -1215,6 +1215,34 @@ class ListDisputesResponse:
 
 
 @dataclass
+class OpenDisputesRequest:
+    records: List[str]
+    act_for: Optional[str] = None
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        result = {}
+        if hasattr(self, 'records') and self.records is not None:
+            result['records'] = self.records
+        if hasattr(self, 'act_for') and self.act_for is not None:
+            result['act_for'] = self.act_for
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'OpenDisputesRequest':
+        """Create instance from dictionary."""
+        return cls(records=data.get('records'), act_for=data.get('act_for'))
+
+    def to_json(self) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, json_str: str) -> 'OpenDisputesRequest':
+        """Create instance from JSON string."""
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass
 class PutGroupRequest:
     id: str
     label: str

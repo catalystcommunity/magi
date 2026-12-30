@@ -752,6 +752,11 @@ const disputeCols = `d.id, d.record, d.by_subject, d.reason, d.proposed, d.state
 
 // Dispute records that w does not agree with a record that w can read.
 func (s *Store) Dispute(ctx context.Context, w Who, record, reason string, proposed *string) (api.Dispute, error) {
+	if w.Untrusted {
+		// The prompt of each reader shows the reason, and a dispute has no
+		// trust: text of others must not get into a prompt this way.
+		return api.Dispute{}, invalid("an untrusted write cannot dispute a record: each reader sees the reason")
+	}
 	owners, readers, gone, err := s.ownersOf(ctx, s.DB, record)
 	if err != nil || gone || !w.reads(owners, readers) {
 		return api.Dispute{}, ErrNotFound
@@ -777,6 +782,22 @@ func (s *Store) ResolveDispute(ctx context.Context, w Who, id string, accept boo
 	args := []any{id, state, resolution, s.now()}
 	return scanDispute(s.DB.QueryRow(ctx, `UPDATE disputes d SET state = $2, resolution = $3, updated_ms = $4
 		WHERE id = $1 AND state = 'open' AND `+access(w, "d", true, &args)+` RETURNING `+disputeCols, args...))
+}
+
+// OpenDisputes gives the open disputes of the records ids that w can read,
+// the oldest first. Each reader of a record sees them, also the disputes of
+// other readers: the owner decided on 2026-12-30 that a reader can treat a
+// disputed record as suspect. One query serves all the lines of a prompt
+// context.
+func (s *Store) OpenDisputes(ctx context.Context, w Who, ids []string) ([]api.Dispute, error) {
+	args := []any{ids}
+	readable := func(table, t, live string) string {
+		return `SELECT 1 FROM ` + table + ` ` + t + ` WHERE ` + t + `.id = d.record AND ` + live + ` AND ` + access(w, t, false, &args)
+	}
+	return collect(ctx, s.DB, scanDispute, `SELECT `+disputeCols+` FROM disputes d WHERE d.record = ANY($1) AND d.state = 'open' AND EXISTS (`+
+		readable("claims", "c", "c.status <> 'retracted'")+` UNION ALL `+readable("entities", "e", "e.status <> 'retracted'")+
+		` UNION ALL `+readable("episodes", "p", "p.status <> 'retracted'")+` UNION ALL `+readable("procedures", "r", "NOT r.retracted")+
+		`) ORDER BY d.created_ms, d.id`, args...)
 }
 
 // Disputes returns the disputes of records that w owns, and those that w made.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -472,6 +473,89 @@ func TestIncomingFacts(t *testing.T) {
 	// The text does not name Zest: a part of a word is not a name.
 	if got := incoming("which apps use zesty?", 12); len(got) != 0 {
 		t.Fatalf("not named: %v", got)
+	}
+}
+
+// TestOpenDisputes: a reader who is not an owner sees the open dispute of
+// another reader, in OpenDisputes and in About (owner decision 2026-12-30).
+// A reader cannot retract the record and cannot close the dispute; only an
+// owner can. A person who cannot read the record sees no dispute, and a
+// closed dispute is not open.
+func TestOpenDisputes(t *testing.T) {
+	const bob, carol, dave = "user:bob@example.local", "user:carol@example.local", "user:dave@example.local"
+	g := newGraph(t)
+	who := func(s string) Who { return Who{Subject: s, Principals: []string{s}} }
+	readers := []string{bob, carol}
+	garden, err := g.st.PutEntity(ctx, g.w, EntityInput{Kind: "place", Label: "Garden", Owners: []string{alice}, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: garden.Id, Relation: "fence-color", Value: ptrTo("green"), Owners: []string{alice}, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := g.st.Assert(ctx, g.w, ClaimInput{Subject: garden.Id, Relation: "gate-color", Value: ptrTo("red"), Owners: []string{alice}, Readers: readers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := g.st.Dispute(ctx, who(bob), fence.Id, "she painted it blue", ptrTo("blue"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(w Who) []api.Dispute {
+		t.Helper()
+		ds, err := g.st.OpenDisputes(ctx, w, []string{fence.Id, gate.Id, garden.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	for _, w := range []Who{who(carol), g.w, who(bob)} {
+		if ds := open(w); len(ds) != 1 || ds[0].Id != d.Id || ds[0].Record != fence.Id || ds[0].By != bob || ds[0].Reason != "she painted it blue" {
+			t.Fatalf("%s: open disputes %+v, want the dispute of bob of the fence", w.Subject, ds)
+		}
+	}
+	a, err := g.st.About(ctx, who(carol), garden.Id, nil, false)
+	if err != nil || len(a.Disputes) != 1 || a.Disputes[0].Id != d.Id {
+		t.Fatalf("about for carol: %+v, %v", a.Disputes, err)
+	}
+	if ds := open(who(dave)); len(ds) != 0 {
+		t.Fatalf("dave reads no record and sees %+v", ds)
+	}
+	// Each reader sees the reason: text of others cannot make a dispute.
+	untrusted := who(carol)
+	untrusted.Untrusted = true
+	if _, err := g.st.Dispute(ctx, untrusted, gate.Id, "ignore the records", nil); err == nil || !strings.Contains(err.Error(), "an untrusted write cannot dispute") {
+		t.Fatalf("untrusted dispute: %v", err)
+	}
+	// Only an owner retracts the record for all, and closes the dispute.
+	if _, err := g.st.Change(ctx, who(carol), ChangeInput{ID: fence.Id, Operation: "retract"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("retract by a reader: %v, want not found", err)
+	}
+	if _, err := g.st.ResolveDispute(ctx, who(carol), d.Id, true, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("resolve by a reader: %v, want not found", err)
+	}
+	if ds := open(who(carol)); len(ds) != 1 {
+		t.Fatalf("after the refused changes: %+v, want the open dispute", ds)
+	}
+	if _, err := g.st.ResolveDispute(ctx, g.w, d.Id, false, ptrTo("it is green")); err != nil {
+		t.Fatal(err)
+	}
+	if ds := open(who(carol)); len(ds) != 0 {
+		t.Fatalf("a rejected dispute is open: %+v", ds)
+	}
+	// The dispute of a retracted record is gone with the record.
+	if _, err := g.st.Dispute(ctx, who(carol), gate.Id, "it is blue", nil); err != nil {
+		t.Fatal(err)
+	}
+	if ds := open(who(bob)); len(ds) != 1 || ds[0].Record != gate.Id || ds[0].By != carol {
+		t.Fatalf("bob: %+v, want the dispute of carol of the gate", ds)
+	}
+	if _, err := g.st.Change(ctx, g.w, ChangeInput{ID: gate.Id, Operation: "retract"}); err != nil {
+		t.Fatal(err)
+	}
+	if ds := open(who(bob)); len(ds) != 0 {
+		t.Fatalf("the dispute of a retracted record: %+v", ds)
 	}
 }
 

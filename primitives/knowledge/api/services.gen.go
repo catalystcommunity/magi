@@ -23,6 +23,7 @@ type KnowledgeService interface {
 	Dispute(ctx context.Context, req DisputeRequest) (Dispute, error)
 	ResolveDispute(ctx context.Context, req ResolveDisputeRequest) (Dispute, error)
 	ListDisputes(ctx context.Context, req ListDisputesRequest) (ListDisputesResponse, error)
+	OpenDisputes(ctx context.Context, req OpenDisputesRequest) (ListDisputesResponse, error)
 	PutGroup(ctx context.Context, req PutGroupRequest) (Group, error)
 	Search(ctx context.Context, req SearchRequest) (SearchResponse, error)
 	About(ctx context.Context, req AboutRequest) (AboutResponse, error)

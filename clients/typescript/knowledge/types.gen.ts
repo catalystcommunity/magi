@@ -386,7 +386,9 @@ export interface LinkEvidenceRequest {
 }
 
 /**
- * A person who can read a record and does not agree with it.
+ * A person who can read a record and does not agree with it. Each reader
+ * of the record sees the open dispute and its reason. An untrusted write
+ * cannot dispute.
  */
 export interface DisputeRequest {
   record: string;
@@ -414,6 +416,17 @@ export interface ListDisputesRequest {
 
 export interface ListDisputesResponse {
   disputes: Dispute[];
+}
+
+/**
+ * The open disputes of the records (at most 256 ids) that the caller can
+ * read: an entity, a claim, an episode, or a procedure that is not
+ * retracted. Each reader of a record sees its open disputes, also the
+ * disputes of other readers, as in about. The oldest dispute comes first.
+ */
+export interface OpenDisputesRequest {
+  records: string[];
+  actFor?: string;
 }
 
 export interface PutGroupRequest {

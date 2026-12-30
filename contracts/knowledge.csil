@@ -323,13 +323,20 @@ PutProcedureRequest = {
 
 LinkEvidenceRequest = { subject: text, ref: Ref, ? stance: text, ? note: text, ? act_for: text, ? origin: text }
 
-;;; A person who can read a record and does not agree with it.
+;;; A person who can read a record and does not agree with it. Each reader
+;;; of the record sees the open dispute and its reason. An untrusted write
+;;; cannot dispute.
 DisputeRequest = { record: text, reason: text, ? proposed: text, ? act_for: text, ? origin: text }
 ;;; An owner accepts or rejects a dispute. Accepting does not change the
 ;;; record; do the change, then resolve.
 ResolveDisputeRequest = { id: text, accept: bool, ? resolution: text, ? act_for: text }
 ListDisputesRequest = { ? state: text, ? act_for: text }
 ListDisputesResponse = { disputes: [* Dispute] }
+;;; The open disputes of the records (at most 256 ids) that the caller can
+;;; read: an entity, a claim, an episode, or a procedure that is not
+;;; retracted. Each reader of a record sees its open disputes, also the
+;;; disputes of other readers, as in about. The oldest dispute comes first.
+OpenDisputesRequest = { records: [* text], ? act_for: text }
 
 PutGroupRequest = { id: text, label: text, members: [* text], ? owners: [* text], ? act_for: text, ? origin: text }
 
@@ -448,6 +455,7 @@ service KnowledgeService {
   dispute: DisputeRequest -> Dispute,
   resolve-dispute: ResolveDisputeRequest -> Dispute,
   list-disputes: ListDisputesRequest -> ListDisputesResponse,
+  open-disputes: OpenDisputesRequest -> ListDisputesResponse,
   put-group: PutGroupRequest -> Group,
   search: SearchRequest -> SearchResponse,
   about: AboutRequest -> AboutResponse,

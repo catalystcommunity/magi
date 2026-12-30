@@ -804,3 +804,59 @@ func TestContextIncomingNamedThingLimit(t *testing.T) {
 		})
 	}
 }
+
+// Each claim line of the context shows an open dispute with its reason:
+// a named line (a fact of Zest that about matched), an incoming line (a
+// claim that points to Zest), and a document line. Before (2026-12-30),
+// only the lines of about showed "disputed", and with no reason.
+func TestContextShowsDisputes(t *testing.T) {
+	ctx := context.Background()
+	// dispute disputes the claim of the line that matches line, and gives
+	// its id.
+	dispute := func(s *System, kc, line, reason string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?m)^  - \[(clm_[^\]]+)\] ` + line + `$`).FindStringSubmatch(kc)
+		if m == nil {
+			t.Fatalf("no line %q:\n%s", line, kc)
+		}
+		if _, err := s.Knowledge.Dispute(ctx, knowledgeapi.DisputeRequest{Record: m[1], Reason: reason, ActFor: ptr(graphOwner)}); err != nil {
+			t.Fatal(err)
+		}
+		return m[1]
+	}
+	check := func(kc string, want ...string) {
+		t.Helper()
+		lines := strings.Split(kc, "\n")
+		if len(lines) > 30 {
+			t.Fatalf("%d lines, want at most 30:\n%s", len(lines), kc)
+		}
+		for _, w := range want {
+			if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  - [") && strings.HasSuffix(l, w) }) {
+				t.Errorf("no line that ends with %q:\n%s", w, kc)
+			}
+		}
+		if n := strings.Count(kc, "disputed"); n != len(want) {
+			t.Errorf("%d notes of a dispute, want %d:\n%s", n, len(want), kc)
+		}
+	}
+
+	s := zestGraph(t, 0)
+	const q = "which apps use zest for the frontend"
+	kc, _ := s.knowledgeContext(ctx, graphOwner, q)
+	named := dispute(s, kc, `Zest publish-step frontend apps use publish step 1(?: \(.*\))?`, "it is step 2")
+	in := dispute(s, kc, `Firepit uses Zest`, "Firepit uses Solid")
+	kc, _ = s.knowledgeContext(ctx, graphOwner, q)
+	check(kc, `disputed by the person: "it is step 2")`, "] Firepit uses Zest (disputed by the person: \"Firepit uses Solid\")")
+	if !strings.Contains(kc, "  - ["+named+"] Zest publish-step") || !strings.Contains(kc, "  - ["+in+"] Firepit uses Zest (disputed") {
+		t.Fatalf("the notes are not on the lines of the disputed claims:\n%s", kc)
+	}
+
+	s = zestDocsGraph(t, 0, 2)
+	const q2 = "which apps use zest"
+	kc, _ = s.knowledgeContext(ctx, graphOwner, q2)
+	doc := dispute(s, kc, `Section 1 says frontend apps use zest, note 1`, "note 1 is old")
+	in = dispute(s, kc, `Reactorcide ui-built-with Zest`, "it moved to Solid")
+	kc, _ = s.knowledgeContext(ctx, graphOwner, q2)
+	check(kc, "["+doc+"] Section 1 says frontend apps use zest, note 1 (disputed by the person: \"note 1 is old\")",
+		"["+in+"] Reactorcide ui-built-with Zest (disputed by the person: \"it moved to Solid\")")
+}
