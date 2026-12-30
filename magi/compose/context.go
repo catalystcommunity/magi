@@ -70,6 +70,15 @@ func fromOthers(us []conversationapi.Utterance, person string) bool {
 	return slices.ContainsFunc(us, func(u conversationapi.Utterance) bool { return u.AuthorKind == "human" && u.Author != person })
 }
 
+// disputeNoticeIn is true when us has a dispute notice (disputeNotices). The
+// author of the notice is Magi, but its reason is text of the person who
+// disputed, and that person never gets the notice.
+func disputeNoticeIn(us []conversationapi.Utterance) bool {
+	return slices.ContainsFunc(us, func(u conversationapi.Utterance) bool {
+		return slices.ContainsFunc(u.Attachments, func(r conversationapi.Ref) bool { return r.Kind == disputeRef })
+	})
+}
+
 // describeUtterances writes one line for each utterance: id, time, who,
 // and text.
 func describeUtterances(us []conversationapi.Utterance, person string, now time.Time) string {

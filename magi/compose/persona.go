@@ -145,7 +145,8 @@ const personaAttempts = 2
 const othersMark = "messages of other people"
 
 // disputesMark marks a turn whose knowledge context shows the reason of a
-// dispute of another person (knowledgeUse.OthersDisputes).
+// dispute of another person (knowledgeUse.OthersDisputes), or whose
+// messages have a dispute notice (disputeNoticeIn).
 const disputesMark = "disputes of other people"
 
 // investigationMark marks the turn of an investigation answer event: the
@@ -278,6 +279,9 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	if fromOthers(hist.Utterances, a.Owner) {
 		marks = append(marks, othersMark)
 	}
+	if disputeNoticeIn(hist.Utterances) {
+		marks = append(marks, disputesMark)
+	}
 	// An event started the turn: the newest message is not of the person.
 	isEvent := utt.AuthorKind == "system"
 	name := prof.name
@@ -302,6 +306,9 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	related := s.relatedUtterances(ctx, as, utt, hist.Utterances)
 	if fromOthers(related, a.Owner) && !slices.Contains(marks, othersMark) {
 		marks = append(marks, othersMark)
+	}
+	if disputeNoticeIn(related) && !slices.Contains(marks, disputesMark) {
+		marks = append(marks, disputesMark)
 	}
 	if rel := describeUtterances(related, as.person, now); rel != "" {
 		// Not a second system message: chat templates such as Qwen's allow
@@ -479,7 +486,7 @@ func (s *System) personaTurnOnce(ctx context.Context, a workflowapi.Assignment, 
 	}
 	// The note taker can make a second context: each context that the turn
 	// read counts.
-	if slices.ContainsFunc(log.Context, func(u knowledgeUse) bool { return u.OthersDisputes }) {
+	if slices.ContainsFunc(log.Context, func(u knowledgeUse) bool { return u.OthersDisputes }) && !slices.Contains(marks, disputesMark) {
 		marks = append(marks, disputesMark)
 	}
 	var reply string

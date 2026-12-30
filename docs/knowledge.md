@@ -335,6 +335,12 @@ The notice is in the conversation of the main persona, with the urgency
 Each notice has the key `knowledge-dispute:<dispute>/<person>`. A second
 send, for example after a restart of the turn, sends no second notice.
 
+The post of the notice has a ref of the kind `dispute` to the dispute.
+The reason in the notice is text of another person. Thus a turn that
+sees the notice is marked `disputes of other people`, and the tool gate
+holds its writes (docs/prompt-injection.md). The owner confirms a held
+call in the Magi app.
+
 The owner tells the persona what to do:
 
 - To retract or fix the record, the persona uses `change_knowledge`.

@@ -938,11 +938,19 @@ func TestDisputeNotifiesOwner(t *testing.T) {
 		t.Fatalf("notices to %v, want one to %s", got, alice)
 	}
 	n := ns[0]
-	id := regexp.MustCompile(`dsp_\w+`).FindString(res.Out)
+	id := regexp.MustCompile(`dsp_[\w-]+`).FindString(res.Out)
 	want := "Bob says that a record that you own is wrong: [" + fence.Id + "] Garden fence-color green\nReason: \"she painted it blue\"\n" +
 		"You can retract or fix the record. Or you can reject the dispute " + id + " (resolve the dispute). Tell Magi what to do."
 	if n.Text != want || n.Title != "A record is disputed" || n.Urgency != "low" || n.Persona != Persona {
 		t.Fatalf("notice %+v, want the text %q, the urgency low, and the persona %s", n, want, Persona)
+	}
+	// The ref tells the turns of alice that the notice has text of bob
+	// (disputeNoticeIn).
+	conv.mu.Lock()
+	post := conv.utts[n.Utterance]
+	conv.mu.Unlock()
+	if !slices.Equal(post.Attachments, []conversationapi.Ref{{Kind: disputeRef, Ref: id}}) || post.AuthorKind != "system" {
+		t.Fatalf("the post of the notice %+v, want the author kind system and one ref of the dispute %s", post, id)
 	}
 	d, err := s.Knowledge.ListDisputes(ctx, knowledgeapi.ListDisputesRequest{ActFor: ptr(alice)})
 	if err != nil || len(d.Disputes) != 1 {
@@ -1054,7 +1062,7 @@ func TestDisputeOfStudyRecord(t *testing.T) {
 	s, conv := disputeSystem(t, admin, bob)
 	ctx := context.Background()
 	readers := []string{bob, carol}
-	im := newImporter(s, ctx, "Study of zest", "study", readers, nil)
+	im := newImporter(s, ctx, "Study of zest", "study", studyOwner, readers, nil)
 	if err := im.begin(knowledgeapi.RecordEpisodeRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1074,7 +1082,7 @@ func TestDisputeOfStudyRecord(t *testing.T) {
 		t.Fatalf("owners %v, want the study owner", lang.Owners)
 	}
 	res := s.toolGate(ctx, disputeTurn(bob, "Bob"), "dispute_knowledge", map[string]string{"record": lang.Id, "reason": "it is Rust now"})
-	id := regexp.MustCompile(`dsp_\w+`).FindString(res.Out)
+	id := regexp.MustCompile(`dsp_[\w-]+`).FindString(res.Out)
 	ns := conv.sent()
 	if got := noticesTo(ns); id == "" || !slices.Equal(got, []string{admin}) {
 		t.Fatalf("dispute %q: notices to %v, want one to the admin", res.Out, got)

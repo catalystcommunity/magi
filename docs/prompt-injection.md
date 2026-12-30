@@ -484,6 +484,14 @@ Actions, in order:
     (**Changed 2026-12-30**). The reason is text of that person. A
     dispute of the person does not mark the turn. A dispute on a line
     that the cut at 30 lines removes does not mark the turn.
+  - A dispute notice marks each turn that sees it, in the history or in
+    the related messages, with the same mark `disputes of other people`
+    (**Changed 2026-12-30**). The author of the notice is Magi, but its
+    reason is text of the person who disputed. The notice has a ref of
+    the kind `dispute` to its dispute. The gate finds the notice by this
+    ref, not by its text (`disputeNoticeIn` in
+    `magi/compose/context.go`). A notice with only Magi text, for example
+    a health notice, has no such ref and does not mark the turn.
   - A result of `search_conversation` marks the turn only when it shows
     text of others (**Changed 2026-12-28**). These messages mark it: a
     message of another person, a message of another persona, an event or

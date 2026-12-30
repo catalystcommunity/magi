@@ -1452,7 +1452,7 @@ func TestInvestigationAnswerOwnedByAsker(t *testing.T) {
 	if rpc.CodeOf(err) != 404 || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("a reader retracts the fact of the asker: %v", err)
 	}
-	if out := s.disputeKnowledge(ctx, other, lang.Id, "it is Rust", "Rust"); !strings.HasPrefix(out, "Disputed: ") {
+	if out := s.disputeKnowledge(ctx, other, "Other", lang.Id, "it is Rust", "Rust"); !strings.HasPrefix(out, "Disputed: ") {
 		t.Fatalf("the reader disputes the fact: %s", out)
 	}
 	kept, err := s.Knowledge.Get(ctx, knowledgeapi.GetRequest{Id: lang.Id, ActFor: &other})
