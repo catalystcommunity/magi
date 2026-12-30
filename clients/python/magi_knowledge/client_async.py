@@ -67,6 +67,10 @@ class KnowledgeAsyncClient:
         """record-episode"""
         return Episode.from_cbor(await self._transport.call("KnowledgeService", "record-episode", req.to_cbor()))
 
+    async def reown(self, req: ReownRequest) -> ReownResponse:
+        """reown"""
+        return ReownResponse.from_cbor(await self._transport.call("KnowledgeService", "reown", req.to_cbor()))
+
     async def put_procedure(self, req: PutProcedureRequest) -> Procedure:
         """put-procedure"""
         return Procedure.from_cbor(await self._transport.call("KnowledgeService", "put-procedure", req.to_cbor()))

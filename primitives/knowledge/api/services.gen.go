@@ -18,6 +18,7 @@ type KnowledgeService interface {
 	Undo(ctx context.Context, req UndoRequest) (Change, error)
 	Promote(ctx context.Context, req PromoteRequest) (Change, error)
 	RecordEpisode(ctx context.Context, req RecordEpisodeRequest) (Episode, error)
+	Reown(ctx context.Context, req ReownRequest) (ReownResponse, error)
 	PutProcedure(ctx context.Context, req PutProcedureRequest) (Procedure, error)
 	LinkEvidence(ctx context.Context, req LinkEvidenceRequest) (Evidence, error)
 	Dispute(ctx context.Context, req DisputeRequest) (Dispute, error)

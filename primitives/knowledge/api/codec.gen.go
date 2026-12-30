@@ -3201,6 +3201,134 @@ func DecodeRecordEpisodeRequest(csilData []byte) (RecordEpisodeRequest, error) {
 	return csilDecRecordEpisodeRequest(csilRoot)
 }
 
+// csilEncReownRequest builds the canonical CBOR value tree for a ReownRequest.
+func csilEncReownRequest(csilV ReownRequest, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 5)
+	if csilV.Origin != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("origin"), cborText((*csilV.Origin))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("owners"), csilE.val(cborEncArray(csilV.Owners, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	if csilV.Reason != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("reason"), cborText((*csilV.Reason))})
+	}
+	if csilV.ActFor != nil {
+		csilEntries = append(csilEntries, cborEntry{cborText("act_for"), cborText((*csilV.ActFor))})
+	}
+	csilEntries = append(csilEntries, cborEntry{cborText("episode"), cborText(csilV.Episode)})
+	return csilE.result(csilEntries)
+}
+
+// csilDecReownRequest reconstructs a ReownRequest from a decoded CBOR value tree.
+func csilDecReownRequest(csilRoot cborValue) (ReownRequest, error) {
+	var csilOut ReownRequest
+	{
+		csilField, csilErr := cborRequire(csilRoot, "episode")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Episode = csilVal
+	}
+	{
+		csilField, csilErr := cborRequire(csilRoot, "owners")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Owners = csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "reason"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Reason = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "act_for"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.ActFor = &csilVal
+	}
+	if csilField, csilOk := cborMapGet(csilRoot, "origin"); csilOk {
+		csilVal, csilErr := (cborAsText)(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Origin = &csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeReownRequest encodes a ReownRequest to canonical CSIL CBOR bytes.
+func EncodeReownRequest(csilV ReownRequest) ([]byte, error) {
+	return cborEncodeE(csilEncReownRequest(csilV, 0))
+}
+
+// DecodeReownRequest decodes canonical CSIL CBOR bytes into a ReownRequest.
+func DecodeReownRequest(csilData []byte) (ReownRequest, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ReownRequest
+		return csilZero, csilErr
+	}
+	return csilDecReownRequest(csilRoot)
+}
+
+// csilEncReownResponse builds the canonical CBOR value tree for a ReownResponse.
+func csilEncReownResponse(csilV ReownResponse, csilDepth int) (cborValue, error) {
+	if csilDepth > csilEncDepthLimit {
+		return nil, fmt.Errorf("csil cbor: nesting limit exceeded")
+	}
+	var csilE csilEncErr
+	csilEntries := make(cborMap, 0, 1)
+	csilEntries = append(csilEntries, cborEntry{cborText("records"), csilE.val(cborEncArray(csilV.Records, func(csilElem string) (cborValue, error) { return cborText(csilElem), nil }))})
+	return csilE.result(csilEntries)
+}
+
+// csilDecReownResponse reconstructs a ReownResponse from a decoded CBOR value tree.
+func csilDecReownResponse(csilRoot cborValue) (ReownResponse, error) {
+	var csilOut ReownResponse
+	{
+		csilField, csilErr := cborRequire(csilRoot, "records")
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilVal, csilErr := (func(csilV cborValue) ([]string, error) { return cborDecArray(csilV, cborAsText) })(csilField)
+		if csilErr != nil {
+			return csilOut, csilErr
+		}
+		csilOut.Records = csilVal
+	}
+	return csilOut, nil
+}
+
+// EncodeReownResponse encodes a ReownResponse to canonical CSIL CBOR bytes.
+func EncodeReownResponse(csilV ReownResponse) ([]byte, error) {
+	return cborEncodeE(csilEncReownResponse(csilV, 0))
+}
+
+// DecodeReownResponse decodes canonical CSIL CBOR bytes into a ReownResponse.
+func DecodeReownResponse(csilData []byte) (ReownResponse, error) {
+	csilRoot, csilErr := cborDecode(csilData)
+	if csilErr != nil {
+		var csilZero ReownResponse
+		return csilZero, csilErr
+	}
+	return csilDecReownResponse(csilRoot)
+}
+
 // csilEncPutProcedureRequest builds the canonical CBOR value tree for a PutProcedureRequest.
 func csilEncPutProcedureRequest(csilV PutProcedureRequest, csilDepth int) (cborValue, error) {
 	if csilDepth > csilEncDepthLimit {

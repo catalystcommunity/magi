@@ -160,6 +160,19 @@ func (c *KnowledgeClient) RecordEpisode(ctx context.Context, req RecordEpisodeRe
 	return DecodeEpisode(csilResp)
 }
 
+func (c *KnowledgeClient) Reown(ctx context.Context, req ReownRequest) (ReownResponse, error) {
+	var csilZero ReownResponse
+	csilReq, csilErr := EncodeReownRequest(req)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	csilResp, csilErr := c.transport.Call(ctx, "KnowledgeService", "reown", csilReq)
+	if csilErr != nil {
+		return csilZero, csilErr
+	}
+	return DecodeReownResponse(csilResp)
+}
+
 func (c *KnowledgeClient) PutProcedure(ctx context.Context, req PutProcedureRequest) (Procedure, error) {
 	var csilZero Procedure
 	csilReq, csilErr := EncodePutProcedureRequest(req)

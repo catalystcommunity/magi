@@ -67,6 +67,10 @@ class KnowledgeClient:
         """record-episode"""
         return Episode.from_cbor(self._transport.call("KnowledgeService", "record-episode", req.to_cbor()))
 
+    def reown(self, req: ReownRequest) -> ReownResponse:
+        """reown"""
+        return ReownResponse.from_cbor(self._transport.call("KnowledgeService", "reown", req.to_cbor()))
+
     def put_procedure(self, req: PutProcedureRequest) -> Procedure:
         """put-procedure"""
         return Procedure.from_cbor(self._transport.call("KnowledgeService", "put-procedure", req.to_cbor()))

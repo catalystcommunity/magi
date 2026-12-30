@@ -320,7 +320,9 @@ func checkDocument(req magiapi.LearnDocumentRequest, caller string) (title, sour
 // reader. An import that fails after its episode completes the episode
 // with the reason and the things until then: the next import of the
 // source finds their facts there. refs are more references of the episode,
-// for example the investigation run of an answer.
+// for example the investigation run of an answer (importDocument). The
+// person who asked owns the records of an answer, and the magi service
+// owns the records of each other document.
 func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.LearnDocumentRequest, refs ...knowledgeapi.Ref) (out magiapi.LearnDocumentResponse, err error) {
 	title, source, readers, err := checkDocument(req, caller)
 	if err != nil {
@@ -390,11 +392,18 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 	named := foldText(strings.Join(all, "\n"))
 
 	origin := knowledgeOrigin(withKnowledgeOrigin(ctx, map[string]string{"tool": "learn-document", "by": caller, "source": source}))
-	label, err := s.documentLabel(ctx, title, source)
+	// Only an owner fixes or retracts a record, and a reader only disputes
+	// it (owner decision of 2026-12-30). A wrong answer of an investigation
+	// is for the person who asked to fix: the person owns its records.
+	owner := studyOwner
+	if slices.ContainsFunc(refs, func(r knowledgeapi.Ref) bool { return r.Kind == "workflow-run" }) {
+		owner = caller
+	}
+	im = newImporter(s, ctx, "Import of "+source, "import of "+source, owner, readers, origin)
+	label, err := s.documentLabel(ctx, title, source, im.owners, im.actFor)
 	if err != nil {
 		return out, err
 	}
-	im = newImporter(s, ctx, "Import of "+source, "import of "+source, readers, origin)
 	if err := im.begin(knowledgeapi.RecordEpisodeRequest{Participants: []string{caller},
 		Refs: append([]knowledgeapi.Ref{{Kind: "external", Ref: source, Title: ptr(documentSystem)}}, refs...)}); err != nil {
 		return out, err
@@ -408,11 +417,11 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 	// fix of the label.
 	if doc.Label != label {
 		if _, err := s.Knowledge.Change(ctx, knowledgeapi.ChangeRequest{Id: doc.Id, Operation: "fix", Set: map[string]string{"label": label},
-			Reason: optional(im.reason), Origin: origin}); err != nil {
+			Reason: optional(im.reason), ActFor: im.actFor, Origin: origin}); err != nil {
 			return out, fmt.Errorf("fix the title: %w", err)
 		}
 	}
-	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: doc.Id})
+	about, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: doc.Id, ActFor: im.actFor})
 	if err != nil {
 		return out, fmt.Errorf("read the document: %w", err)
 	}
@@ -430,7 +439,7 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 			continue
 		}
 		seen[id] = true
-		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id})
+		a, err := s.Knowledge.About(ctx, knowledgeapi.AboutRequest{Id: id, ActFor: im.actFor})
 		if rpc.CodeOf(err) == 404 {
 			// The thing was merged or retracted after the earlier import.
 			continue
@@ -524,21 +533,28 @@ func (s *System) learnDocument(ctx context.Context, caller string, req magiapi.L
 
 // documentLabel gives the label of the entity of a document. When no
 // entity has the external reference of the source, put-entity takes an
-// entity with the same label or alias: a second document with the same
-// title would be that document, and a thing with the name of the title
-// would become a document. Then the label has the source too.
-func (s *System) documentLabel(ctx context.Context, title, source string) (string, error) {
-	res, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: &title, Types: []string{"entity"}, Limit: ptr(uint64(100))})
-	if err != nil {
-		return "", fmt.Errorf("look for the title: %w", err)
-	}
-	for _, e := range res.Entities {
-		ours := e.External != nil && e.External.System == documentSystem && e.External.Locator == source
-		if ours || !slices.Equal(e.Owners, []string{studyOwner}) || !trusted(e.Trust) {
-			continue
+// entity of the same owners with the same label or alias: a second
+// document with the same title would be that document, and a thing with
+// the name of the title would become a document. Then the label has the
+// source too. owners are the owners of the import, and actFor is the
+// person who owns it, or nil. The answer of an investigation is of the
+// person: put-entity takes no entity of a study for it. But a thing of a
+// study with the title also gives the label with the source: else the
+// readers see two entities with one name.
+func (s *System) documentLabel(ctx context.Context, title, source string, owners []string, actFor *string) (string, error) {
+	for _, who := range slices.Compact([]*string{nil, actFor}) {
+		res, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: &title, Types: []string{"entity"}, Limit: ptr(uint64(100)), ActFor: who})
+		if err != nil {
+			return "", fmt.Errorf("look for the title: %w", err)
 		}
-		if strings.EqualFold(e.Label, title) || slicesContainsFold(e.Aliases, title) {
-			return title + " (" + source + ")", nil
+		for _, e := range res.Entities {
+			ours := e.External != nil && e.External.System == documentSystem && e.External.Locator == source
+			if ours || !(slices.Equal(e.Owners, []string{studyOwner}) || slices.Equal(e.Owners, owners)) || !trusted(e.Trust) {
+				continue
+			}
+			if strings.EqualFold(e.Label, title) || slicesContainsFold(e.Aliases, title) {
+				return title + " (" + source + ")", nil
+			}
 		}
 	}
 	return title, nil

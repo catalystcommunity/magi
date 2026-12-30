@@ -2,8 +2,8 @@
 // Source: <csil spec>
 // Target: typescript-client
 
-import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, IncomingRequest, IncomingResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NamedRequest, NamedResponse, NeighborsRequest, NeighborsResponse, OpenDisputesRequest, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
-import { fromAboutResponseCbor, fromChangeCbor, fromChangeResponseCbor, fromClaimCbor, fromDisputeCbor, fromEntityCbor, fromEpisodeCbor, fromEvidenceCbor, fromGetResponseCbor, fromGroupCbor, fromHistoryResponseCbor, fromIncomingResponseCbor, fromListDisputesResponseCbor, fromNamedResponseCbor, fromNeighborsResponseCbor, fromProcedureCbor, fromSearchResponseCbor, fromTimelineResponseCbor, toAboutRequestCbor, toAssertClaimRequestCbor, toChangeRequestCbor, toDisputeRequestCbor, toGetRequestCbor, toHistoryRequestCbor, toIncomingRequestCbor, toLinkEvidenceRequestCbor, toListDisputesRequestCbor, toMergeRequestCbor, toNamedRequestCbor, toNeighborsRequestCbor, toOpenDisputesRequestCbor, toPromoteRequestCbor, toPutEntityRequestCbor, toPutGroupRequestCbor, toPutProcedureRequestCbor, toRecordEpisodeRequestCbor, toResolveDisputeRequestCbor, toSearchRequestCbor, toSelfRequestCbor, toTimelineRequestCbor, toUndoRequestCbor, toUnmergeRequestCbor } from "./codec.gen.ts";
+import type { AboutRequest, AboutResponse, AssertClaimRequest, Change, ChangeRequest, ChangeResponse, Claim, Dispute, DisputeRequest, Entity, Episode, Evidence, GetRequest, GetResponse, Group, HistoryRequest, HistoryResponse, IncomingRequest, IncomingResponse, LinkEvidenceRequest, ListDisputesRequest, ListDisputesResponse, MergeRequest, NamedRequest, NamedResponse, NeighborsRequest, NeighborsResponse, OpenDisputesRequest, Procedure, PromoteRequest, PutEntityRequest, PutGroupRequest, PutProcedureRequest, RecordEpisodeRequest, ReownRequest, ReownResponse, ResolveDisputeRequest, SearchRequest, SearchResponse, SelfRequest, TimelineRequest, TimelineResponse, UndoRequest, UnmergeRequest } from "./types.gen.ts";
+import { fromAboutResponseCbor, fromChangeCbor, fromChangeResponseCbor, fromClaimCbor, fromDisputeCbor, fromEntityCbor, fromEpisodeCbor, fromEvidenceCbor, fromGetResponseCbor, fromGroupCbor, fromHistoryResponseCbor, fromIncomingResponseCbor, fromListDisputesResponseCbor, fromNamedResponseCbor, fromNeighborsResponseCbor, fromProcedureCbor, fromReownResponseCbor, fromSearchResponseCbor, fromTimelineResponseCbor, toAboutRequestCbor, toAssertClaimRequestCbor, toChangeRequestCbor, toDisputeRequestCbor, toGetRequestCbor, toHistoryRequestCbor, toIncomingRequestCbor, toLinkEvidenceRequestCbor, toListDisputesRequestCbor, toMergeRequestCbor, toNamedRequestCbor, toNeighborsRequestCbor, toOpenDisputesRequestCbor, toPromoteRequestCbor, toPutEntityRequestCbor, toPutGroupRequestCbor, toPutProcedureRequestCbor, toRecordEpisodeRequestCbor, toReownRequestCbor, toResolveDisputeRequestCbor, toSearchRequestCbor, toSelfRequestCbor, toTimelineRequestCbor, toUndoRequestCbor, toUnmergeRequestCbor } from "./codec.gen.ts";
 
 export interface ServiceTransport {
   call(service: string, op: string, req: Uint8Array): Uint8Array;
@@ -95,6 +95,15 @@ export class KnowledgeClient {
   recordEpisode(req: RecordEpisodeRequest): Episode {
     const csilResp = this.t.call("KnowledgeService", "record-episode", toRecordEpisodeRequestCbor(req));
     return fromEpisodeCbor(csilResp);
+  }
+
+  /**
+   * @throws {ServiceError} when the API returns an error response
+   * @throws transport errors (network, timeout) raised by the transport
+   */
+  reown(req: ReownRequest): ReownResponse {
+    const csilResp = this.t.call("KnowledgeService", "reown", toReownRequestCbor(req));
+    return fromReownResponseCbor(csilResp);
   }
 
   /**

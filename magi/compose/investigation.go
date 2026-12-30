@@ -12,6 +12,7 @@ import (
 	magiapi "github.com/catalystcommunity/magi/magi/api"
 	"github.com/catalystcommunity/magi/magi/model"
 	artifactsapi "github.com/catalystcommunity/magi/primitives/artifacts/api"
+	knowledgeapi "github.com/catalystcommunity/magi/primitives/knowledge/api"
 	workflowapi "github.com/catalystcommunity/magi/primitives/workflow/api"
 )
 
@@ -247,11 +248,13 @@ func (s *System) answer(ctx context.Context, a workflowapi.Assignment, note func
 // persona got the answer: on 2026-12-28 the next ask of the same question
 // got the thin records again (0.32 term share, 0.83 with the
 // investigation). The records are trusted, as those of a study: the
-// apprentice read the repository. The person who asked reads them, and
-// also the readers of the newest finished study of the repository (owner
-// decision of 2026-12-29): those readers already read what the apprentice
-// found in the repository, so the answer adds no new exposure, and the
-// next person who asks the same question gets the answer from the records.
+// apprentice read the repository. The person who asked owns them
+// (learnDocument): only an owner retracts a wrong answer. The person reads
+// them, and also the readers of the newest finished study of the
+// repository (owner decision of 2026-12-29): those readers already read
+// what the apprentice found in the repository, so the answer adds no new
+// exposure, and the next person who asks the same question gets the
+// answer from the records.
 // The person gets the answer also when the import fails: the failure is in
 // the log, as the failure of each import.
 func (s *System) learnAnswer(ctx context.Context, a workflowapi.Assignment, text string, note func(string)) {
@@ -266,6 +269,61 @@ func (s *System) learnAnswer(ctx context.Context, a workflowapi.Assignment, text
 		return
 	}
 	note("The import " + run.Id + " learns the answer.")
+}
+
+// answerImports is the most import episodes that one FixAnswerOwners
+// reads: the most of one search.
+const answerImports = 500
+
+// FixAnswerOwners gives the records of each learned answer that the magi
+// service owns to the person who asked. Until 2026-12-30 the import of an
+// answer made records of the magi service, so no person could fix or
+// retract a wrong answer. An answer import is an import episode with a
+// reference of kind workflow-run to an investigation run; the owner of the
+// run asked. An import whose run is gone stays as it is: nothing tells who
+// asked. The thing of a study that an answer named stays of the magi
+// service (reown moves only the records of the episode alone). Magi calls
+// it at each start: a moved import is of the person, and the next start
+// finds it no more.
+func (s *System) FixAnswerOwners(ctx context.Context) error {
+	ctx = s.AsService(ctx)
+	// The title of an answer import has "investigation" (learnAnswer).
+	res, err := s.Knowledge.Search(ctx, knowledgeapi.SearchRequest{Text: ptr("investigation"), Types: []string{"episode"}, Kind: ptr("import"),
+		Limit: ptr(uint64(answerImports))})
+	if err != nil {
+		return fmt.Errorf("look for the answer imports: %w", err)
+	}
+	if len(res.Episodes) == answerImports {
+		s.Log.Warn("more answer imports than one search gives: the next start moves the rest", "limit", answerImports)
+	}
+	origin := knowledgeOrigin(withKnowledgeOrigin(ctx, map[string]string{"by": "fix-answer-owners"}))
+	for _, ep := range res.Episodes {
+		i := slices.IndexFunc(ep.Refs, func(r knowledgeapi.Ref) bool { return r.Kind == "workflow-run" })
+		if ep.Kind != "import" || !slices.Equal(ep.Owners, []string{studyOwner}) || i < 0 {
+			continue
+		}
+		run, err := s.Workflow.GetRun(ctx, workflowapi.GetRunRequest{Id: ep.Refs[i].Ref})
+		if rpc.CodeOf(err) == 404 {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read the run %s of the import %s: %w", ep.Refs[i].Ref, ep.Id, err)
+		}
+		if run.Definition != Investigation || run.Owner == "" {
+			continue
+		}
+		moved, err := s.Knowledge.Reown(ctx, knowledgeapi.ReownRequest{Episode: ep.Id, Owners: []string{run.Owner},
+			Reason: ptr("the person who asked owns the learned answer of an investigation"), Origin: origin})
+		if rpc.CodeOf(err) == 404 {
+			// An other magi pod moved it first.
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("give the import %s to %s: %w", ep.Id, run.Owner, err)
+		}
+		s.Log.Info("the person who asked owns the learned answer", "episode", ep.Id, "run", run.Id, "owner", run.Owner, "records", len(moved.Records))
+	}
+	return nil
 }
 
 // answerReaders gives the readers of the learned answer of a: the person
