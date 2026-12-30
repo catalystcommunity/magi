@@ -63,6 +63,18 @@ func TestAsksIncoming(t *testing.T) {
 		{"zest?", "Zest", false},
 		{"which apps use zesty?", "Zest", false},
 		{"which apps use it?", "Zest", false},
+		// Only the name that the relation word points at: the first name
+		// after it with only small words between, or the name right before
+		// a relation noun (2026-12-29: "frontend/" got the incoming lines).
+		{"which apps use zest for the frontend", "frontend/", false},
+		{"which services depend on corndogs", "Corndogs", true},
+		{"which services depend on corndogs", "services", false},
+		{"which of our projects use csilgen", "csilgen", true},
+		{"which of our projects use csilgen", "projects", false},
+		{"which apps use zest or corndogs", "Corndogs", false},
+		{"corndogs dependents", "Corndogs", true},
+		{"corndogs dependencies", "Corndogs", true},
+		{"how does zest publish", "Zest", false},
 	} {
 		if got := asksIncoming(c.text, c.label); got != c.want {
 			t.Errorf("asksIncoming(%q, %q) = %v, want %v", c.text, c.label, got, c.want)
