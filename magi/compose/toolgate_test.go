@@ -744,6 +744,15 @@ func TestLonghouseContextMarksOnlyTextOfOthers(t *testing.T) {
 		{"a comment with no member", func(l *lhWorld) { l.comments[0].MemberId = "" }, true},
 		{"a project of another member", func(l *lhWorld) { l.projects[0].CreatedByMemberId = ptr(other) }, true},
 		{"a project with no creator", func(l *lhWorld) { l.projects[0].CreatedByMemberId = nil }, true},
+		// The owner of a task does not tell who wrote it: in a house with
+		// another member, the tasks of the person mark the turn.
+		{"tasks of the person in a house with another member", func(l *lhWorld) {
+			l.members = lh.MemberItems{
+				{MemberId: lhTestMember, HouseId: lhTestHouse, LinkkeysDomain: "example.local", LinkkeysUserId: "a", DisplayName: ptr("A")},
+				{MemberId: other, HouseId: lhTestHouse, LinkkeysDomain: "example.local", LinkkeysUserId: "b", DisplayName: ptr("B")},
+			}
+		}, true},
+		{"tasks of the person with no member list", func(l *lhWorld) { l.members = lh.MemberItems{} }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertContextMark(t, "Please flag that answer about the garden fence as wrong.", head, "Longhouse context", tc.marked, func(sys *System) {
