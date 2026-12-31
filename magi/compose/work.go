@@ -1408,8 +1408,9 @@ func daysIn(text string, now time.Time, loc *time.Location) []time.Time {
 // with text, with their open tasks, and open tasks whose title does.
 // others is true when a text that it gives (a project name or
 // description, a task title or description, a comment) is of another
-// member or of no known member. Only that text marks the turn (O6): the
-// person's own items do not.
+// member or of no known member. A task is of others in a house with
+// another member. Only that text marks the turn (O6): the person's own
+// items do not.
 func (s *System) longhouseContext(ctx context.Context, owner, text string) (_ string, others bool) {
 	words := contentWords(text)
 	if s.Longhouse == nil || len(words) == 0 {
@@ -1438,6 +1439,12 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) (_ st
 	open := ptr(lh.TaskState("open"))
 	var lines []string
 	shown := map[lh.TaskID]bool{}
+	// The owner of a task does not tell who wrote it: another member can
+	// make a task with the person as its owner, or change its text later.
+	// Only a house with no other member makes a task text of the person. A
+	// member list that Longhouse did not give is of others.
+	_, listed := h.members[lh.MemberID(h.member)]
+	tasksOfOthers := len(h.members) != 1 || !listed
 	for _, p := range ps {
 		if (p.Personal != nil && *p.Personal) || !match(p.Name) {
 			continue
@@ -1464,8 +1471,8 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) (_ st
 		others = others || of
 		for _, t := range top {
 			shown[t.TaskId] = true
-			// A task of this client has no created_by: its owner made it.
-			others = others || !lhByPerson(t.OwnerMemberId, h)
+			// A task of this client has no created_by (see tasksOfOthers).
+			others = others || tasksOfOthers || !lhByPerson(t.OwnerMemberId, h)
 			lines = append(lines, "  open task: "+s.describeTask(t, h, in)+notes[t.TaskId])
 		}
 	}
@@ -1476,7 +1483,7 @@ func (s *System) longhouseContext(ctx context.Context, owner, text string) (_ st
 				continue
 			}
 			n++
-			others = others || !lhByPerson(t.OwnerMemberId, h)
+			others = others || tasksOfOthers || !lhByPerson(t.OwnerMemberId, h)
 			lines = append(lines, "open task: "+s.describeTask(t, h, nil))
 		}
 	}

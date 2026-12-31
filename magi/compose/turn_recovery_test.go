@@ -714,7 +714,10 @@ type lhWorld struct {
 	projects     []lh.Project
 	projectTasks map[lh.ProjectID][]lh.TaskID
 	comments     []lh.Comment
-	lose         map[string]func(context.Context)
+	// members are the members of the house. With nil, the person is the
+	// only member.
+	members lh.MemberItems
+	lose    map[string]func(context.Context)
 	// down makes each look-up fail, as a Longhouse that does not answer.
 	down bool
 }
@@ -764,7 +767,11 @@ func (l *lhWorld) answer(op string, in []byte) (string, []byte, error) {
 		b, err := lh.EncodeMeResponse(lh.MeResponse{Domain: "example.local", UserId: "a", ExpiresAt: now.Add(time.Hour), Houses: []lh.HouseSummary{{HouseId: lhTestHouse, Name: "Home", MemberId: lhTestMember, Roles: []string{}}}})
 		return "MeResponse", b, err
 	case "list-members":
-		b, err := lh.EncodeMemberListMembersResponse(lh.MemberItems{{MemberId: lhTestMember, HouseId: lhTestHouse, LinkkeysDomain: "example.local", LinkkeysUserId: "a", DisplayName: ptr("A")}})
+		ms := lh.MemberItems{{MemberId: lhTestMember, HouseId: lhTestHouse, LinkkeysDomain: "example.local", LinkkeysUserId: "a", DisplayName: ptr("A")}}
+		if l.members != nil {
+			ms = l.members
+		}
+		b, err := lh.EncodeMemberListMembersResponse(ms)
 		return "MemberItems", b, err
 	case "list-tasks":
 		req, err := lh.DecodeTaskListRequest(in)

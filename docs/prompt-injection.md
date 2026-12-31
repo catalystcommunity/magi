@@ -480,12 +480,20 @@ Actions, in order:
     messages of other members and of an answer event also marks the turn.
   - The Longhouse context marks the turn only when it shows text of
     others (**Changed 2026-12-30**). These texts mark it: a project name
-    or description, a task title or description, and a comment of
-    another member. A text with no known author also marks it: a project
-    with no `created_by_member_id`, and a comment with no member. The
-    owner of a task is its author, because a task of the Longhouse client
-    has no `created_by_member_id`. Magi gets the member id of the person
-    in the house from `me`. The items of the person do not mark the turn.
+    or description of another member, and a comment of another member.
+    A text with no known author also marks it: a project with no
+    `created_by_member_id`, and a comment with no member. Magi gets the
+    member id of the person in the house from `me`. The projects and the
+    comments of the person do not mark the turn.
+  - A task of the Longhouse client has no `created_by_member_id`. The
+    owner of a task does not tell who wrote it: another member can make
+    a task with the person as its owner. A member with edit rights can
+    change its title or description later. Thus each task that the
+    Longhouse context shows marks the turn when the house has another
+    member (**Changed 2026-12-30**). A task of the person marks the turn
+    when Magi does not get the member list of the house. A task of the
+    person does not mark the turn only when the person is the only member
+    of the house.
   - The calendar context marks the turn only when it shows an event with
     text of others (**Changed 2026-12-30**). These events mark it: an
     event with an organizer, a creator, or a last editor that is not the
